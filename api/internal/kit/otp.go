@@ -468,3 +468,18 @@ func (l *limiter) allowAll(rules []limitRule) (ok bool, wait time.Duration, refu
 		}
 	}
 }
+
+// TestCodeHash is what is kept of a test number's fixed code
+// (store.TestNumber.CodeHash): as codeHash, under its own label, so a test
+// code's hash matches no sent code's. RAK's api keeps it as the owner sets
+// the code; the kit compares a try against it (docs/plans/plans-and-credits.md,
+// Kit).
+func TestCodeHash(secret []byte, slug, phone, code string) []byte {
+	m := hmac.New(sha256.New, secret)
+	m.Write([]byte("rak-kit-test-number\x00" + slug + "\x00" + phone + "\x00" + code))
+	return m.Sum(nil)
+}
+
+// NormalizePhone is normalizePhone for RAK's api, which keeps test numbers as
+// the kit reads them.
+func NormalizePhone(raw string) (digits string, ok bool) { return normalizePhone(raw) }

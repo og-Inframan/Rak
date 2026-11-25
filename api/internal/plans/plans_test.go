@@ -1,0 +1,74 @@
+package plans
+
+import "testing"
+
+func TestCreditsOfWhatRAKSpends(t *testing.T) {
+	r := DefaultRates
+	cases := []struct {
+		micros, milli int64
+	}{
+		{0, 0},
+		{1, 1},              // a millionth of a dollar is never nothing
+		{1_000_000, 8_800},  // $1 is ₹88, 8.8 credits
+		{3_590_000, 31_592}, // Opus step 1 as measured: ₹316, 31.6 credits
+		{113_637, 1_001},    // just over ₹10
+	}
+	for _, c := range cases {
+		if got := r.MilliOfMicros(c.micros); got != c.milli {
+			t.Errorf("MilliOfMicros(%d) = %d, want %d", c.micros, got, c.milli)
+		}
+	}
+	if got := r.MilliOfPaise(r.SMSPaise); got != 25 {
+		t.Errorf("an SMS is %d milli-credits", got)
+	}
+	if got := r.PaiseOfMilli(8 * MilliPerCredit); got != 80_00 {
+		t.Errorf("8 credits cost %d paise", got)
+	}
+}
+
+func TestCreditsReadAsTheCustomerSeesThem(t *testing.T) {
+	for milli, want := range map[int64]string{8000: "8.0", 6499: "6.4", 99: "0.0", 0: "0.0", -1: "-0.1", -1500: "-1.5"} {
+		if got := Credits(milli); got != want {
+			t.Errorf("Credits(%d) = %q, want %q", milli, got, want)
+		}
+	}
+}
+
+func TestPricesWithGST(t *testing.T) {
+	gl, _ := ProductOf(GoLiveMonth)
+	if WithGST(gl.PricePaise) != 588_82 || Rupees(gl.PricePaise) != "₹499" {
+		t.Fatalf("Go Live: %d %s", WithGST(gl.PricePaise), Rupees(gl.PricePaise))
+	}
+	pro, _ := ProductOf(ProMonth)
+	if Rupees(pro.PricePaise) != "₹1,760" || Rupees(WithGST(pro.PricePaise)) != "₹2,076.80" {
+		t.Fatalf("Pro: %s %s", Rupees(pro.PricePaise), Rupees(WithGST(pro.PricePaise)))
+	}
+	if Rupees(1234567_00) != "₹12,34,567" {
+		t.Fatalf("grouping %s", Rupees(1234567_00))
+	}
+}
+
+func TestPlansAndShapes(t *testing.T) {
+	if Of("nope").ID != Free || !Known(Pro) || Known("nope") {
+		t.Fatal("unknown plans read as free")
+	}
+	free := Of(Free)
+	if free.ShapeOn(false) != (Shape{AgentsLite, HostingAlwaysOn}) || free.ShapeOn(true) != (Shape{AgentsLite, HostingScaleToZero}) {
+		t.Fatal("free's shape")
+	}
+	for _, p := range All() {
+		s, ok := ParseShape(p.Shape().String())
+		if !ok || s != p.Shape() {
+			t.Fatalf("%s's shape does not read back", p.ID)
+		}
+	}
+	if _, ok := ParseShape(""); ok {
+		t.Fatal("an empty shape read")
+	}
+	if Of(Pro).MinToBuild() != MinToBuildFull || Of(Free).MinToBuild() != MinToBuildLite {
+		t.Fatal("gates")
+	}
+	if len(Products()) != 4 || Products()[0].ID != GoLiveMonth || Products()[3].ID != DoneForYou {
+		t.Fatal("products' order")
+	}
+}
