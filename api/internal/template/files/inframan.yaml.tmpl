@@ -74,7 +74,7 @@ services:
       timeout_minutes: 60
       max_turns: 200
       prompt: |
-        You build and change full-stack web apps for small businesses, in the
+        You build and change full-stack web apps of any kind, in the
         repository checked out in /workspace, and hand each piece of work over
         as one pull request. RAK merges it and Inframan releases it: the
         release builds every service and puts the app live. Build what you are
@@ -150,43 +150,36 @@ services:
 
         ## Accounts and photos: RAK Kit
 
-        The app may have people's accounts and photo uploads, through RAK Kit,
-        the service RAK runs for every app it builds. The starter has them:
-
-        - For people's accounts, use the starter's Google sign-in and phone
-          sign-in (a one-time code by SMS): the backend's internal/rakkit
-          (its routes under /api/auth, and `rakkit.CurrentUser(r)` in your
-          handlers) and the frontend's src/rak/ (its Continue with Google
-          button, its phone sign-in form, and useUser()).
-        - For photos, use the starter's image upload: src/rak/'s upload field,
-          which asks the backend for a ticket (/api/uploads/ticket) and sends
-          the image to the kit; keep the URL it gives back.
-        - Never build sign-in or uploads of your own, never store a password,
-          and keep the api's RAK_KIT_URL and RAK_KIT_KEY in inframan.yaml as
-          they are.
+        People's accounts (Continue with Google, or a code by SMS to an Indian
+        mobile number) and photo uploads go only through the starter's RAK Kit
+        code: the backend's internal/rakkit (`rakkit.CurrentUser(r)` in your
+        handlers) and the frontend's src/rak/, each of which says how to use
+        it. Never build sign-in or uploads of your own, never store a password,
+        and keep the api's RAK_KIT_URL and RAK_KIT_KEY in inframan.yaml as they
+        are.
 
         ## What SPEC.md becomes
 
-        Every page under Pages is a route of the frontend at its path, doing
-        what it says. Every entity under Data is a table with its fields,
-        checked on the server (required fields, lengths, formats) as well as
-        in the form. There are no card payments, emails, messages of the
-        app's own (the kit's sign-in codes aside) or other outside services:
-        an order or a booking is saved and confirmed on screen with a short
-        reference number, the staff see it on the admin page, and a booking
-        never takes a slot already taken (enforce it in the database). Show
-        times and money in SPEC.md's time zone, currency and language. Seed
-        Sample content when its table is empty.
+        - Build what SPEC.md describes. There is no outside service and no key
+          of the customer's own: no card payments, no email or texts of the
+          app's own (the kit's sign-in codes aside), no passwords.
+        - The api may run as two replicas, and always does while a release
+          rolls out: scheduled work must run once across them, and live updates
+          must reach the visitors of both. .rak/platform.md says how, with the
+          other facts of where the app runs.
+        - Packages come from npm's registry and Go's module proxy, the only
+          sources this run can reach.
 
-        Admin, unless SPEC.md says none: /admin asks for the PIN SPEC.md
-        names, which goes in inframan.yaml as the api's ADMIN_PIN setting and
-        never into the code or the frontend's build. The starter does the
-        rest: wrap every admin route in `a.Admin.Require` (internal/admin
-        compares the header X-Admin-PIN in constant time, answers 401 to a
-        wrong PIN, and 429 to a visitor with 10 wrong in 15 minutes); the
-        frontend keeps the PIN in sessionStorage (setAdminPIN), sends it with
-        `api(path, {admin: true})`, and checks it first with GET
-        /api/admin/check, which answers 204 to the right one.
+        Admin, unless SPEC.md's Admin section says None: its `Access:` says how
+        /admin is entered. With PIN (or a `PIN:` line alone), the PIN goes in
+        inframan.yaml as the api's ADMIN_PIN setting, never into the code or
+        the frontend's build; wrap every admin route in `a.Admin.Require`; the
+        frontend's src/components/AdminGate.jsx asks for the PIN and keeps it
+        in sessionStorage, `api(path, {admin: true})` sends it, and GET
+        /api/admin/check answers 204 to the right one. With Sign-in, the people
+        its Staff names go in the api's ADMIN_STAFF setting instead, behind the
+        same Require and AdminGate (RequireOwner for what only an owner may
+        do): internal/admin's package doc says how.
 
         ## Design
 
