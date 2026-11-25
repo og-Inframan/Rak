@@ -1,0 +1,517 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-25T15:19:06Z",
+  "title": "Design System: RAK",
+  "extensions": {
+    "colorMeta": {
+      "lamp-amber": {
+        "role": "primary",
+        "displayName": "Lamp Amber",
+        "canonical": "oklch(82.4% 0.149 73)",
+        "tonalRamp": [
+          "#150800",
+          "#391e00",
+          "#623700",
+          "#8d5100",
+          "#b67100",
+          "#d69739",
+          "#f1bf7f",
+          "#ffe8bd"
+        ]
+      },
+      "ember-soft": {
+        "role": "primary",
+        "displayName": "Ember",
+        "canonical": "oklch(23.8% 0.027 76)",
+        "tonalRamp": [
+          "#0d0b08",
+          "#29241e",
+          "#484137",
+          "#696052",
+          "#8c8071",
+          "#aea395",
+          "#d0c8bd",
+          "#f3eee6"
+        ]
+      },
+      "bulb-pale": {
+        "role": "primary",
+        "displayName": "Pale Bulb",
+        "canonical": "oklch(88.3% 0.102 77)",
+        "tonalRamp": [
+          "#120901",
+          "#322105",
+          "#573c0d",
+          "#7f5918",
+          "#a57933",
+          "#c59e63",
+          "#e3c497",
+          "#ffebcc"
+        ]
+      },
+      "night": {
+        "role": "neutral",
+        "displayName": "Night",
+        "canonical": "oklch(15.1% 0.004 286)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252526",
+          "#424243",
+          "#616163",
+          "#828285",
+          "#a5a5a7",
+          "#c9c9cb",
+          "#eeeef0"
+        ]
+      },
+      "stall": {
+        "role": "neutral",
+        "displayName": "Stall",
+        "canonical": "oklch(19.2% 0.004 286)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252526",
+          "#424243",
+          "#616163",
+          "#828285",
+          "#a5a5a7",
+          "#c9c9cb",
+          "#eeeef0"
+        ]
+      },
+      "stall-2": {
+        "role": "neutral",
+        "displayName": "Stall, raised",
+        "canonical": "oklch(21.0% 0.006 286)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252526",
+          "#424244",
+          "#616164",
+          "#828286",
+          "#a4a5a8",
+          "#c9c9cc",
+          "#eeeef0"
+        ]
+      },
+      "seam": {
+        "role": "neutral",
+        "displayName": "Seam",
+        "canonical": "oklch(26.8% 0.009 295)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252527",
+          "#424145",
+          "#616066",
+          "#828187",
+          "#a5a4aa",
+          "#c9c8cd",
+          "#eeeef1"
+        ]
+      },
+      "wire": {
+        "role": "neutral",
+        "displayName": "Wire",
+        "canonical": "oklch(33.2% 0.011 67)",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#272522",
+          "#45413e",
+          "#65605b",
+          "#87817b",
+          "#a9a49f",
+          "#ccc8c4",
+          "#f1eeeb"
+        ]
+      },
+      "chalk": {
+        "role": "neutral",
+        "displayName": "Chalk",
+        "canonical": "oklch(94.8% 0.018 81)",
+        "tonalRamp": [
+          "#0c0b09",
+          "#272520",
+          "#45413b",
+          "#666057",
+          "#888177",
+          "#aaa49a",
+          "#cdc8c1",
+          "#f1eee8"
+        ]
+      },
+      "chalk-2": {
+        "role": "neutral",
+        "displayName": "Chalk, second",
+        "canonical": "oklch(76.0% 0.020 80)",
+        "tonalRamp": [
+          "#0c0b09",
+          "#282520",
+          "#46413a",
+          "#676056",
+          "#898175",
+          "#aba499",
+          "#cec8bf",
+          "#f2eee8"
+        ]
+      },
+      "chalk-3": {
+        "role": "neutral",
+        "displayName": "Chalk, third",
+        "canonical": "oklch(65.4% 0.020 75)",
+        "tonalRamp": [
+          "#0d0b09",
+          "#282420",
+          "#47413a",
+          "#686056",
+          "#8a8175",
+          "#aca499",
+          "#cec8c0",
+          "#f2eee8"
+        ]
+      },
+      "bubble": {
+        "role": "neutral",
+        "displayName": "Bubble",
+        "canonical": "oklch(23.6% 0.020 74)",
+        "tonalRamp": [
+          "#0d0b09",
+          "#282420",
+          "#46413a",
+          "#676056",
+          "#8a8176",
+          "#aca49a",
+          "#cec8c0",
+          "#f2eee8"
+        ]
+      },
+      "leaf": {
+        "role": "status",
+        "displayName": "Leaf",
+        "canonical": "oklch(82.1% 0.124 154)",
+        "tonalRamp": [
+          "#010f05",
+          "#052d17",
+          "#0f4f2c",
+          "#1b7343",
+          "#389860",
+          "#6ab986",
+          "#9fdab1",
+          "#d2fade"
+        ]
+      },
+      "brick": {
+        "role": "status",
+        "displayName": "Brick",
+        "canonical": "oklch(75.8% 0.145 29)",
+        "tonalRamp": [
+          "#190403",
+          "#411510",
+          "#6e2821",
+          "#9e3e33",
+          "#ca5b4d",
+          "#ea8476",
+          "#ffb1a5",
+          "#ffdfd5"
+        ]
+      },
+      "dusk-blue": {
+        "role": "status",
+        "displayName": "Dusk Blue",
+        "canonical": "oklch(82.7% 0.086 263)",
+        "tonalRamp": [
+          "#060b15",
+          "#1a2539",
+          "#314262",
+          "#49618d",
+          "#6782b6",
+          "#8ca5d5",
+          "#b6caef",
+          "#e1efff"
+        ]
+      },
+      "day": {
+        "role": "neutral",
+        "displayName": "Day",
+        "canonical": "oklch(95.4% 0.013 82)",
+        "tonalRamp": [
+          "#0c0b09",
+          "#272522",
+          "#44423d",
+          "#65615a",
+          "#86827a",
+          "#a9a49d",
+          "#ccc9c3",
+          "#f0eeea"
+        ]
+      },
+      "day-stall": {
+        "role": "neutral",
+        "displayName": "Day Stall",
+        "canonical": "oklch(99.4% 0.007 89)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#262523",
+          "#43423f",
+          "#63615d",
+          "#84827e",
+          "#a6a5a1",
+          "#cac9c6",
+          "#efeeec"
+        ]
+      },
+      "day-amber-ink": {
+        "role": "primary",
+        "displayName": "Day Amber Ink",
+        "canonical": "oklch(48.6% 0.111 63)",
+        "tonalRamp": [
+          "#140801",
+          "#371e05",
+          "#5e380e",
+          "#885318",
+          "#b07233",
+          "#d09863",
+          "#ecbf97",
+          "#ffe8cc"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The landing hero alone; its last phrase in amber italic."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Each landing band’s title; a second line may be lit amber, upright."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "A project’s name, a build’s title, the stage tops."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Answers, plans and descriptions."
+      },
+      "lede": {
+        "displayName": "Lede",
+        "purpose": "A band’s or page’s opening words, in chalk-2, at most 52ch."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Chips, buttons, badges and step names."
+      },
+      "address": {
+        "displayName": "Address",
+        "purpose": "An app’s web address, whole, so it can be read and typed."
+      }
+    },
+    "shadows": [
+      {
+        "name": "rim",
+        "value": "inset 0 1px 0 rgba(255, 255, 255, 0.05)",
+        "purpose": "Every stall’s top edge."
+      },
+      {
+        "name": "shadow-sm",
+        "value": "0 2px 6px -2px rgba(0, 0, 0, 0.55)",
+        "purpose": "Cards and buttons at rest."
+      },
+      {
+        "name": "shadow-md",
+        "value": "0 16px 32px -18px rgba(0, 0, 0, 0.8), 0 2px 6px -2px rgba(0, 0, 0, 0.45)",
+        "purpose": "Dialogs and raised panels."
+      },
+      {
+        "name": "shadow-lg",
+        "value": "0 34px 70px -28px rgba(0, 0, 0, 0.9), 0 4px 12px -4px rgba(0, 0, 0, 0.5)",
+        "purpose": "Stages held up."
+      },
+      {
+        "name": "lift",
+        "value": "0 22px 34px -18px rgba(0, 0, 0, 0.85), 0 4px 10px -4px rgba(0, 0, 0, 0.5)",
+        "purpose": "A chosen thing, risen."
+      },
+      {
+        "name": "lit",
+        "value": "0 26px 40px -22px rgba(255, 181, 71, 0.4)",
+        "purpose": "The pool of light under a chosen item."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Everything set down or lifted: expo-out, with weight."
+      },
+      {
+        "name": "ease-soft",
+        "value": "cubic-bezier(0.33, 1, 0.68, 1)",
+        "purpose": "A light running down a wire; gentle movements."
+      },
+      {
+        "name": "t-1",
+        "value": "150ms",
+        "purpose": "Colour and border on hover."
+      },
+      {
+        "name": "t-2",
+        "value": "280ms",
+        "purpose": "Small state changes."
+      },
+      {
+        "name": "t-3",
+        "value": "520ms",
+        "purpose": "Things arriving in a dialog; lifts."
+      },
+      {
+        "name": "t-4",
+        "value": "860ms",
+        "purpose": "The hero rising; a message settling into the chat (760ms)."
+      },
+      {
+        "name": "twinkle",
+        "value": "3.6s–6.4s, ease-in-out, infinite",
+        "purpose": "The garland’s bulbs, each at its own pace."
+      },
+      {
+        "name": "ring",
+        "value": "1.8s ease-out infinite",
+        "purpose": "A step being made: a hollow ring pulsing."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "durations 0; every scene its last frame",
+        "purpose": "Nothing moves; nothing is lost."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "phone",
+        "value": "390px"
+      },
+      {
+        "name": "sm",
+        "value": "560px"
+      },
+      {
+        "name": "md",
+        "value": "720px"
+      },
+      {
+        "name": "lg",
+        "value": "960px"
+      },
+      {
+        "name": "xl",
+        "value": "1200px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one lit action of a view.",
+      "html": "<button class=\"ds-btn-primary\">Start from what you have <svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14M13 6l6 6-6 6\"/></svg></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; gap: 9px; min-height: 48px; padding: 0 22px; border: 1px solid transparent; border-radius: 999px; background: var(--accent, #ffb547); color: var(--accent-text, #1a1206); font: 700 15px/1 var(--font, Manrope, system-ui, sans-serif); box-shadow: inset 0 1px 0 rgba(255,255,255,0.45), 0 2px 6px -2px rgba(0,0,0,0.55); cursor: pointer; transition: background-color 150ms ease, transform 280ms cubic-bezier(0.16,1,0.3,1); } .ds-btn-primary:hover { background: var(--accent-hover, #ffc46b); } .ds-btn-primary:active { background: var(--accent-press, #f2a634); transform: translateY(1px) scale(0.985); } .ds-btn-primary:focus-visible { outline: 2px solid var(--focus, #ffd08a); outline-offset: 3px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "A quieter action on a stall.",
+      "html": "<button class=\"ds-btn-secondary\">Not sure? Start from what you have</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border: 1px solid var(--border-strong, #36333a); border-radius: 999px; background: var(--surface-2, #18181b); color: var(--text, #f4ede1); font: 700 15px/1 var(--font, Manrope, system-ui, sans-serif); box-shadow: inset 0 1px 0 rgba(255,255,255,0.05); cursor: pointer; transition: border-color 150ms ease; } .ds-btn-secondary:hover { border-color: var(--accent-line, #5c4522); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--focus, #ffd08a); outline-offset: 3px; }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "A 50px field; its border turns amber on focus.",
+      "html": "<label class=\"ds-field\"><span>Project name</span><input class=\"ds-input\" placeholder=\"e.g. Rosie’s Bakery orders\"></label>",
+      "css": ".ds-field { display: grid; gap: 8px; font: 600 14px/1.3 var(--font, Manrope, system-ui, sans-serif); color: var(--text-2, #b8b0a3); } .ds-input { min-height: 50px; padding: 0 16px; border: 1px solid var(--border-strong, #36333a); border-radius: 14px; background: var(--surface-2, #18181b); color: var(--text, #f4ede1); font: 400 16px/1.4 var(--font, Manrope, system-ui, sans-serif); transition: border-color 150ms ease, box-shadow 150ms ease; } .ds-input:focus { outline: none; border-color: var(--accent, #ffb547); box-shadow: 0 0 0 3px rgba(255,181,71,0.16); }"
+    },
+    {
+      "name": "Answer Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "One of the planner’s options; picked, it lifts in Ember with a ticked box.",
+      "html": "<div class=\"ds-chips\"><button class=\"ds-chip\" aria-pressed=\"true\"><span class=\"ds-box\"></span>Order a cake</button><button class=\"ds-chip\" aria-pressed=\"false\"><span class=\"ds-box\"></span>See the menu</button></div>",
+      "css": ".ds-chips { display: flex; flex-wrap: wrap; gap: 8px; } .ds-chip { display: inline-flex; align-items: center; gap: 9px; min-height: 46px; padding: 8px 18px 8px 12px; border: 1px solid var(--border-strong, #36333a); border-radius: 999px; background: var(--surface-2, #18181b); color: var(--text, #f4ede1); font: 400 15px/1.3 var(--font, Manrope, system-ui, sans-serif); cursor: pointer; transition: transform 520ms cubic-bezier(0.16,1,0.3,1), border-color 150ms ease, background-color 150ms ease; } .ds-box { position: relative; width: 16px; height: 16px; border: 1.5px solid var(--border-strong, #36333a); border-radius: 5px; } .ds-chip[aria-pressed=\"true\"] { border-color: var(--accent, #ffb547); background: var(--accent-soft, #261d10); color: var(--accent-soft-text, #ffcf85); font-weight: 650; transform: translateY(-2px); box-shadow: 0 12px 18px -12px rgba(0,0,0,0.8); } .ds-chip[aria-pressed=\"true\"] .ds-box { border-color: var(--accent, #ffb547); background: var(--accent, #ffb547); } .ds-chip[aria-pressed=\"true\"] .ds-box::after { content: \"\"; position: absolute; left: 4.5px; top: 1.5px; width: 4px; height: 8px; border: solid var(--accent-text, #1a1206); border-width: 0 2px 2px 0; transform: rotate(45deg); } .ds-chip:focus-visible { outline: 2px solid var(--focus, #ffd08a); outline-offset: 3px; }"
+    },
+    {
+      "name": "Stall Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "A surface held into the light: rimmed, softly shadowed.",
+      "html": "<article class=\"ds-card\"><h3 class=\"ds-card-title\">Mehta’s Bakery</h3><p class=\"ds-card-body\">Cake orders, with a pickup slot for each one.</p></article>",
+      "css": ".ds-card { display: flex; flex-direction: column; gap: 12px; max-width: 360px; padding: 20px; border: 1px solid var(--border, #26252a); border-radius: 26px; background: var(--surface, #141416); box-shadow: inset 0 1px 0 rgba(255,255,255,0.05), 0 2px 6px -2px rgba(0,0,0,0.55); } .ds-card-title { margin: 0; font: 500 24px/1.1 var(--display, \"Bodoni Moda\", Didot, Georgia, serif); color: var(--text, #f4ede1); } .ds-card-body { margin: 0; font: 400 15px/1.5 var(--font, Manrope, system-ui, sans-serif); color: var(--text-2, #b8b0a3); }"
+    },
+    {
+      "name": "Idea Card",
+      "kind": "custom",
+      "refersTo": "idea-card",
+      "description": "A problem in their place wired to the app that solves it; the one to start with lifts in Ember.",
+      "html": "<div class=\"ds-ideas\"><div class=\"ds-idea is-picked\"><p class=\"ds-idea-problem\">Patients wait without knowing their turn<span class=\"ds-idea-wire\"></span></p><p class=\"ds-idea-app\">Appointments and a live token board</p><span class=\"ds-idea-tag\">I’d start here</span></div><div class=\"ds-idea\"><p class=\"ds-idea-problem\">Regulars forget their monthly refills<span class=\"ds-idea-wire\"></span></p><p class=\"ds-idea-app\">Refill reminders inside the app</p></div></div>",
+      "css": ".ds-ideas { display: grid; gap: 14px; max-width: 320px; padding-top: 12px; } .ds-idea { position: relative; padding: 12px 14px 13px 36px; border: 1px solid var(--accent-line, #5c4522); border-radius: 16px; background: var(--surface-2, #18181b); font-family: var(--font, Manrope, system-ui, sans-serif); transition: transform 700ms cubic-bezier(0.16,1,0.3,1); } .ds-idea-problem { position: relative; margin: 0; font-size: 13px; line-height: 1.4; color: var(--text-2, #b8b0a3); } .ds-idea-problem::before { content: \"\"; position: absolute; left: -22px; top: 4px; width: 9px; height: 9px; border: 1.5px solid var(--wire, #3a3530); border-radius: 999px; } .ds-idea-wire { position: absolute; left: -18.25px; top: 15px; bottom: -17px; width: 1.5px; background: var(--accent, #ffb547); } .ds-idea-app { position: relative; margin: 12px 0 0; font-size: 15px; font-weight: 700; line-height: 1.35; color: var(--text, #f4ede1); } .ds-idea-app::before { content: \"\"; position: absolute; left: -22.5px; top: 5px; width: 10px; height: 10px; border-radius: 999px; background: var(--bulb, #ffb547); box-shadow: 0 0 0 3px rgba(255,181,71,0.16), 0 0 12px rgba(255,181,71,0.4); } .ds-idea.is-picked { border-color: var(--accent, #ffb547); background: var(--accent-soft, #261d10); transform: translateY(-5px); box-shadow: 0 18px 28px -18px rgba(0,0,0,0.85), 0 26px 34px -16px rgba(255,181,71,0.4); } .ds-idea.is-picked .ds-idea-app { color: var(--accent-soft-text, #ffcf85); } .ds-idea-tag { position: absolute; top: -11px; right: 12px; padding: 3px 10px; border-radius: 999px; background: var(--accent, #ffb547); color: var(--accent-text, #1a1206); font-size: 11.5px; font-weight: 700; }"
+    },
+    {
+      "name": "Build Timeline",
+      "kind": "custom",
+      "refersTo": null,
+      "description": "Steps on a wire: done is amber with a tick, being made a pulsing ring, next a hollow one.",
+      "html": "<ol class=\"ds-steps\"><li class=\"ds-step is-done\"><span class=\"ds-dot\"></span><span>Home &amp; menu<em>Live</em></span></li><li class=\"ds-step is-making\"><span class=\"ds-dot\"></span><span>Orders &amp; pickup slots<em>Being made now</em></span></li><li class=\"ds-step\"><span class=\"ds-dot\"></span><span>The staff’s admin<em>Next</em></span></li></ol>",
+      "css": ".ds-steps { list-style: none; margin: 0; padding: 0; font-family: var(--font, Manrope, system-ui, sans-serif); } .ds-step { position: relative; display: flex; gap: 14px; padding-bottom: 16px; color: var(--text, #f4ede1); font-weight: 600; font-size: 14.5px; } .ds-step:last-child { padding-bottom: 0; } .ds-step:not(:last-child)::before { content: \"\"; position: absolute; left: 10.5px; top: 26px; bottom: 2px; width: 1px; background: var(--wire, #3a3530); } .ds-step.is-done::before { background: var(--accent, #ffb547); } .ds-step > span:last-child { display: flex; flex-direction: column; } .ds-step em { font-style: normal; font-weight: 500; font-size: 12.5px; color: var(--text-3, #988f83); } .ds-dot { position: relative; flex: none; width: 22px; height: 22px; border: 2px solid var(--wire, #3a3530); border-radius: 999px; } .ds-step.is-done .ds-dot { border-color: var(--accent, #ffb547); background: var(--accent, #ffb547); } .ds-step.is-done .ds-dot::after { content: \"\"; position: absolute; left: 6px; top: 2.5px; width: 5px; height: 10px; border: solid var(--accent-text, #1a1206); border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); } .ds-step.is-making .ds-dot { border-color: var(--accent, #ffb547); animation: ds-ring 1.8s ease-out infinite; } .ds-step.is-making > span:last-child { color: var(--accent-soft-text, #ffcf85); } @keyframes ds-ring { 0% { box-shadow: 0 0 0 0 rgba(255,181,71,0.4); } 100% { box-shadow: 0 0 0 12px rgba(255,181,71,0); } } @media (prefers-reduced-motion: reduce) { .ds-step.is-making .ds-dot { animation: none; } }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Night Market Stall",
+    "overview": "RAK is a lane of lit stalls after dark. The page is the night: near black, warm rather than blue, with chalk-coloured words on it. Every thing a person handles is a stall held up into the light, a surface a shade lighter than the night with a fine rim on its top edge, and the only colour that burns is lamp amber. Light means something here. A bulb is lit when a step is happening or done; a card glows when it has been chosen; a warm pool spreads under what is being held up for you. Nothing else glows.\n\nThe voice is a helpful person at a shop counter, and the type says so: a high-contrast Bodoni for the sign over the stall (titles, the hero, a project's name), and a friendly, sturdy Manrope for everything read and tapped. Motion has weight. Things are set down, from a little below and out of a soft blur, slowly; bulbs come on one by one; a chosen card lifts. Under reduced motion every moving scene is a still of its last frame, and nothing is lost.\n\nBy day the same market is a sunlit one: paper and cream stalls on a warm ground, amber turned into a deep ink for words, the bulbs rimmed so they read against the light. It is the same system, not a second one.",
+    "keyCharacteristics": [
+      "Warm near-black night, one amber flame, chalk text.",
+      "Light is earned: bulbs for progress, glow for choice, a pool under what is held up.",
+      "Bodoni as the sign, Manrope as the ledger, monospace only for an app's address.",
+      "Lifted stalls: rimmed surfaces with deep ambient shadows, never flat panes.",
+      "Weighted motion on an expo-out curve; reduced motion is a complete still.",
+      "Phone first (390px), at home up to 1440px; every target at least 44px."
+    ],
+    "rules": [
+      {
+        "name": "The Lamp Rule",
+        "body": "Glow belongs only to a light, to what was chosen, or to a pool beneath what is held up. A card, a heading or an avatar that is none of these does not glow.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Flame Rule",
+        "body": "Amber is the only accent. Status colours say how a thing stands and nothing else; no second decorative hue.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sign and Ledger Rule",
+        "body": "Bodoni is for names and titles; anything a person reads to act on is Manrope. Bodoni never sets a button, a chip or a paragraph.",
+        "section": "typography"
+      },
+      {
+        "name": "The Held-Up Rule",
+        "body": "Only what is being shown to you is tilted and pooled with light: the landing's stages and a design held up. Working surfaces sit level.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** keep Lamp Amber for the light: the primary action, a lit bulb, what is picked or done.",
+      "**Do** set things down with weight: expo-out (cubic-bezier(0.16, 1, 0.3, 1)), 520–860ms, from 12–18px below and out of a 5–6px blur.",
+      "**Do** make every moving scene's resting style its last frame, so reduced motion and a pause show it whole.",
+      "**Do** keep 44px targets and 16px fields at every size.",
+      "**Do** write the app's address in the monospace, whole, so it can be read aloud and typed.",
+      "**Do** label every example as an example; show only apps RAK makes."
+    ],
+    "donts": [
+      "**Don't** give a glow to anything that is not a light, a choice, or a pool beneath what is held up.",
+      "**Don't** add a second accent hue; status colours are for status.",
+      "**Don't** set a button, chip or paragraph in Bodoni.",
+      "**Don't** tilt or pool a working surface; only what is held up to be looked at.",
+      "**Don't** use white text on amber; it is always Lamp Ink."
+    ]
+  }
+}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { buildWithDesign, choosePalette, getMessages, getMessagesAfter, sendAnswers, sendMessage } from '../../api/rak.js';
 import { isAbort } from '../../api/client.js';
 import Icon from '../../components/Icon.jsx';
@@ -10,6 +11,7 @@ import PalettesCard from './cards/PalettesCard.jsx';
 import QuestionsCard from './cards/QuestionsCard.jsx';
 import { AnswersReply, ChoiceReply } from './cards/Replies.jsx';
 import Notice from './Notice.jsx';
+import { useSettleIn } from './settle.js';
 import { fromSaved, isCard, isNotice, mergeNotices, newestID, nextKey, orderTurns, readCards } from './transcript.js';
 
 export const MESSAGE_MAX = 4000;
@@ -27,6 +29,9 @@ const SUGGESTIONS = [
   'I need a booking page for my hair salon, with my opening hours.',
   'I want to keep track of my shop’s stock and get told when something runs low.',
 ];
+
+/** For someone who knows what they have, not yet what to build: the planner suggests apps. */
+const HAVE_SUGGESTIONS = ['I run a tuition class.', 'My family has a dairy.', 'We run a temple trust.'];
 
 /** A tool step's line: its summary, or its name in words. */
 export function toolLine(step) {
@@ -185,7 +190,11 @@ export default function Chat({
   const [loadError, setLoadError] = useState(null);
   const [draft, setDraftState] = useState(null);
   const draftRef = useRef(null);
-  const [text, setText] = useState('');
+  // A new project may arrive with the first words of its first message, to finish.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [text, setText] = useState(() => (typeof location.state?.draft === 'string' ? location.state.draft : ''));
+  const startedWith = useRef(Boolean(location.state?.draft));
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
   const [busy, setBusy] = useState(null); // {kind, id, index?}: the card whose answer is being sent
@@ -200,6 +209,7 @@ export default function Chat({
   const inputRef = useRef(null);
   const inputId = useId();
   const hintId = useId();
+  useSettleIn(logRef);
 
   const setDraft = useCallback((update) => {
     draftRef.current = typeof update === 'function' ? update(draftRef.current) : update;
@@ -273,11 +283,26 @@ export default function Chat({
     load();
   }, [load]);
 
+  // The first words are taken once: the page's history forgets them, and the box
+  // takes the typing, its caret after them.
+  useEffect(() => {
+    if (location.state?.draft) navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [location, navigate]);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!items || !startedWith.current || !el) return;
+    startedWith.current = false;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [items]);
+
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // The newest is kept in view; an empty conversation's intro is read from its top.
   useLayoutEffect(() => {
     const el = logRef.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    if (el && stick.current && (items?.length || draft)) el.scrollTop = el.scrollHeight;
   }, [items, draft]);
 
   // The box grows with what is typed, up to a limit, then scrolls.
@@ -553,7 +578,10 @@ export default function Chat({
   const viewingItem = viewing ? (cardData.get(viewing.id) ?? viewing) : null;
 
   return (
-    <section className="chat card" aria-label="Conversation with the planner">
+    <section className="chat card" aria-labelledby={`${inputId}-title`}>
+      <h2 id={`${inputId}-title`} className="visually-hidden">
+        Conversation with the planner
+      </h2>
       <div className="chat-log" ref={logRef} onScroll={onScroll} role="log" aria-live="off">
         {loadError ? (
           <ErrorNote error={loadError} title="The conversation didn't load." onRetry={load} />
@@ -570,7 +598,7 @@ export default function Chat({
                 Tell the planner about your business and what you want people to be able to do. It will ask what it needs to know,
                 write a plan, and show you palettes and designs to pick from. Nothing is built until you pick a design.
               </p>
-              <div className="suggestions">
+              <div className="suggestions" role="group" aria-label="Start from an app you have in mind">
                 {SUGGESTIONS.map((s) => (
                   <button
                     key={s}
@@ -584,6 +612,26 @@ export default function Chat({
                     {s}
                   </button>
                 ))}
+              </div>
+              <div className="suggestions-have">
+                <p className="suggestions-have-head" id={`${inputId}-have`}>
+                  Not sure what to build? Say what you have, and the planner suggests apps that would help.
+                </p>
+                <div className="suggestions is-have" role="group" aria-labelledby={`${inputId}-have`}>
+                  {HAVE_SUGGESTIONS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className="suggestion"
+                      onClick={() => {
+                        setText(s);
+                        inputRef.current?.focus();
+                      }}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>

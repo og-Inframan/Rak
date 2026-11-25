@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { getProject } from '../../api/rak.js';
+import { designURL, getProject } from '../../api/rak.js';
 import { BackLink, Page } from '../../components/Layout.jsx';
 import Icon from '../../components/Icon.jsx';
 import { Badge, ErrorNote, Skeleton } from '../../components/ui.jsx';
@@ -49,7 +49,14 @@ function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onB
 
   return (
     <div className="state-stack">
-      {project.live_url ? <LiveCard project={project} changing={changing} steps={steps} /> : null}
+      {project.live_url ? (
+        <LiveCard
+          project={project}
+          changing={changing}
+          steps={steps}
+          preview={spec?.design?.message_id ? designURL(project.id, spec.design.message_id) : null}
+        />
+      ) : null}
       {failed ? <FailureCard project={project} build={build} /> : null}
       {build && !background && (active || failed) ? (
         <BuildProgress
