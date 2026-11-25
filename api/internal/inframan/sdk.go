@@ -213,13 +213,17 @@ func (p *sdkPlatform) CreateApplication(ctx context.Context, in CreateApplicatio
 	}
 	// Every parameter is text: the backend reads each with Args.String, and
 	// a number there reads as nothing.
-	err := p.c.Call(ctx, "create_application", map[string]any{
+	args := map[string]any{
 		"name":          in.Name,
 		"repo_url":      in.Repository,
 		"branch":        in.Branch,
 		"pipeline_ids":  pipeline,
 		"github_app_id": ghApp,
-	}, &made)
+	}
+	if ns := strings.TrimSpace(in.Namespace); ns != "" && ns != in.Name {
+		args["namespace"] = ns
+	}
+	err := p.c.Call(ctx, "create_application", args, &made)
 	if err != nil {
 		// Made a moment ago by another replica: it is the one.
 		if app, ok, lerr := p.existing(ctx, in); lerr == nil && ok {
@@ -393,14 +397,26 @@ type runAnswer struct {
 	Summary          string     `json:"summary"`
 	AwaitingApproval int        `json:"awaiting_approval"`
 	Input            string     `json:"input"`
-	PullRequest      *struct {
-		Number int    `json:"number"`
-		URL    string `json:"url"`
-		Branch string `json:"branch"`
-		State  string `json:"state"`
-	} `json:"pull_request"`
-	Events     []runEventAnswer `json:"events"`
-	NextOffset *int             `json:"next_offset"`
+	PullRequest      *prAnswer  `json:"pull_request"`
+	// PullRequests is every pull request of the run, newest first: absent
+	// from a platform that knows one a run (json.RawMessage, to tell absent
+	// from empty).
+	PullRequests json.RawMessage  `json:"pull_requests"`
+	Events       []runEventAnswer `json:"events"`
+	NextOffset   *int             `json:"next_offset"`
+}
+
+type prAnswer struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
+	State  string `json:"state"`
+	Title  string `json:"title"`
+	Seq    int    `json:"seq"`
+}
+
+func (a prAnswer) pullRequest() PullRequest {
+	return PullRequest{Number: a.Number, URL: a.URL, Branch: a.Branch, State: a.State, Title: a.Title, Seq: a.Seq}
 }
 
 type runEventAnswer struct {
@@ -421,8 +437,19 @@ func (r runAnswer) run() Run {
 		out.Error = r.StatusDetail
 	}
 	if r.PullRequest != nil && r.PullRequest.Number > 0 {
-		out.PullRequest = &PullRequest{Number: r.PullRequest.Number, URL: r.PullRequest.URL,
-			Branch: r.PullRequest.Branch, State: r.PullRequest.State}
+		pr := r.PullRequest.pullRequest()
+		out.PullRequest = &pr
+	}
+	if len(r.PullRequests) > 0 {
+		out.SeveralPRs = true
+		var all []prAnswer
+		if json.Unmarshal(r.PullRequests, &all) == nil {
+			for _, a := range all {
+				if a.Number > 0 {
+					out.PullRequests = append(out.PullRequests, a.pullRequest())
+				}
+			}
+		}
 	}
 	return out
 }

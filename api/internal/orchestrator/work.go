@@ -26,8 +26,9 @@ type work struct {
 
 	// lastWrite is when the build was last written, which renewed its lease.
 	lastWrite time.Time
-	// started is when this process found each waiting stage begun.
-	started map[store.BuildStage]time.Time
+	// started is when this process found each waiting stage begun, by
+	// stage (and, for a steps build, the stage's entry: each task's).
+	started map[string]time.Time
 	// offset is where the run's transcript was last read to; lastProgress
 	// and pending are the newest progress line written and the one waiting
 	// its turn.
@@ -176,9 +177,16 @@ func (w *work) wait(ctx context.Context) error {
 
 // stageStart is when the build's stage began: its first event at the stage,
 // written by the process that began it, so a stage resumed elsewhere keeps
-// its deadline. A stage with none begins now, with entry as its event.
+// its deadline. A stage with none begins now, with entry as its event. A
+// steps build passes through the stages once a task, so its stage began at
+// its first event of entry, which names the task's pull request.
 func (w *work) stageStart(ctx context.Context, entry string) (time.Time, error) {
-	if t, ok := w.started[w.b.Stage]; ok {
+	exact := w.b.Kind == store.BuildSteps
+	key := string(w.b.Stage)
+	if exact {
+		key += "\x00" + entry
+	}
+	if t, ok := w.started[key]; ok {
 		return t, nil
 	}
 	events, err := w.e.store.BuildEvents(ctx, w.b.ID, 0)
@@ -186,8 +194,8 @@ func (w *work) stageStart(ctx context.Context, entry string) (time.Time, error) 
 		return time.Time{}, err
 	}
 	for _, ev := range events {
-		if ev.Stage == w.b.Stage {
-			w.started[w.b.Stage] = ev.At
+		if ev.Stage == w.b.Stage && (!exact || ev.Message == entry) {
+			w.started[key] = ev.At
 			return ev.At, nil
 		}
 	}
@@ -195,8 +203,17 @@ func (w *work) stageStart(ctx context.Context, entry string) (time.Time, error) 
 	if err := w.event(ctx, "%s", entry); err != nil {
 		return time.Time{}, err
 	}
-	w.started[w.b.Stage] = t
+	w.started[key] = t
 	return t, nil
+}
+
+// stageEntry is the entry of a waiting stage: words, and for a steps build
+// the pull request of the task it waits for.
+func (w *work) stageEntry(words string) string {
+	if w.b.Kind == store.BuildSteps {
+		return fmt.Sprintf("%s (pull request #%d).", strings.TrimSuffix(words, "."), w.b.PRNumber)
+	}
+	return words
 }
 
 // updateProject reads the project again, changes it and writes it: the web
@@ -312,6 +329,7 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 	if err != nil {
 		return err
 	}
+	w.stopRun(ctx)
 	t := w.now()
 	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, sentence, &t
 	said := sentence
@@ -347,6 +365,24 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 		return err
 	}
 	return w.finish(ctx, next, notice)
+}
+
+// stopRun stops a steps build's run that goes on as the build fails: it
+// would build on for nothing. Best effort: a run that cannot be stopped ends
+// within its own time and budget.
+func (w *work) stopRun(ctx context.Context) {
+	if w.b.Kind != store.BuildSteps || w.b.RunID == "" {
+		return
+	}
+	if o, ok := w.e.infra.(runOwner); ok {
+		o.RememberRun(w.b.RunID, w.agentService())
+	}
+	if run, err := w.e.infra.AgentRun(ctx, w.b.RunID); err == nil && run.Status.Finished() {
+		return
+	}
+	if err := w.e.infra.StopRun(ctx, w.b.RunID); err != nil {
+		w.e.cfg.Log.Warn("orchestrator: could not stop the steps build's run", "build", w.b.ID, "run", w.b.RunID, "err", err)
+	}
 }
 
 // permanent says a platform's answer will be the same when asked again: a
@@ -435,8 +471,8 @@ func sentence(s string) string {
 // The stages.
 
 func (w *work) repo(ctx context.Context) error {
-	if w.b.Kind == store.BuildFix || w.b.Kind == store.BuildStep {
-		// The fix, and a step after the first, are the builder's: the
+	if w.b.Kind == store.BuildFix || w.b.Kind == store.BuildStep || w.b.Kind == store.BuildSteps {
+		// The fix, and the steps after the first, are the builder's: the
 		// repository is as the last release left it.
 		return w.advance(ctx, store.StageApp)
 	}
@@ -678,7 +714,7 @@ func (w *work) app(ctx context.Context) error {
 		if err := w.event(ctx, "Making the app on Inframan."); err != nil {
 			return err
 		}
-		app, err := w.makeApplication(ctx, w.p.Slug, "the app")
+		app, err := w.makeApplication(ctx, w.p.Slug, "", "the app")
 		if err != nil {
 			return err
 		}
@@ -706,7 +742,7 @@ func (w *work) app(ctx context.Context) error {
 			if err := w.event(ctx, "Making the app's builder on Inframan."); err != nil {
 				return err
 			}
-			app, err := w.makeApplication(ctx, template.BuilderApplication(w.p.Slug), "the app's builder")
+			app, err := w.makeApplication(ctx, template.BuilderApplication(w.p.Slug), template.BuilderNamespace, "the app's builder")
 			if err != nil {
 				return err
 			}
@@ -721,11 +757,11 @@ func (w *work) app(ctx context.Context) error {
 			}
 			services = app.Services
 		}
-		builder := builderService(services)
+		builder, steps := builderServices(services, w.p.Slug)
 		if builder == "" {
 			return fail("The app's inframan.yaml declares no builder agent, so nothing can build it.")
 		}
-		if err := w.updateProject(ctx, func(p *store.Project) { p.BuilderServiceID = builder }); err != nil {
+		if err := w.updateProject(ctx, func(p *store.Project) { p.BuilderServiceID, p.StepsServiceID = builder, steps }); err != nil {
 			return err
 		}
 	}
@@ -733,14 +769,15 @@ func (w *work) app(ctx context.Context) error {
 }
 
 // makeApplication makes the application of name, the section of the
-// repository's inframan.yaml it is made from; what names it in a failure.
-func (w *work) makeApplication(ctx context.Context, name, what string) (inframan.Application, error) {
+// repository's inframan.yaml it is made from, in its section's namespace
+// ("" for its name); what names it in a failure.
+func (w *work) makeApplication(ctx context.Context, name, namespace, what string) (inframan.Application, error) {
 	var app inframan.Application
 	refused, err := w.try(ctx, func() error {
 		var err error
 		app, err = w.e.infra.CreateApplication(ctx, inframan.CreateApplicationInput{
-			Name: name, Repository: w.p.RepoFullName, Branch: w.e.cfg.Branch, InfrastructureID: w.e.cfg.InfrastructureID,
-			PipelineID: w.e.cfg.PipelineID, GitHubAppID: w.e.cfg.GitHubAppID,
+			Name: name, Namespace: namespace, Repository: w.p.RepoFullName, Branch: w.e.cfg.Branch,
+			InfrastructureID: w.e.cfg.InfrastructureID, PipelineID: w.e.cfg.PipelineID, GitHubAppID: w.e.cfg.GitHubAppID,
 		})
 		return err
 	})
@@ -781,7 +818,7 @@ func (w *work) builder(ctx context.Context) error {
 	}
 	failed := 0
 	for {
-		a, err := w.e.infra.Agent(ctx, w.p.BuilderServiceID)
+		a, err := w.e.infra.Agent(ctx, w.agentService())
 		switch {
 		case err != nil && permanent(err):
 			return fail("Inframan could not read the builder: %s.", cause(err))
@@ -947,7 +984,7 @@ func releaseOf(rels []inframan.Release, sha string) (inframan.Release, bool) {
 }
 
 func (w *work) release(ctx context.Context) error {
-	start, err := w.stageStart(ctx, "Releasing the app.")
+	start, err := w.stageStart(ctx, w.stageEntry("Releasing the app."))
 	if err != nil {
 		return err
 	}
@@ -1005,6 +1042,9 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 		text = r.Error
 	}
 	why := failureLine(text)
+	if w.b.Kind == store.BuildSteps {
+		return w.stepsReleaseFailed(ctx, r.Revision, why, text)
+	}
 	fixes, err := w.fixesSoFar(ctx)
 	if err != nil {
 		return err
@@ -1019,18 +1059,31 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 	if why != "" {
 		msg = fmt.Sprintf("Release %d failed: %s", r.Revision, sentence(why))
 	}
+	return w.queueFix(ctx, r.Revision, msg)
+}
+
+// queueFix ends the build whose release failed (msg says how) and queues its
+// fix build in one write, the builder given what went wrong: the same work,
+// for the project, which keeps the status of the build it is having. A
+// steps build's is of the task it was at: a step, or a change.
+func (w *work) queueFix(ctx context.Context, revision int, msg string) error {
+	fixes, err := w.fixesSoFar(ctx)
+	if err != nil {
+		return err
+	}
 	msg += fmt.Sprintf(" RAK asked the builder to fix it (fix %d of %d).", fixes+1, w.e.cfg.Fixes)
 	if err := w.event(ctx, "%s", msg); err != nil {
 		return err
 	}
+	w.stopRun(ctx)
 	t := w.now()
 	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, msg, &t
-	// The project keeps the status of the build it is having: the fix build
-	// is the same work. The build ends and its fix is queued in one write, so
-	// a crash between the two never loses the fix.
 	fix := store.Build{
 		ProjectID: w.b.ProjectID, Kind: store.BuildFix, SpecID: w.b.SpecID, ChangeID: w.b.ChangeID,
 		Step: stepOf(w.b), Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo,
+	}
+	if w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "" {
+		fix.ChangeID, fix.Step = w.b.TaskChangeID, 0
 	}
 	refused, err := w.try(ctx, func() error {
 		_, err := w.e.store.FinishBuildAndQueue(ctx, w.b, fix)
@@ -1056,7 +1109,7 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 	// told, so it does not read as being built for good.
 	first, ferr := w.firstBuild(ctx)
 	if ferr == nil {
-		said := fmt.Sprintf("Release %d failed, and RAK could not start its fix.", r.Revision)
+		said := fmt.Sprintf("Release %d failed, and RAK could not start its fix.", revision)
 		_ = w.updateProject(ctx, func(p *store.Project) {
 			p.Error = said
 			if first {
@@ -1066,7 +1119,7 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 			}
 		})
 	}
-	return fmt.Errorf("orchestrator: the fix of release %d was not queued: %w", r.Revision, err)
+	return fmt.Errorf("orchestrator: the fix of release %d was not queued: %w", revision, err)
 }
 
 // failureLine is the line of a release's failure a customer reads: the step
@@ -1090,9 +1143,13 @@ func (w *work) fixesSoFar(ctx context.Context) (int, error) {
 	bs = append(bs, w.b)
 	n := 0
 	for _, b := range bs {
-		if b.Kind == store.BuildFix {
+		switch b.Kind {
+		case store.BuildFix:
 			n++
-		} else {
+		case store.BuildSteps:
+			// The fixes its run made of the task it ended at.
+			n = b.RunFixes
+		default:
 			n = 0
 		}
 	}
@@ -1110,7 +1167,7 @@ func webHost(app inframan.Application) string {
 }
 
 func (w *work) smoke(ctx context.Context) error {
-	start, err := w.stageStart(ctx, "Checking that the app answers.")
+	start, err := w.stageStart(ctx, w.stageEntry("Checking that the app answers."))
 	if err != nil {
 		return err
 	}
@@ -1136,6 +1193,9 @@ func (w *work) smoke(ctx context.Context) error {
 					}
 				}
 				if ok {
+					if w.b.Kind == store.BuildSteps {
+						return w.taskLive(ctx)
+					}
 					return w.advance(ctx, store.StageDone)
 				}
 			}
@@ -1206,6 +1266,9 @@ func (w *work) done(ctx context.Context) error {
 			return err
 		}
 	}
+	if w.b.Kind == store.BuildSteps {
+		return w.stepsDone(ctx, next)
+	}
 	said, err := w.liveWords(ctx, live)
 	if err != nil {
 		return err
@@ -1221,4 +1284,38 @@ func (w *work) done(ctx context.Context) error {
 		return err
 	}
 	return errDone
+}
+
+// stepsDone ends a steps build whose run has ended with nothing left: each
+// of its tasks was told as it went live, the last saying what came next, so
+// its end tells only what is queued now that was not said (a change
+// accepted as the run ended).
+func (w *work) stepsDone(ctx context.Context, next *store.Build) error {
+	if w.b.LiveThrough > 0 {
+		w.b.Step = w.b.LiveThrough
+	}
+	sp, err := w.spec(ctx)
+	if err != nil {
+		return err
+	}
+	if err := w.event(ctx, "The builder's run has ended: %s %s live.", stepsSpan(w.b, sp), isAre(w.b)); err != nil {
+		return err
+	}
+	notice := &noticeDraft{quiet: true, afterChange: w.b.TaskChangeID != ""}
+	notice.card = store.NoticeCard{BuildID: w.b.ID, BuildKind: w.b.Kind, URL: w.p.LiveURL}
+	if notice.nextSpec, err = w.nextSpecOf(ctx, next); err != nil {
+		return err
+	}
+	if err := w.finish(ctx, next, notice); err != nil {
+		return err
+	}
+	return errDone
+}
+
+// isAre is "is" for a steps build of one step, "are" for several.
+func isAre(b store.Build) string {
+	if b.LiveThrough > b.FirstStep {
+		return "are"
+	}
+	return "is"
 }

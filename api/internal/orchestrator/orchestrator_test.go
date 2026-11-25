@@ -26,7 +26,8 @@ func (e *env) checkLive(b store.Build, runs, merges int) {
 	if p.Status != store.ProjectLive || p.LiveURL != "https://web-bakery.prod-1234abcd.inframan.live" || p.Error != "" {
 		e.t.Fatalf("project = %+v", p)
 	}
-	if p.RepoFullName != "rak-apps/bakery" || p.AppID != "app-bakery" || p.BuilderAppID != e.builderAppID() || p.BuilderServiceID != "svc-bakery-builder" {
+	if p.RepoFullName != "rak-apps/bakery" || p.AppID != "app-bakery" || p.BuilderAppID != e.builderAppID() || p.BuilderServiceID != "svc-bakery-builder" ||
+		p.StepsServiceID != e.stepsServiceID() {
 		e.t.Fatalf("project = %+v", p)
 	}
 	if b.Status != store.BuildSucceeded || b.Stage != store.StageDone || b.FinishedAt == nil || b.Error != "" {
@@ -85,8 +86,10 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 	// each linked to the pipeline and the GitHub App.
 	app := inframan.CreateApplicationInput{Name: "bakery", Repository: "rak-apps/bakery", Branch: "main",
 		InfrastructureID: "infra-prod", PipelineID: "pl-rak", GitHubAppID: "3"}
+	// The builder's application deploys into RAK's own namespace, where
+	// RAK's MCP server is.
 	builderApp := app
-	builderApp.Name = "bakery-builder"
+	builderApp.Name, builderApp.Namespace = "bakery-builder", "rak"
 	if made := e.pf.made; len(made) != 2 || made[0] != app || made[1] != builderApp {
 		t.Fatalf("CreateApplication made %+v", made)
 	}

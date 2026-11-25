@@ -18,6 +18,12 @@
 // waiting for the app's, so the builder writes code while the app's first
 // release installs the database and builds the images. A project made before
 // has one application holding both, and is built as it was.
+//
+// A new project's builder application holds two agents: builder-<slug>
+// builds step 1, and steps-<slug> every later step, change and fix. Where
+// StepsInOneRun is set and the platform lets a run publish several pull
+// requests, the steps after the first are one build and one run of the
+// steps agent (steps_run.go, docs/plans/builder-loop.md).
 package orchestrator
 
 import (
@@ -26,6 +32,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/og-inframan/rak/api/internal/config"
@@ -68,8 +75,15 @@ type Config struct {
 	// ProgressEvery is the least time between two progress lines of a run
 	// (5 s).
 	ProgressEvery time.Duration
-	// Fixes is how many fix builds a failed release may start, in a row (2).
+	// Fixes is how many fix builds a failed release may start, in a row (2);
+	// a steps build's run makes as many fixes of one task in itself.
 	Fixes int
+	// StepsInOneRun builds a new project's steps after the first in one run
+	// of its steps agent, each published as its own pull request
+	// (RAK_STEPS_IN_ONE_RUN; docs/plans/builder-loop.md), where the platform
+	// lets a run publish several. Off, or before the platform does, each
+	// later step is a run of its own on the steps agent.
+	StepsInOneRun bool
 	// DesignWait is how long a background build waits at go for the
 	// customer's Build with this design before it is cancelled (24 hours),
 	// and HandBack how long it is let go of between two looks (5 s): a build
@@ -94,6 +108,9 @@ type Engine struct {
 	store  store.Store
 	infra  inframan.Platform
 	github githubapp.GitHub
+	// severalPRs is set once a run's answer has listed its pull requests:
+	// the platform lets one run publish several.
+	severalPRs atomic.Bool
 }
 
 func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *Engine {
@@ -221,7 +238,7 @@ func (e *Engine) Advance(ctx context.Context, b store.Build) error {
 	// Every write of the build is fenced by this process's lease: one that
 	// stalled past it and was taken over writes nothing.
 	ctx = store.WithLeaseHolder(ctx, e.cfg.Worker)
-	w := &work{e: e, b: b, lastWrite: e.cfg.Now(), started: map[store.BuildStage]time.Time{}}
+	w := &work{e: e, b: b, lastWrite: e.cfg.Now(), started: map[string]time.Time{}}
 	return w.run(ctx)
 }
 

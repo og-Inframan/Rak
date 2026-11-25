@@ -202,5 +202,6 @@ func nextAcceptedChange(ctx context.Context, q querier, projectID string) (Chang
 	return scanChange(q.QueryRow(ctx, "SELECT "+changeCols+` FROM changes c
 		WHERE project_id = $1 AND status = 'accepted'
 		  AND NOT EXISTS (SELECT 1 FROM builds b WHERE b.change_id = c.id)
+		  AND NOT EXISTS (SELECT 1 FROM builds b WHERE b.task_change_id = c.id AND b.status IN ('queued', 'running'))
 		ORDER BY seq LIMIT 1`, projectID))
 }

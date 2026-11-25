@@ -58,12 +58,17 @@ type Project struct {
 	// application, AppID, holds the builder too.
 	BuilderAppID string `json:"builder_app_id,omitempty"`
 	// BuilderServiceID is the builder agent's service, in BuilderAppID (in
-	// AppID where that is "").
-	BuilderServiceID string    `json:"builder_service_id,omitempty"`
-	LiveURL          string    `json:"live_url,omitempty"`
-	Error            string    `json:"error,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	// AppID where that is ""): a project's step 1, and a fix of it.
+	BuilderServiceID string `json:"builder_service_id,omitempty"`
+	// StepsServiceID is the agent that builds every later step, and each
+	// change and fix: steps-<slug>, beside builder-<slug> in BuilderAppID
+	// (docs/plans/builder-loop.md). "" for a project made before, whose one
+	// builder does everything.
+	StepsServiceID string    `json:"steps_service_id,omitempty"`
+	LiveURL        string    `json:"live_url,omitempty"`
+	Error          string    `json:"error,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // Conversation is one of the planner's conversations about a project. Its ID
@@ -283,6 +288,22 @@ const (
 	BuildStep    BuildKind = "step"   // a step after the first, queued when the one before succeeded
 	BuildChange  BuildKind = "change" // an accepted change request
 	BuildFix     BuildKind = "fix"    // a failed release sent back to the builder
+	// BuildSteps is the steps after the first in one run of the steps agent
+	// (docs/plans/builder-loop.md): from FirstStep on, each published as its
+	// own pull request, merged and released while the run goes on to the
+	// next. Step is the step it is at, LiveThrough the last it put live.
+	BuildSteps BuildKind = "steps"
+)
+
+// BuildTask is what a steps build's run works on now: a step of the spec, a
+// change the customer accepted meanwhile, or a fix of a release that failed.
+// rak_next_task answers it.
+type BuildTask string
+
+const (
+	TaskStep   BuildTask = "step"
+	TaskChange BuildTask = "change"
+	TaskFix    BuildTask = "fix"
 )
 
 // BuildStatus is a build's state.
@@ -323,11 +344,36 @@ type Build struct {
 	SpecID    string    `json:"spec_id,omitempty"` // "" for a background build until Build
 	ChangeID  string    `json:"change_id,omitempty"`
 	// Step is the spec's step this build builds, from 1; 0 for a change (and
-	// a fix of one).
-	Step    int         `json:"step,omitempty"`
-	Attempt int         `json:"attempt"` // 1 for the first try of this build's work
-	Status  BuildStatus `json:"status"`
-	Stage   BuildStage  `json:"stage"`
+	// a fix of one). A steps build's is the step it is at: the lowest of its
+	// steps not live yet (the last, once all are).
+	Step int `json:"step,omitempty"`
+	// FirstStep is the step a steps build began at, and LiveThrough the last
+	// step it put live (0 for none yet); both 0 for every other build.
+	FirstStep   int `json:"first_step,omitempty"`
+	LiveThrough int `json:"live_through,omitempty"`
+	// Task is what a steps build's run works on now; "" once it has nothing
+	// left, and for every other build. TaskChangeID is the change a change
+	// task makes (or a fix of one mends), TaskError the failure a fix task
+	// mends, and TaskSeq the task's number in the build: each task given, and
+	// each given again to a new run, has one of its own.
+	Task         BuildTask `json:"task,omitempty"`
+	TaskChangeID string    `json:"task_change_id,omitempty"`
+	TaskError    string    `json:"-"`
+	TaskSeq      int       `json:"task_seq,omitempty"`
+	// TasksLive is how many of a steps build's tasks went live, LastPR the
+	// last of its run's pull requests handled to its end, and RunFixes the
+	// fixes the run has made in a row of the task it is at.
+	TasksLive int `json:"tasks_live,omitempty"`
+	LastPR    int `json:"last_pr,omitempty"`
+	RunFixes  int `json:"run_fixes,omitempty"`
+	// PublishedPR is the pull request the builder said it opened for task
+	// PublishedSeq (rak_next_task's input): written by the MCP server alone
+	// (PublishTask), never by UpdateBuild.
+	PublishedPR  int         `json:"published_pr,omitempty"`
+	PublishedSeq int         `json:"published_seq,omitempty"`
+	Attempt      int         `json:"attempt"` // 1 for the first try of this build's work
+	Status       BuildStatus `json:"status"`
+	Stage        BuildStage  `json:"stage"`
 	// RunID is the builder agent's run on Inframan.
 	RunID     string `json:"run_id,omitempty"`
 	PRNumber  int    `json:"pr_number,omitempty"`
@@ -370,7 +416,7 @@ type Store interface {
 	Project(ctx context.Context, id string) (Project, error)
 	ProjectsOf(ctx context.Context, userID string) ([]Project, error)
 	// UpdateProject writes Status, RepoFullName, AppID, BuilderAppID,
-	// BuilderServiceID, LiveURL and Error.
+	// BuilderServiceID, StepsServiceID, LiveURL and Error.
 	UpdateProject(ctx context.Context, p Project) error
 	// RenameProjectSlug names a project from its plan's title, before
 	// anything is made under its slug: name is written as the project's
@@ -435,7 +481,8 @@ type Store interface {
 	AcceptChange(ctx context.Context, id string) (ChangeRequest, error)
 	MarkChangeDone(ctx context.Context, id string) error
 	// NextAcceptedChange is the project's oldest change accepted and not done
-	// that no build has been made for; ErrNotFound when none waits.
+	// that no build has been made for, and no active steps build has taken as
+	// its task; ErrNotFound when none waits.
 	NextAcceptedChange(ctx context.Context, projectID string) (ChangeRequest, error)
 
 	// Builds. CreateBuild refuses (ErrConflict) a project with a build queued
@@ -451,6 +498,14 @@ type Store interface {
 	Build(ctx context.Context, id string) (Build, error)
 	BuildsOf(ctx context.Context, projectID string) ([]Build, error)
 	ActiveBuild(ctx context.Context, projectID string) (Build, error)
+	// BuildOfRun is the build whose run, now or last, is runID: how the MCP
+	// server knows whose rak_next_task it is. ErrNotFound for none.
+	BuildOfRun(ctx context.Context, runID string) (Build, error)
+	// PublishTask keeps what the builder said it published for the build's
+	// task seq: pr, the pull request it opened. Nothing is written where the
+	// build's task is no longer seq. It takes no lease: the MCP server
+	// writes it while the orchestrator holds the build.
+	PublishTask(ctx context.Context, buildID string, seq, pr int) error
 	ClaimBuild(ctx context.Context, worker string, lease time.Duration) (b Build, ok bool, err error)
 	// UpdateBuild writes everything but ID, ProjectID, Kind and CreatedAt, and
 	// renews the caller's lease; a build written queued (a wait handed back)
@@ -463,7 +518,7 @@ type Store interface {
 	// failed or cancelled) and creates next (the project's next build: a
 	// fix, a change, a step, queued) in one transaction, so a crash between
 	// the two never loses the work after it. A next with no Kind is nothing
-	// to queue; where next is a step or nothing, a change accepted while
+	// to queue; where next is a step (or steps) or nothing, a change accepted while
 	// finished ran and waiting with no build is made in its place (a change
 	// runs before the steps still to build). It returns the build made,
 	// Build{} where none was. A change build made so marks its change

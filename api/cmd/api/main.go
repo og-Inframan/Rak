@@ -136,6 +136,7 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		Branch:           "main",
 		Worker:           workerName(),
 		Poll:             10 * time.Second,
+		StepsInOneRun:    cfg.StepsInOneRun,
 	}, st, inframan.NewSDK(client), gh)
 
 	wait := time.Minute

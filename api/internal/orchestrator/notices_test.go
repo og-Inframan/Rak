@@ -335,7 +335,7 @@ func TestTheDoneStageTriedAgainKeepsOneNotice(t *testing.T) {
 	// it ended): the store keeps the end's notice once, by its key.
 	again := e.builds()[0]
 	again.Status = store.BuildRunning
-	w := &work{e: eng, b: again, lastWrite: e.clock.Now(), started: map[store.BuildStage]time.Time{}}
+	w := &work{e: eng, b: again, lastWrite: e.clock.Now(), started: map[string]time.Time{}}
 	w.p = e.project1()
 	d, err := w.liveNotice(ctx, liveURL, nil)
 	if err != nil {

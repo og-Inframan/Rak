@@ -32,6 +32,11 @@ type noticeDraft struct {
 	// afterChange says the build was a change's: another change made next
 	// is the customer's next.
 	afterChange bool
+	// quiet is a steps build's end, whose tasks were each told as they went
+	// live: it tells only what is queued next, where announced (what the
+	// last of them said comes next) says it is not that.
+	quiet     bool
+	announced func(made store.Build) bool
 }
 
 // notice is the notice as it is kept, given what was queued with the build's
@@ -39,9 +44,13 @@ type noticeDraft struct {
 func (d *noticeDraft) notice(made store.Build, change *store.ChangeRequest) *store.Notice {
 	card := d.card
 	sentence := d.said
-	if next, words := d.next(made, change); next != nil {
+	next, words := d.next(made, change)
+	if d.quiet && (next == nil || (d.announced != nil && d.announced(made))) {
+		return nil
+	}
+	if next != nil {
 		card.Next = next
-		sentence += " " + words
+		sentence = strings.TrimSpace(sentence + " " + words)
 	}
 	card.Sentence = sentence
 	data, err := json.Marshal(card)
@@ -66,7 +75,7 @@ func (d *noticeDraft) noticeFunc() store.NoticeFunc {
 // change: …"; nil for none (or a fix, which is the same work going on).
 func (d *noticeDraft) next(made store.Build, change *store.ChangeRequest) (*store.NoticeNext, string) {
 	switch made.Kind {
-	case store.BuildStep:
+	case store.BuildStep, store.BuildSteps:
 		n := &store.NoticeNext{BuildID: made.ID, BuildKind: made.Kind, Step: made.Step}
 		if d.nextSpec != nil && d.nextSpec.ID == made.SpecID && made.Step >= 1 && made.Step <= len(d.nextSpec.Steps) {
 			n.Steps, n.Title = len(d.nextSpec.Steps), stepTitle(d.nextSpec.Steps[made.Step-1])
@@ -180,10 +189,14 @@ func (w *work) nextSpecOf(ctx context.Context, next *store.Build) (*store.Spec, 
 	return &sp, nil
 }
 
-// changes says the build was a change's: a change build, or a fix of one.
+// changes says the build was a change's: a change build, or a fix of one,
+// or a steps build at a change.
 func (w *work) changes() bool {
-	return w.b.Kind == store.BuildChange || w.b.ChangeID != ""
+	return w.b.Kind == store.BuildChange || w.b.ChangeID != "" || (w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "")
 }
+
+// jsonOf is a notice's card as it is kept.
+func jsonOf(card store.NoticeCard) ([]byte, error) { return json.Marshal(card) }
 
 // liveNotice is the notice of a build that went live at live: "Step 1 of 4,
 // See our work and book a cut, is live: <url>.", "All 4 steps are live:

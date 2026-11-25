@@ -1,8 +1,9 @@
 // Package template is the files RAK commits to a new project's repository
 // (docs/plans/design-flow.md, "Template, starter app and skills"):
 // inframan.yaml, two Inframan applications in one file (the app, __APP__:
-// the starter app's api and web and its database; and the builder agent
-// alone, BuilderApplication(__APP__), released without waiting for the app),
+// the starter app's api and web and its database; and the builder agents
+// alone, BuilderApplication(__APP__) in RAK's namespace, released without
+// waiting for the app: BuilderAgent for step 1, StepsAgent for the rest),
 // the starter app itself (frontend/ and backend/), the design skills the
 // builder follows (.rak/skills/), a README and the .gitignore files. Their
 // content is files/.
@@ -44,6 +45,46 @@ const BuilderSuffix = "-builder"
 // section of inframan.yaml, for the app's slug.
 func BuilderApplication(app string) string { return app + BuilderSuffix }
 
+// BuilderNamespace is the namespace the builder's application deploys into:
+// RAK's own, where RAK's MCP server is, which an agent calls only in its own
+// namespace (docs/plans/builder-loop.md). A service's name is one
+// application's in a namespace, so each project's agents carry its slug.
+const BuilderNamespace = "rak"
+
+// The builder application's two agents, by the prefix of their names.
+const (
+	// BuilderAgentPrefix names the agent that builds step 1, and a fix of it.
+	BuilderAgentPrefix = "builder-"
+	// StepsAgentPrefix names the agent that builds every later step in one
+	// run, and each change and fix.
+	StepsAgentPrefix = "steps-"
+)
+
+// BuilderAgent and StepsAgent are the builder application's agents for the
+// app's slug.
+func BuilderAgent(app string) string { return BuilderAgentPrefix + app }
+func StepsAgent(app string) string   { return StepsAgentPrefix + app }
+
+// AgentOf reads an agent's service name back: the app's slug it builds, and
+// whether it is the steps agent; ok is false for a name that is neither.
+func AgentOf(service string) (app string, steps, ok bool) {
+	if a, found := strings.CutPrefix(service, BuilderAgentPrefix); found && slugRe.MatchString(a) {
+		return a, false, true
+	}
+	if a, found := strings.CutPrefix(service, StepsAgentPrefix); found && slugRe.MatchString(a) {
+		return a, true, true
+	}
+	return "", false, false
+}
+
+// maxVersionSuffix is the most Inframan adds to a service's name for one
+// of its versions, "-v<revision>", allowing five digits: a version's name is
+// a Kubernetes label value and a container's name, 63 characters at most.
+const maxVersionSuffix = len("-v99999")
+
+// labelMax is a DNS label's and a label value's length.
+const labelMax = 63
+
 // The variables every template file may name besides __APP__.
 const (
 	VarKitURL = "RAK_KIT_URL" // RAK Kit's public address, an https origin
@@ -70,8 +111,15 @@ func render(fsys fs.FS, root, app string, vars Vars) (map[string][]byte, error) 
 		return nil, fmt.Errorf("template: %q is not an app's slug (lower-case letters, digits and hyphens)", app)
 	}
 	if b := BuilderApplication(app); !slugRe.MatchString(b) {
-		// The builder's application, and its namespace, is a DNS label too.
+		// The builder's application is a DNS label too.
 		return nil, fmt.Errorf("template: %q is too long an app's slug: its builder's application %q is over 63 characters", app, b)
+	}
+	for _, agent := range []string{BuilderAgent(app), StepsAgent(app)} {
+		// Each version of an agent is <agent>-v<revision>: its pods' label
+		// and its container's name.
+		if len(agent)+maxVersionSuffix > labelMax {
+			return nil, fmt.Errorf("template: %q is too long an app's slug: its agent %s's versions would be over %d characters", app, agent, labelMax)
+		}
 	}
 	fill := []string{"__APP__", app}
 	known := map[string]bool{"__APP__": true}

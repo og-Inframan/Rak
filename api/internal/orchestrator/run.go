@@ -46,13 +46,16 @@ func (w *work) what() string {
 		return "the change"
 	case store.BuildFix:
 		return "the fix"
-	case store.BuildStep:
+	case store.BuildStep, store.BuildSteps:
 		return fmt.Sprintf("step %d", stepOf(w.b))
 	}
 	return "the app"
 }
 
 func (w *work) runStage(ctx context.Context) error {
+	if w.b.Kind == store.BuildSteps {
+		return w.runSteps(ctx)
+	}
 	for {
 		if w.b.RunID == "" {
 			if err := w.startRun(ctx); err != nil {
@@ -60,7 +63,7 @@ func (w *work) runStage(ctx context.Context) error {
 			}
 		}
 		if o, ok := w.e.infra.(runOwner); ok {
-			o.RememberRun(w.b.RunID, w.p.BuilderServiceID)
+			o.RememberRun(w.b.RunID, w.agentService())
 		}
 		run, err := w.followRun(ctx)
 		if err != nil {
@@ -119,10 +122,11 @@ func (w *work) startRun(ctx context.Context) error {
 	marker := runMarker(w.b.ID, w.b.Attempt)
 	input = strings.TrimSpace(input) + "\n\n" + marker
 	finder, _ := w.e.infra.(RunFinder)
+	agent := w.agentService()
 	var run inframan.Run
 	for i := 0; ; i++ {
 		if finder != nil {
-			found, ok, err := finder.FindRun(ctx, w.p.BuilderServiceID, marker)
+			found, ok, err := finder.FindRun(ctx, agent, marker)
 			if err != nil {
 				// Without knowing, a run is not started: it might be a second.
 				return err
@@ -132,7 +136,7 @@ func (w *work) startRun(ctx context.Context) error {
 				return w.write(ctx)
 			}
 		}
-		run, err = w.e.infra.RunAgent(ctx, w.p.BuilderServiceID, input)
+		run, err = w.e.infra.RunAgent(ctx, agent, input)
 		if err == nil {
 			break
 		}
@@ -159,6 +163,16 @@ func (w *work) startRun(ctx context.Context) error {
 		return w.event(ctx, "The builder is making the change%s.", again)
 	case store.BuildFix:
 		return w.event(ctx, "The builder is fixing the release%s.", again)
+	case store.BuildSteps:
+		sp, err := w.spec(ctx)
+		if err != nil {
+			return err
+		}
+		words, err := w.taskWords(ctx)
+		if err != nil {
+			return err
+		}
+		return w.event(ctx, "The builder is building %s in one run%s, beginning with %s.", stepsSpan(w.b, sp), again, words)
 	}
 	sp, err := w.buildSpec(ctx)
 	if err != nil {
@@ -179,6 +193,12 @@ func (w *work) startRun(ctx context.Context) error {
 func (w *work) runInput(ctx context.Context) (string, error) {
 	var input string
 	switch w.b.Kind {
+	case store.BuildSteps:
+		text, err := w.stepsRunInput(ctx)
+		if err != nil {
+			return "", err
+		}
+		input = text
 	case store.BuildChange:
 		c, err := w.e.store.Change(ctx, w.b.ChangeID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -194,6 +214,8 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 			return "", err
 		}
 		input = text
+		// rak_next_task answers it too, from the build.
+		w.b.TaskError = text
 	default:
 		sp, err := w.spec(ctx)
 		if err != nil {
@@ -285,6 +307,7 @@ func (w *work) followRun(ctx context.Context) (inframan.Run, error) {
 			}
 		default:
 			failed = 0
+			w.sawRun(run)
 			if err := w.progress(ctx); err != nil {
 				return inframan.Run{}, err
 			}

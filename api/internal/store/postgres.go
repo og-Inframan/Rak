@@ -322,13 +322,13 @@ func (p *Postgres) DeleteSession(ctx context.Context, secret string) error {
 // ---- Projects ----
 
 const projectCols = `id::text, user_id::text, name, slug, status, repo_full_name, app_id,
-	builder_app_id, builder_service_id, live_url, error, created_at, updated_at`
+	builder_app_id, builder_service_id, steps_service_id, live_url, error, created_at, updated_at`
 
 func scanProject(row pgx.Row) (Project, error) {
 	var pr Project
 	var status string
 	err := row.Scan(&pr.ID, &pr.UserID, &pr.Name, &pr.Slug, &status, &pr.RepoFullName, &pr.AppID,
-		&pr.BuilderAppID, &pr.BuilderServiceID, &pr.LiveURL, &pr.Error, &pr.CreatedAt, &pr.UpdatedAt)
+		&pr.BuilderAppID, &pr.BuilderServiceID, &pr.StepsServiceID, &pr.LiveURL, &pr.Error, &pr.CreatedAt, &pr.UpdatedAt)
 	pr.Status = ProjectStatus(status)
 	return pr, mapErr(err)
 }
@@ -440,9 +440,11 @@ func (p *Postgres) UpdateProject(ctx context.Context, pr Project) error {
 		return fmt.Errorf("store: %q is no project status", pr.Status)
 	}
 	tag, err := p.pool.Exec(ctx, `UPDATE projects SET status = $2, repo_full_name = $3, app_id = $4,
-		builder_app_id = $5, builder_service_id = $6, live_url = $7, error = $8, updated_at = clock_timestamp()
+		builder_app_id = $5, builder_service_id = $6, live_url = $7, error = $8, steps_service_id = $9,
+		updated_at = clock_timestamp()
 		WHERE id = $1`,
-		pr.ID, string(pr.Status), pr.RepoFullName, pr.AppID, pr.BuilderAppID, pr.BuilderServiceID, pr.LiveURL, pr.Error)
+		pr.ID, string(pr.Status), pr.RepoFullName, pr.AppID, pr.BuilderAppID, pr.BuilderServiceID, pr.LiveURL, pr.Error,
+		pr.StepsServiceID)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -556,7 +558,8 @@ func (p *Postgres) ProjectOfConversation(ctx context.Context, conversationID str
 		return Project{}, ErrNotFound
 	}
 	return scanProject(p.pool.QueryRow(ctx, `SELECT p.id::text, p.user_id::text, p.name, p.slug, p.status,
-		p.repo_full_name, p.app_id, p.builder_app_id, p.builder_service_id, p.live_url, p.error, p.created_at, p.updated_at
+		p.repo_full_name, p.app_id, p.builder_app_id, p.builder_service_id, p.steps_service_id, p.live_url, p.error,
+		p.created_at, p.updated_at
 		FROM conversations c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`, conversationID))
 }
 
@@ -997,24 +1000,55 @@ func (p *Postgres) MarkChangeDone(ctx context.Context, id string) error {
 
 const buildCols = `id::text, project_id::text, kind, COALESCE(spec_id::text, ''), COALESCE(change_id::text, ''),
 	step, attempt, status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error,
-	not_before, started_at, finished_at, created_at, updated_at`
+	not_before, started_at, finished_at, created_at, updated_at,
+	first_step, live_through, task, COALESCE(task_change_id::text, ''), task_error, task_seq, tasks_live,
+	last_pr, run_fixes, published_pr, published_seq`
 
 func scanBuild(row pgx.Row) (Build, error) {
 	var b Build
-	var kind, status, stage string
+	var kind, status, stage, task string
 	err := row.Scan(&b.ID, &b.ProjectID, &kind, &b.SpecID, &b.ChangeID, &b.Step, &b.Attempt, &status, &stage,
 		&b.RunID, &b.PRNumber, &b.PRURL, &b.MergedSHA, &b.Revision, &b.CostMicros, &b.Error,
-		&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt)
-	b.Kind, b.Status, b.Stage = BuildKind(kind), BuildStatus(status), BuildStage(stage)
+		&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt,
+		&b.FirstStep, &b.LiveThrough, &task, &b.TaskChangeID, &b.TaskError, &b.TaskSeq, &b.TasksLive,
+		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq)
+	b.Kind, b.Status, b.Stage, b.Task = BuildKind(kind), BuildStatus(status), BuildStage(stage), BuildTask(task)
 	return b, mapErr(err)
 }
 
 func validKind(k BuildKind) bool {
 	switch k {
-	case BuildInitial, BuildStep, BuildChange, BuildFix:
+	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps:
 		return true
 	}
 	return false
+}
+
+func validTask(t BuildTask) bool {
+	switch t {
+	case "", TaskStep, TaskChange, TaskFix:
+		return true
+	}
+	return false
+}
+
+// checkTask refuses a build's task fields that say nothing a build can be at:
+// a task of a build that is no steps build, counts below 0, a change task
+// with no change.
+func checkTask(b Build) error {
+	switch {
+	case !validTask(b.Task):
+		return fmt.Errorf("store: %q is no build task", b.Task)
+	case b.Task != "" && b.Kind != "" && b.Kind != BuildSteps:
+		return fmt.Errorf("store: a %s build has no task: only a steps build works through tasks", b.Kind)
+	case b.FirstStep < 0 || b.LiveThrough < 0 || b.TaskSeq < 0 || b.TasksLive < 0 || b.LastPR < 0 || b.RunFixes < 0:
+		return errors.New("store: a build's step and task counts are 0 or more")
+	case b.Task == TaskChange && b.TaskChangeID == "":
+		return errors.New("store: a change task names its change")
+	case b.TaskChangeID != "" && !isID(b.TaskChangeID):
+		return ErrNotFound
+	}
+	return nil
 }
 
 func validBuildStatus(s BuildStatus) bool {
@@ -1052,6 +1086,24 @@ func checkBuild(b *Build) error {
 		return fmt.Errorf("store: a step build builds step 2 or later, not step %d", b.Step)
 	case b.Kind == BuildChange && b.Step != 0:
 		return fmt.Errorf("store: a change build builds no step, not step %d", b.Step)
+	case b.Kind == BuildSteps && b.Step < 2:
+		return fmt.Errorf("store: a steps build begins at step 2 or later, not step %d", b.Step)
+	}
+	if b.Kind == BuildSteps {
+		// A steps build begins at its first step, given to its run as its
+		// first task.
+		if b.FirstStep == 0 {
+			b.FirstStep = b.Step
+		}
+		if b.Task == "" {
+			b.Task = TaskStep
+		}
+		if b.TaskSeq == 0 {
+			b.TaskSeq = 1
+		}
+	}
+	if err := checkTask(*b); err != nil {
+		return err
 	}
 	if b.Status == "" {
 		b.Status = BuildQueued
@@ -1084,12 +1136,15 @@ func insertBuild(ctx context.Context, q querier, b Build) (Build, error) {
 	}
 	return scanBuild(q.QueryRow(ctx, `INSERT INTO builds (id, project_id, kind, spec_id, change_id, step, attempt,
 		status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error, not_before,
-		started_at, finished_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+		started_at, finished_at, first_step, live_through, task, task_change_id, task_error, task_seq,
+		tasks_live, last_pr, run_fixes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+		        $20, $21, $22, $23, $24, $25, $26, $27, $28)
 		RETURNING `+buildCols,
 		newID(), b.ProjectID, string(b.Kind), nullID(b.SpecID), nullID(b.ChangeID), b.Step, b.Attempt,
 		string(b.Status), string(b.Stage), b.RunID, b.PRNumber, b.PRURL, b.MergedSHA, b.Revision,
-		b.CostMicros, b.Error, b.NotBefore, b.StartedAt, b.FinishedAt))
+		b.CostMicros, b.Error, b.NotBefore, b.StartedAt, b.FinishedAt, b.FirstStep, b.LiveThrough,
+		string(b.Task), nullID(b.TaskChangeID), b.TaskError, b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes))
 }
 
 // CreateBuild keeps a new build, queued at the repo stage on attempt 1 unless
@@ -1230,26 +1285,38 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 	if (b.SpecID != "" && !isID(b.SpecID)) || (b.ChangeID != "" && !isID(b.ChangeID)) {
 		return ErrNotFound
 	}
+	// The kind is the stored one's: a task is a steps build's alone.
+	b.Kind = ""
+	if err := checkTask(b); err != nil {
+		return err
+	}
 	tag, err := q.Exec(ctx, `UPDATE builds SET spec_id = COALESCE($2::uuid, spec_id),
 		change_id = COALESCE($3::uuid, change_id), attempt = $4, status = $5,
 		stage = $6, run_id = $7, pr_number = $8, pr_url = $9, merged_sha = $10, revision = $11,
 		cost_micros = $12, error = $13, started_at = $14, finished_at = $15, step = $17, not_before = $18,
+		first_step = $19, live_through = $20, task = $21, task_change_id = $22::uuid, task_error = $23,
+		task_seq = $24, tasks_live = $25, last_pr = $26, run_fixes = $27,
 		lease_until = CASE WHEN $5 = 'running' THEN clock_timestamp() + lease_for END,
 		lease_owner = CASE WHEN $5 = 'queued' THEN '' ELSE lease_owner END,
 		updated_at = clock_timestamp()
 		WHERE id = $1 AND ($16::text = '' OR lease_owner = $16::text)
-		  AND NOT ($5 = 'cancelled' AND $2::uuid IS NULL AND spec_id IS NOT NULL)`,
+		  AND NOT ($5 = 'cancelled' AND $2::uuid IS NULL AND spec_id IS NOT NULL)
+		  AND ($21 = '' OR kind = 'steps')`,
 		b.ID, nullID(b.SpecID), nullID(b.ChangeID), b.Attempt, string(b.Status), string(b.Stage), b.RunID,
 		b.PRNumber, b.PRURL, b.MergedSHA, b.Revision, b.CostMicros, b.Error, b.StartedAt, b.FinishedAt, holder,
-		b.Step, b.NotBefore)
+		b.Step, b.NotBefore, b.FirstStep, b.LiveThrough, string(b.Task), nullID(b.TaskChangeID), b.TaskError,
+		b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes)
 	if err != nil {
 		return mapErr(err)
 	}
 	if tag.RowsAffected() == 0 {
-		var owner string
+		var owner, kind string
 		var hasSpec bool
-		if err := q.QueryRow(ctx, "SELECT lease_owner, spec_id IS NOT NULL FROM builds WHERE id = $1", b.ID).Scan(&owner, &hasSpec); err != nil {
+		if err := q.QueryRow(ctx, "SELECT lease_owner, spec_id IS NOT NULL, kind FROM builds WHERE id = $1", b.ID).Scan(&owner, &hasSpec, &kind); err != nil {
 			return mapErr(err)
+		}
+		if b.Task != "" && BuildKind(kind) != BuildSteps {
+			return fmt.Errorf("store: a %s build has no task: only a steps build works through tasks", kind)
 		}
 		if b.Status == BuildCancelled && b.SpecID == "" && hasSpec && (holder == "" || owner == holder) {
 			return ErrGivenASpec
@@ -1292,7 +1359,7 @@ func (p *Postgres) finishBuild(ctx context.Context, finished Build, next Build, 
 		return Build{}, ErrNotFound
 	}
 	switch next.Kind {
-	case "", BuildFix, BuildChange, BuildStep:
+	case "", BuildFix, BuildChange, BuildStep, BuildSteps:
 	default:
 		return Build{}, fmt.Errorf("store: the build queued after another is a fix, a change or a step, not %q", next.Kind)
 	}
@@ -1324,7 +1391,7 @@ func (p *Postgres) finishBuild(ctx context.Context, finished Build, next Build, 
 	if err := updateBuild(ctx, tx, finished, LeaseHolder(ctx)); err != nil {
 		return Build{}, err
 	}
-	if next.Kind == BuildStep || next.Kind == "" {
+	if next.Kind == BuildStep || next.Kind == BuildSteps || next.Kind == "" {
 		c, err := nextAcceptedChange(ctx, tx, projectID)
 		switch {
 		case err == nil:

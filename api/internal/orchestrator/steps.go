@@ -179,7 +179,9 @@ func waitWords(d time.Duration) string {
 // nextBuild is the work after this build, queued as it ends: the oldest
 // change request accepted and not built, else the spec's step after the last
 // one that went live; nil when there is none, or when the last step built
-// failed for good (the steps stop there).
+// failed for good (the steps stop there). The steps after the first are one
+// steps build where they are built in one run (stepsInOneRun), each a step
+// build of its own otherwise.
 func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
@@ -214,9 +216,13 @@ func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := stepOf(*last)
+	n := liveStep(*last)
 	if n >= len(stepsOf(sp)) {
 		return nil, nil
+	}
+	if w.stepsInOneRun(ctx) {
+		return &store.Build{ProjectID: w.b.ProjectID, Kind: store.BuildSteps, SpecID: sp.ID, Step: n + 1, FirstStep: n + 1,
+			Task: store.TaskStep, TaskSeq: 1, Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo}, nil
 	}
 	return &store.Build{ProjectID: w.b.ProjectID, Kind: store.BuildStep, SpecID: sp.ID, Step: n + 1,
 		Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo}, nil
@@ -267,6 +273,9 @@ func (w *work) finish(ctx context.Context, next *store.Build, notice *noticeDraf
 // when the build that failed for good built a step of a spec with steps:
 // "Step 2 of 4, List your shop, did not go live:"; "" otherwise.
 func (w *work) stepFailed(ctx context.Context) (string, error) {
+	if w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "" {
+		return "Your change did not go live:", nil
+	}
 	sp, err := w.buildSpec(ctx)
 	if err != nil || sp == nil {
 		var f failure
