@@ -386,7 +386,8 @@ func (s *Server) seeded(ctx context.Context, projectID string, msg store.Message
 }
 
 // Seed is what a conversation started again is told of the one before: the
-// customer's and the planner's newest messages before message before, at
+// customer's and the planner's newest messages before message before (and
+// RAK's notices, said as RAK's), at
 // most SeedMessages of them and SeedChars characters in all, the oldest left
 // out first and a long one cut. Nothing was said, it is "".
 func Seed(msgs []store.Message, before int64) string {
@@ -399,10 +400,13 @@ func Seed(msgs []store.Message, before int64) string {
 		if text == "" {
 			continue
 		}
-		switch m.Role {
-		case store.RoleUser:
+		switch {
+		case m.Kind == store.KindNotice:
+			// RAK's own word to the customer, never theirs or the planner's.
+			lines = append(lines, "RAK told the customer: "+cut(text, seedLine))
+		case m.Role == store.RoleUser:
 			lines = append(lines, "Customer: "+cut(text, seedLine))
-		case store.RoleAssistant:
+		case m.Role == store.RoleAssistant:
 			lines = append(lines, "Planner: "+cut(text, seedLine))
 		}
 	}

@@ -103,6 +103,10 @@ const (
 	// is sent.
 	KindAnswers MessageKind = "answers" // Data: AnswersCard
 	KindChoice  MessageKind = "choice"  // Data: ChoiceCard
+	// RAK's own word to the customer as their build moves on (role
+	// assistant, written by the orchestrator; notice.go). Text is its
+	// sentence.
+	KindNotice MessageKind = "notice" // Data: NoticeCard
 )
 
 type Message struct {
@@ -395,6 +399,14 @@ type Store interface {
 	// DesignHTML is a design card's HTML; ErrNotFound for another project's,
 	// or a message that is no design.
 	DesignHTML(ctx context.Context, projectID string, messageID int64) (string, error)
+	// MessagesAfter is the project's messages after afterID, oldest first,
+	// at most MaxMessagesAfter of them; kind "" is every kind. A design's
+	// HTML is left out.
+	MessagesAfter(ctx context.Context, projectID string, afterID int64, kind MessageKind) ([]Message, error)
+	// AddNotice keeps a notice (KindNotice, role assistant) once: where the
+	// project has a notice of its key already, that one is returned and
+	// made is false.
+	AddNotice(ctx context.Context, n Notice) (m Message, made bool, err error)
 
 	// Specs. ProposeSpec supersedes the project's earlier proposed spec and
 	// moves a chatting project to spec_proposed. AcceptSpec is kept for specs
@@ -457,6 +469,11 @@ type Store interface {
 	// Build{} where none was. A change build made so marks its change
 	// request as having a build.
 	FinishBuildAndQueue(ctx context.Context, finished Build, next Build) (Build, error)
+	// FinishBuildAndNotify is FinishBuildAndQueue and the notice the build
+	// ends with, in the same transaction: notice is given the build made
+	// (and its change request, for a change) and its notice is kept as
+	// AddNotice keeps one, once by its key. nil keeps none.
+	FinishBuildAndNotify(ctx context.Context, finished Build, next Build, notice NoticeFunc) (Build, error)
 	AddBuildEvent(ctx context.Context, buildID string, stage BuildStage, message string) error
 	BuildEvents(ctx context.Context, buildID string, afterID int64) ([]BuildEvent, error)
 }

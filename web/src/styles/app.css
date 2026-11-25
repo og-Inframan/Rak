@@ -1494,6 +1494,82 @@ textarea {
   color: var(--text-2);
 }
 
+/* RAK's own notices: a status line in the conversation, in time order. */
+.msg-notice {
+  gap: 12px;
+  align-items: flex-start;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+
+.notice-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.msg-notice.is-ok .notice-icon {
+  background: var(--ok-soft);
+  border-color: var(--ok-line);
+  color: var(--ok);
+}
+
+.msg-notice.is-err .notice-icon {
+  background: var(--err-soft);
+  border-color: var(--err-line);
+  color: var(--err);
+}
+
+.notice-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.notice-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.notice-label {
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.msg-notice.is-ok .notice-label {
+  color: var(--ok);
+}
+
+.msg-notice.is-err .notice-label {
+  color: var(--err);
+}
+
+.notice-text {
+  overflow-wrap: anywhere;
+}
+
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
 .msg-system {
   align-self: center;
   font-size: 12px;

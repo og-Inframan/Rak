@@ -1,0 +1,284 @@
+package orchestrator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/og-inframan/rak/api/internal/store"
+)
+
+// Notices (store/notice.go): what the customer is told in the conversation
+// as their build moves on, by the orchestrator itself, with no planner call.
+// A build that ends tells of it in one notice, kept in the transaction that
+// ends it (store.FinishBuildAndNotify): the step live, the last step live,
+// the change live, or the build failed for good, and what was queued in the
+// same transaction, the next step or a change that waited. Its key is the
+// build's, so a stage tried again keeps it once. A background build tells
+// nothing: the customer has not built yet.
+
+// noticeKey is the one notice a build's end is told in.
+func noticeKey(buildID string) string { return "end:" + buildID }
+
+// noticeDraft is a build's notice before it ends: what happened, and what it
+// takes to say what comes next.
+type noticeDraft struct {
+	card store.NoticeCard // with no Next and no Sentence yet
+	said string           // what happened, in a sentence or two
+	// nextSpec is the spec a step queued next is of, for its title.
+	nextSpec *store.Spec
+	// afterChange says the build was a change's: another change made next
+	// is the customer's next.
+	afterChange bool
+}
+
+// notice is the notice as it is kept, given what was queued with the build's
+// end (store.NoticeFunc).
+func (d *noticeDraft) notice(made store.Build, change *store.ChangeRequest) *store.Notice {
+	card := d.card
+	sentence := d.said
+	if next, words := d.next(made, change); next != nil {
+		card.Next = next
+		sentence += " " + words
+	}
+	card.Sentence = sentence
+	data, err := json.Marshal(card)
+	if err != nil {
+		return nil
+	}
+	return &store.Notice{Key: noticeKey(card.BuildID), Message: store.Message{
+		Role: store.RoleAssistant, Kind: store.KindNotice, Text: sentence, Data: data,
+	}}
+}
+
+// noticeFunc is the draft as the store is given it; nil for none.
+func (d *noticeDraft) noticeFunc() store.NoticeFunc {
+	if d == nil {
+		return nil
+	}
+	return d.notice
+}
+
+// next is the build made as this one ended, as the notice says it: "Now
+// building step 2 of 4: Full gallery of our work." or "Now making your
+// change: …"; nil for none (or a fix, which is the same work going on).
+func (d *noticeDraft) next(made store.Build, change *store.ChangeRequest) (*store.NoticeNext, string) {
+	switch made.Kind {
+	case store.BuildStep:
+		n := &store.NoticeNext{BuildID: made.ID, BuildKind: made.Kind, Step: made.Step}
+		if d.nextSpec != nil && d.nextSpec.ID == made.SpecID && made.Step >= 1 && made.Step <= len(d.nextSpec.Steps) {
+			n.Steps, n.Title = len(d.nextSpec.Steps), stepTitle(d.nextSpec.Steps[made.Step-1])
+			return n, fmt.Sprintf("Now building step %d of %d: %s.", n.Step, n.Steps, n.Title)
+		}
+		return n, fmt.Sprintf("Now building step %d.", n.Step)
+	case store.BuildChange:
+		n := &store.NoticeNext{BuildID: made.ID, BuildKind: made.Kind}
+		your := "your"
+		if d.afterChange {
+			your = "your next"
+		}
+		if change != nil {
+			n.Change = changeWords(change.Description)
+		}
+		if n.Change == "" {
+			return n, fmt.Sprintf("Now making %s change.", your)
+		}
+		words := n.Change
+		if !strings.HasSuffix(words, "…") {
+			words = sentence(words)
+		}
+		return n, fmt.Sprintf("Now making %s change: %s", your, words)
+	}
+	return nil, ""
+}
+
+// stepTitle is a step's title as a notice names it.
+func stepTitle(st store.Step) string {
+	return strings.TrimRight(strings.TrimSpace(st.Title), ".")
+}
+
+// changeWords is a change request in a few words: its first sentence, or
+// the start of it cut at a word near 120 characters, without the Markdown
+// the planner writes it with.
+func changeWords(description string) string {
+	var lines []string
+	for _, l := range strings.Split(description, "\n") {
+		// A heading's, a quote's or a list's mark, and emphasis; a heading
+		// reads as what the line after it is about.
+		l = strings.TrimSpace(l)
+		heading := strings.HasPrefix(l, "#")
+		l = strings.TrimLeft(l, "#>-*•+ ")
+		if l = strings.NewReplacer("**", "", "__", "", "`", "").Replace(l); l == "" {
+			continue
+		}
+		if heading && !strings.HasSuffix(l, ":") {
+			l += ":"
+		}
+		lines = append(lines, l)
+	}
+	text := strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+	r := []rune(text)
+	head := text
+	if len(r) > 120 {
+		head = string(r[:120])
+	}
+	for _, end := range []string{". ", "! ", "? "} {
+		if i := strings.Index(head, end); i > 0 {
+			return head[:i+1]
+		}
+	}
+	if len(r) <= 120 {
+		return text
+	}
+	if i := strings.LastIndex(head, " "); i > 60 {
+		head = head[:i]
+	}
+	return strings.TrimRight(head, " ,;:.") + "…"
+}
+
+// plainWords is what a failure's sentence says before its detail: up to its
+// first ": " (the cause, in a platform's words) or the end of its first
+// sentence, so a notice says what went wrong plainly.
+func plainWords(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.Index(s, ": "); i > 0 {
+		s = s[:i]
+	}
+	if i := strings.Index(s, ". "); i > 0 {
+		s = s[:i]
+	}
+	return strings.TrimRight(strings.TrimSpace(s), ".")
+}
+
+// spanOf is the step the build built, how many the spec has and the step's
+// title; 0, 0 and "" for a change (and a fix of one), a background build, or
+// a spec from before steps.
+func (w *work) spanOf(ctx context.Context) (step, steps int, title string, err error) {
+	sp, err := w.buildSpec(ctx)
+	if err != nil || sp == nil {
+		return 0, 0, "", err
+	}
+	n := stepOf(w.b)
+	if n < 1 || n > len(sp.Steps) {
+		return 0, 0, "", nil
+	}
+	return n, len(sp.Steps), stepTitle(sp.Steps[n-1]), nil
+}
+
+// nextSpecOf is the spec of the step queued next, where it is one.
+func (w *work) nextSpecOf(ctx context.Context, next *store.Build) (*store.Spec, error) {
+	if next == nil || next.Kind != store.BuildStep || next.SpecID == "" {
+		return nil, nil
+	}
+	sp, err := w.e.store.Spec(ctx, next.SpecID)
+	if err != nil {
+		// Without it the notice names the step by its number.
+		return nil, nil
+	}
+	return &sp, nil
+}
+
+// changes says the build was a change's: a change build, or a fix of one.
+func (w *work) changes() bool {
+	return w.b.Kind == store.BuildChange || w.b.ChangeID != ""
+}
+
+// liveNotice is the notice of a build that went live at live: "Step 1 of 4,
+// See our work and book a cut, is live: <url>.", "All 4 steps are live:
+// <url>.", "Your change is live: <url>.", or "Your app is live: <url>." for an
+// app built in one.
+func (w *work) liveNotice(ctx context.Context, live string, next *store.Build) (*noticeDraft, error) {
+	d := &noticeDraft{afterChange: w.changes()}
+	d.card = store.NoticeCard{BuildID: w.b.ID, BuildKind: w.b.Kind, URL: live}
+	switch {
+	case w.changes():
+		d.card.Event = store.NoticeChangeLive
+		d.said = fmt.Sprintf("Your change is live: %s.", live)
+	default:
+		step, steps, title, err := w.spanOf(ctx)
+		if err != nil {
+			return nil, err
+		}
+		d.card.Step, d.card.Steps, d.card.Title = step, steps, title
+		switch {
+		case steps > 1 && step < steps:
+			d.card.Event = store.NoticeLive
+			d.said = fmt.Sprintf("Step %d of %d, %s, is live: %s.", step, steps, title, live)
+		case steps > 1:
+			d.card.Event = store.NoticeAllLive
+			d.said = fmt.Sprintf("All %d steps are live: %s.", steps, live)
+		default:
+			d.card.Event = store.NoticeAllLive
+			d.card.Step, d.card.Steps = 1, 1
+			d.said = fmt.Sprintf("Your app is live: %s.", live)
+		}
+	}
+	var err error
+	if d.nextSpec, err = w.nextSpecOf(ctx, next); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// failedNotice is the notice of a build that failed for good, with sentence:
+// what went wrong in plain words, as the project's error says it, and where
+// the app is (live as it was before, or not yet live).
+func (w *work) failedNotice(ctx context.Context, sentence string, first bool, next *store.Build) (*noticeDraft, error) {
+	d := &noticeDraft{afterChange: w.changes()}
+	d.card = store.NoticeCard{Event: store.NoticeFailed, BuildID: w.b.ID, BuildKind: w.b.Kind}
+	why := plainWords(sentence)
+	if why == "" {
+		why = "RAK could not finish it"
+	}
+	live := w.p.LiveURL
+	switch {
+	case first || live == "":
+		d.said = fmt.Sprintf("Your app did not go live: %s. Nothing is live yet; tell the planner, and it can help you try again.", why)
+	case w.changes():
+		d.card.URL = live
+		d.said = fmt.Sprintf("Your change did not go live: %s. Your app stays live as it was: %s.", why, live)
+	default:
+		d.card.URL = live
+		step, steps, title, err := w.spanOf(ctx)
+		var f failure
+		if err != nil && !errors.As(err, &f) {
+			// A spec that is gone is no step: the build fails all the same.
+			return nil, err
+		}
+		d.card.Step, d.card.Steps, d.card.Title = step, steps, title
+		if steps > 1 {
+			d.said = fmt.Sprintf("Step %d of %d, %s, did not go live: %s. Your app stays live with the steps before it: %s.",
+				step, steps, title, why, live)
+		} else {
+			d.said = fmt.Sprintf("The update did not go live: %s. Your app stays live as it was: %s.", why, live)
+		}
+	}
+	if !first {
+		var err error
+		if d.nextSpec, err = w.nextSpecOf(ctx, next); err != nil {
+			return nil, err
+		}
+	}
+	return d, nil
+}
+
+// notify keeps a notice outside a build's ending transaction, as nothing
+// was queued with it: where the store could not end the build with one
+// (another build was active), or a background build given its spec as it
+// failed. It is kept once by its key; one that cannot be kept now is said
+// in the log, the build's end standing.
+func (w *work) notify(ctx context.Context, d *noticeDraft) {
+	if d == nil {
+		return
+	}
+	n := d.notice(store.Build{}, nil)
+	if n == nil {
+		return
+	}
+	n.Message.ProjectID = w.b.ProjectID
+	if _, _, err := w.e.store.AddNotice(ctx, *n); err != nil {
+		w.e.cfg.Log.Error("orchestrator: tell the customer the build ended", "build", w.b.ID, "err", err)
+	}
+}

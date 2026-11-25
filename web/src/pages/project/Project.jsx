@@ -176,6 +176,13 @@ export default function ProjectPage() {
 
   const refresh = useCallback(() => load({ quiet: true }), [load]);
 
+  // A build that ended is told in the chat by RAK: the chat looks for it.
+  const [noticeNudge, setNoticeNudge] = useState(0);
+  const onBuildFinished = useCallback(() => {
+    refresh();
+    setNoticeNudge((n) => n + 1);
+  }, [refresh]);
+
   const onSpec = useCallback((spec) => {
     setData((d) =>
       d
@@ -288,6 +295,8 @@ export default function ProjectPage() {
   const { project } = data;
   const status = projectStatus(project.status);
   const live = safeHref(project.live_url);
+  const building = currentBuild(data);
+  const watchNotices = isActiveBuild(building) && !isBackgroundBuild(building);
 
   return (
     <Page wide className="project-page">
@@ -321,6 +330,8 @@ export default function ProjectPage() {
           onBackgroundBuild={onBuildStarted}
           onBuildStarted={onBuildStarted}
           onCards={onCards}
+          watchNotices={watchNotices}
+          noticeNudge={noticeNudge}
         />
         <aside className="project-state" id="project-state" aria-label="Your app">
           {refreshError ? <ErrorNote error={refreshError} title="This may be out of date." onRetry={refresh} compact /> : null}
@@ -330,7 +341,7 @@ export default function ProjectPage() {
             onShow={onShow}
             onBuildStarted={onBuildStarted}
             onChangeWaiting={onChangeWaiting}
-            onBuildFinished={refresh}
+            onBuildFinished={onBuildFinished}
             specRef={specRef}
             changeRef={changeRef}
           />

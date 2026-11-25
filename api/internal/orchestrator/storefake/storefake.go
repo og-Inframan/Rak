@@ -45,6 +45,10 @@ type Store struct {
 	events   []store.BuildEvent
 	seq      int64
 	order    int64
+
+	// noticeKeys is the message each notice's key was kept as, by project
+	// and key (notices.go).
+	noticeKeys map[[2]string]int64
 }
 
 type leased struct {
@@ -840,6 +844,12 @@ func (s *Store) FinishBuildAndQueue(ctx context.Context, finished store.Build, n
 	if err := s.fail("FinishBuildAndQueue"); err != nil {
 		return store.Build{}, err
 	}
+	return s.finishBuild(ctx, finished, next, nil)
+}
+
+// finishBuild is FinishBuildAndQueue, and FinishBuildAndNotify with a notice
+// (notices.go), under the lock.
+func (s *Store) finishBuild(ctx context.Context, finished store.Build, next store.Build, notice store.NoticeFunc) (store.Build, error) {
 	if finished.Status != store.BuildSucceeded && finished.Status != store.BuildFailed && finished.Status != store.BuildCancelled {
 		return store.Build{}, fmt.Errorf("storefake: build %s has not ended (%s)", finished.ID, finished.Status)
 	}
@@ -878,12 +888,23 @@ func (s *Store) FinishBuildAndQueue(ctx context.Context, finished store.Build, n
 	if err != nil {
 		return store.Build{}, err
 	}
+	was := *l
 	l.b = w
 	l.worker, l.until = "", time.Time{}
-	if next.Kind == "" {
-		return store.Build{}, nil
+	var made store.Build
+	if next.Kind != "" {
+		if made, err = s.insertBuild(next); err != nil {
+			*l = was
+			return store.Build{}, err
+		}
 	}
-	return s.insertBuild(next)
+	if err := s.keepNoticeOf(l.b.ProjectID, made, notice); err != nil {
+		// One step: nothing of it is kept.
+		*l = was
+		delete(s.builds, made.ID)
+		return store.Build{}, err
+	}
+	return made, nil
 }
 
 func (s *Store) Build(_ context.Context, id string) (store.Build, error) {

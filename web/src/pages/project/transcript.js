@@ -6,6 +6,11 @@
 export const CARD_KINDS = new Set(['questions', 'palettes', 'design']);
 /** The customer's replies to a card (role user). */
 export const REPLY_KINDS = new Set(['answers', 'choice']);
+/**
+ * RAK's own word to the customer as their build moves on (role assistant):
+ * not the planner's, and not a card. A notice keeps its place in time.
+ */
+export const NOTICE_KIND = 'notice';
 
 let seq = 0;
 export const nextKey = (prefix) => `${prefix}-${++seq}`;
@@ -28,9 +33,13 @@ export function isCard(item) {
   return item?.role === 'assistant' && CARD_KINDS.has(item.kind);
 }
 
+export function isNotice(item) {
+  return item?.kind === NOTICE_KIND;
+}
+
 /** The planner's words: an assistant's text message with something in it. */
 function isWords(item) {
-  return item?.role === 'assistant' && !CARD_KINDS.has(item.kind) && Boolean(item.text || item.steps?.length);
+  return item?.role === 'assistant' && !CARD_KINDS.has(item.kind) && !isNotice(item) && Boolean(item.text || item.steps?.length);
 }
 
 /**
@@ -38,7 +47,8 @@ function isWords(item) {
  * next. Its cards are kept as the planner makes them, before its words are
  * (its answer is saved as it ends); the page shows its words first and its
  * cards under them, so a card made before the turn's last words is moved to
- * just after them. Anything else (its steps, RAK's notes) keeps its place.
+ * just after them. Anything else (its steps, RAK's notes and notices) keeps
+ * its place.
  */
 export function orderTurns(items) {
   const out = [];
@@ -145,4 +155,36 @@ export function answersOf(card, picks) {
 /** Whether an answer says anything: a choice, or words of its own. */
 export function isAnswered(answer) {
   return Boolean(answer && ((answer.choices?.length ?? 0) > 0 || answer.other));
+}
+
+/**
+ * The transcript with the notices among messages that it does not show yet,
+ * each put where the page would put it on a reload: before the first item
+ * kept after it (or before the customer's message being sent), else last.
+ * A notice shown already is not shown twice; anything that is no notice is
+ * left out (the page shows the planner's answers as they stream).
+ */
+export function mergeNotices(list, messages) {
+  if (!list) return list;
+  const shown = new Set(list.filter((x) => x.id != null).map((x) => x.id));
+  const fresh = (messages ?? [])
+    .filter((m) => m?.kind === NOTICE_KIND && m.id != null && !shown.has(m.id))
+    .sort((a, b) => a.id - b.id);
+  if (!fresh.length) return list;
+  const out = [...list];
+  for (const m of fresh) {
+    if (shown.has(m.id)) continue;
+    shown.add(m.id);
+    const at = out.findIndex((x) => (x.id != null && x.id > m.id) || (x.id == null && x.pending));
+    if (at < 0) out.push(fromSaved(m, 'assistant'));
+    else out.splice(at, 0, fromSaved(m, 'assistant'));
+  }
+  return out;
+}
+
+/** The newest ID among saved messages, 0 for none. */
+export function newestID(messages) {
+  let max = 0;
+  for (const m of messages ?? []) if (typeof m?.id === 'number' && m.id > max) max = m.id;
+  return max;
 }
