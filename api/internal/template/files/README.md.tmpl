@@ -1,0 +1,15 @@
+# __APP__
+
+An app built with RAK. RAK's builder writes it from what the business asked
+for, and Inframan runs it.
+
+## About this repository
+
+- `SPEC.md` is what the app is, as agreed in RAK. RAK writes it.
+- `CHANGES.md` lists every change asked for since, the newest last. RAK
+  writes it too.
+- `inframan.yaml` is how Inframan runs the app. Its `builder` service is
+  RAK's builder agent: leave it as it is.
+
+Every change arrives as a pull request from the builder. RAK merges it, and
+each merge to `main` releases the app.

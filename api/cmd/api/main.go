@@ -1,0 +1,189 @@
+// Command api is RAK's backend for its web app: customers, their projects,
+// the planner's conversations, and the orchestrator's loop.
+//
+// The web API is what it must serve. The orchestrator beside it runs where
+// Inframan and RAK's GitHub App can be reached as configured; where they
+// cannot, the api says why and serves the web API all the same.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	sdk "github.com/inframan-tech/inframan-go"
+
+	"github.com/og-inframan/rak/api/cmd/internal/serve"
+	"github.com/og-inframan/rak/api/internal/auth"
+	"github.com/og-inframan/rak/api/internal/config"
+	"github.com/og-inframan/rak/api/internal/githubapp"
+	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/orchestrator"
+	"github.com/og-inframan/rak/api/internal/planner"
+	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/web"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	switch role := os.Getenv(serve.RoleEnv); role {
+	case "mcp":
+		log := serve.Logger("rak-mcp")
+		serve.Exit(log, serve.MCP(ctx, os.Getenv, log))
+	case "", "api":
+		log := serve.Logger("rak-api")
+		serve.Exit(log, run(ctx, os.Getenv, log))
+	default:
+		log := serve.Logger("rak-api")
+		serve.Exit(log, &serve.SettingsError{Err: fmt.Errorf("%s is %q: it must be api or mcp", serve.RoleEnv, role)})
+	}
+}
+
+func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
+	cfg, err := config.LoadAPI(getenv)
+	if err != nil {
+		return &serve.SettingsError{Err: err}
+	}
+	if w := cfg.SignInWarning(); w != nil {
+		log.Warn(w.Error())
+	}
+	if cfg.DevLogin {
+		log.Warn("RAK_DEV_LOGIN is on: anyone can sign in as anyone; this is for development alone")
+	}
+	st, err := serve.OpenStore(ctx, cfg.DatabaseURL, log)
+	if err != nil {
+		return fmt.Errorf("the database could not be opened: %w", err)
+	}
+	defer st.Close()
+
+	au := auth.New(auth.Config{
+		PublicURL:          cfg.PublicURL,
+		GoogleClientID:     cfg.GoogleClientID,
+		GoogleClientSecret: cfg.GoogleClientSecret,
+		StateSecret:        cfg.SessionSecret,
+		DevLogin:           cfg.DevLogin,
+		Logger:             log,
+	}, st)
+	h := web.New(web.Config{MaxProjects: cfg.MaxProjects, Logger: log}, st, planner.NewClient(cfg.PlannerURL), au)
+
+	engineCtx, stopEngine := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		runEngine(engineCtx, cfg, st, log.With("part", "orchestrator"))
+	}()
+
+	err = serve.Run(ctx, fmt.Sprintf(":%d", cfg.Port), h, log, 25*time.Second)
+	stopEngine()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		log.Warn("the orchestrator did not stop in time; its builds' leases let another replica take them")
+	}
+	return err
+}
+
+// runEngine runs the orchestrator until ctx ends: made where its settings
+// allow, started again when it stops, never the web API's to wait on.
+func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog.Logger) {
+	if !cfg.EngineReady() {
+		log.Warn("the orchestrator is not running: its settings are incomplete; the web API serves without it",
+			"problems", strings.Join(cfg.EngineProblems, "; "))
+		return
+	}
+	tokens := sdk.GoogleWorkloadIdentity(cfg.Inframan.URL, cfg.Inframan.InstanceID)
+	if cfg.Inframan.Token != "" {
+		log.Warn("INFRAMAN_TOKEN is set: RAK signs in to Inframan with it, not its cloud identity; this is for development alone")
+		tokens = sdk.StaticToken(cfg.Inframan.Token)
+	}
+	client, err := sdk.New(cfg.Inframan.URL,
+		sdk.WithInstance(cfg.Inframan.InstanceID),
+		sdk.WithTokenSource(tokens),
+		sdk.WithUserAgent("rak-api"))
+	if err != nil {
+		log.Error("the orchestrator is not running: Inframan's client could not be made", "error", err.Error())
+		return
+	}
+	gh, err := githubapp.NewApp(githubapp.Config{
+		AppID:          cfg.GitHub.AppID,
+		InstallationID: cfg.GitHub.InstallationID,
+		PrivateKeyPEM:  cfg.GitHub.PrivateKeyPEM,
+		Org:            cfg.GitHub.Org,
+	})
+	if err != nil {
+		log.Error("the orchestrator is not running: RAK's GitHub App could not be made", "error", err.Error())
+		return
+	}
+	engine := orchestrator.New(orchestrator.Config{
+		InfrastructureID: cfg.Inframan.InfrastructureID,
+		PipelineID:       cfg.Inframan.PipelineID,
+		GitHubAppID:      cfg.Inframan.GitHubAppID,
+		Branch:           "main",
+		Worker:           workerName(),
+		Poll:             10 * time.Second,
+	}, st, inframan.NewSDK(client), gh)
+
+	wait := time.Minute
+	for {
+		started := time.Now()
+		err := runOnce(ctx, engine)
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(started) > 30*time.Minute {
+			wait = time.Minute // it ran a good while: start again soon
+		}
+		log.Error("the orchestrator stopped; starting it again", "error", errText(err), "in", wait.String())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 10*time.Minute)
+	}
+}
+
+// runOnce is the orchestrator's Run, a panic of its an error rather than the
+// end of the web API.
+func runOnce(ctx context.Context, engine *orchestrator.Engine) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("panic: %v", v)
+		}
+	}()
+	err = engine.Run(ctx)
+	if err == nil {
+		err = errors.New("Run returned while it should have run")
+	}
+	return err
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// workerName is this process in the builds it claims: its pod's name.
+func workerName() string {
+	if h, err := os.Hostname(); err == nil && h != "" {
+		return h
+	}
+	var b [4]byte
+	_, _ = rand.Read(b[:])
+	return "rak-api-" + hex.EncodeToString(b[:])
+}

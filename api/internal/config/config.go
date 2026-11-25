@@ -1,0 +1,308 @@
+// Package config reads RAK's settings from its environment
+// (docs/plans/rak-platform.md, C4) and says plainly what is wrong with them.
+//
+// What the web API needs is required, and a value that cannot be read stops
+// the process. What only the orchestrator needs (Inframan's address and
+// identity, RAK's GitHub App) never stops it: a variable missing or malformed
+// there is a reason the orchestrator does not run, which the api logs, its web
+// API serving all the same.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// Getenv is os.Getenv, or a map's lookup in tests.
+type Getenv func(string) string
+
+// Config is every setting of RAK's two binaries.
+type Config struct {
+	// Port is where the binary listens (PORT, 8080).
+	Port int
+
+	// DatabaseURL is Postgres (DATABASE_URL).
+	DatabaseURL string
+	// PlannerURL is the planner agent's conversation API (PLANNER_URL).
+	PlannerURL string
+
+	// PublicURL is RAK's own address, as a browser reaches it
+	// (RAK_PUBLIC_URL), with no trailing slash: Google's sign-in comes back to
+	// it, and a sign-in's next page must be on it.
+	PublicURL string
+	// GoogleClientID and GoogleClientSecret are the OAuth client of RAK's
+	// sign-in with Google; neither set turns it off.
+	GoogleClientID     string
+	GoogleClientSecret string
+	// SessionSecret signs the cookie that carries a Google sign-in from its
+	// start to its callback (RAK_SESSION_SECRET).
+	SessionSecret []byte
+	// DevLogin lets /api/auth/dev-login sign anyone in (RAK_DEV_LOGIN=true):
+	// development only.
+	DevLogin bool
+
+	// MCPToken is the bearer token the agent gateway adds to the planner's
+	// calls of RAK's MCP server (RAK_MCP_TOKEN).
+	MCPToken string
+	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS,
+	// 5).
+	MaxProjects int
+
+	Inframan Inframan
+	GitHub   GitHub
+	// EngineProblems says why the orchestrator cannot run, a sentence a
+	// variable; none means it can.
+	EngineProblems []string
+}
+
+// Inframan is where RAK asks Inframan for what it builds.
+type Inframan struct {
+	// URL is the instance's API, its console's address and /api (INFRAMAN_URL).
+	URL string
+	// InstanceID is the instance (INFRAMAN_INSTANCE_ID).
+	InstanceID string
+	// Token is a person's or a service account's token in place of Workload
+	// Identity (INFRAMAN_TOKEN): development only.
+	Token string
+	// InfrastructureID is the infrastructure every project runs on
+	// (RAK_INFRASTRUCTURE_ID).
+	InfrastructureID string
+	// PipelineID is the pipeline every project's application is made with
+	// (RAK_INFRAMAN_PIPELINE_ID): it binds the application to the
+	// infrastructure, and must run no steps. Empty, the adapter finds the
+	// infrastructure's pipeline named rak.
+	PipelineID string
+	// GitHubAppID is the instance's GitHub App installed on RAK's
+	// organization (RAK_INFRAMAN_GITHUB_APP_ID): its record's id, not
+	// GitHub's. Empty, the adapter finds the one of that organization.
+	GitHubAppID string
+}
+
+// GitHub is RAK's GitHub App, which makes and merges its customers'
+// repositories.
+type GitHub struct {
+	Org            string // RAK_GITHUB_ORG
+	AppID          int64  // RAK_GITHUB_APP_ID
+	InstallationID int64  // RAK_GITHUB_INSTALLATION_ID
+	PrivateKeyPEM  []byte // RAK_GITHUB_APP_PRIVATE_KEY
+}
+
+// GoogleEnabled says whether sign-in with Google is configured.
+func (c Config) GoogleEnabled() bool { return c.GoogleClientID != "" }
+
+// EngineReady says whether the orchestrator has what it needs.
+func (c Config) EngineReady() bool { return len(c.EngineProblems) == 0 }
+
+// MinSecretLen is the shortest RAK_SESSION_SECRET and RAK_MCP_TOKEN may be.
+const MinSecretLen = 32
+
+// Problems is every setting that is wrong, each its own sentence.
+type Problems []string
+
+func (p Problems) Error() string {
+	if len(p) == 1 {
+		return "config: " + p[0]
+	}
+	return "config: " + strconv.Itoa(len(p)) + " settings are wrong:\n  - " + strings.Join(p, "\n  - ")
+}
+
+// LoadAPI reads the api's settings.
+func LoadAPI(getenv Getenv) (Config, error) {
+	r := reader{get: getenv}
+	c := Config{
+		Port:        r.port(),
+		DatabaseURL: r.required("DATABASE_URL", "the Postgres RAK keeps its customers in"),
+		PlannerURL:  r.url("PLANNER_URL", true, false),
+		PublicURL:   r.url("RAK_PUBLIC_URL", true, true),
+		DevLogin:    r.boolean("RAK_DEV_LOGIN"),
+		MaxProjects: r.positive("RAK_MAX_PROJECTS", 5),
+	}
+	c.GoogleClientID = strings.TrimSpace(getenv("GOOGLE_CLIENT_ID"))
+	c.GoogleClientSecret = strings.TrimSpace(getenv("GOOGLE_CLIENT_SECRET"))
+	switch {
+	case c.GoogleClientID != "" && c.GoogleClientSecret == "":
+		r.fail("GOOGLE_CLIENT_SECRET is not set, and GOOGLE_CLIENT_ID is: sign-in with Google needs both")
+	case c.GoogleClientID == "" && c.GoogleClientSecret != "":
+		r.fail("GOOGLE_CLIENT_ID is not set, and GOOGLE_CLIENT_SECRET is: sign-in with Google needs both")
+	}
+	if secret := getenv("RAK_SESSION_SECRET"); secret != "" {
+		if len(secret) < MinSecretLen {
+			r.fail(fmt.Sprintf("RAK_SESSION_SECRET is %d characters; it must be %d at least (openssl rand -base64 48)", len(secret), MinSecretLen))
+		}
+		c.SessionSecret = []byte(secret)
+	} else if c.GoogleClientID != "" {
+		r.fail("RAK_SESSION_SECRET is not set: sign-in with Google signs its state cookie with it (openssl rand -base64 48)")
+	}
+	c.Inframan, c.GitHub, c.EngineProblems = engine(getenv)
+	if len(r.problems) > 0 {
+		return Config{}, r.problems
+	}
+	return c, nil
+}
+
+// LoadMCP reads the mcp server's settings.
+func LoadMCP(getenv Getenv) (Config, error) {
+	r := reader{get: getenv}
+	c := Config{
+		Port:        r.port(),
+		DatabaseURL: r.required("DATABASE_URL", "the Postgres RAK keeps its customers in"),
+	}
+	c.MCPToken = getenv("RAK_MCP_TOKEN")
+	switch {
+	case c.MCPToken == "":
+		r.fail("RAK_MCP_TOKEN is not set: it is the token the agent gateway adds to the planner's calls, and without it anyone could call the server")
+	case len(c.MCPToken) < MinSecretLen:
+		r.fail(fmt.Sprintf("RAK_MCP_TOKEN is %d characters; it must be %d at least", len(c.MCPToken), MinSecretLen))
+	}
+	if len(r.problems) > 0 {
+		return Config{}, r.problems
+	}
+	return c, nil
+}
+
+// engine reads what the orchestrator needs; whatever is missing or wrong is a
+// reason it does not run.
+func engine(getenv Getenv) (Inframan, GitHub, []string) {
+	r := reader{get: getenv}
+	in := Inframan{
+		URL:              r.url("INFRAMAN_URL", true, false),
+		InstanceID:       r.required("INFRAMAN_INSTANCE_ID", "the Inframan instance RAK builds on"),
+		Token:            strings.TrimSpace(getenv("INFRAMAN_TOKEN")),
+		InfrastructureID: r.required("RAK_INFRASTRUCTURE_ID", "the infrastructure every project runs on"),
+		PipelineID:       strings.TrimSpace(getenv("RAK_INFRAMAN_PIPELINE_ID")),
+		GitHubAppID:      strings.TrimSpace(getenv("RAK_INFRAMAN_GITHUB_APP_ID")),
+	}
+	gh := GitHub{
+		Org:            r.required("RAK_GITHUB_ORG", "the organization RAK's GitHub App makes repositories in"),
+		AppID:          r.id("RAK_GITHUB_APP_ID"),
+		InstallationID: r.id("RAK_GITHUB_INSTALLATION_ID"),
+	}
+	key := getenv("RAK_GITHUB_APP_PRIVATE_KEY")
+	// A secret kept on one line holds its line breaks as the two characters \n.
+	if strings.Contains(key, `\n`) && !strings.Contains(key, "\n") {
+		key = strings.ReplaceAll(key, `\n`, "\n")
+	}
+	switch {
+	case strings.TrimSpace(key) == "":
+		r.fail("RAK_GITHUB_APP_PRIVATE_KEY is not set: the GitHub App's private key, in PEM")
+	case !strings.Contains(key, "-----BEGIN"):
+		r.fail("RAK_GITHUB_APP_PRIVATE_KEY is not a PEM private key (it has no -----BEGIN line)")
+	default:
+		gh.PrivateKeyPEM = []byte(key)
+	}
+	return in, gh, r.problems
+}
+
+type reader struct {
+	get      Getenv
+	problems Problems
+}
+
+func (r *reader) fail(problem string) { r.problems = append(r.problems, problem) }
+
+func (r *reader) required(name, what string) string {
+	v := strings.TrimSpace(r.get(name))
+	if v == "" {
+		r.fail(name + " is not set: " + what)
+	}
+	return v
+}
+
+// url reads an absolute http(s) URL, its trailing slash dropped. A public
+// one's scheme is https, but for a development address on localhost.
+func (r *reader) url(name string, required, public bool) string {
+	v := strings.TrimSpace(r.get(name))
+	if v == "" {
+		if required {
+			r.fail(name + " is not set")
+		}
+		return ""
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		r.fail(fmt.Sprintf("%s is %q: it must be an http or https address, with no user, query or fragment", name, v))
+		return ""
+	}
+	if public {
+		if u.Path != "" && u.Path != "/" {
+			r.fail(fmt.Sprintf("%s is %q: it must be an origin, with no path", name, v))
+			return ""
+		}
+		if u.Scheme != "https" && !isLocal(u.Hostname()) {
+			r.fail(fmt.Sprintf("%s is %q: it must be https (http only for localhost)", name, v))
+			return ""
+		}
+	}
+	return strings.TrimSuffix(v, "/")
+}
+
+func isLocal(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1" || strings.HasSuffix(host, ".localhost")
+}
+
+func (r *reader) boolean(name string) bool {
+	v := strings.TrimSpace(r.get(name))
+	if v == "" {
+		return false
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		r.fail(fmt.Sprintf("%s is %q: it must be true or false", name, v))
+	}
+	return b
+}
+
+func (r *reader) positive(name string, def int) int {
+	v := strings.TrimSpace(r.get(name))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		r.fail(fmt.Sprintf("%s is %q: it must be a whole number, 1 or more", name, v))
+		return def
+	}
+	return n
+}
+
+func (r *reader) id(name string) int64 {
+	v := strings.TrimSpace(r.get(name))
+	if v == "" {
+		r.fail(name + " is not set")
+		return 0
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 {
+		r.fail(fmt.Sprintf("%s is %q: it must be GitHub's number for it", name, v))
+		return 0
+	}
+	return n
+}
+
+func (r *reader) port() int {
+	v := strings.TrimSpace(r.get("PORT"))
+	if v == "" {
+		return 8080
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > 65535 {
+		r.fail(fmt.Sprintf("PORT is %q: it must be a port number", v))
+		return 8080
+	}
+	return n
+}
+
+// ErrNoSignIn is said at start where neither sign-in is on: nothing is wrong,
+// but no one can sign in.
+var ErrNoSignIn = errors.New("neither GOOGLE_CLIENT_ID nor RAK_DEV_LOGIN=true is set: no one can sign in")
+
+// SignInWarning is ErrNoSignIn where it applies.
+func (c Config) SignInWarning() error {
+	if !c.GoogleEnabled() && !c.DevLogin {
+		return ErrNoSignIn
+	}
+	return nil
+}

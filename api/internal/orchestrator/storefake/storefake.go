@@ -1,0 +1,637 @@
+// Package storefake is store.Store in memory, for the tests of the packages
+// that use it: every method under one lock, the rules of the Store's contract
+// kept (a second build of a project refused while one runs, ClaimBuild's
+// lease), and a hook that fails a write, which is how a test makes a process
+// crash between two steps.
+package storefake
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/og-inframan/rak/api/internal/store"
+)
+
+// ErrInjected is the error a write fails with when Fail says so.
+var ErrInjected = errors.New("storefake: injected failure")
+
+// Store is store.Store in memory.
+type Store struct {
+	mu  sync.Mutex
+	now func() time.Time
+
+	// Fail is asked before every write (UpdateBuild, UpdateProject,
+	// AddBuildEvent, CreateBuild, MarkChangeDone and the rest) with the
+	// method's name; an error it answers is the write's, and nothing is
+	// written.
+	Fail func(method string) error
+
+	users    map[string]store.User
+	sessions map[string]string
+	projects map[string]*store.Project
+	convs    map[string]*store.Conversation
+	messages []store.Message
+	specs    map[string]*store.Spec
+	changes  map[string]*store.ChangeRequest
+	builds   map[string]*leased
+	events   []store.BuildEvent
+	seq      int64
+	order    int64
+}
+
+type leased struct {
+	b      store.Build
+	worker string
+	until  time.Time
+	lease  time.Duration
+	order  int64
+}
+
+// New is an empty store on the clock now (time.Now where nil).
+func New(now func() time.Time) *Store {
+	if now == nil {
+		now = time.Now
+	}
+	return &Store{
+		now: now, users: map[string]store.User{}, sessions: map[string]string{},
+		projects: map[string]*store.Project{}, convs: map[string]*store.Conversation{},
+		specs: map[string]*store.Spec{}, changes: map[string]*store.ChangeRequest{}, builds: map[string]*leased{},
+	}
+}
+
+var _ store.Store = (*Store)(nil)
+
+func newID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (s *Store) fail(method string) error {
+	if s.Fail != nil {
+		return s.Fail(method)
+	}
+	return nil
+}
+
+func (s *Store) UpsertGoogleUser(_ context.Context, email, name, googleSub string) (store.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, u := range s.users {
+		if u.GoogleSub == googleSub {
+			u.Email, u.Name = email, name
+			s.users[id] = u
+			return u, nil
+		}
+	}
+	u := store.User{ID: newID(), Email: email, Name: name, GoogleSub: googleSub, CreatedAt: s.now()}
+	s.users[u.ID] = u
+	return u, nil
+}
+
+func (s *Store) User(_ context.Context, id string) (store.User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[id]
+	if !ok {
+		return store.User{}, store.ErrNotFound
+	}
+	return u, nil
+}
+
+func (s *Store) CreateSession(_ context.Context, userID string, _ time.Duration) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	secret := newID()
+	s.sessions[secret] = userID
+	return secret, nil
+}
+
+func (s *Store) UserBySession(ctx context.Context, secret string) (store.User, error) {
+	s.mu.Lock()
+	id, ok := s.sessions[secret]
+	s.mu.Unlock()
+	if !ok {
+		return store.User{}, store.ErrNotFound
+	}
+	return s.User(ctx, id)
+}
+
+func (s *Store) DeleteSession(_ context.Context, secret string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, secret)
+	return nil
+}
+
+func slugOf(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
+		out = "app"
+	}
+	return out
+}
+
+func (s *Store) CreateProject(_ context.Context, userID, name string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	base := slugOf(name)
+	slug := base
+	for n := 2; ; n++ {
+		taken := false
+		for _, p := range s.projects {
+			taken = taken || p.Slug == slug
+		}
+		if !taken {
+			break
+		}
+		slug = base + "-" + itoa(n)
+	}
+	p := &store.Project{ID: newID(), UserID: userID, Name: name, Slug: slug, Status: store.ProjectChatting,
+		CreatedAt: s.now(), UpdatedAt: s.now()}
+	s.projects[p.ID] = p
+	return *p, nil
+}
+
+func itoa(n int) string {
+	if n < 10 {
+		return string(rune('0' + n))
+	}
+	return itoa(n/10) + string(rune('0'+n%10))
+}
+
+func (s *Store) Project(_ context.Context, id string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[id]
+	if !ok {
+		return store.Project{}, store.ErrNotFound
+	}
+	return *p, nil
+}
+
+func (s *Store) ProjectsOf(_ context.Context, userID string) ([]store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.Project
+	for _, p := range s.projects {
+		if p.UserID == userID {
+			out = append(out, *p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *Store) UpdateProject(_ context.Context, p store.Project) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("UpdateProject"); err != nil {
+		return err
+	}
+	have, ok := s.projects[p.ID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	have.Status, have.RepoFullName, have.AppID, have.BuilderServiceID = p.Status, p.RepoFullName, p.AppID, p.BuilderServiceID
+	have.LiveURL, have.Error, have.UpdatedAt = p.LiveURL, p.Error, s.now()
+	return nil
+}
+
+func (s *Store) AddConversation(_ context.Context, projectID, conversationID string) (store.Conversation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.projects[projectID]; !ok {
+		return store.Conversation{}, store.ErrNotFound
+	}
+	c := &store.Conversation{ID: conversationID, ProjectID: projectID, CreatedAt: s.now()}
+	s.convs[c.ID] = c
+	return *c, nil
+}
+
+func (s *Store) CurrentConversation(_ context.Context, projectID string) (store.Conversation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var cur *store.Conversation
+	for _, c := range s.convs {
+		if c.ProjectID == projectID && c.EndedAt == nil && (cur == nil || c.CreatedAt.After(cur.CreatedAt)) {
+			cur = c
+		}
+	}
+	if cur == nil {
+		return store.Conversation{}, store.ErrNotFound
+	}
+	return *cur, nil
+}
+
+func (s *Store) EndConversation(_ context.Context, conversationID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.convs[conversationID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	t := s.now()
+	c.EndedAt = &t
+	return nil
+}
+
+func (s *Store) ProjectOfConversation(_ context.Context, conversationID string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.convs[conversationID]
+	if !ok {
+		return store.Project{}, store.ErrNotFound
+	}
+	p, ok := s.projects[c.ProjectID]
+	if !ok {
+		return store.Project{}, store.ErrNotFound
+	}
+	return *p, nil
+}
+
+func (s *Store) AddMessage(_ context.Context, m store.Message) (store.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seq++
+	m.ID, m.CreatedAt = s.seq, s.now()
+	s.messages = append(s.messages, m)
+	return m, nil
+}
+
+func (s *Store) Messages(_ context.Context, projectID string, limit int) ([]store.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.Message
+	for _, m := range s.messages {
+		if m.ProjectID == projectID {
+			out = append(out, m)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[len(out)-limit:]
+	}
+	return out, nil
+}
+
+func (s *Store) ProposeSpec(_ context.Context, projectID, title, summary, markdown string) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("ProposeSpec"); err != nil {
+		return store.Spec{}, err
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.Spec{}, store.ErrNotFound
+	}
+	version := 1
+	for _, sp := range s.specs {
+		if sp.ProjectID != projectID {
+			continue
+		}
+		if sp.Version >= version {
+			version = sp.Version + 1
+		}
+		if sp.Status == store.SpecProposed {
+			sp.Status = store.SpecSuperseded
+		}
+	}
+	sp := &store.Spec{ID: newID(), ProjectID: projectID, Version: version, Title: title, Summary: summary,
+		Markdown: markdown, Status: store.SpecProposed, CreatedAt: s.now()}
+	s.specs[sp.ID] = sp
+	if p.Status == store.ProjectChatting || p.Status == store.ProjectFailed {
+		p.Status = store.ProjectSpecProposed
+	}
+	return *sp, nil
+}
+
+func (s *Store) Spec(_ context.Context, id string) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp, ok := s.specs[id]
+	if !ok {
+		return store.Spec{}, store.ErrNotFound
+	}
+	return *sp, nil
+}
+
+func (s *Store) LatestSpec(_ context.Context, projectID string) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var latest *store.Spec
+	for _, sp := range s.specs {
+		if sp.ProjectID == projectID && (latest == nil || sp.Version > latest.Version) {
+			latest = sp
+		}
+	}
+	if latest == nil {
+		return store.Spec{}, store.ErrNotFound
+	}
+	return *latest, nil
+}
+
+func (s *Store) AcceptSpec(_ context.Context, id string) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp, ok := s.specs[id]
+	if !ok {
+		return store.Spec{}, store.ErrNotFound
+	}
+	if sp.Status != store.SpecProposed {
+		return store.Spec{}, store.ErrConflict
+	}
+	sp.Status = store.SpecAccepted
+	return *sp, nil
+}
+
+func (s *Store) ProposeChange(_ context.Context, projectID, description string) (store.ChangeRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("ProposeChange"); err != nil {
+		return store.ChangeRequest{}, err
+	}
+	if _, ok := s.projects[projectID]; !ok {
+		return store.ChangeRequest{}, store.ErrNotFound
+	}
+	for _, c := range s.changes {
+		if c.ProjectID == projectID && c.Status == store.ChangeProposed {
+			c.Status = store.ChangeSuperseded
+		}
+	}
+	s.order++
+	c := &store.ChangeRequest{ID: newID(), ProjectID: projectID, Description: description, Status: store.ChangeProposed,
+		CreatedAt: s.now().Add(time.Duration(s.order))}
+	s.changes[c.ID] = c
+	return *c, nil
+}
+
+func (s *Store) Change(_ context.Context, id string) (store.ChangeRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.changes[id]
+	if !ok {
+		return store.ChangeRequest{}, store.ErrNotFound
+	}
+	return *c, nil
+}
+
+func (s *Store) LatestChange(_ context.Context, projectID string) (store.ChangeRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var latest *store.ChangeRequest
+	for _, c := range s.changes {
+		if c.ProjectID == projectID && (latest == nil || c.CreatedAt.After(latest.CreatedAt)) {
+			latest = c
+		}
+	}
+	if latest == nil {
+		return store.ChangeRequest{}, store.ErrNotFound
+	}
+	return *latest, nil
+}
+
+func (s *Store) AcceptChange(_ context.Context, id string) (store.ChangeRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.changes[id]
+	if !ok {
+		return store.ChangeRequest{}, store.ErrNotFound
+	}
+	if c.Status != store.ChangeProposed {
+		return store.ChangeRequest{}, store.ErrConflict
+	}
+	c.Status = store.ChangeAccepted
+	return *c, nil
+}
+
+func (s *Store) MarkChangeDone(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("MarkChangeDone"); err != nil {
+		return err
+	}
+	c, ok := s.changes[id]
+	if !ok {
+		return store.ErrNotFound
+	}
+	c.Status = store.ChangeDone
+	return nil
+}
+
+func active(b store.Build) bool {
+	return b.Status == store.BuildQueued || b.Status == store.BuildRunning
+}
+
+func (s *Store) CreateBuild(_ context.Context, b store.Build) (store.Build, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("CreateBuild"); err != nil {
+		return store.Build{}, err
+	}
+	if _, ok := s.projects[b.ProjectID]; !ok {
+		return store.Build{}, store.ErrNotFound
+	}
+	for _, l := range s.builds {
+		if l.b.ProjectID == b.ProjectID && active(l.b) {
+			return store.Build{}, store.ErrConflict
+		}
+	}
+	b.ID = newID()
+	if b.Status == "" {
+		b.Status = store.BuildQueued
+	}
+	if b.Attempt == 0 {
+		b.Attempt = 1
+	}
+	s.order++
+	// The order a build was made in breaks a tie on the clock.
+	b.CreatedAt, b.UpdatedAt = s.now().Add(time.Duration(s.order)), s.now()
+	s.builds[b.ID] = &leased{b: b, order: s.order}
+	return b, nil
+}
+
+// FinishBuildAndQueue ends finished and queues next in one step, as the
+// Postgres store's transaction does.
+func (s *Store) FinishBuildAndQueue(_ context.Context, finished store.Build, next store.Build) (store.Build, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("FinishBuildAndQueue"); err != nil {
+		return store.Build{}, err
+	}
+	if finished.Status != store.BuildSucceeded && finished.Status != store.BuildFailed {
+		return store.Build{}, fmt.Errorf("storefake: build %s has not ended (%s)", finished.ID, finished.Status)
+	}
+	l, ok := s.builds[finished.ID]
+	if !ok {
+		return store.Build{}, store.ErrNotFound
+	}
+	if next.ProjectID == "" {
+		next.ProjectID = l.b.ProjectID
+	}
+	if next.ProjectID != l.b.ProjectID {
+		return store.Build{}, fmt.Errorf("storefake: the next build names another project")
+	}
+	for id, o := range s.builds {
+		if id != finished.ID && o.b.ProjectID == next.ProjectID && active(o.b) {
+			return store.Build{}, store.ErrConflict
+		}
+	}
+	keep := l.b
+	finished.ProjectID, finished.Kind, finished.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
+	finished.UpdatedAt = s.now()
+	l.b = finished
+	l.worker, l.until = "", time.Time{}
+	next.ID = newID()
+	if next.Status == "" {
+		next.Status = store.BuildQueued
+	}
+	if next.Attempt == 0 {
+		next.Attempt = 1
+	}
+	s.order++
+	next.CreatedAt, next.UpdatedAt = s.now().Add(time.Duration(s.order)), s.now()
+	s.builds[next.ID] = &leased{b: next, order: s.order}
+	return next, nil
+}
+
+func (s *Store) Build(_ context.Context, id string) (store.Build, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.builds[id]
+	if !ok {
+		return store.Build{}, store.ErrNotFound
+	}
+	return l.b, nil
+}
+
+// BuildsOf is the project's builds, newest first.
+func (s *Store) BuildsOf(_ context.Context, projectID string) ([]store.Build, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ls []*leased
+	for _, l := range s.builds {
+		if l.b.ProjectID == projectID {
+			ls = append(ls, l)
+		}
+	}
+	sort.Slice(ls, func(i, j int) bool { return ls[i].order > ls[j].order })
+	out := make([]store.Build, 0, len(ls))
+	for _, l := range ls {
+		out = append(out, l.b)
+	}
+	return out, nil
+}
+
+func (s *Store) ActiveBuild(_ context.Context, projectID string) (store.Build, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.builds {
+		if l.b.ProjectID == projectID && active(l.b) {
+			return l.b, nil
+		}
+	}
+	return store.Build{}, store.ErrNotFound
+}
+
+// ClaimBuild takes the oldest build queued and not leased, or running with
+// its lease run out, and marks it running.
+func (s *Store) ClaimBuild(_ context.Context, worker string, lease time.Duration) (store.Build, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	var pick *leased
+	for _, l := range s.builds {
+		if !active(l.b) || now.Before(l.until) {
+			continue
+		}
+		if pick == nil || l.order < pick.order {
+			pick = l
+		}
+	}
+	if pick == nil {
+		return store.Build{}, false, nil
+	}
+	pick.worker, pick.lease, pick.until = worker, lease, now.Add(lease)
+	if pick.b.Status == store.BuildQueued {
+		pick.b.Status = store.BuildRunning
+		if pick.b.StartedAt == nil {
+			t := now
+			pick.b.StartedAt = &t
+		}
+	}
+	return pick.b, true, nil
+}
+
+// Worker is who holds the build's lease, and until when.
+func (s *Store) Worker(id string) (string, time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l, ok := s.builds[id]; ok {
+		return l.worker, l.until
+	}
+	return "", time.Time{}
+}
+
+func (s *Store) UpdateBuild(_ context.Context, b store.Build) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("UpdateBuild"); err != nil {
+		return err
+	}
+	l, ok := s.builds[b.ID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	keep := l.b
+	b.ProjectID, b.Kind, b.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
+	b.UpdatedAt = s.now()
+	l.b = b
+	if l.lease > 0 {
+		l.until = s.now().Add(l.lease)
+	}
+	return nil
+}
+
+func (s *Store) AddBuildEvent(_ context.Context, buildID string, stage store.BuildStage, message string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("AddBuildEvent"); err != nil {
+		return err
+	}
+	if _, ok := s.builds[buildID]; !ok {
+		return store.ErrNotFound
+	}
+	s.seq++
+	s.events = append(s.events, store.BuildEvent{ID: s.seq, BuildID: buildID, At: s.now(), Stage: stage, Message: message})
+	return nil
+}
+
+func (s *Store) BuildEvents(_ context.Context, buildID string, afterID int64) ([]store.BuildEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []store.BuildEvent
+	for _, e := range s.events {
+		if e.BuildID == buildID && e.ID > afterID {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}

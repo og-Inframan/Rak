@@ -1,0 +1,7 @@
+node_modules
+dist
+coverage
+# The repository's root ignores lockfiles and .dockerignore; this app keeps both
+# (the image builds with npm ci).
+!package-lock.json
+!.dockerignore

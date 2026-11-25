@@ -1,0 +1,187 @@
+// Package web is RAK's API for its web app (docs/plans/rak-platform.md, C4):
+// sign-in, a customer's projects, the chat with the planner relayed as
+// server-sent events, and the builds a customer's Build it starts. Its errors
+// are {error, code}; every mutation needs the session cookie and the header
+// X-RAK: 1; every project route answers 404 for a project that is not the
+// signed-in customer's.
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"time"
+
+	"github.com/og-inframan/rak/api/internal/auth"
+	"github.com/og-inframan/rak/api/internal/planner"
+	"github.com/og-inframan/rak/api/internal/store"
+)
+
+// Config is the web API's limits.
+type Config struct {
+	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS).
+	MaxProjects int
+	// MessagesPerHour is how many messages a customer may send the planner in
+	// an hour, across their projects (60).
+	MessagesPerHour int
+	// AnswerTimeout is the longest a planner's answer may take (20 minutes).
+	// A customer who leaves does not end it: the answer is kept.
+	AnswerTimeout time.Duration
+	// Heartbeat is how often a quiet answer's stream sends a comment, so no
+	// proxy between takes it for dead (15 s).
+	Heartbeat time.Duration
+	Logger    *slog.Logger
+	Now       func() time.Time
+}
+
+// Server is the web API.
+type Server struct {
+	cfg     Config
+	store   store.Store
+	planner planner.Client
+	auth    *auth.Auth
+	log     *slog.Logger
+	limit   *messageLimit
+	mux     *http.ServeMux
+	handler http.Handler
+}
+
+// New is the web API's handler.
+func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
+	if cfg.MaxProjects <= 0 {
+		cfg.MaxProjects = 5
+	}
+	if cfg.MessagesPerHour <= 0 {
+		cfg.MessagesPerHour = 60
+	}
+	if cfg.AnswerTimeout <= 0 {
+		cfg.AnswerTimeout = 20 * time.Minute
+	}
+	if cfg.Heartbeat <= 0 {
+		cfg.Heartbeat = 15 * time.Second
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	s := &Server{cfg: cfg, store: st, planner: pl, auth: au, log: cfg.Logger, mux: http.NewServeMux()}
+	s.limit = newMessageLimit(st, cfg.MessagesPerHour, cfg.Now)
+	s.routes()
+	s.handler = auth.CSRF(s.mux)
+	return s
+}
+
+func (s *Server) routes() {
+	m := s.mux
+	s.auth.Register(m)
+	m.HandleFunc("GET /healthz", s.handleHealthz)
+	m.HandleFunc("GET /api/health", s.handleHealth)
+
+	user := s.auth.RequireUser
+	m.Handle("GET /api/projects", user(http.HandlerFunc(s.handleListProjects)))
+	m.Handle("POST /api/projects", user(http.HandlerFunc(s.handleCreateProject)))
+	m.Handle("GET /api/projects/{id}", user(s.ownProject(s.handleGetProject)))
+	m.Handle("GET /api/projects/{id}/messages", user(s.ownProject(s.handleMessages)))
+	m.Handle("POST /api/projects/{id}/messages", user(s.ownProject(s.handlePostMessage)))
+	m.Handle("POST /api/projects/{id}/build", user(s.ownProject(s.handleBuild)))
+	m.Handle("POST /api/projects/{id}/changes/{changeId}/accept", user(s.ownProject(s.handleAcceptChange)))
+	m.Handle("GET /api/projects/{id}/builds/{buildId}/events", user(s.ownProject(s.handleBuildEvents)))
+	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
+	})
+}
+
+// ServeHTTP serves the API: every mutation checked for X-RAK first, a panic
+// answered with a 500 rather than a dropped connection.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	defer func() {
+		if v := recover(); v != nil {
+			if v == http.ErrAbortHandler {
+				panic(v)
+			}
+			s.log.Error("a request panicked", "path", r.URL.Path, "panic", v, "stack", string(debug.Stack()))
+			writeError(w, http.StatusInternalServerError, "internal", "Something went wrong at RAK. Try again in a moment.")
+		}
+	}()
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	s.handler.ServeHTTP(w, r)
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type pinger interface{ Ping(context.Context) error }
+
+// handleHealth is the API's health as the web app reaches it: ok while the
+// database answers.
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if p, ok := s.store.(pinger); ok {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		if err := p.Ping(ctx); err != nil {
+			s.log.Warn("the database does not answer", "error", err.Error())
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable", "error": "The database does not answer.", "code": "unavailable"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type projectKey struct{}
+
+// ownProject loads the {id} project and answers 404 where it is not the
+// signed-in customer's, as for one that is not there: a customer learns
+// nothing of another's.
+func (s *Server) ownProject(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, _ := auth.UserFrom(r.Context())
+		pr, err := s.store.Project(r.Context(), r.PathValue("id"))
+		if errors.Is(err, store.ErrNotFound) || (err == nil && pr.UserID != u.ID) {
+			writeError(w, http.StatusNotFound, "not_found", "There is no such project.")
+			return
+		}
+		if err != nil {
+			s.failed(w, "a project could not be read", err)
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), projectKey{}, pr)))
+	})
+}
+
+func projectOf(r *http.Request) store.Project {
+	pr, _ := r.Context().Value(projectKey{}).(store.Project)
+	return pr
+}
+
+// failed answers a store's failure as RAK's, saying nothing of what it was.
+func (s *Server) failed(w http.ResponseWriter, what string, err error) {
+	s.log.Error(what, "error", err.Error())
+	writeError(w, http.StatusInternalServerError, "internal", "Something went wrong at RAK. Try again in a moment.")
+}
+
+// readJSON reads a request's JSON body, at most 128 KiB, into v.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 128<<10)).Decode(v); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "The request's body could not be read as JSON.")
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]string{"error": message, "code": code})
+}

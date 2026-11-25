@@ -1,0 +1,186 @@
+// RAK's web API (docs/plans/rak-platform.md, C4). The shapes are the backend's
+// store types (rak/api/internal/store/store.go) as JSON.
+
+import { ApiError, isAbort, request, send } from './client.js';
+import { readEventStream } from './sse.js';
+
+const p = (id) => encodeURIComponent(id);
+
+// --- Sign-in -----------------------------------------------------------------
+
+/** @returns {Promise<{google: boolean, dev_login: boolean}>} */
+export async function getAuthConfig() {
+  const body = await request('/api/auth/config');
+  return { google: Boolean(body?.google), dev_login: Boolean(body?.dev_login) };
+}
+
+/** Where Google's sign-in starts; a full-page navigation, never fetch. */
+export function googleStartURL(next) {
+  return `/api/auth/google/start?next=${encodeURIComponent(next)}`;
+}
+
+export async function devLogin(email, name) {
+  const body = await request('/api/auth/dev-login', { method: 'POST', body: { email, name } });
+  return body?.user ?? null;
+}
+
+export async function logout() {
+  await request('/api/auth/logout', { method: 'POST' });
+}
+
+/** The person signed in, or null: a 401 here is an answer, not a redirect. */
+export async function getMe() {
+  try {
+    const body = await request('/api/me', { allow401: true });
+    return body?.user ?? null;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return null;
+    throw err;
+  }
+}
+
+// --- Projects ----------------------------------------------------------------
+
+export async function listProjects() {
+  const body = await request('/api/projects');
+  return body?.projects ?? [];
+}
+
+export async function createProject(name) {
+  const body = await request('/api/projects', { method: 'POST', body: { name } });
+  return body?.project;
+}
+
+/** @returns {Promise<{project: object, spec?: object, change?: object, build?: object, builds: object[]}>} */
+export async function getProject(id) {
+  const body = await request(`/api/projects/${p(id)}`);
+  return {
+    project: body?.project,
+    spec: body?.spec ?? null,
+    change: body?.change ?? null,
+    build: body?.build ?? null,
+    builds: Array.isArray(body?.builds) ? body.builds : [],
+  };
+}
+
+export async function getMessages(id) {
+  const body = await request(`/api/projects/${p(id)}/messages`);
+  return body?.messages ?? [];
+}
+
+export async function startBuild(projectId, specId) {
+  const body = await request(`/api/projects/${p(projectId)}/build`, { method: 'POST', body: { spec_id: specId } });
+  return body?.build;
+}
+
+export async function acceptChange(projectId, changeId) {
+  const body = await request(`/api/projects/${p(projectId)}/changes/${p(changeId)}/accept`, { method: 'POST' });
+  return body?.build;
+}
+
+/** @returns {Promise<{build: object, events: object[]}>} */
+export async function getBuildEvents(projectId, buildId, after = 0) {
+  const body = await request(`/api/projects/${p(projectId)}/builds/${p(buildId)}/events?after=${encodeURIComponent(after)}`);
+  return { build: body?.build, events: Array.isArray(body?.events) ? body.events : [] };
+}
+
+// --- The chat ----------------------------------------------------------------
+
+const EVENTS = new Set(['message', 'text', 'tool', 'spec', 'change', 'done', 'error']);
+
+function nameOf(event, payload) {
+  if (event.type !== 'message') return event.type;
+  // An unnamed event is SSE's "message"; one whose JSON says its kind is that kind.
+  const kind = payload && (payload.type ?? payload.kind);
+  return typeof kind === 'string' && EVENTS.has(kind) ? kind : 'message';
+}
+
+/**
+ * Sends a message and reads the planner's answer as it is written.
+ *
+ * Events (C4): message {message} the customer's message, saved; text {delta};
+ * tool {tool, summary}; spec {spec}; change {change}; done {message} the
+ * planner's, saved; error {code, message}.
+ *
+ * Resolves with {outcome: 'done' | 'error' | 'cut'}: 'cut' is a stream that
+ * ended, or dropped, before it said done or error. A refusal before the stream
+ * begins (429, 409, 401…) rejects with its ApiError; an abort rejects with the
+ * AbortError.
+ *
+ * @param {string} projectId
+ * @param {string} text
+ * @param {{ onMessage?, onText?, onTool?, onSpec?, onChange?, onDone?, onError? }} on
+ * @param {{ signal?: AbortSignal }} [opts]
+ */
+export async function sendMessage(projectId, text, on = {}, { signal } = {}) {
+  const res = await send(`/api/projects/${p(projectId)}/messages`, {
+    method: 'POST',
+    body: { text },
+    accept: 'text/event-stream',
+    signal,
+  });
+  const type = res.headers.get('Content-Type') || '';
+  if (!type.includes('text/event-stream') || !res.body) {
+    throw new ApiError('RAK answered in a way this page does not understand. Reload and try again.', {
+      status: res.status,
+      code: 'bad_stream',
+    });
+  }
+
+  let outcome = null;
+  const dispatch = (event) => {
+    if (outcome) return;
+    let payload = null;
+    if (event.data) {
+      try {
+        payload = JSON.parse(event.data);
+      } catch {
+        payload = null;
+      }
+    }
+    const name = nameOf(event, payload);
+    switch (name) {
+      case 'message':
+        if (payload?.message) on.onMessage?.(payload.message);
+        break;
+      case 'text': {
+        let delta = '';
+        if (payload && typeof payload === 'object' && typeof payload.delta === 'string') delta = payload.delta;
+        else if (typeof payload === 'string') delta = payload;
+        else if (payload === null) delta = event.data; // not JSON: the words themselves
+        if (delta) on.onText?.(delta);
+        break;
+      }
+      case 'tool':
+        on.onTool?.({ tool: payload?.tool ?? '', summary: payload?.summary ?? '' });
+        break;
+      case 'spec':
+        if (payload?.spec) on.onSpec?.(payload.spec);
+        break;
+      case 'change':
+        if (payload?.change) on.onChange?.(payload.change);
+        break;
+      case 'done':
+        outcome = 'done';
+        on.onDone?.(payload?.message ?? null);
+        break;
+      case 'error':
+        outcome = 'error';
+        on.onError?.({
+          code: payload?.code ?? 'error',
+          message: payload?.message || 'The planner ran into a problem.',
+        });
+        break;
+      default:
+        break;
+    }
+  };
+
+  try {
+    await readEventStream(res.body, dispatch);
+  } catch (err) {
+    if (isAbort(err) || signal?.aborted) throw err;
+    // The connection dropped mid-answer: the same as a stream that just ended.
+  }
+  return { outcome: outcome ?? 'cut' };
+}

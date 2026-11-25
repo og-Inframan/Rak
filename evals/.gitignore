@@ -1,0 +1,4 @@
+# A run's results and build logs (rak-evals writes them here).
+/results/
+/evals
+/rak-evals

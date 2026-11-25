@@ -1,0 +1,136 @@
+// Package inframan is what RAK asks of Inframan, over the inframan-go SDK
+// (sdk.go): make a project's application, run its builder agent, follow its
+// releases. RAK signs in as the service account "rak-api" (docs/plans/
+// rak-platform.md, C1).
+package inframan
+
+import (
+	"context"
+	"time"
+)
+
+type CreateApplicationInput struct {
+	// Name is the application's and its namespace's name: the project's slug.
+	Name string
+	// Repository is owner/name; the instance's GitHub App must be installed on
+	// its owner.
+	Repository       string
+	Branch           string
+	InfrastructureID string
+	// PipelineID is the infrastructure's pipeline the application is linked
+	// to: create_application takes pipelines, and the pipelines decide the
+	// infrastructure. Empty, the SDK's Platform finds the one named for RAK.
+	PipelineID string
+	// GitHubAppID is the platform's record of the GitHub App installed on
+	// the repository's owner (get_github_app_status's id, not GitHub's
+	// app_id). Empty, the SDK's Platform finds it by the owner.
+	GitHubAppID string
+}
+
+type Service struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Type is web, worker, job or agent.
+	Type string `json:"type"`
+	// AutoDomainHost is the service's automatic HTTPS address's host, once
+	// given.
+	AutoDomainHost string `json:"auto_domain_host,omitempty"`
+}
+
+type Application struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Namespace string    `json:"namespace"`
+	Status    string    `json:"status"`
+	Services  []Service `json:"services"`
+}
+
+// Agent is an agent's status: ready, running, not_released, not_connected,
+// stopped, failing or last_run_failed (Inframan's own words), and why.
+type Agent struct {
+	ServiceID    string `json:"service_id"`
+	Status       string `json:"status"`
+	StatusDetail string `json:"status_detail,omitempty"`
+}
+
+type PullRequest struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
+	State  string `json:"state"`
+}
+
+// RunStatus is an agent run's state, as Inframan says it.
+type RunStatus string
+
+const (
+	RunQueued           RunStatus = "queued"
+	RunRunning          RunStatus = "running"
+	RunAwaitingApproval RunStatus = "awaiting_approval"
+	RunSucceeded        RunStatus = "succeeded"
+	RunFailed           RunStatus = "failed"
+	RunTimedOut         RunStatus = "timed_out"
+	RunCancelled        RunStatus = "cancelled"
+	RunSkipped          RunStatus = "skipped"
+	RunBudgetReached    RunStatus = "budget_reached"
+)
+
+// Finished says the run will not change again.
+func (s RunStatus) Finished() bool {
+	switch s {
+	case RunQueued, RunRunning, RunAwaitingApproval:
+		return false
+	}
+	return true
+}
+
+type Run struct {
+	ID          string       `json:"id"`
+	Status      RunStatus    `json:"status"`
+	Summary     string       `json:"summary,omitempty"`
+	Error       string       `json:"error,omitempty"`
+	CostMicros  int64        `json:"cost_micros"`
+	PullRequest *PullRequest `json:"pull_request,omitempty"`
+	StartedAt   *time.Time   `json:"started_at,omitempty"`
+	FinishedAt  *time.Time   `json:"finished_at,omitempty"`
+}
+
+// RunEvent is a line of a run's transcript: what the builder is doing, for
+// the customer's progress view (a tool's name and a few words, never its
+// output).
+type RunEvent struct {
+	N    int    `json:"n"`
+	Kind string `json:"kind"` // text, tool, note
+	Text string `json:"text"`
+}
+
+// ReleaseStatus is a release's state: pending, running, succeeded or failed.
+type Release struct {
+	Revision  int       `json:"revision"`
+	Commit    string    `json:"commit"`
+	Status    string    `json:"status"`
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// Platform is Inframan, as RAK uses it. NewSDK implements it over the SDK; tests
+// use a fake.
+type Platform interface {
+	// CreateApplication makes the application, or returns the one of that
+	// name already made from that repository.
+	CreateApplication(ctx context.Context, in CreateApplicationInput) (Application, error)
+	Application(ctx context.Context, appID string) (Application, error)
+	Agent(ctx context.Context, serviceID string) (Agent, error)
+	RunAgent(ctx context.Context, serviceID, input string) (Run, error)
+	AgentRun(ctx context.Context, runID string) (Run, error)
+	// RunEvents is the run's transcript from offset, and the offset after it.
+	RunEvents(ctx context.Context, runID string, offset int) ([]RunEvent, int, error)
+	StopRun(ctx context.Context, runID string) error
+	// Releases is the application's releases, newest first.
+	Releases(ctx context.Context, appID string) ([]Release, error)
+	// ReleaseFailure is what went wrong in a failed release, in a few
+	// thousand characters a builder can act on: the failing step and its log's
+	// tail.
+	ReleaseFailure(ctx context.Context, appID string, revision int) (string, error)
+	Deactivate(ctx context.Context, appID string) error
+}

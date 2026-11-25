@@ -1,0 +1,133 @@
+version: v1
+# RAK, a builder of business apps (docs/plans/rak-platform.md, C5): its web
+# app, its backend, the MCP server its planner calls, the planner itself and
+# its database. Every path below is from the root of RAK's own repository
+# (og-Inframan/rak), which is this folder.
+application: rak   # immutable — managed by Inframan, do not edit
+namespace: rak     # immutable — managed by Inframan, do not edit
+
+appstore:
+  db:
+    app: postgres
+    version: "18"
+    instance_type: basic-256mb
+    storage_gi: 5
+    backup_hour_utc: 21
+
+services:
+  # The backend of RAK's web app: customers, their projects, the chat relay
+  # to the planner and the orchestrator's builds (C4). No domain: the web's
+  # nginx proxies /api/ to it. Several replicas are safe: a build is claimed
+  # under a lease.
+  api:
+    type: web
+    path: api
+    port: 8080
+    scaling: {type: "off", min_replicas: 2}
+    resources: {cpu_request: "20m", memory_request: "64Mi", cpu_limit: "500m", memory_limit: "256Mi"}
+    network:
+      readiness_probe: {path: /healthz}
+      liveness_probe: {path: /healthz}
+    build: {method: docker, dockerfile: ./Dockerfile}
+    env:
+      INFRAMAN_URL: https://inframan-802407c6.console.inframan.cloud/api
+      INFRAMAN_INSTANCE_ID: 802407c6-4d4e-4d03-8f5f-14eff3c4b2cd
+      # Prod, where every customer app runs.
+      RAK_INFRASTRUCTURE_ID: f498af8b-46c1-4a34-9c5e-c75546d1f819
+      # web's automatic address on Prod.
+      RAK_PUBLIC_URL: https://web-rak.prod-f498af8b.alpha.inframan.live
+      RAK_DEV_LOGIN: "false"
+      RAK_MAX_PROJECTS: "5"
+      # A person fills these in once they have made them (the plan's "What
+      # a person does"): the GitHub organization for customer repositories,
+      # RAK's GitHub App and its installation there, and RAK's Google OAuth
+      # client.
+      RAK_GITHUB_ORG: ""
+      RAK_GITHUB_APP_ID: ""
+      RAK_GITHUB_INSTALLATION_ID: ""
+      GOOGLE_CLIENT_ID: ""
+      # Inframan's side of every customer app: the Prod pipeline of no steps
+      # an application is made with, and the instance's GitHub App on the
+      # organization (its record's id). Empty, the api finds Prod's pipeline
+      # named rak and the GitHub App of RAK_GITHUB_ORG.
+      RAK_INFRAMAN_PIPELINE_ID: ""
+      RAK_INFRAMAN_GITHUB_APP_ID: ""
+    connections:
+      DATABASE_URL: postgres/db
+      PLANNER_URL: service/rak/planner
+    secrets:
+      RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
+      GOOGLE_CLIENT_SECRET: rak-google-client-secret
+      RAK_SESSION_SECRET: rak-session-secret
+
+  # The MCP server the planner calls through its agent gateway (C3): the
+  # api's image, built once for both, started as its other binary. It is a
+  # service of its own because the api connects to the planner, and an
+  # agent's MCP server is a deploy dependency: api ⇄ planner would be a cycle.
+  mcp:
+    type: web
+    path: api
+    port: 8080
+    start_command: exec /app/mcp
+    scaling: {type: "off", min_replicas: 2}
+    resources: {cpu_request: "10m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "128Mi"}
+    network:
+      readiness_probe: {path: /healthz}
+      liveness_probe: {path: /healthz}
+    build: {method: docker, dockerfile: ./Dockerfile}
+    connections:
+      DATABASE_URL: postgres/db
+    secrets:
+      RAK_MCP_TOKEN: rak-mcp-token
+
+  # RAK's planner: it finds out what a business needs and proposes a spec.
+  # It has no public address (only the api talks to it), no tool but RAK's
+  # four, and no way out.
+  planner:
+    type: agent
+    agent:
+      run: always
+      instructions: planner/AGENT.md
+      model: anthropic/claude-opus-5-5
+      effort: medium
+      tools: []
+      inframan: none
+      egress: []
+      mcp:
+        - name: rak                    # the planner calls them rak_get_project, …
+          target: service/rak/mcp
+          tools: [get_project, propose_spec, get_build_status, propose_change]
+          secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
+      budget: {conversation: "$3", day: "$50", month: "$300"}
+      limits:
+        # Every message comes from the api's pods, which hold each customer
+        # to 60 an hour: the visitor limit is the runtime's highest.
+        per_visitor: "100000/1h"
+        concurrency: 16
+        # A conversation the planner lost is started again with the last
+        # messages before the customer's text (6000 + 4000 characters).
+        message_chars: 12000
+        messages: 200
+    # One replica: a conversation lives in one pod, and the routing that
+    # keeps a conversation's messages on its pod is the caller's sidecar's
+    # (a DestinationRule hashing on X-Inframan-Conversation). Prod runs
+    # without zero trust, so the api has no sidecar, and a second replica
+    # would answer conversation_not_found to half of a conversation's later
+    # messages. Two once Prod runs zero trust.
+    scaling: {type: "off", min_replicas: 1}
+
+  # RAK's web app (rak/web): React behind nginx, which proxies /api/ to the
+  # api unchanged.
+  web:
+    type: web
+    path: web
+    port: 8080
+    auto_domain: true
+    scaling: {type: "off", min_replicas: 2}
+    resources: {cpu_request: "20m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "128Mi"}
+    network:
+      readiness_probe: {path: /healthz}
+      liveness_probe: {path: /healthz}
+    build: {method: docker, dockerfile: ./Dockerfile}
+    connections:
+      API_URL: service/rak/api

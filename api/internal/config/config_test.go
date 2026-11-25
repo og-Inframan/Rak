@@ -1,0 +1,142 @@
+package config
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func env(m map[string]string) Getenv { return func(k string) string { return m[k] } }
+
+func apiEnv() map[string]string {
+	return map[string]string{
+		"DATABASE_URL":               "postgres://rak@db/rak",
+		"PLANNER_URL":                "http://planner-v3-00001.rak.svc.cluster.local/",
+		"RAK_PUBLIC_URL":             "https://rak.example/",
+		"GOOGLE_CLIENT_ID":           "client.apps.googleusercontent.com",
+		"GOOGLE_CLIENT_SECRET":       "shh",
+		"RAK_SESSION_SECRET":         strings.Repeat("s", 40),
+		"INFRAMAN_URL":               "https://inframan-802407c6.console.inframan.cloud/api",
+		"INFRAMAN_INSTANCE_ID":       "802407c6-0000",
+		"RAK_INFRASTRUCTURE_ID":      "infra-prod",
+		"RAK_GITHUB_ORG":             "rak-apps",
+		"RAK_GITHUB_APP_ID":          "12345",
+		"RAK_GITHUB_INSTALLATION_ID": "678",
+		"RAK_GITHUB_APP_PRIVATE_KEY": `-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----\n`,
+	}
+}
+
+func TestTheAPIsSettings(t *testing.T) {
+	c, err := LoadAPI(env(apiEnv()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Port != 8080 || c.MaxProjects != 5 || c.DevLogin || !c.GoogleEnabled() {
+		t.Fatalf("defaults: %+v", c)
+	}
+	if c.PublicURL != "https://rak.example" || c.PlannerURL != "http://planner-v3-00001.rak.svc.cluster.local" {
+		t.Fatalf("addresses keep no trailing slash: %q %q", c.PublicURL, c.PlannerURL)
+	}
+	if !c.EngineReady() || c.GitHub.AppID != 12345 || c.GitHub.InstallationID != 678 || c.Inframan.InfrastructureID != "infra-prod" {
+		t.Fatalf("the orchestrator's: %+v %v", c.GitHub, c.EngineProblems)
+	}
+	if !strings.Contains(string(c.GitHub.PrivateKeyPEM), "KEY-----\nMIIB\n") {
+		t.Fatalf("a one-line key's \\n become line breaks: %q", c.GitHub.PrivateKeyPEM)
+	}
+	if c.SignInWarning() != nil {
+		t.Fatal("Google is on")
+	}
+}
+
+func TestWhatStopsTheAPI(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set  map[string]string
+		says string
+	}{
+		"no database":            {map[string]string{"DATABASE_URL": ""}, "DATABASE_URL is not set"},
+		"no planner":             {map[string]string{"PLANNER_URL": ""}, "PLANNER_URL is not set"},
+		"a planner of nowhere":   {map[string]string{"PLANNER_URL": "planner:8080"}, "PLANNER_URL is"},
+		"an address over http":   {map[string]string{"RAK_PUBLIC_URL": "http://rak.example"}, "must be https"},
+		"an address with a path": {map[string]string{"RAK_PUBLIC_URL": "https://rak.example/app"}, "no path"},
+		"half a Google client":   {map[string]string{"GOOGLE_CLIENT_SECRET": ""}, "needs both"},
+		"no session secret":      {map[string]string{"RAK_SESSION_SECRET": ""}, "RAK_SESSION_SECRET is not set"},
+		"a short session secret": {map[string]string{"RAK_SESSION_SECRET": "short"}, "32 at least"},
+		"dev login of maybe":     {map[string]string{"RAK_DEV_LOGIN": "maybe"}, "true or false"},
+		"no projects":            {map[string]string{"RAK_MAX_PROJECTS": "0"}, "1 or more"},
+		"a port of words":        {map[string]string{"PORT": "eighty"}, "port number"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := apiEnv()
+			for k, v := range tc.set {
+				m[k] = v
+			}
+			_, err := LoadAPI(env(m))
+			if err == nil || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("got %v, want it to say %q", err, tc.says)
+			}
+			var p Problems
+			if !errors.As(err, &p) {
+				t.Fatal("not Problems")
+			}
+		})
+	}
+}
+
+func TestEveryProblemIsSaidAtOnce(t *testing.T) {
+	_, err := LoadAPI(env(map[string]string{"PORT": "x"}))
+	var p Problems
+	if !errors.As(err, &p) || len(p) < 4 {
+		t.Fatalf("problems %v", err)
+	}
+}
+
+func TestTheOrchestratorsSettingsNeverStopTheAPI(t *testing.T) {
+	m := apiEnv()
+	delete(m, "INFRAMAN_URL")
+	m["RAK_GITHUB_APP_ID"] = "twelve"
+	m["RAK_GITHUB_APP_PRIVATE_KEY"] = "not a key"
+	c, err := LoadAPI(env(m))
+	if err != nil {
+		t.Fatalf("the web API is stopped by the orchestrator's settings: %v", err)
+	}
+	if c.EngineReady() || len(c.EngineProblems) != 3 {
+		t.Fatalf("problems %v", c.EngineProblems)
+	}
+	for _, want := range []string{"INFRAMAN_URL", "RAK_GITHUB_APP_ID", "RAK_GITHUB_APP_PRIVATE_KEY"} {
+		if !strings.Contains(strings.Join(c.EngineProblems, "|"), want) {
+			t.Errorf("no word of %s in %v", want, c.EngineProblems)
+		}
+	}
+}
+
+func TestDevelopmentWithoutGoogle(t *testing.T) {
+	m := map[string]string{
+		"DATABASE_URL": "postgres://localhost/rak", "PLANNER_URL": "http://localhost:9000",
+		"RAK_PUBLIC_URL": "http://localhost:5173", "RAK_DEV_LOGIN": "true", "INFRAMAN_TOKEN": "tok",
+	}
+	c, err := LoadAPI(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.DevLogin || c.GoogleEnabled() || c.SessionSecret != nil || c.SignInWarning() != nil {
+		t.Fatalf("development: %+v", c)
+	}
+	delete(m, "RAK_DEV_LOGIN")
+	c, _ = LoadAPI(env(m))
+	if !errors.Is(c.SignInWarning(), ErrNoSignIn) {
+		t.Fatal("no one could sign in, and nothing says so")
+	}
+}
+
+func TestTheMCPServersSettings(t *testing.T) {
+	c, err := LoadMCP(env(map[string]string{"DATABASE_URL": "postgres://db/rak", "RAK_MCP_TOKEN": strings.Repeat("t", 40), "PORT": "9090"}))
+	if err != nil || c.Port != 9090 || len(c.MCPToken) != 40 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := LoadMCP(env(map[string]string{"DATABASE_URL": "postgres://db/rak"})); err == nil || !strings.Contains(err.Error(), "RAK_MCP_TOKEN is not set") {
+		t.Fatalf("no token: %v", err)
+	}
+	if _, err := LoadMCP(env(map[string]string{"DATABASE_URL": "postgres://db/rak", "RAK_MCP_TOKEN": "short"})); err == nil {
+		t.Fatal("a short token")
+	}
+}
