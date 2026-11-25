@@ -1,0 +1,245 @@
+package orchestrator
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/og-inframan/rak/api/internal/plans"
+	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
+)
+
+// The plan sync (docs/plans/plans-and-credits.md, Plan sync) keeps each
+// project's repository in its owner's plan's shape.
+
+// fakeShape is template.ApplyShape as the tests see it: the shape written as
+// the file's last line, changed where it was not there.
+func fakeShape(t *testing.T) *[]string {
+	t.Helper()
+	var calls []string
+	applyShape = func(file []byte, app string, shape plans.Shape) ([]byte, bool, error) {
+		calls = append(calls, app+" "+shape.String())
+		line := []byte("# shape: " + shape.String() + "\n")
+		if bytes.HasSuffix(file, line) {
+			return file, false, nil
+		}
+		return append(append([]byte{}, file...), line...), true, nil
+	}
+	t.Cleanup(func() { applyShape = template.ApplyShape })
+	return &calls
+}
+
+// repoProject is a project of a customer on plan with a repository whose
+// inframan.yaml holds yaml, written with shape (its AppliedShape).
+func (e *env) repoProject(name string, plan plans.ID, shape, yaml string) store.Project {
+	e.t.Helper()
+	ctx := context.Background()
+	u, err := e.st.UpsertGoogleUser(ctx, strings.ToLower(name)+"@example.com", name, "sub-"+name)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if plan != plans.Free {
+		until := e.clock.Now().AddDate(1, 0, 0)
+		if _, _, err := e.st.SetPlan(ctx, u.ID, plan, &until, e.clock.Now()); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	p, err := e.st.CreateProject(ctx, u.ID, name)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	repo, err := e.gh.CreateRepo(ctx, p.Slug, "Made by RAK for "+name)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if yaml != "" {
+		if _, err := e.gh.PutFiles(ctx, repo.FullName, "main", map[string][]byte{"inframan.yaml": []byte(yaml)}, "RAK: the template"); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	p.RepoFullName, p.AppliedShape = repo.FullName, shape
+	if err := e.st.UpdateProject(ctx, p); err != nil {
+		e.t.Fatal(err)
+	}
+	return p
+}
+
+func (e *env) appliedShape(id string) string {
+	e.t.Helper()
+	p, err := e.st.Project(context.Background(), id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return p.AppliedShape
+}
+
+const tinyYAML = "version: v1\n# the builder's comment\napplication: x\n"
+
+func TestThePlanSyncRewritesARepositoryToItsPlansShape(t *testing.T) {
+	calls := fakeShape(t)
+	e := newBareEnv(t)
+	ctx := context.Background()
+	free := e.repoProject("Florist", plans.Free, "", tinyYAML) // made before plans
+	pro := e.repoProject("Garage", plans.Pro, "lite/always_on", tinyYAML)
+	inShape := e.repoProject("Tailor", plans.GoLive, "lite/always_on", tinyYAML)
+	commits := e.gh.commits
+
+	n, err := e.engine("w1").SyncShapes(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("took %d, %v", n, err)
+	}
+	if got := e.appliedShape(free.ID); got != "lite/always_on" {
+		t.Fatalf("Free's shape %q", got)
+	}
+	if got := e.appliedShape(pro.ID); got != "full/always_on" {
+		t.Fatalf("Pro's shape %q", got)
+	}
+	if e.appliedShape(inShape.ID) != "lite/always_on" {
+		t.Fatal("a project in its shape was changed")
+	}
+	if e.gh.file(free.RepoFullName, "inframan.yaml") != tinyYAML+"# shape: lite/always_on\n" ||
+		e.gh.file(pro.RepoFullName, "inframan.yaml") != tinyYAML+"# shape: full/always_on\n" {
+		t.Fatal("the files were not rewritten")
+	}
+	if e.gh.commits != commits+2 {
+		t.Fatalf("%d commits", e.gh.commits-commits)
+	}
+	msgs := strings.Join(e.gh.messages[len(e.gh.messages)-2:], " | ")
+	if !strings.Contains(msgs, "RAK: the Free plan's agents and hosting") || !strings.Contains(msgs, "RAK: the Pro plan's agents and hosting") {
+		t.Fatalf("the commits' messages %q", msgs)
+	}
+	for _, c := range *calls {
+		if strings.HasPrefix(c, inShape.Slug+" ") {
+			t.Fatalf("a project in its shape was read: %v", *calls)
+		}
+	}
+	// A second look finds nothing to do.
+	if n, err := e.engine("w1").SyncShapes(ctx); err != nil || n != 0 {
+		t.Fatalf("again: %d %v", n, err)
+	}
+}
+
+// Once Knative runs, Free's apps scale to zero.
+func TestThePlanSyncScalesFreeToZeroOnceKnativeIsReady(t *testing.T) {
+	fakeShape(t)
+	e := newBareEnv(t)
+	free := e.repoProject("Florist", plans.Free, "lite/always_on", tinyYAML)
+	golive := e.repoProject("Garage", plans.GoLive, "lite/always_on", tinyYAML)
+	c := e.config("w1")
+	c.KnativeReady = true
+	if n, err := New(c, e.st, e.pf, e.gh).SyncShapes(context.Background()); err != nil || n != 1 {
+		t.Fatalf("took %d, %v", n, err)
+	}
+	if e.appliedShape(free.ID) != "lite/scale_to_zero" || e.appliedShape(golive.ID) != "lite/always_on" {
+		t.Fatalf("shapes %q %q", e.appliedShape(free.ID), e.appliedShape(golive.ID))
+	}
+}
+
+func TestThePlanSyncLeavesAProjectWithABuildOrNoRepository(t *testing.T) {
+	calls := fakeShape(t)
+	e := newBareEnv(t)
+	ctx := context.Background()
+	building := e.repoProject("Florist", plans.Free, "", tinyYAML)
+	if _, err := e.st.CreateBuild(ctx, store.Build{ProjectID: building.ID, Kind: store.BuildChange}); err != nil {
+		t.Fatal(err)
+	}
+	// e.project has no repository yet.
+	if n, err := e.engine("w1").SyncShapes(ctx); err != nil || n != 0 || len(*calls) != 0 {
+		t.Fatalf("took %d, %v, %v", n, err, *calls)
+	}
+	// Its build done, it is rewritten.
+	b, _ := e.st.ActiveBuild(ctx, building.ID)
+	b.Status = store.BuildSucceeded
+	_ = e.st.UpdateBuild(ctx, b)
+	if n, _ := e.engine("w1").SyncShapes(ctx); n != 1 || e.appliedShape(building.ID) != "lite/always_on" {
+		t.Fatalf("took %d, shape %q", n, e.appliedShape(building.ID))
+	}
+}
+
+func TestThePlanSyncTakesFiveALook(t *testing.T) {
+	fakeShape(t)
+	e := newBareEnv(t)
+	ctx := context.Background()
+	var ids []string
+	for i := 0; i < 7; i++ {
+		ids = append(ids, e.repoProject(fmt.Sprintf("Shop%d", i), plans.Free, "", tinyYAML).ID)
+	}
+	eng := e.engine("w1")
+	for look, want := range []int{5, 2, 0} {
+		if n, err := eng.SyncShapes(ctx); err != nil || n != want {
+			t.Fatalf("look %d took %d, %v", look+1, n, err)
+		}
+	}
+	for _, id := range ids {
+		if e.appliedShape(id) != "lite/always_on" {
+			t.Fatalf("project %s is %q", id, e.appliedShape(id))
+		}
+	}
+}
+
+// A file in its shape already is not committed again, and the shape is
+// recorded; a file that cannot be read is tried again at the next look.
+func TestThePlanSyncRecordsAFileInShapeAndTriesAFailureAgain(t *testing.T) {
+	fakeShape(t)
+	e := newBareEnv(t)
+	ctx := context.Background()
+	shaped := e.repoProject("Florist", plans.Free, "", tinyYAML+"# shape: lite/always_on\n")
+	missing := e.repoProject("Garage", plans.Free, "", "")
+	commits := e.gh.commits
+	if _, err := e.engine("w1").SyncShapes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e.appliedShape(shaped.ID) != "lite/always_on" || e.gh.commits != commits {
+		t.Fatalf("shape %q, %d commits", e.appliedShape(shaped.ID), e.gh.commits-commits)
+	}
+	if e.appliedShape(missing.ID) != "" {
+		t.Fatal("a file that could not be read was recorded in shape")
+	}
+	if _, err := e.gh.PutFiles(ctx, missing.RepoFullName, "main", map[string][]byte{"inframan.yaml": []byte(tinyYAML)}, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := e.engine("w1").SyncShapes(ctx); n != 1 || e.appliedShape(missing.ID) != "lite/always_on" {
+		t.Fatalf("again: %d, %q", n, e.appliedShape(missing.ID))
+	}
+}
+
+// Until the template writes shapes, nothing is rewritten or recorded.
+func TestThePlanSyncWaitsForTheTemplate(t *testing.T) {
+	applyShape = func([]byte, string, plans.Shape) ([]byte, bool, error) { return nil, false, template.ErrShapeNotYet }
+	t.Cleanup(func() { applyShape = template.ApplyShape })
+	e := newBareEnv(t)
+	p := e.repoProject("Florist", plans.Free, "", tinyYAML)
+	commits := e.gh.commits
+	n, err := e.engine("w1").SyncShapes(context.Background())
+	if err != nil || n != 0 || e.appliedShape(p.ID) != "" || e.gh.commits != commits {
+		t.Fatalf("took %d, %v, shape %q", n, err, e.appliedShape(p.ID))
+	}
+}
+
+func TestRunPlanSyncLooksEveryPeriod(t *testing.T) {
+	fakeShape(t)
+	e := newBareEnv(t)
+	p := e.repoProject("Florist", plans.Free, "", tinyYAML)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var slept []time.Duration
+	c := e.config("w1")
+	c.PlanSyncEvery = 7 * time.Minute
+	c.Sleep = func(ctx context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		if len(slept) == 2 {
+			cancel()
+		}
+		return ctx.Err()
+	}
+	if err := New(c, e.st, e.pf, e.gh).RunPlanSync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(slept) != 2 || slept[0] != 7*time.Minute || e.appliedShape(p.ID) != "lite/always_on" {
+		t.Fatalf("slept %v, shape %q", slept, e.appliedShape(p.ID))
+	}
+}

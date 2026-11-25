@@ -25,6 +25,7 @@ func newNamedEnv(t *testing.T, title string) *env {
 	e := newBareEnv(t)
 	ctx := context.Background()
 	u, _ := e.st.UpsertGoogleUser(ctx, "sam@salon.example", "Sam", "sub-sam")
+	e.wellOff(u.ID)
 	var err error
 	if e.project, err = e.st.CreateProject(ctx, u.ID, firstWords); err != nil {
 		t.Fatal(err)

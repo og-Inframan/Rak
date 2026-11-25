@@ -218,6 +218,9 @@ func (w *work) runSteps(ctx context.Context) error {
 		}
 		// The run has ended, and nothing it published is left to put live.
 		w.b.CostMicros += run.CostMicros
+		if err := w.chargeRun(ctx, run); err != nil {
+			return err
+		}
 		if w.b.Task == "" {
 			w.b.RunID = ""
 			return w.advance(ctx, store.StageDone)

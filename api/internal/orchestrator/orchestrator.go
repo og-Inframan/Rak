@@ -38,6 +38,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/config"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -90,6 +91,17 @@ type Config struct {
 	// that waits holds no worker.
 	DesignWait time.Duration
 	HandBack   time.Duration
+
+	// Plans and credits (docs/plans/plans-and-credits.md). Rates turn a
+	// run's cost into the credits it is charged (plans.DefaultRates where
+	// zero). KnativeReady says the infrastructure runs Knative, so a plan's
+	// scale-to-zero hosting can be given (Plan.ShapeOn). PlanSyncEvery is how
+	// often the plan sync looks for repositories out of their owner's plan's
+	// shape (5 minutes), and PlanSyncBatch how many it rewrites a look (5).
+	Rates         plans.Rates
+	KnativeReady  bool
+	PlanSyncEvery time.Duration
+	PlanSyncBatch int
 
 	// Now and Sleep are the clock (time.Now, and a timer that ctx ends).
 	Now   func() time.Time
@@ -152,6 +164,15 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 	}
 	if cfg.HandBack <= 0 {
 		cfg.HandBack = 5 * time.Second
+	}
+	if cfg.Rates == (plans.Rates{}) {
+		cfg.Rates = plans.DefaultRates
+	}
+	if cfg.PlanSyncEvery <= 0 {
+		cfg.PlanSyncEvery = 5 * time.Minute
+	}
+	if cfg.PlanSyncBatch <= 0 {
+		cfg.PlanSyncBatch = 5
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

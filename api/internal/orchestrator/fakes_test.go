@@ -23,6 +23,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -902,8 +903,29 @@ func newBareEnv(t *testing.T) *env {
 	t.Cleanup(e.smoke.Close)
 	ctx := context.Background()
 	u, _ := e.st.UpsertGoogleUser(ctx, "ana@bakery.example", "Ana", "sub-ana")
+	e.wellOff(u.ID)
 	e.project, _ = e.st.CreateProject(ctx, u.ID, "Bakery")
 	return e
+}
+
+// wellOff puts a customer on Pro, with credits for every run a test makes:
+// the agents and hosting every repository had before plans, and a build
+// never held for credits (credits_test.go holds them).
+func (e *env) wellOff(userID string) {
+	e.t.Helper()
+	ctx := context.Background()
+	until := e.clock.Now().AddDate(100, 0, 0)
+	if _, _, err := e.st.SetPlan(ctx, userID, plans.Pro, &until, e.clock.Now()); err != nil {
+		e.t.Fatal(err)
+	}
+	// A test of the real clock reads its credits now, past the test clock's
+	// period, maybe: credits are given at both.
+	for i, at := range []time.Time{e.clock.Now(), time.Now()} {
+		if _, _, err := e.st.Charge(ctx, store.CreditEntry{UserID: userID, Milli: -1000 * plans.MilliPerCredit,
+			Ref: store.RefAdmin, RefID: fmt.Sprintf("well-off-%s-%d", userID, i), Note: "Given by a test"}, at); err != nil {
+			e.t.Fatal(err)
+		}
+	}
 }
 
 // RAK Kit, as the tests' orchestrator knows it.
