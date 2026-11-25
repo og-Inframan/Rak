@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, request, setUnauthorizedHandler } from './client.js';
-import { getBuildEvents, sendMessage, startBuild } from './rak.js';
+import { acceptChange, buildWithDesign, choosePalette, designURL, getBuildEvents, sendAnswers, sendMessage } from './rak.js';
 import { event, json, mockFetch, sse } from '../test/helpers.jsx';
 
 afterEach(() => {
@@ -14,21 +14,21 @@ describe('the api client', () => {
       'POST /api/projects/p1/build': json({ build: { id: 'b1' } }, { status: 202 }),
     });
     await request('/api/projects');
-    await startBuild('p1', 's1');
+    await buildWithDesign('p1', 's1', 15);
     expect(calls[0].headers.get('X-RAK')).toBeNull();
     expect(calls[0].init.credentials).toBe('same-origin');
     expect(calls[1].method).toBe('POST');
     expect(calls[1].headers.get('X-RAK')).toBe('1');
     expect(calls[1].headers.get('Content-Type')).toBe('application/json');
     expect(calls[1].init.credentials).toBe('same-origin');
-    expect(calls[1].body).toEqual({ spec_id: 's1' });
+    expect(calls[1].body).toEqual({ spec_id: 's1', design_id: 15 });
   });
 
   it("turns {error, code} into an ApiError with the backend's words", async () => {
     mockFetch({
       'POST /api/projects/p1/build': json({ error: 'A build is already running.', code: 'build_running' }, { status: 409 }),
     });
-    const err = await startBuild('p1', 's1').catch((e) => e);
+    const err = await buildWithDesign('p1', 's1', 15).catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err.message).toBe('A build is already running.');
     expect(err.code).toBe('build_running');
@@ -151,5 +151,56 @@ describe('sending a message', () => {
     const err = await sendMessage('p1', 'Hi', handlers()).catch((e) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ status: 429, code: 'rate_limited', retryAfter: 120 });
+  });
+});
+
+describe('the design flow', () => {
+  it('sends answers to a questions card, streaming the answer as a message does', async () => {
+    const stream = sse([
+      event('message', { message: { id: 13, role: 'user', kind: 'answers', text: '**Who?** Both' } }),
+      event('text', { delta: 'Thanks.' }),
+      event('done', { message: { id: 14, role: 'assistant', text: 'Thanks.' } }),
+    ]);
+    const { calls } = mockFetch({ 'POST /api/projects/p1/messages': () => stream.response });
+    const on = { onMessage: vi.fn(), onText: vi.fn(), onDone: vi.fn() };
+    const answers = [{ question_id: 'who', choices: ['Both'], other: '' }];
+    expect(await sendAnswers('p1', 12, answers, on)).toEqual({ outcome: 'done' });
+    expect(calls[0].body).toEqual({ answers: { message_id: 12, answers } });
+    expect(calls[0].headers.get('Accept')).toBe('text/event-stream');
+    expect(on.onMessage).toHaveBeenCalledWith({ id: 13, role: 'user', kind: 'answers', text: '**Who?** Both' });
+    expect(on.onText).toHaveBeenCalledWith('Thanks.');
+  });
+
+  it('chooses a palette, and reads the background build and each design card as they come', async () => {
+    const design = { id: 16, role: 'assistant', kind: 'design', data: { name: 'Search first', has_html: true } };
+    const stream = sse([
+      event('message', { message: { id: 15, role: 'user', kind: 'choice', data: { message_id: 14, index: 1 } } }),
+      event('build', { build: { id: 'b1', kind: 'initial', spec_id: '', status: 'queued' } }),
+      event('card', { message: design }),
+      event('done', { message: { id: 19, role: 'assistant', text: 'Here are three.' } }),
+    ]);
+    const { calls } = mockFetch({ 'POST /api/projects/p1/messages': () => stream.response });
+    const on = { onMessage: vi.fn(), onBuild: vi.fn(), onCard: vi.fn(), onDone: vi.fn() };
+    expect(await choosePalette('p1', 14, 1, on)).toEqual({ outcome: 'done' });
+    expect(calls[0].body).toEqual({ choose: { message_id: 14, index: 1 } });
+    expect(calls[0].headers.get('X-RAK')).toBe('1');
+    expect(on.onBuild).toHaveBeenCalledWith({ id: 'b1', kind: 'initial', spec_id: '', status: 'queued' });
+    expect(on.onCard).toHaveBeenCalledWith(design);
+    expect(on.onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it("says where a design's page is, for its iframe", () => {
+    expect(designURL('p1', 16)).toBe('/api/projects/p1/designs/16');
+    expect(designURL('p/1', 16)).toBe('/api/projects/p%2F1/designs/16');
+  });
+
+  it('reads an accepted change that waits for the build running now', async () => {
+    const waiting = { id: 'b3', kind: 'step', step: 2, status: 'running' };
+    mockFetch({
+      'POST /api/projects/p1/changes/c1/accept': json({ change: { id: 'c1', status: 'accepted' }, waits_for: waiting }, { status: 202 }),
+      'POST /api/projects/p1/changes/c2/accept': json({ build: { id: 'b4', kind: 'change' } }, { status: 202 }),
+    });
+    expect(await acceptChange('p1', 'c1')).toEqual({ build: null, change: { id: 'c1', status: 'accepted' }, waitsFor: waiting });
+    expect(await acceptChange('p1', 'c2')).toEqual({ build: { id: 'b4', kind: 'change' }, change: null, waitsFor: null });
   });
 });

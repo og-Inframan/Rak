@@ -68,14 +68,32 @@ export async function getMessages(id) {
   return body?.messages ?? [];
 }
 
-export async function startBuild(projectId, specId) {
-  const body = await request(`/api/projects/${p(projectId)}/build`, { method: 'POST', body: { spec_id: specId } });
+/**
+ * Build with this design: the spec accepted with a design card of the chat
+ * (its message ID), and its build queued or the background build given it.
+ * @returns {Promise<object>} the build
+ */
+export async function buildWithDesign(projectId, specId, designId) {
+  const body = await request(`/api/projects/${p(projectId)}/build`, {
+    method: 'POST',
+    body: { spec_id: specId, design_id: designId },
+  });
   return body?.build;
 }
 
+/**
+ * Accepts a change. With no build running its build starts ({build}); while
+ * one runs the change waits for it ({change, waitsFor}), and runs next.
+ * @returns {Promise<{build: object | null, change: object | null, waitsFor: object | null}>}
+ */
 export async function acceptChange(projectId, changeId) {
   const body = await request(`/api/projects/${p(projectId)}/changes/${p(changeId)}/accept`, { method: 'POST' });
-  return body?.build;
+  return { build: body?.build ?? null, change: body?.change ?? null, waitsFor: body?.waits_for ?? null };
+}
+
+/** Where a design card's page is, for an iframe: the api serves it sandboxed. */
+export function designURL(projectId, messageId) {
+  return `/api/projects/${p(projectId)}/designs/${p(messageId)}`;
 }
 
 /** @returns {Promise<{build: object, events: object[]}>} */
@@ -86,7 +104,7 @@ export async function getBuildEvents(projectId, buildId, after = 0) {
 
 // --- The chat ----------------------------------------------------------------
 
-const EVENTS = new Set(['message', 'text', 'tool', 'spec', 'change', 'done', 'error']);
+const EVENTS = new Set(['message', 'text', 'tool', 'spec', 'change', 'card', 'build', 'done', 'error']);
 
 function nameOf(event, payload) {
   if (event.type !== 'message') return event.type;
@@ -96,11 +114,14 @@ function nameOf(event, payload) {
 }
 
 /**
- * Sends a message and reads the planner's answer as it is written.
+ * Posts to the conversation and reads the planner's answer as it is written.
+ * The body is one of {text}, {answers} or {choose} (docs/plans/design-flow.md).
  *
- * Events (C4): message {message} the customer's message, saved; text {delta};
- * tool {tool, summary}; spec {spec}; change {change}; done {message} the
- * planner's, saved; error {code, message}.
+ * Events: message {message} the customer's message, saved; text {delta};
+ * tool {tool, summary}; spec {spec}; change {change}; card {message} a card
+ * the planner made, saved (a design without its HTML); build {build} the
+ * background build a palette choice started; done {message} the planner's,
+ * saved; error {code, message}.
  *
  * Resolves with {outcome: 'done' | 'error' | 'cut'}: 'cut' is a stream that
  * ended, or dropped, before it said done or error. A refusal before the stream
@@ -108,14 +129,14 @@ function nameOf(event, payload) {
  * AbortError.
  *
  * @param {string} projectId
- * @param {string} text
- * @param {{ onMessage?, onText?, onTool?, onSpec?, onChange?, onDone?, onError? }} on
+ * @param {object} body
+ * @param {{ onMessage?, onText?, onTool?, onSpec?, onChange?, onCard?, onBuild?, onDone?, onError? }} on
  * @param {{ signal?: AbortSignal }} [opts]
  */
-export async function sendMessage(projectId, text, on = {}, { signal } = {}) {
+async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
   const res = await send(`/api/projects/${p(projectId)}/messages`, {
     method: 'POST',
-    body: { text },
+    body,
     accept: 'text/event-stream',
     signal,
   });
@@ -160,6 +181,12 @@ export async function sendMessage(projectId, text, on = {}, { signal } = {}) {
       case 'change':
         if (payload?.change) on.onChange?.(payload.change);
         break;
+      case 'card':
+        if (payload?.message) on.onCard?.(payload.message);
+        break;
+      case 'build':
+        if (payload?.build) on.onBuild?.(payload.build);
+        break;
       case 'done':
         outcome = 'done';
         on.onDone?.(payload?.message ?? null);
@@ -183,4 +210,29 @@ export async function sendMessage(projectId, text, on = {}, { signal } = {}) {
     // The connection dropped mid-answer: the same as a stream that just ended.
   }
   return { outcome: outcome ?? 'cut' };
+}
+
+/** Sends the customer's words, and streams the answer (streamAnswer). */
+export function sendMessage(projectId, text, on, opts) {
+  return streamAnswer(projectId, { text }, on, opts);
+}
+
+/**
+ * Sends the answers to a questions card, and streams the answer. Every
+ * question is sent: a skipped one with no choices and no "other".
+ * @param {number} messageId the questions card's message
+ * @param {Array<{question_id: string, choices: string[], other: string}>} answers
+ */
+export function sendAnswers(projectId, messageId, answers, on, opts) {
+  return streamAnswer(projectId, { answers: { message_id: messageId, answers } }, on, opts);
+}
+
+/**
+ * Chooses a palette of a palettes card, and streams the answer: the
+ * background build's `build`, then the planner's designs as `card`s.
+ * @param {number} messageId the palettes card's message
+ * @param {number} index the palette's place in it, from 0
+ */
+export function choosePalette(projectId, messageId, index, on, opts) {
+  return streamAnswer(projectId, { choose: { message_id: messageId, index } }, on, opts);
 }

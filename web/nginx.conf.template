@@ -9,6 +9,27 @@ map $http_x_forwarded_proto $rak_forwarded_proto {
     ''      $scheme;
 }
 
+# Framing. RAK's page frames one thing, a design's page, which the api serves
+# (/api/projects/:id/designs/:messageId) with its own Content-Security-Policy
+# (sandbox; frame-ancestors 'self') and X-Frame-Options: SAMEORIGIN. What the
+# api sends of these two stands: nginx adds its own only to a response that
+# has none (an empty value is a header nginx does not add). The page's own
+# are DENY and frame-ancestors 'none'; the api's other answers say SAMEORIGIN.
+map $uri $rak_frame_default {
+    ~^/api/ "SAMEORIGIN";
+    default "DENY";
+}
+
+map $upstream_http_x_frame_options $rak_frame_options {
+    ''      $rak_frame_default;
+    default "";
+}
+
+map $upstream_http_content_security_policy $rak_csp {
+    ''      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+    default "";
+}
+
 server {
     listen 8080;
     server_name _;
@@ -19,12 +40,14 @@ server {
     charset utf-8;
 
     # Every response below carries these: a location that sets headers of its
-    # own would drop them, so none does.
+    # own would drop them, so none does. The two framing headers are the
+    # maps' above: the api's own where it sent them (a design's page, framed
+    # by RAK's page), else RAK's.
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-    add_header X-Frame-Options "DENY" always;
+    add_header X-Frame-Options $rak_frame_options always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+    add_header Content-Security-Policy $rak_csp always;
 
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml;
