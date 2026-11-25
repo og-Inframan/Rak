@@ -77,9 +77,19 @@
 // that user, and the other way round, and a Google sign-in whose verified
 // email is already a user's is that user.
 //
-// The admin page is internal/admin's: behind its PIN, which is no user, or
-// behind the staff's sign-in, which is this package's sign-in held to the
-// people ADMIN_STAFF lists (admin.Guard.Require uses CurrentUser).
+// # The staff
+//
+// The admin page is internal/admin's, behind a PIN (no user) or behind the
+// staff's sign-in: this package's sign-in, held to the people the api's
+// ADMIN_STAFF setting lists, Google emails and Indian mobile numbers
+// separated by commas, " (owner)" after an owner's:
+//
+//	ADMIN_STAFF: "asha.bakes@gmail.com (owner), +91 98765 43210"
+//
+// Wrap the staff's routes in a.Admin.Require, and what only an owner may do
+// in a.Admin.RequireOwner, never in RequireUser (which lets anyone signed in
+// through). GET /api/admin/check answers whether the person signed in is on
+// the staff, and an owner; internal/admin's doc says the rest.
 //
 // # Uploads
 //
