@@ -29,11 +29,41 @@ describe('the landing page', () => {
     }
     expect(screen.queryByRole('form', { name: 'Development sign-in' })).not.toBeInTheDocument();
     // Someone who doesn't yet know what to build has a way in of their own.
-    expect(screen.getByRole('heading', { level: 2, name: 'Not sure what to build?' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Start from what you have' })).toHaveAttribute(
+    const ideas = within(screen.getByRole('region', { name: 'Don’t know what to build? Tell RAK what you have.' }));
+    expect(ideas.getByRole('link', { name: 'Start from what you have' })).toHaveAttribute(
       'href',
       '/signin?next=%2Fprojects%3Fstart%3Dhave',
     );
+  });
+
+  it('plays the planner’s ideas for what someone has, a business at a time', async () => {
+    mockFetch({ 'GET /api/me': signedOut(), 'GET /api/auth/config': json({ google: true, dev_login: false }) });
+    const user = userEvent.setup();
+    renderApp('/');
+    const ideas = within(await screen.findByRole('region', { name: 'Don’t know what to build? Tell RAK what you have.' }));
+    const beats = within(ideas.getByRole('list', { name: 'What happens' }));
+    expect(beats.getAllByRole('button').map((b) => b.textContent)).toEqual([
+      '1Say what you have',
+      '2RAK answers with apps, one problem each',
+      '3It says which it would start with',
+      '4You pick, and it plans and builds',
+    ]);
+    expect(ideas.getByText('A medical shop and clinic')).toBeInTheDocument();
+    expect(ideas.getByText(/appointments and a live token board/)).toBeInTheDocument();
+
+    // Each business can be shown; the step beside it says where it has got.
+    const businesses = within(ideas.getByRole('group', { name: 'Show a business' }));
+    await user.click(ideas.getByRole('button', { name: 'Pause the example' }));
+    await user.click(businesses.getByRole('button', { name: 'Dairy' }));
+    expect(businesses.getByRole('button', { name: 'Dairy' })).toHaveAttribute('aria-pressed', 'true');
+    expect(ideas.getByText('A family dairy')).toBeInTheDocument();
+    expect(ideas.getByText(/daily milk orders, placed on their phones/)).toBeInTheDocument();
+    // Paused, a business is shown with its ideas in and the one to start with picked.
+    expect(beats.getByRole('button', { name: /It says which it would start with/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(ideas.getByText('I’d start here')).toBeInTheDocument();
+    await user.click(beats.getByRole('button', { name: /You pick, and it plans and builds/ }));
+    expect(ideas.getByText(/Which would you like/)).toBeInTheDocument();
+    expect(ideas.getByText('Daily orders')).toBeInTheDocument();
   });
 
   it('offers the development sign-in where the backend allows it, and signs in with it', async () => {

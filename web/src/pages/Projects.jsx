@@ -4,6 +4,7 @@ import { createProject, listProjects } from '../api/rak.js';
 import { Page } from '../components/Layout.jsx';
 import Dialog from '../components/Dialog.jsx';
 import Icon from '../components/Icon.jsx';
+import IdeaCard from '../components/IdeaCard.jsx';
 import { Badge, Button, ErrorNote, Skeleton } from '../components/ui.jsx';
 import { displayURL, safeHref, timeAgo } from '../lib/format.js';
 import { projectStatus } from '../lib/words.js';
@@ -31,6 +32,18 @@ export const STARTS = [
     examples: ['tuition class', 'dairy', 'temple trust', 'kirana shop'],
   },
 ];
+
+/**
+ * For each example of what someone has, one idea of the kind the planner
+ * offers: a problem in their place and an app RAK makes for it. A hint of
+ * what comes after the first message, not a promise of what it will say.
+ */
+const HAVE_HINTS = {
+  'tuition class': { problem: 'Parents call to ask which batch has room', app: 'Batch sign-ups, with seats left' },
+  dairy: { problem: 'Milk orders come in by phone at 6 am', app: 'Daily milk orders, placed on their phones' },
+  'temple trust': { problem: 'Donations are noted by hand in a register', app: 'Donations recorded, each with a receipt to print' },
+  'kirana shop': { problem: 'Orders by phone get mixed up at the counter', app: 'Orders for pickup, with a UPI QR to pay' },
+};
 
 /** The chat's first words for a start and, where one was picked, an example. */
 export function startingWords(start, example) {
@@ -135,6 +148,12 @@ function NewProjectDialog({ open, onClose, initialStart = null }) {
                   {e}
                 </button>
               ))}
+            </div>
+          ) : null}
+          {start === 'have' ? (
+            <div className="start-ideas">
+              <p className="start-ideas-lede">The planner answers with ideas like this, each a problem it would solve:</p>
+              <IdeaCard key={example ?? 'none'} className="is-hint" {...HAVE_HINTS[example ?? 'tuition class']} />
             </div>
           ) : null}
           <p className="start-note">
