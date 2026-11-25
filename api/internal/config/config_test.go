@@ -71,17 +71,18 @@ func TestWhatStopsTheAPI(t *testing.T) {
 		set  map[string]string
 		says string
 	}{
-		"no database":            {map[string]string{"DATABASE_URL": ""}, "DATABASE_URL is not set"},
-		"no planner":             {map[string]string{"PLANNER_URL": ""}, "PLANNER_URL is not set"},
-		"a planner of nowhere":   {map[string]string{"PLANNER_URL": "planner:8080"}, "PLANNER_URL is"},
-		"an address over http":   {map[string]string{"RAK_PUBLIC_URL": "http://rak.example"}, "must be https"},
-		"an address with a path": {map[string]string{"RAK_PUBLIC_URL": "https://rak.example/app"}, "no path"},
-		"half a Google client":   {map[string]string{"GOOGLE_CLIENT_SECRET": ""}, "needs both"},
-		"no session secret":      {map[string]string{"RAK_SESSION_SECRET": ""}, "RAK_SESSION_SECRET is not set"},
-		"a short session secret": {map[string]string{"RAK_SESSION_SECRET": "short"}, "32 at least"},
-		"dev login of maybe":     {map[string]string{"RAK_DEV_LOGIN": "maybe"}, "true or false"},
-		"no projects":            {map[string]string{"RAK_MAX_PROJECTS": "0"}, "1 or more"},
-		"a port of words":        {map[string]string{"PORT": "eighty"}, "port number"},
+		"no database":               {map[string]string{"DATABASE_URL": ""}, "DATABASE_URL is not set"},
+		"no planner":                {map[string]string{"PLANNER_URL": ""}, "PLANNER_URL is not set"},
+		"a planner of nowhere":      {map[string]string{"PLANNER_URL": "planner:8080"}, "PLANNER_URL is"},
+		"an address over http":      {map[string]string{"RAK_PUBLIC_URL": "http://rak.example"}, "must be https"},
+		"an address with a path":    {map[string]string{"RAK_PUBLIC_URL": "https://rak.example/app"}, "no path"},
+		"half a Google client":      {map[string]string{"GOOGLE_CLIENT_SECRET": ""}, "needs both"},
+		"no session secret":         {map[string]string{"RAK_SESSION_SECRET": ""}, "RAK_SESSION_SECRET is not set"},
+		"a short session secret":    {map[string]string{"RAK_SESSION_SECRET": "short"}, "32 at least"},
+		"dev login of maybe":        {map[string]string{"RAK_DEV_LOGIN": "maybe"}, "true or false"},
+		"steps in one run of maybe": {map[string]string{"RAK_STEPS_IN_ONE_RUN": "maybe"}, "true or false"},
+		"no projects":               {map[string]string{"RAK_MAX_PROJECTS": "0"}, "1 or more"},
+		"a port of words":           {map[string]string{"PORT": "eighty"}, "port number"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := apiEnv()
@@ -159,5 +160,18 @@ func TestTheMCPServersSettings(t *testing.T) {
 	}
 	if _, err := LoadMCP(env(map[string]string{"DATABASE_URL": "postgres://db/rak", "RAK_MCP_TOKEN": "short"})); err == nil {
 		t.Fatal("a short token")
+	}
+}
+
+// The steps after the first are built in one run only where RAK is set to
+// (docs/plans/builder-loop.md): off unless RAK_STEPS_IN_ONE_RUN says true.
+func TestTheStepsInOneRunAreOffUnlessSet(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "false": false, "true": true, "1": true, " true ": true} {
+		m := apiEnv()
+		m["RAK_STEPS_IN_ONE_RUN"] = v
+		c, err := LoadAPI(env(m))
+		if err != nil || c.StepsInOneRun != want {
+			t.Errorf("RAK_STEPS_IN_ONE_RUN=%q read as %v, %v", v, c.StepsInOneRun, err)
+		}
 	}
 }
