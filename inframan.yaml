@@ -42,7 +42,7 @@ services:
       # a person does"): the GitHub organization for customer repositories,
       # RAK's GitHub App and its installation there, and RAK's Google OAuth
       # client.
-      RAK_GITHUB_ORG: og-Inframan
+      RAK_GITHUB_ORG: Rakthesoftwarebuilder
       RAK_GITHUB_APP_ID: ""
       RAK_GITHUB_INSTALLATION_ID: ""
       GOOGLE_CLIENT_ID: 106214098701-bchcc0822oqbhin3g8u762vl8d6g4qkl.apps.googleusercontent.com
