@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+
 // Six example apps, each a lit card holding a small screen of that app in a
 // look of its own: the range of what RAK makes. The businesses are made up and
 // each card says it is an example; a screen is a picture of the app, so a
@@ -216,12 +218,35 @@ export const EXAMPLES = [
   { key: 'shop', name: 'Sharma General Store', what: 'Orders paid with a UPI QR code for the amount.', Screen: Shop },
 ];
 
+/** Each card's bulb comes on as the card comes into view. The cards are always there. */
+function useLampsComeOn(list) {
+  useEffect(() => {
+    const el = list.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return undefined;
+    el.classList.add('is-waiting');
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          entry.target.classList.add('is-lit');
+          io.unobserve(entry.target);
+        }
+      },
+      { threshold: 0.35 },
+    );
+    el.querySelectorAll('.example').forEach((li) => io.observe(li));
+    return () => io.disconnect();
+  }, [list]);
+}
+
 export default function Examples() {
+  const list = useRef(null);
+  useLampsComeOn(list);
   return (
     <div className="examples-scroll" role="region" aria-label="Example apps" tabIndex={0}>
-      <ul className="examples">
-        {EXAMPLES.map(({ key, name, what, Screen }) => (
-          <li key={key} className={`example is-${key}`}>
+      <ul ref={list} className="examples">
+        {EXAMPLES.map(({ key, name, what, Screen }, i) => (
+          <li key={key} className={`example is-${key}`} style={{ '--i': i % 3 }}>
             <figure className="example-card">
               <div className="example-lamp" aria-hidden="true">
                 <Screen />

@@ -64,7 +64,9 @@ function ShowPhotos() {
         <rect x="11" y="30" width="9" height="8" fill="#e6b26a" />
         <rect x="36" y="30" width="9" height="8" fill="#e6b26a" />
       </svg>
-      <span className="show-add">+</span>
+      <span className="show-add">
+        <Icon name="plus" size={20} />
+      </span>
     </span>
   );
 }
@@ -254,8 +256,7 @@ export default function Landing() {
               The app you need, <em>built for you.</em>
             </h1>
             <p className="lede">
-              For your shop, salon, clinic, club, school or idea. Tell RAK what you need and pick a look; your app is
-              made step by step and goes live at its own address.
+              Tell RAK what your shop, salon or club needs, pick a look, and watch your app go live at its own address.
             </p>
             <SignInOptions next="/projects" />
             <p className="fineprint">No code to write, and nothing to set up.</p>

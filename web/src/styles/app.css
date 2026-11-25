@@ -117,7 +117,7 @@
   --glow: rgba(214, 132, 20, 0.32);
   --glow-faint: rgba(214, 132, 20, 0.12);
   --bulb-glow: #ff9f1a;
-  --bulb-cap: #a39888;
+  --bulb-cap: #8f8270;
   --bulb-off: #ddd8cf;
   --bubble: #fff1da;
   --bubble-line: #f0d6a8;
@@ -1072,6 +1072,11 @@ select {
 
 .bulb.is-pale .bulb-glass {
   fill: var(--bulb-pale);
+}
+
+:root[data-theme='light'] .bulb-glass {
+  stroke: #d98a1c;
+  stroke-width: 0.9;
 }
 
 .bulb-shine {
@@ -2531,6 +2536,25 @@ body:has(.landing) .site-header-inner {
   background: var(--glow-faint);
   filter: blur(30px);
   pointer-events: none;
+}
+
+/* Not lit yet: the bulb off, its light not yet on the screen under it. */
+.example-lamp::before,
+.example-lamp::after {
+  transition:
+    background-color var(--t-4) ease,
+    box-shadow var(--t-4) ease,
+    opacity 1.2s var(--ease);
+  transition-delay: calc(var(--i, 0) * 160ms);
+}
+
+.examples.is-waiting .example:not(.is-lit) .example-lamp::before {
+  background: var(--bulb-off);
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.examples.is-waiting .example:not(.is-lit) .example-lamp::after {
+  opacity: 0;
 }
 
 .example-card:hover .example-lamp {
@@ -5571,7 +5595,7 @@ span.project-card-live {
 }
 
 .seg {
-  min-height: 40px;
+  min-height: 44px;
   min-width: 96px;
   border: 0;
   border-radius: 999px;
