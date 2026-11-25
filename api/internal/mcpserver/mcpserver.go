@@ -423,7 +423,9 @@ var tools = []tool{
 		Name: "get_build_status",
 		Description: "Reads the project's newest build: its status (queued, running, succeeded, failed or cancelled, or " +
 			"none), the stage it is at, the step it builds (step 2 of 4: List your shop), its last ten progress " +
-			"lines, the app's live address and any error, in words the customer can read.",
+			"lines, the app's live address and any error, in words the customer can read. Where one run builds " +
+			"the steps after the first, each going live as it goes, step says the one it is at and how many are " +
+			"live, and live_steps counts them.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -792,21 +794,46 @@ func (s *server) stepWords(ctx context.Context, b store.Build) (string, error) {
 	if b.Kind != store.BuildSteps {
 		return words, nil
 	}
-	// One run builds the steps from its first: say which it is at, and how
-	// many are live.
-	run := fmt.Sprintf("one run builds steps %d to %d, and steps 1 to %d are live", b.FirstStep, spec.StepCount(), liveSteps(b))
-	if liveSteps(b) == 1 {
-		run = fmt.Sprintf("one run builds steps %d to %d, and step 1 is live", b.FirstStep, spec.StepCount())
+	return stepsRunWords(b, spec, words), nil
+}
+
+// stepsRunWords is what a steps build is doing, words its step: one run
+// builds its steps, each live as it goes, so it says the task it is at and
+// how many steps are live.
+func stepsRunWords(b store.Build, spec store.Spec, words string) string {
+	total, live := spec.StepCount(), liveSteps(b)
+	span := fmt.Sprintf("steps %d to %d", b.FirstStep, total)
+	if b.FirstStep >= total {
+		span = fmt.Sprintf("step %d", total)
 	}
+	liveWords := fmt.Sprintf("steps 1 to %d are live", live)
 	switch {
-	case b.Task == store.TaskChange || (b.Task == store.TaskFix && b.TaskChangeID != ""):
-		return fmt.Sprintf("a change the customer accepted, before %s (%s)", words, run), nil
-	case b.Task == store.TaskFix:
-		return fmt.Sprintf("fixing the release of %s (%s)", words, run), nil
-	case b.Task == "" || b.Status == store.BuildSucceeded:
-		return fmt.Sprintf("steps 1 to %d are live; the run is ending", liveSteps(b)), nil
+	case live >= total:
+		liveWords = fmt.Sprintf("all %d steps are live", total)
+	case live == 1:
+		liveWords = "step 1 is live"
 	}
-	return fmt.Sprintf("%s (%s)", words, run), nil
+	run := fmt.Sprintf("one run builds %s, and %s", span, liveWords)
+	ended := b.Status != store.BuildQueued && b.Status != store.BuildRunning
+	changing := b.Task == store.TaskChange || (b.Task == store.TaskFix && b.TaskChangeID != "")
+	switch {
+	case ended && b.Status == store.BuildSucceeded, !ended && b.Task == "":
+		if live >= total {
+			return fmt.Sprintf("all %d steps are live; the run has ended or is ending", total)
+		}
+		return fmt.Sprintf("%s; the run has ended, and the next goes on from step %d", liveWords, live+1)
+	case ended && changing:
+		return fmt.Sprintf("a change the customer accepted, which did not go live (%s)", run)
+	case ended:
+		return fmt.Sprintf("%s, which did not go live (%s)", words, run)
+	case changing && live >= total:
+		return fmt.Sprintf("a change the customer accepted (%s)", run)
+	case changing:
+		return fmt.Sprintf("a change the customer accepted, before %s (%s)", words, run)
+	case b.Task == store.TaskFix:
+		return fmt.Sprintf("fixing the release of %s (%s)", words, run)
+	}
+	return fmt.Sprintf("%s (%s)", words, run)
 }
 
 type eventView struct {
@@ -840,6 +867,10 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 		return refusal(unreadable)
 	}
 	out["status"], out["stage"], out["events"], out["step"] = string(b.Status), string(b.Stage), views, step
+	if b.Kind == store.BuildSteps {
+		// The steps it has put live, with the steps before its first.
+		out["live_steps"] = liveSteps(b)
+	}
 	if b.Error != "" {
 		out["error"] = b.Error
 	}

@@ -323,3 +323,56 @@ func TestAWaitEndsAsTheServerStops(t *testing.T) {
 		t.Fatalf("as the server stops: %v %v after %d polls", isErr, res, f.slept-start)
 	}
 }
+
+// get_build_status and get_project tell the truth of a steps build: the
+// task its run is at, and how many steps are live.
+func TestABuildOfTheStepsInOneRunSaysWhereItIs(t *testing.T) {
+	f := newBuilderFixture(t)
+	f.conv = "conv-1"
+	ctx := context.Background()
+	b := f.steps(t, "run-1")
+	status := func() map[string]any {
+		t.Helper()
+		_, isErr, res := toolResult(t, f.post(t, call("get_build_status", nil), map[string]string{AgentHeader: "rak/planner"}))
+		if isErr {
+			t.Fatalf("get_build_status: %v", res)
+		}
+		return res
+	}
+	if res := status(); res["step"] != "step 2 of 3: Ana's orders (one run builds steps 2 to 3, and step 1 is live)" || res["live_steps"] != float64(1) {
+		t.Fatalf("at its first task: %v", res)
+	}
+	// Step 2 live; a change taken before step 3.
+	c, _ := f.st.ProposeChange(ctx, f.project.ID, "Show prices in rupees.")
+	c, _ = f.st.AcceptChange(ctx, c.ID)
+	got, _ := f.st.Build(ctx, b.ID)
+	got.LiveThrough, got.TasksLive, got.Step, got.Task, got.TaskChangeID, got.TaskSeq = 2, 1, 3, store.TaskChange, c.ID, 2
+	f.set(t, got)
+	if res := status(); res["step"] != "a change the customer accepted, before step 3 of 3: Gallery (one run builds steps 2 to 3, and steps 1 to 2 are live)" ||
+		res["live_steps"] != float64(2) {
+		t.Fatalf("at a change: %v", res)
+	}
+	// Step 3's release failed: the run fixes it.
+	got.Task, got.TaskChangeID, got.TaskError, got.TaskSeq = store.TaskFix, "", "npm ERR!", 4
+	f.set(t, got)
+	if res := status(); res["step"] != "fixing the release of step 3 of 3: Gallery (one run builds steps 2 to 3, and steps 1 to 2 are live)" {
+		t.Fatalf("at a fix: %v", res)
+	}
+	_, _, proj := toolResult(t, f.post(t, call("get_project", nil), map[string]string{AgentHeader: "rak/planner"}))
+	if bv, _ := proj["build"].(map[string]any); bv["kind"] != "steps" || bv["live_steps"] != float64(2) ||
+		!strings.HasPrefix(bv["step"].(string), "fixing the release of step 3 of 3") {
+		t.Fatalf("get_project's build: %v", proj["build"])
+	}
+	// Every step live, the run ending.
+	got.LiveThrough, got.Task, got.TaskError, got.TaskSeq = 3, "", "", 5
+	f.set(t, got)
+	if res := status(); res["step"] != "all 3 steps are live; the run has ended or is ending" || res["live_steps"] != float64(3) {
+		t.Fatalf("all live: %v", res)
+	}
+	// A build that failed at a step says it did not go live.
+	got.LiveThrough, got.Step, got.Task, got.Status = 2, 3, store.TaskFix, store.BuildFailed
+	f.set(t, got)
+	if res := status(); res["status"] != "failed" || res["step"] != "step 3 of 3: Gallery, which did not go live (one run builds steps 2 to 3, and steps 1 to 2 are live)" {
+		t.Fatalf("failed: %v", res)
+	}
+}
