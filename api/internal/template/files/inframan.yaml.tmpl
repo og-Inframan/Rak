@@ -167,8 +167,8 @@ services:
           rolls out: scheduled work must run once across them, and live updates
           must reach the visitors of both. .rak/platform.md says how, with the
           other facts of where the app runs.
-        - Packages come from npm's registry and Go's module proxy, the only
-          sources this run can reach.
+        - Packages come from npm's registry and Go's module proxy alone: this
+          run reaches no other source of them.
 
         Admin, unless SPEC.md's Admin section says None: its `Access:` says how
         /admin is entered. With PIN (or a `PIN:` line alone), the PIN goes in
