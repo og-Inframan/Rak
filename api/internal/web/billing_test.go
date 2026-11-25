@@ -189,7 +189,7 @@ func (c *customer) verify(orderID, paymentID, signature string) (int, verifiedAc
 	raw, _ := io.ReadAll(resp.Body)
 	var out struct {
 		Account verifiedAccount `json:"account"`
-		Code    string        `json:"code"`
+		Code    string          `json:"code"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		c.rig.t.Fatalf("verify answered %d: %s", resp.StatusCode, raw)

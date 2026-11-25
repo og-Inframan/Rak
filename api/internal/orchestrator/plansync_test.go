@@ -207,19 +207,6 @@ func TestThePlanSyncRecordsAFileInShapeAndTriesAFailureAgain(t *testing.T) {
 	}
 }
 
-// Until the template writes shapes, nothing is rewritten or recorded.
-func TestThePlanSyncWaitsForTheTemplate(t *testing.T) {
-	applyShape = func([]byte, string, plans.Shape) ([]byte, bool, error) { return nil, false, template.ErrShapeNotYet }
-	t.Cleanup(func() { applyShape = template.ApplyShape })
-	e := newBareEnv(t)
-	p := e.repoProject("Florist", plans.Free, "", tinyYAML)
-	commits := e.gh.commits
-	n, err := e.engine("w1").SyncShapes(context.Background())
-	if err != nil || n != 0 || e.appliedShape(p.ID) != "" || e.gh.commits != commits {
-		t.Fatalf("took %d, %v, shape %q", n, err, e.appliedShape(p.ID))
-	}
-}
-
 func TestRunPlanSyncLooksEveryPeriod(t *testing.T) {
 	fakeShape(t)
 	e := newBareEnv(t)

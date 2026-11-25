@@ -24,6 +24,7 @@ import (
 
 	"github.com/og-inframan/rak/api/cmd/internal/serve"
 	"github.com/og-inframan/rak/api/internal/auth"
+	"github.com/og-inframan/rak/api/internal/billing"
 	"github.com/og-inframan/rak/api/internal/config"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
@@ -119,10 +120,11 @@ func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 		log.Warn("PLANNER_LITE_URL is not set: every project is planned by the full planner")
 	}
 	if cfg.PaymentsReady() {
-		// TODO(plans-and-credits, track E): wc.Payments = billing.NewRazorpay(cfg.Razorpay.KeyID,
-		// cfg.Razorpay.KeySecret, cfg.Razorpay.WebhookSecret), once internal/billing is in the tree;
-		// until then it stays nil, as with no account.
-		log.Warn("Razorpay is configured, but this build takes no payments yet")
+		// Set only where Razorpay is configured: an interface holding a nil
+		// client is not nil, and the site would offer payments it cannot take.
+		wc.Payments = billing.NewRazorpay(cfg.Razorpay.KeyID, cfg.Razorpay.KeySecret, cfg.Razorpay.WebhookSecret)
+	} else {
+		log.Warn("Razorpay is not configured: the site offers no payments, only a way to write to RAK")
 	}
 	return wc
 }

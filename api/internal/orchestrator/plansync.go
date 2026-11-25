@@ -41,8 +41,6 @@ func (e *Engine) RunPlanSync(ctx context.Context) error {
 // owner's plan's as the infrastructure can give it (Plan.ShapeOn), has its
 // repository rewritten to it, PlanSyncBatch of them at most. It returns how
 // many it took; one that fails is logged, and taken again at the next look.
-// While template.ApplyShape cannot write a shape yet (ErrShapeNotYet) it
-// takes none.
 func (e *Engine) SyncShapes(ctx context.Context) (int, error) {
 	accounts, err := e.store.AccountSummaries(ctx, e.cfg.Now())
 	if err != nil {
@@ -80,9 +78,6 @@ func (e *Engine) SyncShapes(ctx context.Context) (int, error) {
 			taken++
 			err = e.syncShape(ctx, p, plan, want)
 			switch {
-			case errors.Is(err, template.ErrShapeNotYet):
-				e.cfg.Log.Debug("orchestrator: the plan sync waits for the template to write shapes")
-				return taken - 1, nil
 			case err != nil:
 				e.cfg.Log.Error("orchestrator: the plan sync could not rewrite a project", "project", p.ID,
 					"repository", p.RepoFullName, "shape", want.String(), "err", err)
