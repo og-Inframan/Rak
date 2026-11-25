@@ -406,10 +406,10 @@ func run(t *testing.T, dir string, env []string, name string, args ...string) {
 // The starter app, as a new repository holds it, builds and passes its tests:
 // npm ci, npm run build and npm test in frontend/, go vet and go test in
 // backend/. It needs npm and Go, and npm's registry and Go's proxy (or their
-// caches); go test -short leaves it out.
+// caches); go test -short, or RAK_TEST_SKIP_STARTER set, leaves it out.
 func TestTheStarterAppBuildsAndPasses(t *testing.T) {
-	if testing.Short() {
-		t.Skip("-short: the starter's builds are left out")
+	if testing.Short() || os.Getenv("RAK_TEST_SKIP_STARTER") != "" {
+		t.Skip("-short or RAK_TEST_SKIP_STARTER: the starter's builds are left out")
 	}
 	dir := writeOut(t, rendered(t))
 	t.Run("frontend", func(t *testing.T) {
