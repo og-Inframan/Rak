@@ -38,10 +38,10 @@ services:
       RAK_PUBLIC_URL: https://web-rak.prod-f498af8b.alpha.inframan.live
       RAK_DEV_LOGIN: "false"
       RAK_MAX_PROJECTS: "5"
-      # A person fills these in once they have made them (the plan's "What
-      # a person does"): the GitHub organization for customer repositories,
-      # RAK's GitHub App and its installation there, and RAK's Google OAuth
-      # client.
+      # The GitHub organization customer repositories are made in, RAK's
+      # GitHub App (rak-builder) and its installation there, and RAK's Google
+      # OAuth client. None is a secret: the app's private key and the
+      # client's secret are infrastructure secrets, below.
       RAK_GITHUB_ORG: Rakthesoftwarebuilder
       RAK_GITHUB_APP_ID: "5917810"
       RAK_GITHUB_INSTALLATION_ID: "185696461"
