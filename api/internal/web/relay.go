@@ -33,25 +33,64 @@ const (
 
 // handlePostMessage takes a customer's message to the planner and streams the
 // answer as server-sent events: message (the customer's, kept), text and tool
-// as the planner answers, spec and change for what it proposed meanwhile, and
-// done (its answer, kept) or error.
+// as the planner answers, spec, change and card for what it proposed
+// meanwhile, and done (its answer, kept) or error.
+//
+// A message is one of: text, the customer's words; answers, their answers to
+// a questions card, kept as an answers reply whose words RAK writes; or
+// choose, their choice of a palette of a palettes card, which sets the spec's
+// palette, starts the app's background build (a build event where it is made
+// now), and is kept as a choice reply giving the planner the palette in full.
 func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	u, _ := auth.UserFrom(r.Context())
 	pr := projectOf(r)
 	var body struct {
-		Text string `json:"text"`
+		Text    *string      `json:"text"`
+		Answers *answersBody `json:"answers"`
+		Choose  *chooseBody  `json:"choose"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	text := strings.TrimSpace(body.Text)
+	given := 0
+	for _, set := range []bool{body.Text != nil, body.Answers != nil, body.Choose != nil} {
+		if set {
+			given++
+		}
+	}
+	if given > 1 {
+		writeError(w, http.StatusBadRequest, "invalid_message", "A message is one of text, answers or choose, not several.")
+		return
+	}
+	var msg store.Message
+	var spec store.Spec
 	switch {
-	case text == "" || !utf8.ValidString(text):
-		writeError(w, http.StatusBadRequest, "empty_message", "A message needs some text.")
-		return
-	case utf8.RuneCountInString(text) > MaxMessage:
-		writeError(w, http.StatusBadRequest, "message_too_long", fmt.Sprintf("A message can be %d characters at most.", MaxMessage))
-		return
+	case body.Answers != nil:
+		m, why, err := s.answersReply(r.Context(), pr, *body.Answers)
+		if s.cardRefused(w, why, err) {
+			return
+		}
+		msg = m
+	case body.Choose != nil:
+		m, sp, why, err := s.choiceReply(r.Context(), pr, *body.Choose)
+		if s.cardRefused(w, why, err) {
+			return
+		}
+		msg, spec = m, sp
+	default:
+		text := ""
+		if body.Text != nil {
+			text = strings.TrimSpace(*body.Text)
+		}
+		switch {
+		case text == "" || !utf8.ValidString(text):
+			writeError(w, http.StatusBadRequest, "empty_message", "A message needs some text.")
+			return
+		case utf8.RuneCountInString(text) > MaxMessage:
+			writeError(w, http.StatusBadRequest, "message_too_long", fmt.Sprintf("A message can be %d characters at most.", MaxMessage))
+			return
+		}
+		msg = store.Message{ProjectID: pr.ID, Role: store.RoleUser, Text: text}
 	}
 	ok, wait, err := s.limit.allow(r.Context(), u.ID)
 	if err != nil {
@@ -64,7 +103,32 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("You have sent %d messages in the last hour. Try again in %s.", s.cfg.MessagesPerHour, minutesWords(wait)))
 		return
 	}
-	msg, err := s.store.AddMessage(r.Context(), store.Message{ProjectID: pr.ID, Role: store.RoleUser, Text: text})
+
+	// A palette chosen is the spec's before the choice is kept, and the app's
+	// home is begun while the customer picks a design.
+	var prewarmed *store.Build
+	if msg.Kind == store.KindChoice {
+		var choice store.ChoiceCard
+		_ = json.Unmarshal(msg.Data, &choice)
+		if _, err := s.store.ChooseSpecPalette(r.Context(), spec.ID, choice.Palette); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				notCurrentPalettes().write(w)
+				return
+			}
+			s.failed(w, "a palette could not be chosen", err)
+			return
+		}
+		b, made, err := s.store.PrewarmBuild(r.Context(), pr.ID)
+		switch {
+		case err != nil:
+			// The build at Build with this design is queued then instead.
+			s.log.Warn("the background build could not be started", "project", pr.ID, "error", err.Error())
+		case made:
+			prewarmed = &b
+			s.log.Info("background build queued", "project", pr.ID, "build", b.ID)
+		}
+	}
+	msg, err = s.store.AddMessage(r.Context(), msg)
 	if err != nil {
 		s.failed(w, "a message could not be kept", err)
 		return
@@ -72,6 +136,9 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 
 	out := openStream(w)
 	out.send("message", map[string]any{"message": msg})
+	if prewarmed != nil {
+		out.send("build", map[string]any{"build": *prewarmed})
+	}
 	// The answer is the planner's whether or not the customer stays to read
 	// it: a closed tab does not end it, and its end is kept.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.cfg.AnswerTimeout)
@@ -79,6 +146,20 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	stop := out.keepAlive(s.cfg.Heartbeat)
 	defer stop()
 	s.relay(ctx, out, pr, msg)
+}
+
+// cardRefused answers a reply to a card that is refused, or that could not
+// be read.
+func (s *Server) cardRefused(w http.ResponseWriter, why *refusal, err error) bool {
+	switch {
+	case err != nil:
+		s.failed(w, "a card could not be read", err)
+		return true
+	case why != nil:
+		why.write(w)
+		return true
+	}
+	return false
 }
 
 func minutesWords(d time.Duration) string {
@@ -112,11 +193,18 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 		prompt, seeded = s.seeded(ctx, pr.ID, msg)
 	}
 
+	cards := s.newCardStream(out, pr.ID, msg.ID)
+	stopCards := cards.poll(ctx, s.cfg.CardPoll)
+	defer stopCards()
 	var a *answer
 	restarted := false
 	for {
 		a = &answer{}
-		err = s.planner.Send(ctx, conv.ID, prompt, func(e planner.Event) { s.onEvent(ctx, out, pr.ID, a, props, e) })
+		err = s.planner.Send(ctx, conv.ID, prompt, func(e planner.Event) {
+			// A card kept since the last event is sent before this one.
+			cards.onEvent(ctx, e.Kind, e.Tool)
+			s.onEvent(ctx, out, pr.ID, a, props, e)
+		})
 		if a.relayed {
 			break
 		}
@@ -146,6 +234,8 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 	}
 
 	s.sendProposals(ctx, out, pr.ID, props)
+	stopCards()
+	cards.send(ctx)
 	switch {
 	case a.done:
 		saved, err := s.store.AddMessage(ctx, store.Message{ProjectID: pr.ID, Role: store.RoleAssistant, Text: a.text.String()})

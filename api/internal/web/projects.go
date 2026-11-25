@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -127,20 +128,22 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
 }
 
-// buildQueuer is the store's accept-and-queue in one transaction, which the
-// Postgres store has.
-type buildQueuer interface {
-	QueueSpecBuild(ctx context.Context, specID string) (store.Spec, store.Build, error)
+// changeQueuer is the store's accept-and-queue of a change in one
+// transaction, which the Postgres store has.
+type changeQueuer interface {
 	QueueChangeBuild(ctx context.Context, changeID string) (store.ChangeRequest, store.Build, error)
 }
 
-// handleBuild is the customer's Build it: the spec accepted and its first
-// build queued together, the project building.
+// handleBuild is the customer's Build with this design: the spec accepted with
+// the design they chose, and the app's first build given the spec (the
+// background build a palette choice began, or a new one), the project
+// building.
 func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pr := projectOf(r)
 	var body struct {
-		SpecID string `json:"spec_id"`
+		SpecID   string `json:"spec_id"`
+		DesignID int64  `json:"design_id"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -158,6 +161,10 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "project_live", "This app is live already: ask the planner for a change instead.")
 		return
 	}
+	if body.DesignID == 0 {
+		writeError(w, http.StatusConflict, "no_design", "Choose one of the designs to build with: the build starts with the design you choose.")
+		return
+	}
 	if refused := s.refuseWhileActive(ctx, w, pr); refused {
 		return
 	}
@@ -170,25 +177,77 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "spec_not_current", "This spec is no longer the newest one proposed: build the newest.")
 		return
 	}
+	design, why, err := s.designToBuild(ctx, pr.ID, spec, body.DesignID)
+	if s.cardRefused(w, why, err) {
+		return
+	}
 
-	var build store.Build
-	if q, ok := s.store.(buildQueuer); ok {
-		_, build, err = q.QueueSpecBuild(ctx, spec.ID)
-	} else {
-		build, err = s.acceptAndQueue(ctx, pr, store.Build{ProjectID: pr.ID, Kind: store.BuildInitial, SpecID: spec.ID, Attempt: 1},
-			store.ProjectBuilding, func() error { _, err := s.store.AcceptSpec(ctx, spec.ID); return err })
+	_, build, err := s.store.QueueDesignBuild(ctx, spec.ID, design)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "design_not_found", "This project has no such design.")
+		return
 	}
 	if s.refusedQueue(w, err, "spec_not_current", "This spec is no longer the newest one proposed: build the newest.") {
 		return
 	}
-	s.note(ctx, pr.ID, fmt.Sprintf("Build started: %s.", spec.Title))
-	s.log.Info("build queued", "project", pr.ID, "build", build.ID, "kind", build.Kind)
+	s.note(ctx, pr.ID, fmt.Sprintf("Build started: %s, with the design %s.", spec.Title, design.Name))
+	s.log.Info("build queued", "project", pr.ID, "build", build.ID, "kind", build.Kind, "design", design.MessageID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"build": build})
+}
+
+// isBackgroundBuild is the build a palette choice begins: initial, with no
+// spec until Build with this design gives it one.
+func isBackgroundBuild(b store.Build) bool {
+	return b.Kind == store.BuildInitial && b.SpecID == ""
+}
+
+// designToBuild is the design card the customer builds with, checked: one of
+// the project's designs, made in the spec's palette after the palette was
+// last chosen.
+func (s *Server) designToBuild(ctx context.Context, projectID string, spec store.Spec, id int64) (store.ChosenDesign, *refusal, error) {
+	notFound := refused(http.StatusNotFound, "design_not_found", "This project has no such design.")
+	if id < 0 {
+		return store.ChosenDesign{}, notFound, nil
+	}
+	m, err := s.store.MessageByID(ctx, projectID, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return store.ChosenDesign{}, notFound, nil
+	case err != nil:
+		return store.ChosenDesign{}, nil, err
+	case m.Kind != store.KindDesign:
+		return store.ChosenDesign{}, notFound, nil
+	}
+	var card store.DesignCard
+	if err := json.Unmarshal(m.Data, &card); err != nil {
+		return store.ChosenDesign{}, nil, fmt.Errorf("%w: %v", errUnreadable, err)
+	}
+	if spec.Palette == nil {
+		return store.ChosenDesign{}, refused(http.StatusConflict, "design_not_current",
+			"No palette is chosen for this spec yet: choose a palette, then one of the designs made in it."), nil
+	}
+	msgs, err := s.store.Messages(ctx, projectID, MaxTranscript)
+	if err != nil {
+		return store.ChosenDesign{}, nil, err
+	}
+	var chosen int64
+	for _, other := range msgs {
+		if other.Kind == store.KindChoice && other.ID > chosen {
+			chosen = other.ID
+		}
+	}
+	if card.Palette != *spec.Palette || m.ID < chosen {
+		return store.ChosenDesign{}, refused(http.StatusConflict, "design_not_current",
+			"This design was made before the palette was last chosen: build with one of the designs made in %s.", spec.Palette.Name), nil
+	}
+	return store.ChosenDesign{MessageID: m.ID, DesignCard: card}, nil, nil
 }
 
 // handleAcceptChange is the customer accepting a change request to their live
 // app: the change accepted and its build queued together, the project
-// changing.
+// changing. While another build runs (a later step of the app, or a change
+// before it), the change is accepted and waits, to run next: 202 with the
+// build it waits for.
 func (s *Server) handleAcceptChange(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pr := projectOf(r)
@@ -201,10 +260,7 @@ func (s *Server) handleAcceptChange(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, "a change request could not be read", err)
 		return
 	}
-	if refused := s.refuseWhileActive(ctx, w, pr); refused {
-		return
-	}
-	if pr.Status != store.ProjectLive {
+	if pr.Status != store.ProjectLive && pr.Status != store.ProjectChanging {
 		writeError(w, http.StatusConflict, "project_not_live", "A change is made to a live app, and this one is not live.")
 		return
 	}
@@ -219,25 +275,51 @@ func (s *Server) handleAcceptChange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var build store.Build
-	if q, ok := s.store.(buildQueuer); ok {
-		_, build, err = q.QueueChangeBuild(ctx, change.ID)
+	if q, ok := s.store.(changeQueuer); ok {
+		change, build, err = q.QueueChangeBuild(ctx, change.ID)
 	} else {
-		build, err = s.acceptAndQueue(ctx, pr, store.Build{ProjectID: pr.ID, Kind: store.BuildChange, ChangeID: change.ID, Attempt: 1},
-			store.ProjectChanging, func() error { _, err := s.store.AcceptChange(ctx, change.ID); return err })
+		change, build, err = s.acceptChangeAndQueue(ctx, pr, change)
 	}
 	if s.refusedQueue(w, err, "change_not_current", "This change request is no longer the newest one proposed.") {
 		return
 	}
+	if build.ChangeID != change.ID {
+		s.note(ctx, pr.ID, "Change accepted: it runs once the build under way is done.")
+		s.log.Info("change accepted to wait", "project", pr.ID, "change", change.ID, "waits_for", build.ID)
+		writeJSON(w, http.StatusAccepted, map[string]any{"change": change, "waits_for": build})
+		return
+	}
 	s.note(ctx, pr.ID, "Change started.")
 	s.log.Info("build queued", "project", pr.ID, "build", build.ID, "kind", build.Kind)
-	writeJSON(w, http.StatusAccepted, map[string]any{"build": build})
+	writeJSON(w, http.StatusAccepted, map[string]any{"change": change, "build": build})
+}
+
+// acceptChangeAndQueue is QueueChangeBuild for a store without it: the change
+// accepted, and its build queued unless another build is active, which it
+// waits for.
+func (s *Server) acceptChangeAndQueue(ctx context.Context, pr store.Project, change store.ChangeRequest) (store.ChangeRequest, store.Build, error) {
+	active, err := s.store.ActiveBuild(ctx, pr.ID)
+	switch {
+	case err == nil:
+		accepted, err := s.store.AcceptChange(ctx, change.ID)
+		return accepted, active, err
+	case !errors.Is(err, store.ErrNotFound):
+		return store.ChangeRequest{}, store.Build{}, err
+	}
+	var accepted store.ChangeRequest
+	build, err := s.acceptAndQueue(ctx, pr, store.Build{ProjectID: pr.ID, Kind: store.BuildChange, ChangeID: change.ID, Attempt: 1},
+		store.ProjectChanging, func() error { var err error; accepted, err = s.store.AcceptChange(ctx, change.ID); return err })
+	return accepted, build, err
 }
 
 // refuseWhileActive answers 409 build_running while the project has a build
-// queued or running.
+// queued or running, but for its background build, which waits for Build with
+// this design.
 func (s *Server) refuseWhileActive(ctx context.Context, w http.ResponseWriter, pr store.Project) bool {
 	active, err := s.store.ActiveBuild(ctx, pr.ID)
 	switch {
+	case err == nil && isBackgroundBuild(active):
+		return false
 	case err == nil:
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "A build of this project is running: wait for it to finish.",
 			"code": "build_running", "build": active})
