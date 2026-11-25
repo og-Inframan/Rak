@@ -107,6 +107,9 @@ services:
       GOOGLE_CLIENT_ID: 106214098701-bchcc0822oqbhin3g8u762vl8d6g4qkl.apps.googleusercontent.com
     connections:
       DATABASE_URL: postgres/rak-db
+      # The bucket uploads are kept in: the pod is given its name. The kit's
+      # Google account (svc-rak-kit) is granted on it alone.
+      KIT_MEDIA_BUCKET: storage/rak-media
     secrets:
       # App keys are made from the session secret, as the orchestrator makes
       # the keys it writes into each app.
