@@ -397,8 +397,12 @@ var tools = []tool{
 		Description: "Proposes what to build: a title, a summary of a few sentences, the full spec in Markdown, which " +
 			"the builder reads as SPEC.md, and the steps it is built in: two to six, step 1 the smallest version worth " +
 			"putting live (the main page or two, with sample content), each later step a slice the customer can see " +
-			"(a form, the admin page). It replaces the spec you proposed before, and builds nothing. In the same turn, " +
-			"call propose_palettes. Not for a live app: propose a change with propose_change.",
+			"(a form, the admin page). It replaces the spec you proposed before, and builds nothing. To change the " +
+			"spec proposed now, send edits in place of markdown (each a piece of it, found once, and what replaces " +
+			"it), and only the title, summary or steps that change: what you leave out stays as it was. With " +
+			"keep_look, a change that leaves the look and the home screen as they were keeps the palette the customer " +
+			"chose and the designs made in it; otherwise, in the same turn, call propose_palettes. Not for a live " +
+			"app: propose a change with propose_change.",
 		InputSchema: json.RawMessage(proposeSpecSchema),
 	},
 	{
@@ -459,12 +463,17 @@ const askQuestionsSchema = `{"type":"object","properties":{
 const proposeSpecSchema = `{"type":"object","properties":{
 "title":{"type":"string","minLength":1,"maxLength":120,"description":"The app's name and what it is, on one line."},
 "summary":{"type":"string","minLength":1,"maxLength":600,"description":"What the app does, in a few sentences the customer reads."},
-"markdown":{"type":"string","minLength":1,"maxLength":20000,"description":"The whole spec, in Markdown: pages, data, who uses it and how."},
+"markdown":{"type":"string","minLength":1,"maxLength":20000,"description":"The whole spec, in Markdown: pages, data, who uses it and how. Leave it out to send edits instead."},
+"edits":{"type":"array","minItems":1,"maxItems":30,"description":"Changes to the spec proposed now, in place of markdown, made in turn.","items":{"type":"object","properties":{
+"find":{"type":"string","minLength":1,"description":"A piece of the spec, written exactly as it is there, found once."},
+"replace":{"type":"string","description":"What it becomes; empty to remove it."}},
+"required":["find","replace"],"additionalProperties":false}},
+"keep_look":{"type":"boolean","description":"true where the change leaves the look and the home screen as they were: the palette the customer chose, and the designs made in it, are kept."},
 "steps":{"type":"array","minItems":2,"maxItems":6,"description":"The app in the order it is built; step 1 goes live first.","items":{"type":"object","properties":{
 "title":{"type":"string","minLength":1,"maxLength":80,"description":"The step in a few words, as the customer sees it: Browse shops."},
 "description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it."}},
 "required":["title","description"],"additionalProperties":false}}},
-"required":["title","summary","markdown","steps"],"additionalProperties":false}`
+"additionalProperties":false}`
 
 const colorSchema = `{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"}`
 
@@ -880,23 +889,7 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 }
 
 func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[string]any) map[string]any {
-	if why := unexpected(args, "title", "summary", "markdown", "steps"); why != "" {
-		return refusal(why)
-	}
-	title, why := text(args, "title", MaxTitle)
-	if why != "" {
-		return refusal(why)
-	}
-	summary, why := text(args, "summary", MaxSummary)
-	if why != "" {
-		return refusal(why)
-	}
-	markdown, why := text(args, "markdown", MaxMarkdown)
-	if why != "" {
-		return refusal(why)
-	}
-	planned, why := steps(args)
-	if why != "" {
+	if why := unexpected(args, "title", "summary", "markdown", "edits", "steps", "keep_look"); why != "" {
 		return refusal(why)
 	}
 	switch p.Status {
@@ -905,6 +898,56 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[stri
 	case store.ProjectLive, store.ProjectChanging:
 		return refusal("The app is live, so its spec is not proposed again: propose what to change with propose_change.")
 	}
+	keepLook, why := flag(args, "keep_look", "keep_look")
+	if why != "" {
+		return refusal(why)
+	}
+	_, hasMarkdown := args["markdown"]
+	_, hasEdits := args["edits"]
+	if hasMarkdown && hasEdits {
+		return refusal("Send the whole spec in markdown, or edits to the spec proposed now, not both.")
+	}
+	// The spec proposed now: what edits change, what an edit leaves as it
+	// was, and the palette keep_look carries over.
+	var prev *store.Spec
+	if latest, err := s.store.LatestSpec(ctx, p.ID); err == nil && latest.Status == store.SpecProposed {
+		prev = &latest
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return refusal(unreadable)
+	}
+	editing := hasEdits
+	if editing && prev == nil {
+		return refusal("There is no spec proposed to edit: send the whole spec in markdown.")
+	}
+
+	title, summary, markdown := "", "", ""
+	var planned []store.Step
+	if editing {
+		title, summary, markdown, planned = prev.Title, prev.Summary, prev.Markdown, prev.Steps
+	}
+	if !editing || args["title"] != nil {
+		if title, why = text(args, "title", MaxTitle); why != "" {
+			return refusal(why)
+		}
+	}
+	if !editing || args["summary"] != nil {
+		if summary, why = text(args, "summary", MaxSummary); why != "" {
+			return refusal(why)
+		}
+	}
+	if editing {
+		if markdown, why = applyEdits(markdown, args); why != "" {
+			return refusal(why)
+		}
+	} else if markdown, why = text(args, "markdown", MaxMarkdown); why != "" {
+		return refusal(why)
+	}
+	if !editing || args["steps"] != nil {
+		if planned, why = steps(args); why != "" {
+			return refusal(why)
+		}
+	}
+
 	spec, err := s.store.ProposeSpec(ctx, p.ID, title, summary, markdown, planned)
 	if errors.Is(err, store.ErrConflict) {
 		return refusal("The spec could not be proposed while the project is " + string(p.Status) + ".")
@@ -913,12 +956,73 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[stri
 		s.log.Error("mcp: propose_spec", "err", err)
 		return refusal("RAK could not keep the spec just now. Try again in a moment.")
 	}
-	return result(map[string]any{
-		"spec_version": spec.Version,
-		"note": fmt.Sprintf("The spec and its %d steps are shown to the customer. Nothing is built yet. Now call "+
-			"propose_palettes with three palettes, in this turn: the customer chooses one, then a design in it, and "+
-			"choosing the design starts the build.", len(planned)),
-	})
+	out := map[string]any{"spec_version": spec.Version}
+	if keepLook && prev != nil && prev.Palette != nil {
+		// The look is the customer's choice already: the palette carried over
+		// keeps it, and the designs made in it can still be built with.
+		if _, err := s.store.ChooseSpecPalette(ctx, spec.ID, *prev.Palette); err == nil {
+			out["note"] = fmt.Sprintf("The spec and its %d steps are shown to the customer, with the palette %s and the "+
+				"designs made in it kept: they build with one of those designs as before. Do not propose palettes or "+
+				"designs again; end your turn.", len(spec.Steps), prev.Palette.Name)
+			return result(out)
+		} else {
+			s.log.Warn("mcp: propose_spec could not keep the palette", "err", err)
+		}
+	}
+	note := fmt.Sprintf("The spec and its %d steps are shown to the customer. Nothing is built yet. Now call "+
+		"propose_palettes with three palettes, in this turn: the customer chooses one, then a design in it, and "+
+		"choosing the design starts the build.", len(spec.Steps))
+	if keepLook {
+		note = "No palette had been chosen to keep, so the look could not be kept. " + note
+	}
+	out["note"] = note
+	return result(out)
+}
+
+// MaxEdits is how many edits one propose_spec may make to the spec.
+const MaxEdits = 30
+
+// applyEdits is the spec's markdown with propose_spec's edits made in turn,
+// each a find, written exactly as it is in the spec and found there once, and
+// what replaces it; or why it is refused.
+func applyEdits(markdown string, args map[string]any) (string, string) {
+	items, why := list(args, "edits", "edits", 1, MaxEdits)
+	if why != "" {
+		return "", why
+	}
+	for i, raw := range items {
+		path := fmt.Sprintf("edits[%d]", i)
+		e, why := object(raw, path)
+		if why != "" {
+			return "", why
+		}
+		if why := unexpectedAt(e, path, "find", "replace"); why != "" {
+			return "", why
+		}
+		find, ok := e["find"].(string)
+		if !ok || strings.TrimSpace(find) == "" {
+			return "", path + ".find is required: text of the spec, written exactly as it is there."
+		}
+		replace, ok := e["replace"].(string)
+		if e["replace"] != nil && !ok {
+			return "", path + ".replace must be text."
+		}
+		switch n := strings.Count(markdown, find); {
+		case n == 0:
+			return "", path + ".find is not in the spec: copy it exactly as the spec has it, or send the whole spec in markdown."
+		case n > 1:
+			return "", fmt.Sprintf("%s.find is in the spec %d times: give a longer piece, found once.", path, n)
+		}
+		markdown = strings.Replace(markdown, find, replace, 1)
+	}
+	markdown = strings.TrimSpace(markdown)
+	if markdown == "" {
+		return "", "The edits leave the spec empty."
+	}
+	if n := utf8.RuneCountInString(markdown); n > MaxMarkdown {
+		return "", "The edited spec is " + strconv.Itoa(n) + " characters, and a spec is at most " + strconv.Itoa(MaxMarkdown) + "."
+	}
+	return markdown, ""
 }
 
 func (s *server) proposeChange(ctx context.Context, p store.Project, args map[string]any) map[string]any {

@@ -188,6 +188,19 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 		s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
 		return
 	}
+	if !fresh && s.plannerQuiet(ctx, pr.ID, msg.ID) {
+		// After a pause the old conversation would be cached again whole:
+		// another, told in short what was said, costs a fraction of it.
+		s.log.Info("the planner was quiet; starting a fresh conversation", "project", pr.ID, "conversation", conv.ID)
+		if err := s.store.EndConversation(ctx, conv.ID); err != nil {
+			s.log.Warn("a conversation could not be ended", "conversation", conv.ID, "error", err.Error())
+		}
+		if conv, err = s.newConversation(ctx, pr.ID); err != nil {
+			s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
+			return
+		}
+		fresh = true
+	}
 	prompt, seeded := msg.Text, false
 	if fresh {
 		prompt, seeded = s.seeded(ctx, pr.ID, msg)
@@ -360,6 +373,25 @@ func (s *Server) conversation(ctx context.Context, projectID string) (store.Conv
 	}
 	c, err = s.newConversation(ctx, projectID)
 	return c, true, err
+}
+
+// plannerQuiet says the planner has said nothing in the project, before
+// message before, for FreshAfter or longer: its last word (an answer or a
+// step it took) is that old. A transcript that cannot be read keeps the
+// conversation.
+func (s *Server) plannerQuiet(ctx context.Context, projectID string, before int64) bool {
+	msgs, err := s.store.Messages(ctx, projectID, 40)
+	if err != nil {
+		return false
+	}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.ID >= before || (m.Role != store.RoleAssistant && m.Role != store.RoleTool) {
+			continue
+		}
+		return s.cfg.Now().Sub(m.CreatedAt) >= s.cfg.FreshAfter
+	}
+	return false
 }
 
 func (s *Server) newConversation(ctx context.Context, projectID string) (store.Conversation, error) {

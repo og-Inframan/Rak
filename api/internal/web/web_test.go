@@ -131,6 +131,7 @@ type options struct {
 	plain           bool
 	maxProjects     int
 	messagesPerHour int
+	now             func() time.Time
 }
 
 func newRig(t *testing.T, o options) *rig {
@@ -143,7 +144,7 @@ func newRig(t *testing.T, o options) *rig {
 	pl := &fakePlanner{}
 	au := auth.New(auth.Config{PublicURL: "https://rak.example", DevLogin: true}, st)
 	h := New(Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
-		CardPoll: 10 * time.Millisecond}, st, pl, au)
+		CardPoll: 10 * time.Millisecond, Now: o.now}, st, pl, au)
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
 	return &rig{t: t, store: st, pg: pg, planner: pl, srv: srv}
@@ -481,6 +482,46 @@ func TestALostConversationIsStartedAgainWithWhatWasSaid(t *testing.T) {
 				t.Fatal("the old conversation is not kept")
 			}
 		})
+	}
+}
+
+// After the planner has been quiet for a while, the next message starts a
+// fresh conversation told what was said, rather than have the old one cached
+// again whole; within the pause it goes on in the same conversation.
+func TestAPauseStartsAFreshConversationWithWhatWasSaid(t *testing.T) {
+	var mu sync.Mutex
+	later := time.Duration(0)
+	now := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return time.Now().Add(later)
+	}
+	r := newRig(t, options{now: now})
+	c := r.customer("pause@example.com")
+	pr := c.project("p")
+	r.planner.then(says("We will sell bread."))
+	c.chat(pr.ID, "I sell bread")
+	r.planner.then(says("Noted."))
+	c.chat(pr.ID, "Fresh loaves daily")
+
+	mu.Lock()
+	later = 11 * time.Minute
+	mu.Unlock()
+	r.planner.then(says("And cakes, noted."))
+	events := c.chat(pr.ID, "And cakes")
+	if names(events) != "message,text,done" {
+		t.Fatalf("events %s", names(events))
+	}
+	sent := r.planner.sentMessages()
+	if len(sent) != 3 || sent[0].conv != "CONV1" || sent[1].conv != "CONV1" || sent[2].conv != "CONV2" {
+		t.Fatalf("sent %+v", sent)
+	}
+	want := SeedHeader + "\n\nCustomer: I sell bread\n\nPlanner: We will sell bread.\n\nCustomer: Fresh loaves daily\n\nPlanner: Noted.\n\nAnd cakes"
+	if sent[2].text != want {
+		t.Fatalf("seeded\n%q\nwant\n%q", sent[2].text, want)
+	}
+	if cur, _ := r.store.CurrentConversation(context.Background(), pr.ID); cur.ID != "CONV2" {
+		t.Fatalf("current %s", cur.ID)
 	}
 }
 

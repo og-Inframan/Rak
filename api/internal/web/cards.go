@@ -206,9 +206,19 @@ func (s *Server) choiceReply(ctx context.Context, pr store.Project, body chooseB
 		return store.Message{}, store.Spec{}, notCurrentPalettes(), nil
 	case err != nil:
 		return store.Message{}, store.Spec{}, nil, err
-	case spec.Status != store.SpecProposed || card.CreatedAt.Before(spec.CreatedAt):
-		// The palettes are the newest proposed spec's when they came after it.
+	case spec.Status != store.SpecProposed:
 		return store.Message{}, store.Spec{}, notCurrentPalettes(), nil
+	case card.CreatedAt.Before(spec.CreatedAt):
+		// The palettes are the newest proposed spec's when they came after it,
+		// or when that spec kept the look (the palette chosen before carried
+		// over) and they are the newest palettes.
+		newest, err := s.newestPalettes(ctx, pr.ID)
+		if err != nil {
+			return store.Message{}, store.Spec{}, nil, err
+		}
+		if spec.Palette == nil || newest != card.ID {
+			return store.Message{}, store.Spec{}, notCurrentPalettes(), nil
+		}
 	}
 	pal := palettes.Palettes[*body.Index]
 	data, err := json.Marshal(store.ChoiceCard{MessageID: card.ID, Index: *body.Index, Palette: pal})
@@ -216,6 +226,21 @@ func (s *Server) choiceReply(ctx context.Context, pr store.Project, body chooseB
 		return store.Message{}, store.Spec{}, nil, err
 	}
 	return store.Message{ProjectID: pr.ID, Role: store.RoleUser, Kind: store.KindChoice, Text: choiceWords(pal), Data: data}, spec, nil, nil
+}
+
+// newestPalettes is the ID of the project's newest palettes card, 0 for none.
+func (s *Server) newestPalettes(ctx context.Context, projectID string) (int64, error) {
+	msgs, err := s.store.Messages(ctx, projectID, MaxTranscript)
+	if err != nil {
+		return 0, err
+	}
+	var newest int64
+	for _, m := range msgs {
+		if m.Kind == store.KindPalettes && m.ID > newest {
+			newest = m.ID
+		}
+	}
+	return newest, nil
 }
 
 func notCurrentPalettes() *refusal {

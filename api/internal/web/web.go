@@ -37,8 +37,14 @@ type Config struct {
 	// CardPoll is how often an answer looks for the cards the planner keeps,
 	// once it has called a card's tool, so each is shown as it is kept (1 s).
 	CardPoll time.Duration
-	Logger   *slog.Logger
-	Now      func() time.Time
+	// FreshAfter is how long the planner may have been quiet in a project
+	// before its next message starts a new conversation, told in short what
+	// was said (10 minutes). The model's prompt cache lasts minutes, so after
+	// a pause the old conversation, every design's HTML in it, would be
+	// written to the cache again whole; a short summary costs a fraction.
+	FreshAfter time.Duration
+	Logger     *slog.Logger
+	Now        func() time.Time
 }
 
 // Server is the web API.
@@ -69,6 +75,9 @@ func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
 	}
 	if cfg.CardPoll <= 0 {
 		cfg.CardPoll = time.Second
+	}
+	if cfg.FreshAfter <= 0 {
+		cfg.FreshAfter = 10 * time.Minute
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))

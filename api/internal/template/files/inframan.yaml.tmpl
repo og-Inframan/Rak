@@ -2,7 +2,9 @@ version: v1
 
 # Two Inframan applications from this one file, each released on its own: a
 # push releases an application only where its section, or a file its
-# services build from, changed. The app's section comes first.
+# services build from, changed. The app's section comes first. Each service
+# builds from its own folder and watches only it (build.watch_paths), so a
+# push to frontend/ alone builds web alone, and one to backend/ the api alone.
 applications:
   # The app itself: its API, its web pages and its database.
   __APP__:
@@ -31,7 +33,7 @@ applications:
         network:
           readiness_probe: {type: http, path: /api/health}
           liveness_probe: {type: http, path: /api/health}
-        build: {method: docker, dockerfile: ./Dockerfile}
+        build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [backend]}
         env:
           # RAK Kit: sign-in with Google or a phone's one-time code, and image
           # uploads. The key is the app's own, and publishable: not a secret.
@@ -51,7 +53,7 @@ applications:
         network:
           readiness_probe: {type: http, path: /healthz}
           liveness_probe: {type: http, path: /healthz}
-        build: {method: docker, dockerfile: ./Dockerfile}
+        build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [frontend]}
         connections:
           API_URL: service/__APP__/api
 
@@ -194,7 +196,7 @@ applications:
             Before your first UI edit, read .rak/skills/frontend-design/SKILL.md,
             .rak/skills/impeccable/SKILL.md and its reference/craft-floor.md, then
             DESIGN.md, PRODUCT.md and design/home.html, and follow them. Run
-            Impeccable's setup once, from /workspace: `sh /tmp/tc.sh sh
+            Impeccable's setup once, from /workspace: `sh .rak/tc.sh sh
             .rak/skills/impeccable/scripts/impeccable context`. The home screen
             follows design/home.html, the page the owner picked: build it as it
             shows it (its layout, hierarchy, components and words), in React, with
@@ -206,7 +208,7 @@ applications:
 
             After UI changes, run Impeccable's detector from /workspace:
 
-                sh /tmp/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src
+                sh .rak/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src
 
             It exits 0 when it finds nothing and 2 when it finds something, each
             with its file, line and fix. Fix what it finds and run it again until it
@@ -227,7 +229,9 @@ applications:
             - the components and patterns you set up: the file, and when to use it;
             - the craft rules you applied from frontend-design and Impeccable, and
               the detector's ignores;
-            - what else step 1 set up that later steps reuse (routes, API, admin).
+            - what else step 1 set up that later steps reuse (routes, API, admin);
+            - a code map: each folder and main file of frontend/ and backend/ in a
+              line, what it holds, so a later run opens only what it needs.
             A fix changes it only where the fix changes what it says.
 
             ## inframan.yaml
@@ -246,7 +250,10 @@ applications:
             which Inframan sets to the api's address (no trailing slash, no port)
             and the database's connection string. Never write an address or a
             password into the code or the file; a setting goes in env, as this app
-            has no secrets.
+            has no secrets. Each service builds from its own folder and watches only
+            it (`watch_paths`), so a push rebuilds only what changed: keep the api's
+            code in backend/ and the web's in frontend/, and never make one build
+            from the other's.
 
             Commit frontend/package-lock.json and backend/go.sum whenever they
             change. Rewrite README.md for the app (what it does, how it is laid out,
@@ -254,39 +261,35 @@ applications:
 
             ## Building and testing
 
-            Your container has no Node and no Go and cannot install packages, so
-            write this to /tmp/tc.sh once (never into the repository). It downloads
-            them to /workspace/.toolchain, which git ignores (/tmp holds 256 MiB):
+            Your container has no Node, no Go, no python3 and no perl, and cannot
+            install packages: edit files with the edit tool (or sed), and run every
+            Node, Go or Impeccable command through .rak/tc.sh from /workspace. It
+            downloads Node and Go to /workspace/.toolchain (git ignores it) and keeps
+            test output plain: `sh .rak/tc.sh sh -c 'cd backend && go build ./...'`.
+            Start with `sh .rak/tc.sh setup`, once: it downloads them and installs
+            what is locked (`npm ci`, `go mod download`). A command stops after 2
+            minutes unless you give the bash tool a longer timeout: give setup, a build
+            and a full test run 600000 (ten minutes). Add a package only when the app
+            needs it (`npm install <package>`; `go get`, then `go mod tidy`).
 
-                #!/bin/sh
-                set -eu
-                T=/workspace/.toolchain; mkdir -p "$T"
-                grep -qx '/.toolchain/' /workspace/.git/info/exclude 2>/dev/null || echo '/.toolchain/' >> /workspace/.git/info/exclude
-                [ -x "$T/node/bin/node" ] || { curl -fsSL https://unofficial-builds.nodejs.org/download/release/v22.23.5/node-v22.23.5-linux-x64-musl.tar.gz | tar -xz -C "$T" && mv "$T/node-v22.23.5-linux-x64-musl" "$T/node"; }
-                [ -x "$T/go/bin/go" ] || curl -fsSL https://dl.google.com/go/go1.26.11.linux-amd64.tar.gz | tar -xz -C "$T"
-                export PATH="$T/node/bin:$T/go/bin:$PATH" GOTOOLCHAIN=local GOPATH="$T/gopath" GOCACHE="$T/gocache" GOFLAGS=-buildvcs=false CGO_ENABLED=0 npm_config_cache="$T/npm-cache" npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false
-                export IMPECCABLE_HOME="$T/impeccable" IMPECCABLE_NO_TELEMETRY=1 IMPECCABLE_NO_UPDATE_CHECK=1
-                exec "$@"
-
-            Run every Node, Go or Impeccable command through it, as each command
-            starts a fresh shell: `sh /tmp/tc.sh sh -c 'cd /workspace/backend && go
-            build ./...'`. Install what is locked once: `npm ci` in frontend/, `go
-            mod download` in backend/. Add a package only when the app needs it
-            (`npm install <package>`; `go get`, then `go mod tidy`).
-
-            Before the pull request all of these pass, and you fix what fails:
-            - backend: `go vet ./...`, `go build ./...` and `go test ./...`, with
-              tests for the handlers and the logic that matters (no database
-              needed);
-            - frontend: `npm test` and `npm run build`, with tests for what you
-              build;
+            Test what matters: the backend's handlers and rules (no database needed),
+            and each page's main actions and states (loading, empty, error, what a tap
+            does); not static text or markup. While you work, run only the tests of
+            what you changed (`go test ./internal/orders/`, `npx vitest run
+            src/pages/Orders.test.jsx`). Before the pull request, run all of these once, and
+            fix what fails:
+            - backend: `go vet ./...`, `go build ./...` and `go test ./...`;
+            - frontend: `npm test` and `npm run build`;
             - after UI changes, the detector (Design, above).
             Keep every test that passes passing. There is no Docker and no database
             here: these are your check, so make them meaningful.
 
-            Every tool result you read is paid for again on every later turn: keep
-            output short (`2>&1 | tail -30`), never read node_modules, .toolchain, a
-            lock file or build output, and never reread a file you just wrote.
+            Every tool result you read is paid for again on every later turn. Where
+            .rak/design-notes.md has its code map, read it first, then only the files
+            a task needs, and only the part of a long one you need (grep, or read with
+            an offset and a limit); never cat several whole files at once. Keep output
+            short (`2>&1 | tail -30`), never read node_modules, .toolchain, a lock file
+            or build output, and never reread a file you just wrote.
 
             ## Handing over
 
@@ -464,13 +467,14 @@ applications:
             theme.css's custom properties. Do not read .rak/skills/ whole: open one
             of its reference files only when a task needs what the notes do not
             cover (a kind of screen the app has not had yet). When you add a
-            component or a pattern, add its line to design-notes.md. Without
+            component or a pattern, add its line to design-notes.md, and a new
+            file or folder to its code map. Without
             design-notes.md, read .rak/skills/impeccable/SKILL.md and its
             reference/craft-floor.md once, and write the notes.
 
             After UI changes, run Impeccable's detector from /workspace:
 
-                sh /tmp/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src
+                sh .rak/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src
 
             It exits 0 when it finds nothing and 2 when it finds something, each
             with its file, line and fix. Fix what it finds and run it again until it
@@ -497,7 +501,10 @@ applications:
             which Inframan sets to the api's address (no trailing slash, no port)
             and the database's connection string. Never write an address or a
             password into the code or the file; a setting goes in env, as this app
-            has no secrets.
+            has no secrets. Each service builds from its own folder and watches only
+            it (`watch_paths`), so a push rebuilds only what changed: keep the api's
+            code in backend/ and the web's in frontend/, and never make one build
+            from the other's.
 
             Commit frontend/package-lock.json and backend/go.sum whenever they
             change. Keep README.md about the app (what it does, how it is laid out,
@@ -505,39 +512,35 @@ applications:
 
             ## Building and testing
 
-            Your container has no Node and no Go and cannot install packages, so
-            write this to /tmp/tc.sh once (never into the repository). It downloads
-            them to /workspace/.toolchain, which git ignores (/tmp holds 256 MiB):
+            Your container has no Node, no Go, no python3 and no perl, and cannot
+            install packages: edit files with the edit tool (or sed), and run every
+            Node, Go or Impeccable command through .rak/tc.sh from /workspace. It
+            downloads Node and Go to /workspace/.toolchain (git ignores it) and keeps
+            test output plain: `sh .rak/tc.sh sh -c 'cd backend && go build ./...'`.
+            Start with `sh .rak/tc.sh setup`, once a run: it downloads them and installs
+            what is locked (`npm ci`, `go mod download`). A command stops after 2
+            minutes unless you give the bash tool a longer timeout: give setup, a build
+            and a full test run 600000 (ten minutes). Add a package only when the app
+            needs it (`npm install <package>`; `go get`, then `go mod tidy`).
 
-                #!/bin/sh
-                set -eu
-                T=/workspace/.toolchain; mkdir -p "$T"
-                grep -qx '/.toolchain/' /workspace/.git/info/exclude 2>/dev/null || echo '/.toolchain/' >> /workspace/.git/info/exclude
-                [ -x "$T/node/bin/node" ] || { curl -fsSL https://unofficial-builds.nodejs.org/download/release/v22.23.5/node-v22.23.5-linux-x64-musl.tar.gz | tar -xz -C "$T" && mv "$T/node-v22.23.5-linux-x64-musl" "$T/node"; }
-                [ -x "$T/go/bin/go" ] || curl -fsSL https://dl.google.com/go/go1.26.11.linux-amd64.tar.gz | tar -xz -C "$T"
-                export PATH="$T/node/bin:$T/go/bin:$PATH" GOTOOLCHAIN=local GOPATH="$T/gopath" GOCACHE="$T/gocache" GOFLAGS=-buildvcs=false CGO_ENABLED=0 npm_config_cache="$T/npm-cache" npm_config_fund=false npm_config_audit=false npm_config_update_notifier=false
-                export IMPECCABLE_HOME="$T/impeccable" IMPECCABLE_NO_TELEMETRY=1 IMPECCABLE_NO_UPDATE_CHECK=1
-                exec "$@"
-
-            Run every Node, Go or Impeccable command through it, as each command
-            starts a fresh shell: `sh /tmp/tc.sh sh -c 'cd /workspace/backend && go
-            build ./...'`. Install what is locked once a run: `npm ci` in frontend/,
-            `go mod download` in backend/. Add a package only when the app needs it
-            (`npm install <package>`; `go get`, then `go mod tidy`).
-
-            Before each pull request all of these pass, and you fix what fails:
-            - backend: `go vet ./...`, `go build ./...` and `go test ./...`, with
-              tests for the handlers and the logic that matters (no database
-              needed);
-            - frontend: `npm test` and `npm run build`, with tests for what you
-              build;
+            Test what matters: the backend's handlers and rules (no database needed),
+            and each page's main actions and states (loading, empty, error, what a tap
+            does); not static text or markup. While you work, run only the tests of
+            what you changed (`go test ./internal/orders/`, `npx vitest run
+            src/pages/Orders.test.jsx`). Before each pull request, run all of these once, and
+            fix what fails:
+            - backend: `go vet ./...`, `go build ./...` and `go test ./...`;
+            - frontend: `npm test` and `npm run build`;
             - after UI changes, the detector (Design, above).
             Keep every test that passes passing. There is no Docker and no database
             here: these are your check, so make them meaningful.
 
-            Every tool result you read is paid for again on every later turn: keep
-            output short (`2>&1 | tail -30`), never read node_modules, .toolchain, a
-            lock file or build output, and never reread a file you just wrote.
+            Every tool result you read is paid for again on every later turn. Where
+            .rak/design-notes.md has its code map, read it first, then only the files
+            a task needs, and only the part of a long one you need (grep, or read with
+            an offset and a limit); never cat several whole files at once. Keep output
+            short (`2>&1 | tail -30`), never read node_modules, .toolchain, a lock file
+            or build output, and never reread a file you just wrote.
 
             ## Pull requests
 

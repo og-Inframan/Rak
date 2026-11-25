@@ -519,3 +519,90 @@ func TestASessionAsOpenCodeOpensIt(t *testing.T) {
 		t.Fatalf("%v", res)
 	}
 }
+
+// A spec proposed now is changed by edits, what they leave out staying as it
+// was, and keep_look carries the palette the customer chose over, with the
+// designs made in it; without one, the planner is told to propose palettes.
+func TestProposeSpecEditsAndKeepsTheLook(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	md := "# Ana's Bakery\n\n## Pages\n- Order a cake\n- See the cakes"
+	if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", specArgs("Ana's Bakery", "Cakes to order.", md)), nil)); isErr {
+		t.Fatal(text)
+	}
+
+	edit := func(find, replace string) map[string]any { return map[string]any{"find": find, "replace": replace} }
+	text, isErr, res := toolResult(t, f.post(t, call("propose_spec", map[string]any{
+		"edits": []any{edit("- Order a cake", "- Order a cake or bread"), edit("\n- See the cakes", "")}}), nil))
+	if isErr {
+		t.Fatal(text)
+	}
+	sp, _ := f.st.LatestSpec(ctx, f.project.ID)
+	if res["spec_version"] != float64(2) || sp.Markdown != "# Ana's Bakery\n\n## Pages\n- Order a cake or bread" ||
+		sp.Title != "Ana's Bakery" || sp.Summary != "Cakes to order." || len(sp.Steps) != 2 {
+		t.Fatalf("edited %v: %+v", res, sp)
+	}
+	if note := res["note"].(string); !strings.Contains(note, "propose_palettes") {
+		t.Fatalf("no palette to keep, and the note says %q", note)
+	}
+
+	// keep_look with no palette chosen: the note says so, and asks for palettes.
+	_, _, res = toolResult(t, f.post(t, call("propose_spec", map[string]any{"title": "Ana's Bakehouse",
+		"edits": []any{edit("bread", "bread and buns")}, "keep_look": true}), nil))
+	if note := res["note"].(string); !strings.Contains(note, "No palette had been chosen") || !strings.Contains(note, "propose_palettes") {
+		t.Fatalf("keep_look with no palette: %q", note)
+	}
+	if sp, _ = f.st.LatestSpec(ctx, f.project.ID); sp.Title != "Ana's Bakehouse" || sp.Palette != nil {
+		t.Fatalf("spec %+v", sp)
+	}
+
+	// The customer chooses a palette; a change keeping the look keeps it.
+	chosen := store.Palette{Name: "Sunrise", Mood: "Warm"}
+	if _, err := f.st.ChooseSpecPalette(ctx, sp.ID, chosen); err != nil {
+		t.Fatal(err)
+	}
+	_, _, res = toolResult(t, f.post(t, call("propose_spec", map[string]any{
+		"edits": []any{edit("buns", "buns, delivered")}, "keep_look": true}), nil))
+	sp, _ = f.st.LatestSpec(ctx, f.project.ID)
+	if note := res["note"].(string); res["spec_version"] != float64(4) || !strings.Contains(note, "Sunrise") ||
+		!strings.Contains(note, "designs made in it kept") || sp.Palette == nil || sp.Palette.Name != "Sunrise" {
+		t.Fatalf("kept look %v: %+v", res, sp)
+	}
+	// Without keep_look, the look is chosen again.
+	_, _, res = toolResult(t, f.post(t, call("propose_spec", map[string]any{"edits": []any{edit("delivered", "delivered daily")}}), nil))
+	if sp, _ = f.st.LatestSpec(ctx, f.project.ID); sp.Palette != nil || !strings.Contains(res["note"].(string), "propose_palettes") {
+		t.Fatalf("without keep_look: %v %+v", res, sp)
+	}
+
+	// Each refused, and so nothing changes between them.
+	for _, c := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"both", map[string]any{"markdown": "m", "edits": []any{edit("a", "b")}}, "not both"},
+		{"neither", map[string]any{"title": "t", "summary": "s", "steps": twoSteps}, "markdown is required."},
+		{"not there", map[string]any{"edits": []any{edit("pastries", "pies")}}, "edits[0].find is not in the spec"},
+		{"twice", map[string]any{"edits": []any{edit("ake", "x")}}, "is in the spec 2 times"},
+		{"blank find", map[string]any{"edits": []any{edit("  ", "x")}}, "edits[0].find is required"},
+		{"an extra field", map[string]any{"edits": []any{map[string]any{"find": "Ana's", "replace": "x", "all": true}}}, "takes no field all"},
+		{"no edits", map[string]any{"edits": []any{}}, "edits holds at least 1"},
+		{"emptied", map[string]any{"edits": []any{edit(sp.Markdown, "")}}, "leave the spec empty"},
+		{"keep_look text", map[string]any{"edits": []any{edit("Pages", "x")}, "keep_look": "yes"}, "keep_look must be true or false."},
+	} {
+		text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", c.args), nil))
+		if !isErr || !strings.Contains(text, c.want) {
+			t.Errorf("%s: %v %q", c.name, isErr, text)
+		}
+	}
+	if after, _ := f.st.LatestSpec(ctx, f.project.ID); after.Version != sp.Version {
+		t.Fatalf("a refused edit was kept: version %d", after.Version)
+	}
+
+	// With no spec proposed there is nothing to edit.
+	g := newFixture(t)
+	text, isErr, _ = toolResult(t, g.post(t, call("propose_spec", map[string]any{"edits": []any{edit("a", "b")}}), nil))
+	if !isErr || !strings.Contains(text, "no spec proposed to edit") {
+		t.Fatalf("no spec: %v %q", isErr, text)
+	}
+}

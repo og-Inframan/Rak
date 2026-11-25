@@ -85,6 +85,7 @@ func TestEveryFileRenders(t *testing.T) {
 		".rak/skills/impeccable/SKILL.md", ".rak/skills/impeccable/LICENSE", ".rak/skills/impeccable/NOTICE.md",
 		".rak/skills/impeccable/reference/craft-floor.md", ".rak/skills/impeccable/scripts/impeccable",
 		".rak/skills/impeccable/scripts/VERSION", ".rak/skills/impeccable/scripts/engine-checksums.txt",
+		".rak/tc.sh",
 	} {
 		if _, ok := out[want]; !ok {
 			t.Errorf("the template has no %s", want)
@@ -155,8 +156,9 @@ type section struct {
 		Env         map[string]string `yaml:"env"`
 		Connections map[string]string `yaml:"connections"`
 		Build       struct {
-			Method     string `yaml:"method"`
-			Dockerfile string `yaml:"dockerfile"`
+			Method     string   `yaml:"method"`
+			Dockerfile string   `yaml:"dockerfile"`
+			WatchPaths []string `yaml:"watch_paths"`
 		} `yaml:"build"`
 		Agent *struct {
 			Run        string   `yaml:"run"`
@@ -274,6 +276,11 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 	if web.Type != "web" || web.Path != "frontend" || !web.AutoDomain || web.Connections["API_URL"] != "service/"+slug+"/api" {
 		t.Errorf("web is %+v", web)
 	}
+	// Each builds from its own folder and watches only it, so a push to one
+	// rebuilds it alone.
+	if !slices.Equal(api.Build.WatchPaths, []string{api.Path}) || !slices.Equal(web.Build.WatchPaths, []string{web.Path}) {
+		t.Errorf("the watch paths are api %v, web %v", api.Build.WatchPaths, web.Build.WatchPaths)
+	}
 
 	builders := m.Applications[builderApp]
 	first, steps := BuilderAgent(slug), StepsAgent(slug)
@@ -335,7 +342,7 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		// The starter, extended.
 		"never start over or replace its structure",
 		// The detector after UI changes.
-		"sh /tmp/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src",
+		"sh .rak/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src",
 		// RAK Kit, for sign-in and photos.
 		"## RAK Kit", "Google sign-in", "one-time code by SMS", "photo uploads", "internal/rakkit", "src/rak/",
 		"RAK_KIT_URL and RAK_KIT_KEY",
@@ -346,9 +353,14 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		"`Access:`", "ADMIN_PIN", "ADMIN_STAFF", "`a.Admin.Require`", "RequireOwner", "src/components/AdminGate.jsx",
 		"internal/admin's package doc", "GET /api/admin/check answers 204 to the right one",
 		// The toolchain and the gates.
-		"/tmp/tc.sh", "node-v22.23.5-linux-x64-musl", "go1.26.11.linux-amd64", "/workspace/.toolchain",
+		"through .rak/tc.sh from /workspace", "`sh .rak/tc.sh setup`", "/workspace/.toolchain",
+		"no python3 and no perl", "the edit tool (or sed)", "stops after 2 minutes", "600000",
 		"`go vet ./...`", "`go test ./...`", "`npm test`", "`npm run build`", "API_URL: service/" + slug + "/api",
-		"Keep every test that passes passing",
+		"Keep every test that passes passing", "run only the tests of what you changed", "not static text or markup",
+		// Reading narrowly, from the design notes' code map.
+		"has its code map, read it first", "never cat several whole files at once",
+		// Each service its own folder.
+		"watches only it (`watch_paths`)",
 		// The file's two applications: the app's services in its section,
 		// the builders' own section never changed.
 		"two applications under `applications:`", "The app is the `" + slug + "` section",
@@ -362,13 +374,13 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 			// The skills read whole, the notes written for the later steps.
 			".rak/skills/frontend-design/SKILL.md", ".rak/skills/impeccable/SKILL.md", "reference/craft-floor.md",
 			"DESIGN.md, PRODUCT.md and design/home.html", "follows design/home.html", "impeccable context",
-			"Write /workspace/.rak/design-notes.md as part of step 1", "4 KB at most",
+			"Write /workspace/.rak/design-notes.md as part of step 1", "4 KB at most", "a code map",
 			`titled "Step 1: <what it built>"`, "it answers done"}},
 		{steps, []string{"You are RAK's steps builder", "## Your run: a loop", "This run builds steps 2 to 4",
 			`"Step N: <what it built>"`, `"Change: <what>"`, `"Fix step N: <what>"`,
 			"`step`, `change`, `fix`", "`wait`", "`done`", "Repeat until it answers done",
 			// The notes, in place of the skills.
-			"read .rak/design-notes.md", "DESIGN.md and design/home.html", "Do not read .rak/skills/ whole", "add its line to design-notes.md",
+			"read .rak/design-notes.md", "DESIGN.md and design/home.html", "Do not read .rak/skills/ whole", "add its line to design-notes.md", "to its code map",
 			"Never reinstall"}},
 	} {
 		prompt := strings.Join(strings.Fields(builders.Services[a.name].Agent.Prompt), " ")
@@ -379,7 +391,9 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		}
 		for _, banned := range []string{"user accounts, uploads", "Uploading photos", "already released",
 			"Keep `version`, `application`, `namespace` and the `builder` service", "This builder is the",
-			"for small businesses", "Never build sign-in or uploads of your own"} {
+			"for small businesses", "Never build sign-in or uploads of your own",
+			// The toolchain is committed, never written by the run.
+			"/tmp/tc.sh", "write this to"} {
 			if strings.Contains(prompt, banned) {
 				t.Errorf("%s's prompt still says %q", a.name, banned)
 			}
@@ -394,6 +408,51 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 	readme := string(rendered(t)["README.md"])
 	if !strings.Contains(readme, "`"+builderApp+"`") {
 		t.Errorf("the README does not name the builder's section")
+	}
+}
+
+// .rak/tc.sh, the builders' toolchain: Node and Go of the versions the
+// starter is built with, from hosts both builders may reach, its output quiet,
+// and a setup that installs what is locked.
+func TestTheToolchainScript(t *testing.T) {
+	tc := string(rendered(t)[".rak/tc.sh"])
+	for _, want := range []string{
+		"#!/bin/sh", "set -eu", "T=$W/.toolchain",
+		"https://unofficial-builds.nodejs.org/download/release/v22.23.5/node-v22.23.5-linux-x64-musl.tar.gz",
+		"https://dl.google.com/go/go1.26.11.linux-amd64.tar.gz",
+		"GOTOOLCHAIN=local", "CGO_ENABLED=0", "IMPECCABLE_HOME=", "IMPECCABLE_NO_TELEMETRY=1",
+		"NO_COLOR=1", "FORCE_COLOR=0", "CI=1", "DEBUG_PRINT_LIMIT=",
+		`if [ "${1:-}" = setup ]; then`, "npm ci", "go mod download", `exec "$@"`,
+	} {
+		if !strings.Contains(tc, want) {
+			t.Errorf(".rak/tc.sh does not say %q", want)
+		}
+	}
+	// The versions the starter builds with: its Dockerfiles' and go.mod's.
+	out := rendered(t)
+	if goMod := string(out["backend/go.mod"]); !strings.Contains(goMod, "go 1.26") {
+		t.Errorf("the starter's go.mod is not Go 1.26:\n%s", goMod)
+	}
+	// Every host the script downloads from is one each builder may reach.
+	var m manifest
+	if err := yaml.Unmarshal(out["inframan.yaml"], &m); err != nil {
+		t.Fatal(err)
+	}
+	hosts := regexp.MustCompile(`https://([a-z0-9.-]+)/`).FindAllStringSubmatch(tc, -1)
+	if len(hosts) != 2 {
+		t.Fatalf("the script downloads from %v", hosts)
+	}
+	builders := m.Applications[BuilderApplication(slug)]
+	for _, agent := range []string{BuilderAgent(slug), StepsAgent(slug)} {
+		for _, h := range hosts {
+			if !slices.Contains(builders.Services[agent].Agent.Egress, h[1]) {
+				t.Errorf("%s cannot reach %s, which .rak/tc.sh downloads from", agent, h[1])
+			}
+		}
+	}
+	if sh, err := exec.LookPath("sh"); err == nil {
+		dir := writeOut(t, map[string][]byte{"tc.sh": out[".rak/tc.sh"]})
+		run(t, dir, nil, sh, "-n", "tc.sh")
 	}
 }
 
