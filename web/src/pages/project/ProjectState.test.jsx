@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { USER, build, json, mockFetch, project, renderApp, spec } from '../../test/helpers.jsx';
+import { PALETTES, STEPS, USER, build, json, mockFetch, project, renderApp, spec } from '../../test/helpers.jsx';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -136,5 +136,114 @@ describe("a project's state", () => {
     });
     renderApp('/projects/p1');
     expect(await screen.findByRole('heading', { name: 'This project isn’t here' })).toBeInTheDocument();
+  });
+
+  it('a live app built in steps: which are live, which is building, and a change that waits for it', async () => {
+    const stepped = spec({ status: 'accepted', steps: STEPS, palette: PALETTES[0] });
+    const first = build({ id: 'b1', step: 1, status: 'succeeded', stage: 'done', created_at: '2026-11-25T08:20:00Z' });
+    const second = build({ id: 'b2', kind: 'step', step: 2, status: 'running', stage: 'run', created_at: '2026-11-25T08:40:00Z' });
+    const change = { id: 'c1', project_id: 'p1', description: 'Show opening hours on each shop.', status: 'proposed' };
+    let accepted = false;
+    const { calls } = mockFetch(
+      routes(
+        () =>
+          json({
+            project: project({ status: 'changing', live_url: LIVE }),
+            spec: stepped,
+            change: accepted ? { ...change, status: 'accepted' } : change,
+            build: second,
+            builds: [second, first],
+          }),
+        {
+          'POST /api/projects/p1/changes/c1/accept': () => {
+            accepted = true;
+            return json({ change: { ...change, status: 'accepted' }, waits_for: second }, { status: 202 });
+          },
+          'GET /api/projects/p1/builds/b2/events': json({ build: second, events: [] }),
+        },
+      ),
+    );
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    const state = await screen.findByRole('complementary', { name: 'Your app' });
+
+    // The live card: step 1 live, step 2 building, step 3 later.
+    expect(await within(state).findByText('Step 1 of 3 is live. Building step 2: List your shop.')).toBeInTheDocument();
+    const steps = within(state).getAllByRole('listitem').filter((li) => li.classList.contains('live-step'));
+    const words = (li) => `${li.querySelector('.live-step-title').textContent}: ${li.querySelector('.live-step-state').textContent}`;
+    expect(steps.map(words)).toEqual(['Browse shops: Live', 'List your shop: Building', 'The admin page: Later']);
+    expect(within(state).getByText('Live · updating')).toBeInTheDocument();
+
+    // The progress names the step it builds, and says the app stays live.
+    expect(within(state).getByRole('heading', { name: 'Step 2 of 3: List your shop' })).toBeInTheDocument();
+    expect(within(state).getByText(/Your app stays live meanwhile\./)).toBeInTheDocument();
+
+    // A change accepted now waits for the step, and runs next.
+    expect(within(state).getByText(/Something is being built right now/)).toBeInTheDocument();
+    await user.click(within(state).getByRole('button', { name: 'Accept change' }));
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post.url).toBe('/api/projects/p1/changes/c1/accept');
+    expect(await within(state).findByRole('heading', { name: 'Your change is next' })).toBeInTheDocument();
+    expect(within(state).getByText('Next in line')).toBeInTheDocument();
+    expect(within(state).getByText('Accepted. It starts once step 2 is done. Your app stays live meanwhile.')).toBeInTheDocument();
+    // No build was made for it: the one running is still step 2's.
+    expect(within(state).queryByRole('heading', { name: 'Making your change' })).not.toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1').length).toBe(2));
+    expect(within(state).getByRole('heading', { name: 'Your change is next' })).toBeInTheDocument();
+  });
+
+  it('every step live says so; a step that did not make it is marked', async () => {
+    const stepped = spec({ status: 'accepted', steps: STEPS });
+    const builds = [
+      build({ id: 'b3', kind: 'step', step: 3, status: 'failed', stage: 'release', created_at: '2026-11-25T09:00:00Z', error: 'The release failed its checks twice.' }),
+      build({ id: 'b2', kind: 'step', step: 2, status: 'succeeded', stage: 'done', created_at: '2026-11-25T08:40:00Z' }),
+      build({ id: 'b1', step: 1, status: 'succeeded', stage: 'done', created_at: '2026-11-25T08:20:00Z' }),
+    ];
+    mockFetch(
+      routes(
+        { project: project({ status: 'live', live_url: LIVE }), spec: stepped, builds },
+        { 'GET /api/projects/p1/builds/b3/events': json({ build: builds[0], events: [] }) },
+      ),
+    );
+    renderApp('/projects/p1');
+    const state = await screen.findByRole('complementary', { name: 'Your app' });
+    expect(await within(state).findByText('2 of 3 steps are live.')).toBeInTheDocument();
+    expect(within(state).getByText('Didn’t make it')).toBeInTheDocument();
+    expect(within(state).getByRole('heading', { name: 'The last build didn’t finish' })).toBeInTheDocument();
+    expect(within(state).getByText('The release failed its checks twice.')).toBeInTheDocument();
+  });
+
+  it('the plan proposed and the background build running: no progress card, one quiet line', async () => {
+    const background = build({ spec_id: '', status: 'queued', stage: 'go' });
+    mockFetch(
+      routes({
+        project: project({ status: 'spec_proposed' }),
+        spec: spec({ steps: STEPS, palette: PALETTES[0] }),
+        build: background,
+        builds: [background],
+      }),
+    );
+    renderApp('/projects/p1');
+    const state = await screen.findByRole('complementary', { name: 'Your app' });
+    expect(await within(state).findByText('Getting your app’s home ready…')).toBeInTheDocument();
+    expect(within(state).queryByRole('list', { name: 'Build steps' })).not.toBeInTheDocument();
+    expect(within(state).queryByRole('heading', { name: /didn’t finish/ })).not.toBeInTheDocument();
+  });
+
+  it('a background build that failed or was cancelled is not shown as a failure', async () => {
+    for (const status of ['failed', 'cancelled']) {
+      const background = build({ spec_id: '', status, stage: 'go', error: 'Waited a day for a design.' });
+      mockFetch(
+        routes({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS, palette: PALETTES[0] }), builds: [background] }),
+      );
+      const view = renderApp('/projects/p1');
+      const state = await screen.findByRole('complementary', { name: 'Your app' });
+      await within(state).findByText('Pick a design');
+      expect(within(state).queryByText('Waited a day for a design.')).not.toBeInTheDocument();
+      expect(within(state).queryByText('Getting your app’s home ready…')).not.toBeInTheDocument();
+      expect(within(state).queryByRole('list', { name: 'Build steps' })).not.toBeInTheDocument();
+      view.unmount();
+      vi.unstubAllGlobals();
+    }
   });
 });

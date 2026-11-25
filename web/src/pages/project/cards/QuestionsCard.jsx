@@ -6,17 +6,33 @@ import { answersOf, isAnswered } from '../transcript.js';
 export const OTHER_LABEL = 'Something else';
 export const OTHER_MAX = 300;
 
-/** A chip that is a radio button or a checkbox: the browser's own semantics and keys. */
+/**
+ * A chip that is a radio button or a checkbox: the browser's own semantics and
+ * keys. Its label is its name; a hint describes it.
+ */
 function Chip({ type, name, checked, onChange, label, hint, disabled }) {
+  const hintId = useId();
   return (
     <label className={`chip${checked ? ' is-on' : ''}${disabled ? ' is-off' : ''}`}>
-      <input type={type} name={name} className="chip-input" checked={checked} onChange={onChange} disabled={disabled} />
+      <input
+        type={type}
+        name={name}
+        className="chip-input"
+        checked={checked}
+        onChange={onChange}
+        disabled={disabled}
+        aria-describedby={hint ? hintId : undefined}
+      />
       <span className="chip-mark" aria-hidden="true">
         {checked ? <Icon name="check" size={13} /> : null}
       </span>
       <span className="chip-words">
         <span className="chip-label">{label}</span>
-        {hint ? <span className="chip-hint">{hint}</span> : null}
+        {hint ? (
+          <span id={hintId} className="chip-hint" aria-hidden="true">
+            {hint}
+          </span>
+        ) : null}
       </span>
     </label>
   );
@@ -43,7 +59,7 @@ function Question({ question, pick, onPick, disabled, name }) {
   return (
     <fieldset className="q">
       <legend className="q-legend">
-        <span className="q-text">{question.text}</span>
+        <span className="q-text">{question.text}</span>{' '}
         <span className="q-how">{multiple ? 'Pick any' : 'Pick one'}</span>
       </legend>
       <div className="chips">

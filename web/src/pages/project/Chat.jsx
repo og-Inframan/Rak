@@ -268,7 +268,12 @@ export default function Chat({
         {
           onMessage: (saved) => {
             setItems((list) => list?.map((x) => (x.key === localKey ? fromSaved(saved, 'user') : x)));
-            if (saved?.kind === 'choice' && saved.data) onChoice?.(saved.data);
+            // Kept: the card it answers says so, while the planner goes on.
+            setBusy(null);
+            // The palette is the plan's once the choice is kept: the one RAK kept, else the one tapped.
+            if (saved?.kind === 'choice') {
+              onChoice?.({ ...local.data, ...saved.data, palette: saved.data?.palette ?? local.data?.palette ?? null });
+            }
           },
           onText: (delta) => setDraft((d) => (d ? { ...d, text: d.text + delta } : d)),
           onTool: (step) => addStep({ type: 'tool', ...step }),
@@ -381,9 +386,14 @@ export default function Chat({
   const cardData = new Map(all.filter(isCard).map((c) => [c.id, c]));
   const specOpen = spec?.status === 'proposed';
 
+  // A design is the plan's to build with when it came after the newest palette
+  // choice, and the plan has that palette: a plan proposed since has none
+  // until one of its own palettes is chosen, and the designs before it are
+  // the old plan's.
   const designState = (item) => {
     if (spec?.design?.message_id === item.id) return 'chosen';
     if (!cards.afterChoice(item)) return 'earlier';
+    if (specOpen && !spec.palette) return 'earlier';
     return 'current';
   };
   const canBuild = (item) => specOpen && designState(item) === 'current';

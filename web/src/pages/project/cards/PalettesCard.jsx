@@ -18,7 +18,8 @@ function Swatch({ palette, chosen, earlier, canChoose, busy, onChoose }) {
   const name = palette.name || 'Palette';
 
   let mark = null;
-  if (chosen) mark = { icon: 'check', words: 'Chosen', tone: 'is-chosen' };
+  if (busy) mark = { icon: null, words: 'Choosing…', tone: 'is-busy' };
+  else if (chosen) mark = { icon: 'check', words: 'Chosen', tone: 'is-chosen' };
   else if (earlier) mark = { icon: null, words: 'Chosen earlier', tone: 'is-earlier' };
 
   return (
@@ -76,8 +77,6 @@ function Swatch({ palette, chosen, earlier, canChoose, busy, onChoose }) {
             {mark.icon ? <Icon name={mark.icon} size={13} /> : null}
             {mark.words}
           </span>
-        ) : busy ? (
-          <span className="swatch-mark is-busy">Choosing…</span>
         ) : null}
       </button>
     </li>
