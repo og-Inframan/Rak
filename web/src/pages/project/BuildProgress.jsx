@@ -18,11 +18,12 @@ function StepIcon({ state }) {
 const STATE_WORDS = { done: 'done', active: 'in progress', failed: 'failed', upcoming: 'not started' };
 
 /**
- * A build's progress: its steps in words and the lines it has written. While
- * the build is queued or running it asks for what is new every 3 seconds; once
- * it has ended it asks no more and says so (onFinished).
+ * A build's progress: which step of the plan it builds ("Step 1 of 4: Browse
+ * shops"), its stages in words and the lines it has written. While the build
+ * is queued or running it asks for what is new every 3 seconds; once it has
+ * ended it asks no more and says so (onFinished).
  */
-export default function BuildProgress({ projectId, build: initial, onFinished, pollMs = POLL_MS, title }) {
+export default function BuildProgress({ projectId, build: initial, spec = null, onFinished, pollMs = POLL_MS, title }) {
   const [build, setBuild] = useState(initial);
   const [events, setEvents] = useState([]);
   const [error, setError] = useState(null);
@@ -83,7 +84,7 @@ export default function BuildProgress({ projectId, build: initial, onFinished, p
 
   let summary;
   if (build?.status === 'queued') summary = 'Waiting for a builder to pick it up.';
-  else if (active) summary = `Running for ${elapsed || 'under a minute'}. A build usually takes about 20 minutes.`;
+  else if (active) summary = `Running for ${elapsed || 'under a minute'}.${build?.kind === 'step' ? ' Your app stays live meanwhile.' : ''}`;
   else if (build?.status === 'succeeded') summary = elapsed ? `Finished in ${elapsed}.` : 'Finished.';
   else if (build?.status === 'failed') summary = 'It stopped before it finished.';
 
@@ -92,7 +93,7 @@ export default function BuildProgress({ projectId, build: initial, onFinished, p
       <div className="card-head">
         <div>
           <h2 id={`build-${build?.id}-title`} className="card-title">
-            {title ?? buildTitle(build)}
+            {title ?? buildTitle(build, spec)}
           </h2>
           {summary ? <p className="card-sub">{summary}</p> : null}
         </div>

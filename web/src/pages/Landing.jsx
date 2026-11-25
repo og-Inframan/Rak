@@ -12,7 +12,7 @@ const STEPS = [
   {
     icon: 'doc',
     title: 'We write a plan you approve',
-    body: 'The planner turns the conversation into a plan in plain words. Change anything you like. Nothing is built until you press Build it.',
+    body: 'The planner turns the conversation into a plan in plain words. Change anything you like, then pick a palette and a design. Nothing is built until you choose your design.',
   },
   {
     icon: 'rocket',
@@ -41,7 +41,7 @@ function Preview() {
           </div>
           <span className="preview-line" />
           <span className="preview-line short" />
-          <span className="preview-build">Build it</span>
+          <span className="preview-build">Pick a palette</span>
         </div>
       </div>
     </div>

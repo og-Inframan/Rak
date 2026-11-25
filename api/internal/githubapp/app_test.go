@@ -1,6 +1,7 @@
 package githubapp
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -294,7 +295,19 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 				f.json(w, 422, map[string]string{"message": "entry"})
 				return
 			}
-			files[m["path"].(string)] = m["sha"].(string)
+			// An entry names its blob, or carries its content, which GitHub
+			// makes the blob of; never both.
+			sha, hasSHA := m["sha"].(string)
+			content, hasContent := m["content"].(string)
+			switch {
+			case hasSHA == hasContent:
+				f.json(w, 422, map[string]string{"message": "sha or content"})
+				return
+			case hasContent:
+				sha = blobSHA([]byte(content))
+				repo.blobs[sha] = []byte(content)
+			}
+			files[m["path"].(string)] = sha
 		}
 		f.json(w, 201, map[string]string{"sha": f.treeOf(repo, files)})
 	case r.Method == http.MethodPost && rest == "git/commits":
@@ -516,15 +529,12 @@ func TestPutFilesMakesOneCommitAndLeavesWhatIsThere(t *testing.T) {
 	if string(repo.blobs[tree["SPEC.md"]]) != "# Spec\n" || string(repo.blobs[tree["inframan.yaml"]]) != "version: v1\n" {
 		t.Fatalf("tree = %v", tree)
 	}
-	// README.md was there already, so no blob of it was written.
-	blobs := 0
-	for _, call := range f.calls {
-		if call == "POST /repos/acme/app/git/blobs" {
-			blobs++
-		}
+	// Text goes in the tree itself: no blob written, and one tree.
+	if n := f.count("POST /repos/acme/app/git/blobs"); n != 0 {
+		t.Fatalf("blobs written = %d, want 0", n)
 	}
-	if blobs != 2 {
-		t.Fatalf("blobs written = %d, want 2", blobs)
+	if n := f.count("POST /repos/acme/app/git/trees"); n != 1 {
+		t.Fatalf("trees written = %d, want 1", n)
 	}
 	// Nothing changed: no commit, the head answered.
 	again, err := a.PutFiles(ctx, "acme/app", "main", files, "RAK: the template")
@@ -536,6 +546,41 @@ func TestPutFilesMakesOneCommitAndLeavesWhatIsThere(t *testing.T) {
 	third, err := a.PutFiles(ctx, "acme/app", "main", files, "RAK: v2")
 	if err != nil || third == sha || repo.commits[third].parent != sha {
 		t.Fatalf("third = %s, %v", third, err)
+	}
+}
+
+func (f *fakeGitHub) count(call string) int {
+	n := 0
+	for _, c := range f.calls {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+// A hundred files make three requests that write, whatever their number:
+// the tree, the commit and the ref. What is not text is a blob of its own.
+func TestPutFilesWritesTextInTheTree(t *testing.T) {
+	a, f, _ := newTestApp(t, pkcs1PEM())
+	ctx := context.Background()
+	repo := f.newRepo("acme/app", "Made by RAK")
+	files := map[string][]byte{"logo.png": {0x89, 'P', 'N', 'G', 0, 1, 2}, "bad.txt": {0xff, 0xfe, 'a'}}
+	for i := 0; i < 100; i++ {
+		files[fmt.Sprintf("src/f%03d.js", i)] = []byte(fmt.Sprintf("export const n = %d; // é\n", i))
+	}
+	sha, err := a.PutFiles(ctx, "acme/app", "main", files, "RAK: the template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := f.count("POST /repos/acme/app/git/blobs"); n != 2 {
+		t.Fatalf("blobs written = %d, want the two that are not text", n)
+	}
+	tree := repo.trees[repo.commits[sha].tree]
+	for name, want := range files {
+		if got := repo.blobs[tree[name]]; !bytes.Equal(got, want) {
+			t.Errorf("%s is %q, want %q", name, got, want)
+		}
 	}
 }
 

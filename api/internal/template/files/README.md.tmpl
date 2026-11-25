@@ -3,11 +3,25 @@
 An app built with RAK. RAK's builder writes it from what the business asked
 for, and Inframan runs it.
 
+## How it is laid out
+
+- `frontend/`: the web app, React with Vite, served by nginx, which sends
+  `/api/` on to the backend. `npm ci`, then `npm test` and `npm run build`.
+- `backend/`: the API, Go with Postgres. `go vet ./...`, `go test ./...` and
+  `go build ./...`.
+- `inframan.yaml`: how Inframan runs the app: the `web` and `api` services,
+  the `__APP__-db` database, and the builder.
+
 ## About this repository
 
-- `SPEC.md` is what the app is, as agreed in RAK. RAK writes it.
+- `SPEC.md` is what the app is, as agreed in RAK, and the steps it is built
+  in. RAK writes it.
+- `DESIGN.md`, `PRODUCT.md`, `design/home.html` and `frontend/src/theme.css`
+  are the look the owner chose in RAK. RAK writes them too.
 - `CHANGES.md` lists every change asked for since, the newest last. RAK
-  writes it too.
+  writes it.
+- `.rak/skills/` are the design skills the builder follows: Anthropic's
+  frontend-design and Impeccable, each under its own licence.
 - `inframan.yaml` is how Inframan runs the app. Its `builder` service is
   RAK's builder agent: leave it as it is.
 

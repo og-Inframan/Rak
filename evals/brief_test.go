@@ -57,7 +57,8 @@ func TestThePlannerAndTheBuilderAgreeOnTheSpec(t *testing.T) {
 	if !reflect.DeepEqual(sections, Sections) {
 		t.Errorf("the planner's spec has the sections %q; the evals hold briefs to %q", sections, Sections)
 	}
-	for _, want := range []string{"rak_propose_spec", "rak_get_project", "rak_get_build_status", "rak_propose_change", "**Build it**"} {
+	for _, want := range []string{"rak_ask_questions", "rak_propose_spec", "rak_propose_palettes", "rak_propose_design",
+		"rak_get_project", "rak_get_build_status", "rak_propose_change", "**Build with this design**"} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("the planner's instructions do not say %s", want)
 		}
@@ -69,7 +70,7 @@ func TestThePlannerAndTheBuilderAgreeOnTheSpec(t *testing.T) {
 	}
 	// The prompt's words, as one line (it is wrapped in the file).
 	prompt := strings.Join(strings.Fields(string(tmpl)), " ")
-	for _, s := range Sections {
+	for _, s := range append(append([]string{}, Sections...), "Steps") {
 		if !strings.Contains(prompt, s) {
 			t.Errorf("the builder's prompt does not name the spec's section %q", s)
 		}

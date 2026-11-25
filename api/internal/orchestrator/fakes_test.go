@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,6 +67,10 @@ type fakeGitHub struct {
 	theirs map[string]bool
 	// mergeFails is how many merges fail before one goes.
 	mergeFails int
+	// messages is each commit's message, in order.
+	messages []string
+	// committed is each commit's paths, in order.
+	committed [][]string
 }
 
 type ghRepo struct {
@@ -105,7 +110,7 @@ func (g *fakeGitHub) CreateRepo(_ context.Context, name, description string) (gi
 	return githubapp.Repo{FullName: full, DefaultBranch: "main", HTMLURL: "https://github.com/" + full}, nil
 }
 
-func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[string][]byte, _ string) (string, error) {
+func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r, ok := g.repos[repo]
@@ -122,9 +127,14 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 	if !changed {
 		return r.head, nil
 	}
+	var paths []string
 	for p, c := range files {
 		r.files[p] = c
+		paths = append(paths, p)
 	}
+	sort.Strings(paths)
+	g.messages = append(g.messages, message)
+	g.committed = append(g.committed, paths)
 	g.commits++
 	r.head = g.newSHA()
 	return r.head, nil
@@ -260,6 +270,9 @@ type fakePlatform struct {
 	releaseAfter int
 	releaseLooks map[string]int
 	webHost      string
+	// onAgent is called (unlocked) as an agent is looked at, with how many
+	// times it has been.
+	onAgent func(looks int)
 }
 
 type fakeApp struct {
@@ -329,6 +342,12 @@ func (f *fakePlatform) servedLocked(a *fakeApp) bool {
 
 func (f *fakePlatform) Agent(_ context.Context, serviceID string) (inframan.Agent, error) {
 	f.mu.Lock()
+	if hook := f.onAgent; hook != nil {
+		looks := f.agentLooks[serviceID] + 1
+		f.mu.Unlock()
+		hook(looks)
+		f.mu.Lock()
+	}
 	defer f.mu.Unlock()
 	f.agentLooks[serviceID]++
 	if f.status != "" {
@@ -523,6 +542,21 @@ const specMarkdown = "# Ana's Bakery\n\nCustomers order cakes online; Ana sees t
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	e := newBareEnv(t)
+	ctx := context.Background()
+	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes, ordered online.", specMarkdown, nil)
+	e.spec, _ = e.st.AcceptSpec(ctx, e.spec.ID)
+	var err error
+	e.build, err = e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: e.spec.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// newBareEnv is a project, chatting, and everything a build reaches.
+func newBareEnv(t *testing.T) *env {
+	t.Helper()
 	e := &env{t: t, clock: newClock()}
 	e.health.Store(200)
 	e.st = storefake.New(e.clock.Now)
@@ -542,20 +576,20 @@ func newEnv(t *testing.T) *env {
 	ctx := context.Background()
 	u, _ := e.st.UpsertGoogleUser(ctx, "ana@bakery.example", "Ana", "sub-ana")
 	e.project, _ = e.st.CreateProject(ctx, u.ID, "Bakery")
-	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes, ordered online.", specMarkdown)
-	e.spec, _ = e.st.AcceptSpec(ctx, e.spec.ID)
-	var err error
-	e.build, err = e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: e.spec.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
 	return e
 }
+
+// RAK Kit, as the tests' orchestrator knows it.
+const (
+	testKitURL    = "https://kit.rak.example"
+	testKitSecret = "a-secret-the-kit-is-given-too-of-forty"
+)
 
 func (e *env) config(worker string) Config {
 	cfg := Config{
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",
+		KitURL: testKitURL, KitKeySecret: []byte(testKitSecret),
 		Now: e.clock.Now, Sleep: e.clock.Sleep,
 		HTTP: e.smoke.Client(),
 		SmokeURL: func(host, path string) string {

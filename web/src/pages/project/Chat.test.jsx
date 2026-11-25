@@ -86,7 +86,9 @@ describe('the chat', () => {
     await act(async () => stream.gate());
     const state = screen.getByRole('complementary', { name: 'Your app' });
     expect(await within(state).findByRole('heading', { name: 'Cake orders' })).toBeInTheDocument();
-    expect(within(state).getByRole('button', { name: 'Build it' })).toBeInTheDocument();
+    // No Build it: palettes, then a design, come first.
+    expect(within(state).queryByRole('button', { name: 'Build it' })).not.toBeInTheDocument();
+    expect(within(state).getByText('Palettes come next')).toBeInTheDocument();
     expect(within(log).getByText(/Wrote plan v1/)).toBeInTheDocument();
 
     // Done: the answer stays, and the project is read again.

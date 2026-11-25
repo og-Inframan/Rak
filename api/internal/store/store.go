@@ -9,6 +9,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -80,12 +81,112 @@ const (
 	RoleSystem MessageRole = "system"
 )
 
+// MessageKind is what a message is: words, or a card the planner made for the
+// customer to pick from, or the customer's reply to one
+// (docs/plans/design-flow.md).
+type MessageKind string
+
+const (
+	KindText MessageKind = "text" // words; every message from before cards
+	// The planner's cards (role assistant). Text is a one-line summary.
+	KindQuestions MessageKind = "questions" // Data: QuestionsCard
+	KindPalettes  MessageKind = "palettes"  // Data: PalettesCard
+	KindDesign    MessageKind = "design"    // Data: DesignCard
+	// The customer's replies to a card (role user). Text is what the planner
+	// is sent.
+	KindAnswers MessageKind = "answers" // Data: AnswersCard
+	KindChoice  MessageKind = "choice"  // Data: ChoiceCard
+)
+
 type Message struct {
 	ID        int64       `json:"id"`
 	ProjectID string      `json:"project_id"`
 	Role      MessageRole `json:"role"`
+	Kind      MessageKind `json:"kind"` // "" is read and written as text
 	Text      string      `json:"text"`
-	CreatedAt time.Time   `json:"created_at"`
+	// Data is the card's JSON, by Kind; nil for text. A design's HTML is
+	// left out of every read but DesignHTML.
+	Data      json.RawMessage `json:"data,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+// QuestionsCard is the planner's questions, as options to pick from.
+type QuestionsCard struct {
+	Intro     string     `json:"intro,omitempty"`
+	Questions []Question `json:"questions"`
+}
+
+type Question struct {
+	ID       string   `json:"id"`
+	Text     string   `json:"text"`
+	Multiple bool     `json:"multiple"`
+	Options  []Option `json:"options"`
+	// Other allows a free-text "Something else".
+	Other bool `json:"other"`
+}
+
+type Option struct {
+	Label string `json:"label"`
+	Hint  string `json:"hint,omitempty"`
+}
+
+// AnswersCard is the customer's answers to a QuestionsCard.
+type AnswersCard struct {
+	MessageID int64    `json:"message_id"`
+	Answers   []Answer `json:"answers"`
+}
+
+type Answer struct {
+	QuestionID string   `json:"question_id"`
+	Choices    []string `json:"choices"`
+	Other      string   `json:"other,omitempty"`
+}
+
+// PalettesCard is three palettes for the customer to choose one of.
+type PalettesCard struct {
+	Palettes []Palette `json:"palettes"`
+}
+
+type Palette struct {
+	Name   string        `json:"name"`
+	Mood   string        `json:"mood"`
+	Colors PaletteColors `json:"colors"`
+	Fonts  Fonts         `json:"fonts"`
+}
+
+// PaletteColors are #rrggbb.
+type PaletteColors struct {
+	Background string `json:"background"`
+	Surface    string `json:"surface"`
+	Text       string `json:"text"`
+	Muted      string `json:"muted"`
+	Primary    string `json:"primary"`
+	Accent     string `json:"accent"`
+}
+
+// Fonts are Google Fonts family names.
+type Fonts struct {
+	Heading string `json:"heading"`
+	Body    string `json:"body"`
+}
+
+// ChoiceCard is the customer's choice of a palette: the PalettesCard's
+// message and the palette's index in it.
+type ChoiceCard struct {
+	MessageID int64   `json:"message_id"`
+	Index     int     `json:"index"`
+	Palette   Palette `json:"palette"`
+}
+
+// DesignCard is one design of the app's home screen, in a palette.
+type DesignCard struct {
+	Name    string  `json:"name"`
+	Idea    string  `json:"idea"`
+	Palette Palette `json:"palette"`
+	// HTML is the page; "" in every read but DesignHTML, where HasHTML says
+	// there is one.
+	HTML    string `json:"html,omitempty"`
+	HasHTML bool   `json:"has_html"`
 }
 
 // SpecStatus is where a spec is.
@@ -100,14 +201,44 @@ const (
 // Spec is what to build, written by the planner in Markdown. Accepted, it is
 // committed to the project's repository as SPEC.md.
 type Spec struct {
-	ID        string     `json:"id"`
-	ProjectID string     `json:"project_id"`
-	Version   int        `json:"version"`
-	Title     string     `json:"title"`
-	Summary   string     `json:"summary"`
-	Markdown  string     `json:"markdown"`
-	Status    SpecStatus `json:"status"`
-	CreatedAt time.Time  `json:"created_at"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	Version   int    `json:"version"`
+	Title     string `json:"title"`
+	Summary   string `json:"summary"`
+	Markdown  string `json:"markdown"`
+	// Steps are the app in the order it is built, step 1 the first live
+	// version. A spec from before steps has none, and is built as one step.
+	Steps []Step `json:"steps"`
+	// Palette is the one the customer chose, nil before.
+	Palette *Palette `json:"palette,omitempty"`
+	// Design is the one the customer built with, set at Build with this
+	// design. Its HTML is left out of every read but the orchestrator's
+	// (Spec, by ID).
+	Design    *ChosenDesign `json:"design,omitempty"`
+	Status    SpecStatus    `json:"status"`
+	CreatedAt time.Time     `json:"created_at"`
+}
+
+// Step is a slice of the app built and released on its own.
+type Step struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
+// StepCount is how many steps the spec is built in: its steps, or one.
+func (s Spec) StepCount() int {
+	if len(s.Steps) == 0 {
+		return 1
+	}
+	return len(s.Steps)
+}
+
+// ChosenDesign is the design a spec was accepted with: its card's message
+// and what the card held.
+type ChosenDesign struct {
+	MessageID int64 `json:"message_id"`
+	DesignCard
 }
 
 // ChangeStatus is where a change request is.
@@ -134,9 +265,13 @@ type ChangeRequest struct {
 type BuildKind string
 
 const (
-	BuildInitial BuildKind = "initial" // the first build, from an accepted spec
-	BuildChange  BuildKind = "change"  // an accepted change request
-	BuildFix     BuildKind = "fix"     // a failed release sent back to the builder
+	// BuildInitial is the first build: begun in the background when a
+	// palette is chosen (SpecID "" until Build with this design), or queued
+	// at Build; it builds step 1.
+	BuildInitial BuildKind = "initial"
+	BuildStep    BuildKind = "step"   // a step after the first, queued when the one before succeeded
+	BuildChange  BuildKind = "change" // an accepted change request
+	BuildFix     BuildKind = "fix"    // a failed release sent back to the builder
 )
 
 // BuildStatus is a build's state.
@@ -147,6 +282,9 @@ const (
 	BuildRunning   BuildStatus = "running"
 	BuildSucceeded BuildStatus = "succeeded"
 	BuildFailed    BuildStatus = "failed"
+	// BuildCancelled is a background build no one built with: its spec was
+	// never accepted within a day.
+	BuildCancelled BuildStatus = "cancelled"
 )
 
 // BuildStage is the step a running build is at, in order. Each is resumable:
@@ -157,7 +295,8 @@ type BuildStage string
 const (
 	StageRepo        BuildStage = "repo"         // make the repository with the template and SPEC.md
 	StageApp         BuildStage = "app"          // make the Inframan application
-	StageBuilder     BuildStage = "builder"      // wait for the builder agent's first release
+	StageBuilder     BuildStage = "builder"      // wait for the builder agent's first release (and the starter app's)
+	StageGo          BuildStage = "go"           // wait for Build with this design; commit the spec, the design and the plan
 	StageRun         BuildStage = "run"          // run the builder; wait for its pull request
 	StagePullRequest BuildStage = "pull_request" // check the pull request
 	StageMerge       BuildStage = "merge"        // merge it
@@ -167,23 +306,29 @@ const (
 )
 
 type Build struct {
-	ID        string      `json:"id"`
-	ProjectID string      `json:"project_id"`
-	Kind      BuildKind   `json:"kind"`
-	SpecID    string      `json:"spec_id,omitempty"`
-	ChangeID  string      `json:"change_id,omitempty"`
-	Attempt   int         `json:"attempt"` // 1 for the first try of this build's work
-	Status    BuildStatus `json:"status"`
-	Stage     BuildStage  `json:"stage"`
+	ID        string    `json:"id"`
+	ProjectID string    `json:"project_id"`
+	Kind      BuildKind `json:"kind"`
+	SpecID    string    `json:"spec_id,omitempty"` // "" for a background build until Build
+	ChangeID  string    `json:"change_id,omitempty"`
+	// Step is the spec's step this build builds, from 1; 0 for a change (and
+	// a fix of one).
+	Step    int         `json:"step,omitempty"`
+	Attempt int         `json:"attempt"` // 1 for the first try of this build's work
+	Status  BuildStatus `json:"status"`
+	Stage   BuildStage  `json:"stage"`
 	// RunID is the builder agent's run on Inframan.
 	RunID     string `json:"run_id,omitempty"`
 	PRNumber  int    `json:"pr_number,omitempty"`
 	PRURL     string `json:"pr_url,omitempty"`
 	MergedSHA string `json:"merged_sha,omitempty"`
 	// Revision is the Inframan release (revision number) of MergedSHA.
-	Revision   int        `json:"revision,omitempty"`
-	CostMicros int64      `json:"cost_micros"`
-	Error      string     `json:"error,omitempty"`
+	Revision   int    `json:"revision,omitempty"`
+	CostMicros int64  `json:"cost_micros"`
+	Error      string `json:"error,omitempty"`
+	// NotBefore is when a queued build may be claimed again: a build that
+	// waits (at go) is handed back with it.
+	NotBefore  *time.Time `json:"not_before,omitempty"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -225,17 +370,36 @@ type Store interface {
 	// ProjectOfConversation is how the MCP server knows whose call it is.
 	ProjectOfConversation(ctx context.Context, conversationID string) (Project, error)
 
-	// Messages, oldest first; limit 0 is all.
+	// Messages, oldest first; limit 0 is all. A design card's HTML is left
+	// out (Data.html "", has_html true).
 	AddMessage(ctx context.Context, m Message) (Message, error)
 	Messages(ctx context.Context, projectID string, limit int) ([]Message, error)
+	// MessageByID is one of the project's messages, a design's HTML left out;
+	// ErrNotFound for another project's.
+	MessageByID(ctx context.Context, projectID string, id int64) (Message, error)
+	// DesignHTML is a design card's HTML; ErrNotFound for another project's,
+	// or a message that is no design.
+	DesignHTML(ctx context.Context, projectID string, messageID int64) (string, error)
 
 	// Specs. ProposeSpec supersedes the project's earlier proposed spec and
-	// moves a chatting project to spec_proposed. AcceptSpec is the customer's
-	// Build it: ErrConflict where the spec is not the project's newest proposed.
-	ProposeSpec(ctx context.Context, projectID, title, summary, markdown string) (Spec, error)
+	// moves a chatting project to spec_proposed. AcceptSpec is kept for specs
+	// accepted with no design (tests, and builds from before designs):
+	// ErrConflict where the spec is not the project's newest proposed.
+	ProposeSpec(ctx context.Context, projectID, title, summary, markdown string, steps []Step) (Spec, error)
+	// Spec is a spec, its design's HTML included; LatestSpec leaves it out.
 	Spec(ctx context.Context, id string) (Spec, error)
 	LatestSpec(ctx context.Context, projectID string) (Spec, error)
 	AcceptSpec(ctx context.Context, id string) (Spec, error)
+	// ChooseSpecPalette sets the palette of the project's newest proposed
+	// spec; ErrConflict where specID is not that spec.
+	ChooseSpecPalette(ctx context.Context, specID string, p Palette) (Spec, error)
+	// QueueDesignBuild is Build with this design, in one transaction: the
+	// spec accepted with the design, the project building, and the project's
+	// background build (initial, SpecID "", queued or running) given the
+	// spec and its NotBefore cleared (a wait handed back is claimable at
+	// once), or, with none, a new initial build of step 1 queued. ErrConflict
+	// where the spec is not the newest proposed, or another build is active.
+	QueueDesignBuild(ctx context.Context, specID string, d ChosenDesign) (Spec, Build, error)
 
 	// Change requests, as specs.
 	ProposeChange(ctx context.Context, projectID, description string) (ChangeRequest, error)
@@ -243,22 +407,40 @@ type Store interface {
 	LatestChange(ctx context.Context, projectID string) (ChangeRequest, error)
 	AcceptChange(ctx context.Context, id string) (ChangeRequest, error)
 	MarkChangeDone(ctx context.Context, id string) error
+	// NextAcceptedChange is the project's oldest change accepted and not done
+	// that no build has been made for; ErrNotFound when none waits.
+	NextAcceptedChange(ctx context.Context, projectID string) (ChangeRequest, error)
 
 	// Builds. CreateBuild refuses (ErrConflict) a project with a build queued
 	// or running. ClaimBuild takes the oldest build queued, or running with its
 	// lease expired, for worker, until lease from now (SELECT … FOR UPDATE
 	// SKIP LOCKED); ok is false when there is none.
 	CreateBuild(ctx context.Context, b Build) (Build, error)
+	// PrewarmBuild queues the project's background build (initial, step 1,
+	// SpecID "") where it has no build active and none has made its
+	// repository yet; it returns the active build, made now or before, and
+	// whether it made it. A project with a repository gets none.
+	PrewarmBuild(ctx context.Context, projectID string) (b Build, made bool, err error)
 	Build(ctx context.Context, id string) (Build, error)
 	BuildsOf(ctx context.Context, projectID string) ([]Build, error)
 	ActiveBuild(ctx context.Context, projectID string) (Build, error)
 	ClaimBuild(ctx context.Context, worker string, lease time.Duration) (b Build, ok bool, err error)
 	// UpdateBuild writes everything but ID, ProjectID, Kind and CreatedAt, and
-	// renews the caller's lease.
+	// renews the caller's lease; a build written queued (a wait handed back)
+	// is let go of, claimable again from its NotBefore. A SpecID written ""
+	// keeps the one the build has: QueueDesignBuild gives a running
+	// background build its spec, which the holder's next write of the copy it
+	// read before must not take away. FinishBuildAndQueue keeps it alike.
 	UpdateBuild(ctx context.Context, b Build) error
-	// FinishBuildAndQueue writes finished (a build ending, failed) and creates
-	// next (a fix build of the same project, queued) in one transaction, so a
-	// crash between the two never loses the fix.
+	// FinishBuildAndQueue writes finished (a build ending, succeeded,
+	// failed or cancelled) and creates next (the project's next build: a
+	// fix, a change, a step, queued) in one transaction, so a crash between
+	// the two never loses the work after it. A next with no Kind is nothing
+	// to queue; where next is a step or nothing, a change accepted while
+	// finished ran and waiting with no build is made in its place (a change
+	// runs before the steps still to build). It returns the build made,
+	// Build{} where none was. A change build made so marks its change
+	// request as having a build.
 	FinishBuildAndQueue(ctx context.Context, finished Build, next Build) (Build, error)
 	AddBuildEvent(ctx context.Context, buildID string, stage BuildStage, message string) error
 	BuildEvents(ctx context.Context, buildID string, afterID int64) ([]BuildEvent, error)

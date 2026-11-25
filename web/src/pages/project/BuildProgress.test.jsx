@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, within } from '@testing-library/react';
 import BuildProgress, { POLL_MS } from './BuildProgress.jsx';
-import { build, json, mockFetch } from '../../test/helpers.jsx';
+import { STEPS, build, json, mockFetch, spec } from '../../test/helpers.jsx';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -127,5 +127,35 @@ describe('the build timeline', () => {
     await advance(3000);
     expect(calls).toHaveLength(2);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it("names the plan's step it builds", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stepped = spec({ status: 'accepted', steps: [...STEPS, { title: 'Opening hours', description: 'Each shop says when it is open.' }] });
+    const running = build({ kind: 'step', step: 2, status: 'running', stage: 'run' });
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': json({ build: running, events: [] }) });
+    const { unmount } = render(<BuildProgress projectId="p1" build={running} spec={stepped} />);
+    await settle();
+    expect(screen.getByRole('heading', { name: 'Step 2 of 4: List your shop' })).toBeInTheDocument();
+    expect(screen.getByText(/Your app stays live meanwhile\./)).toBeInTheDocument();
+    unmount();
+
+    const fix = build({ kind: 'fix', step: 1, status: 'running', stage: 'run', attempt: 2 });
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': json({ build: fix, events: [] }) });
+    render(<BuildProgress projectId="p1" build={fix} spec={stepped} />);
+    await settle();
+    expect(screen.getByRole('heading', { name: 'Fixing step 1 of 4: Browse shops' })).toBeInTheDocument();
+    expect(screen.getByText('Try 2')).toBeInTheDocument();
+  });
+
+  it('counts the wait for a design as writing the app', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const waiting = build({ step: 1, status: 'queued', stage: 'go' });
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': json({ build: waiting, events: [] }) });
+    render(<BuildProgress projectId="p1" build={waiting} spec={spec({ status: 'accepted', steps: STEPS })} />);
+    await settle();
+    expect(step('Making your repository')).toHaveClass('is-done');
+    expect(step('Setting up hosting')).toHaveClass('is-done');
+    expect(step('Writing your app')).toHaveClass('is-active');
   });
 });

@@ -81,6 +81,39 @@ services:
     secrets:
       RAK_MCP_TOKEN: rak-mcp-token
 
+  # RAK Kit (docs/plans/kit.md): Google sign-in, one-time codes by SMS and
+  # image uploads, run once for every app RAK builds. Public, at
+  # https://kit-rak.prod-f498af8b.alpha.inframan.live: an app's visitors are
+  # sent to it to sign in with Google, and their browsers post uploads to it.
+  # The api's image, started as its third binary. One replica: its rate
+  # limits are kept in memory.
+  kit:
+    type: web
+    path: api
+    port: 8080
+    start_command: exec /app/kit
+    auto_domain: true
+    scaling: {type: "off", min_replicas: 1}
+    # An upload is decoded within a budget of 512 MiB, and one at 40
+    # megapixels alone takes most of that.
+    resources: {cpu_request: "20m", memory_request: "128Mi", cpu_limit: "1", memory_limit: "1Gi"}
+    network:
+      readiness_probe: {path: /healthz}
+      liveness_probe: {path: /healthz}
+    build: {method: docker, dockerfile: ./Dockerfile}
+    env:
+      GOMEMLIMIT: 900MiB
+      KIT_PUBLIC_URL: https://kit-rak.prod-f498af8b.alpha.inframan.live
+      GOOGLE_CLIENT_ID: 106214098701-bchcc0822oqbhin3g8u762vl8d6g4qkl.apps.googleusercontent.com
+    connections:
+      DATABASE_URL: postgres/rak-db
+    secrets:
+      # App keys are made from the session secret, as the orchestrator makes
+      # the keys it writes into each app.
+      KIT_KEY_SECRET: rak-session-secret
+      GOOGLE_CLIENT_SECRET: rak-google-client-secret
+      FAST2SMS_API_KEY: THELAWALA_FAST2SMS_API_KEY
+
   # RAK's planner: it finds out what a business needs and proposes a spec.
   # It has no public address (only the api talks to it), no tool but RAK's
   # four, and no way out.
@@ -91,15 +124,22 @@ services:
       instructions: planner/AGENT.md
       model: anthropic/claude-opus-5-5
       effort: medium
-      tools: []
+      # It reads its knowledge: the design skills every app is built with
+      # (Anthropic's frontend-design and Impeccable), the same files RAK
+      # commits to each app's repository.
+      tools: [read, grep, glob]
+      knowledge:
+        - path: api/internal/template/files/.rak/skills
       inframan: none
       egress: []
       mcp:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
-          tools: [get_project, propose_spec, get_build_status, propose_change]
+          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
+                  get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
-      budget: {conversation: "$3", day: "$50", month: "$300"}
+      # Three designs of a home screen are about 10,000 output tokens.
+      budget: {conversation: "$8", day: "$100", month: "$500"}
       limits:
         # Every message comes from the api's pods, which hold each customer
         # to 60 an hour: the visitor limit is the runtime's highest.

@@ -131,6 +131,8 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		InfrastructureID: cfg.Inframan.InfrastructureID,
 		PipelineID:       cfg.Inframan.PipelineID,
 		GitHubAppID:      cfg.Inframan.GitHubAppID,
+		KitURL:           cfg.KitPublicURL,
+		KitKeySecret:     cfg.SessionSecret,
 		Branch:           "main",
 		Worker:           workerName(),
 		Poll:             10 * time.Second,

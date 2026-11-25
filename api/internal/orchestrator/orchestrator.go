@@ -1,6 +1,8 @@
 // Package orchestrator turns a project's accepted spec or change request into
 // a running app: the build stages of store.BuildStage, resumable, on any
-// replica (docs/plans/rak-platform.md, C4).
+// replica (docs/plans/rak-platform.md, C4). A spec is built in its steps, one
+// build each, the next queued as the one before goes live
+// (docs/plans/design-flow.md).
 //
 // A build is claimed with a lease (Config.Lease), which every write of it
 // renews; a stage that waits writes the build every quarter of a lease, so a
@@ -19,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/og-inframan/rak/api/internal/config"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/store"
@@ -39,6 +42,12 @@ type Config struct {
 	// up by the platform.
 	PipelineID  string
 	GitHubAppID string
+	// KitURL is RAK Kit's address (config.DefaultKitPublicURL where empty),
+	// and KitKeySecret the secret its app keys are made from: a new
+	// repository's inframan.yaml gives the app's api RAK_KIT_URL and its key,
+	// kit.AppKey of the project's slug, as RAK_KIT_KEY (docs/plans/kit.md).
+	KitURL       string
+	KitKeySecret []byte
 
 	// Lease is how long a claim holds a build without a write (2 minutes).
 	Lease time.Duration
@@ -54,6 +63,12 @@ type Config struct {
 	ProgressEvery time.Duration
 	// Fixes is how many fix builds a failed release may start, in a row (2).
 	Fixes int
+	// DesignWait is how long a background build waits at go for the
+	// customer's Build with this design before it is cancelled (24 hours),
+	// and HandBack how long it is let go of between two looks (5 s): a build
+	// that waits holds no worker.
+	DesignWait time.Duration
+	HandBack   time.Duration
 
 	// Now and Sleep are the clock (time.Now, and a timer that ctx ends).
 	Now   func() time.Time
@@ -81,6 +96,9 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 	if cfg.Worker == "" {
 		cfg.Worker = "rak"
 	}
+	if cfg.KitURL == "" {
+		cfg.KitURL = config.DefaultKitPublicURL
+	}
 	if cfg.Poll <= 0 {
 		cfg.Poll = 10 * time.Second
 	}
@@ -104,6 +122,12 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 	}
 	if cfg.Fixes <= 0 {
 		cfg.Fixes = 2
+	}
+	if cfg.DesignWait <= 0 {
+		cfg.DesignWait = 24 * time.Hour
+	}
+	if cfg.HandBack <= 0 {
+		cfg.HandBack = 5 * time.Second
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -194,5 +218,6 @@ func (e *Engine) Advance(ctx context.Context, b store.Build) error {
 	return w.run(ctx)
 }
 
-// errDone ends a build's work: it has succeeded or failed, and is written so.
+// errDone ends a build's work: it has succeeded, failed or been cancelled,
+// or it waits and has been handed back, and is written so.
 var errDone = errors.New("orchestrator: the build has ended")

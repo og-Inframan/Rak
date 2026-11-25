@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -270,11 +271,37 @@ func (s *memStore) ProjectOfConversation(_ context.Context, conversationID strin
 func (s *memStore) AddMessage(_ context.Context, m store.Message) (store.Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if m.Kind == "" {
+		m.Kind = store.KindText
+	}
+	if m.Kind == store.KindDesign {
+		var d store.DesignCard
+		if err := json.Unmarshal(m.Data, &d); err != nil {
+			return store.Message{}, fmt.Errorf("memstore: a design card's data: %w", err)
+		}
+		d.HasHTML = d.HTML != ""
+		m.Data, _ = json.Marshal(d)
+	}
 	s.seq++
 	m.ID = s.seq
 	m.CreatedAt = s.now()
 	s.messages = append(s.messages, m)
-	return m, nil
+	return withoutHTML(m), nil
+}
+
+// withoutHTML is the message as every read but DesignHTML gives it: a
+// design's HTML left out.
+func withoutHTML(m store.Message) store.Message {
+	if m.Kind != store.KindDesign {
+		return m
+	}
+	var d store.DesignCard
+	if json.Unmarshal(m.Data, &d) != nil {
+		return m
+	}
+	d.HTML = ""
+	m.Data, _ = json.Marshal(d)
+	return m
 }
 
 // Messages are the project's, oldest first; limit n is its newest n.
@@ -284,7 +311,7 @@ func (s *memStore) Messages(_ context.Context, projectID string, limit int) ([]s
 	var out []store.Message
 	for _, m := range s.messages {
 		if m.ProjectID == projectID {
-			out = append(out, m)
+			out = append(out, withoutHTML(m))
 		}
 	}
 	if limit > 0 && len(out) > limit {
@@ -293,9 +320,42 @@ func (s *memStore) Messages(_ context.Context, projectID string, limit int) ([]s
 	return out, nil
 }
 
+func (s *memStore) message(projectID string, id int64) (store.Message, bool) {
+	for _, m := range s.messages {
+		if m.ID == id && m.ProjectID == projectID {
+			return m, true
+		}
+	}
+	return store.Message{}, false
+}
+
+func (s *memStore) MessageByID(_ context.Context, projectID string, id int64) (store.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.message(projectID, id)
+	if !ok {
+		return store.Message{}, store.ErrNotFound
+	}
+	return withoutHTML(m), nil
+}
+
+func (s *memStore) DesignHTML(_ context.Context, projectID string, messageID int64) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.message(projectID, messageID)
+	if !ok || m.Kind != store.KindDesign {
+		return "", store.ErrNotFound
+	}
+	var d store.DesignCard
+	if err := json.Unmarshal(m.Data, &d); err != nil {
+		return "", err
+	}
+	return d.HTML, nil
+}
+
 // Specs.
 
-func (s *memStore) ProposeSpec(_ context.Context, projectID, title, summary, markdown string) (store.Spec, error) {
+func (s *memStore) ProposeSpec(_ context.Context, projectID, title, summary, markdown string, steps []store.Step) (store.Spec, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.projects[projectID]
@@ -316,9 +376,12 @@ func (s *memStore) ProposeSpec(_ context.Context, projectID, title, summary, mar
 		}
 	}
 	sp := store.Spec{ID: s.id("spec"), ProjectID: projectID, Version: version, Title: title, Summary: summary,
-		Markdown: markdown, Status: store.SpecProposed, CreatedAt: s.now()}
+		Markdown: markdown, Steps: append([]store.Step(nil), steps...), Status: store.SpecProposed, CreatedAt: s.now()}
 	s.specs[sp.ID] = sp
-	if p.Status == store.ProjectChatting {
+	if p.Status == store.ProjectChatting || p.Status == store.ProjectFailed {
+		if p.Status == store.ProjectFailed {
+			p.Error = ""
+		}
 		p.Status, p.UpdatedAt = store.ProjectSpecProposed, s.now()
 		s.projects[p.ID] = p
 	}
@@ -338,7 +401,110 @@ func (s *memStore) Spec(_ context.Context, id string) (store.Spec, error) {
 func (s *memStore) LatestSpec(_ context.Context, projectID string) (store.Spec, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.latestSpec(projectID)
+	sp, err := s.latestSpec(projectID)
+	return withoutDesignHTML(sp), err
+}
+
+// withoutDesignHTML is the spec as every read but Spec gives it.
+func withoutDesignHTML(sp store.Spec) store.Spec {
+	if sp.Design != nil {
+		d := *sp.Design
+		d.HTML = ""
+		sp.Design = &d
+	}
+	return sp
+}
+
+// newestProposed is the spec, where it is its project's newest and
+// proposed; ErrConflict otherwise.
+func (s *memStore) newestProposed(specID string) (store.Spec, error) {
+	sp, ok := s.specs[specID]
+	if !ok {
+		return store.Spec{}, store.ErrNotFound
+	}
+	latest, err := s.latestSpec(sp.ProjectID)
+	if err != nil || latest.ID != sp.ID || sp.Status != store.SpecProposed {
+		return store.Spec{}, store.ErrConflict
+	}
+	return sp, nil
+}
+
+func (s *memStore) ChooseSpecPalette(_ context.Context, specID string, p store.Palette) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp, err := s.newestProposed(specID)
+	if err != nil {
+		return store.Spec{}, err
+	}
+	chosen := p
+	sp.Palette = &chosen
+	s.specs[sp.ID] = sp
+	return sp, nil
+}
+
+// QueueDesignBuild accepts the spec with the design, puts the project
+// building, and gives the project's background build the spec, or queues a
+// first build where there is none; ErrConflict where another build is
+// active.
+func (s *memStore) QueueDesignBuild(_ context.Context, specID string, d store.ChosenDesign) (store.Spec, store.Build, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp, err := s.newestProposed(specID)
+	if err != nil {
+		return store.Spec{}, store.Build{}, err
+	}
+	if d.MessageID != 0 {
+		m, ok := s.message(sp.ProjectID, d.MessageID)
+		if !ok || m.Kind != store.KindDesign {
+			return store.Spec{}, store.Build{}, store.ErrNotFound
+		}
+		var card store.DesignCard
+		if err := json.Unmarshal(m.Data, &card); err != nil {
+			return store.Spec{}, store.Build{}, err
+		}
+		if d.Name == "" {
+			d.Name = card.Name
+		}
+		if d.Idea == "" {
+			d.Idea = card.Idea
+		}
+		if d.Palette == (store.Palette{}) {
+			d.Palette = card.Palette
+		}
+		if d.HTML == "" {
+			d.HTML = card.HTML
+		}
+	}
+	d.HasHTML = d.HTML != ""
+	var bg *store.Build
+	for _, b := range s.builds {
+		if b.ProjectID != sp.ProjectID || !active(b) {
+			continue
+		}
+		if b.Kind != store.BuildInitial || b.SpecID != "" {
+			return store.Spec{}, store.Build{}, store.ErrConflict
+		}
+		b := b
+		bg = &b
+	}
+	var out store.Build
+	if bg != nil {
+		bg.SpecID, bg.NotBefore, bg.UpdatedAt = sp.ID, nil, s.now()
+		s.builds[bg.ID] = *bg
+		out = *bg
+	} else {
+		if out, err = s.insertBuild(store.Build{ProjectID: sp.ProjectID, Kind: store.BuildInitial, SpecID: sp.ID, Step: 1}); err != nil {
+			return store.Spec{}, store.Build{}, err
+		}
+	}
+	chosen := d
+	sp.Design, sp.Status = &chosen, store.SpecAccepted
+	s.specs[sp.ID] = sp
+	if p, ok := s.projects[sp.ProjectID]; ok {
+		p.Status, p.Error, p.UpdatedAt = store.ProjectBuilding, "", s.now()
+		s.projects[p.ID] = p
+	}
+	return withoutDesignHTML(sp), out, nil
 }
 
 func (s *memStore) latestSpec(projectID string) (store.Spec, error) {
@@ -449,6 +615,38 @@ func (s *memStore) MarkChangeDone(_ context.Context, id string) error {
 	return nil
 }
 
+func (s *memStore) NextAcceptedChange(_ context.Context, projectID string) (store.ChangeRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.nextAcceptedChange(projectID); ok {
+		return c, nil
+	}
+	return store.ChangeRequest{}, store.ErrNotFound
+}
+
+// nextAcceptedChange is the project's oldest change accepted and not done
+// that no build has been made for.
+func (s *memStore) nextAcceptedChange(projectID string) (store.ChangeRequest, bool) {
+	var best *store.ChangeRequest
+	for _, c := range s.changes {
+		if c.ProjectID != projectID || c.Status != store.ChangeAccepted {
+			continue
+		}
+		built := false
+		for _, b := range s.builds {
+			built = built || b.ChangeID == c.ID
+		}
+		if !built && (best == nil || c.CreatedAt.Before(best.CreatedAt) || (c.CreatedAt.Equal(best.CreatedAt) && c.ID < best.ID)) {
+			c := c
+			best = &c
+		}
+	}
+	if best == nil {
+		return store.ChangeRequest{}, false
+	}
+	return *best, true
+}
+
 // Builds.
 
 func active(b store.Build) bool {
@@ -461,24 +659,82 @@ func (s *memStore) CreateBuild(_ context.Context, b store.Build) (store.Build, e
 	if _, ok := s.projects[b.ProjectID]; !ok {
 		return store.Build{}, store.ErrNotFound
 	}
-	for _, other := range s.builds {
-		if other.ProjectID == b.ProjectID && active(other) {
-			return store.Build{}, store.ErrConflict
+	if s.otherActive(b.ProjectID, "") {
+		return store.Build{}, store.ErrConflict
+	}
+	return s.insertBuild(b)
+}
+
+// otherActive says the project has a build queued or running but except.
+func (s *memStore) otherActive(projectID, except string) bool {
+	for id, b := range s.builds {
+		if id != except && b.ProjectID == projectID && active(b) {
+			return true
 		}
 	}
-	now := s.now()
-	b.ID, b.CreatedAt, b.UpdatedAt = s.id("build"), now, now
+	return false
+}
+
+// checkBuild is the store's rules of a new build, and its defaults: an
+// initial build builds step 1, a step build step 2 or later, a change no
+// step; queued at the repo stage on attempt 1 unless it says otherwise.
+func checkBuild(b *store.Build) error {
+	switch b.Kind {
+	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix:
+	default:
+		return fmt.Errorf("memstore: %q is no build kind", b.Kind)
+	}
+	if b.Kind == store.BuildInitial && b.Step == 0 {
+		b.Step = 1
+	}
+	switch {
+	case b.Step < 0,
+		b.Kind == store.BuildInitial && b.Step != 1,
+		b.Kind == store.BuildStep && b.Step < 2,
+		b.Kind == store.BuildChange && b.Step != 0:
+		return fmt.Errorf("memstore: a %s build does not build step %d", b.Kind, b.Step)
+	}
 	if b.Status == "" {
 		b.Status = store.BuildQueued
 	}
 	if b.Stage == "" {
 		b.Stage = store.StageRepo
 	}
-	if b.Attempt == 0 {
+	if b.Attempt <= 0 {
 		b.Attempt = 1
 	}
+	return nil
+}
+
+func (s *memStore) insertBuild(b store.Build) (store.Build, error) {
+	if err := checkBuild(&b); err != nil {
+		return store.Build{}, err
+	}
+	now := s.now()
+	b.ID, b.CreatedAt, b.UpdatedAt = s.id("build"), now, now
 	s.builds[b.ID] = b
 	return b, nil
+}
+
+// PrewarmBuild queues the project's background build (initial, step 1, no
+// spec) where it has no build active and no repository yet.
+func (s *memStore) PrewarmBuild(_ context.Context, projectID string) (store.Build, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.Build{}, false, store.ErrNotFound
+	}
+	for _, b := range s.builds {
+		if b.ProjectID == projectID && active(b) {
+			return b, false, nil
+		}
+	}
+	if p.RepoFullName != "" {
+		return store.Build{}, false, nil
+	}
+	b, err := s.insertBuild(store.Build{ProjectID: projectID, Kind: store.BuildInitial, Step: 1})
+	return b, err == nil, err
 }
 
 func (s *memStore) Build(_ context.Context, id string) (store.Build, error) {
@@ -527,7 +783,8 @@ func (s *memStore) ClaimBuild(_ context.Context, worker string, length time.Dura
 	now := s.now()
 	var best *store.Build
 	for _, b := range s.builds {
-		claimable := b.Status == store.BuildQueued || (b.Status == store.BuildRunning && !now.Before(s.leases[b.ID].until))
+		waits := b.Status == store.BuildQueued && b.NotBefore != nil && now.Before(*b.NotBefore)
+		claimable := (b.Status == store.BuildQueued && !waits) || (b.Status == store.BuildRunning && !now.Before(s.leases[b.ID].until))
 		if claimable && (best == nil || b.CreatedAt.Before(best.CreatedAt) || (b.CreatedAt.Equal(best.CreatedAt) && b.ID < best.ID)) {
 			b := b
 			best = &b
@@ -546,6 +803,29 @@ func (s *memStore) ClaimBuild(_ context.Context, worker string, length time.Dura
 	return b, true, nil
 }
 
+// errGivenASpec is a background build cancelled by a holder that read it
+// before QueueDesignBuild gave it a spec: it is not cancelled.
+var errGivenASpec = fmt.Errorf("%w: the build was given a spec while it waited; read it again", store.ErrConflict)
+
+// written is b as the store writes it over old: its identity kept, and a
+// spec or change it has never taken away.
+func (s *memStore) written(old, b store.Build) (store.Build, error) {
+	if b.Status == store.BuildCancelled && b.SpecID == "" && old.SpecID != "" {
+		return store.Build{}, errGivenASpec
+	}
+	b.ProjectID, b.Kind, b.CreatedAt = old.ProjectID, old.Kind, old.CreatedAt
+	if b.SpecID == "" {
+		b.SpecID = old.SpecID
+	}
+	if b.ChangeID == "" {
+		b.ChangeID = old.ChangeID
+	}
+	b.UpdatedAt = s.now()
+	return b, nil
+}
+
+// UpdateBuild writes the build and renews its lease while it runs; one
+// written queued (a wait handed back) or ended is let go of.
 func (s *memStore) UpdateBuild(_ context.Context, b store.Build) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -553,10 +833,14 @@ func (s *memStore) UpdateBuild(_ context.Context, b store.Build) error {
 	if !ok {
 		return store.ErrNotFound
 	}
-	b.ProjectID, b.Kind, b.CreatedAt = old.ProjectID, old.Kind, old.CreatedAt
-	b.UpdatedAt = s.now()
+	b, err := s.written(old, b)
+	if err != nil {
+		return err
+	}
 	s.builds[b.ID] = b
-	if l, ok := s.leases[b.ID]; ok {
+	if b.Status != store.BuildRunning {
+		delete(s.leases, b.ID)
+	} else if l, ok := s.leases[b.ID]; ok {
 		l.until = b.UpdatedAt.Add(l.length)
 		s.leases[b.ID] = l
 	}
@@ -587,12 +871,22 @@ func (s *memStore) BuildEvents(_ context.Context, buildID string, afterID int64)
 }
 
 // FinishBuildAndQueue ends finished and queues next in one step, as the
-// Postgres store's transaction does.
+// Postgres store's transaction does: a next with no kind is nothing to
+// queue, and a step or nothing gives way to a change accepted meanwhile that
+// waits with no build. Another build of the project active is ErrConflict,
+// and nothing is written.
 func (s *memStore) FinishBuildAndQueue(_ context.Context, finished store.Build, next store.Build) (store.Build, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if finished.Status != store.BuildSucceeded && finished.Status != store.BuildFailed {
+	switch finished.Status {
+	case store.BuildSucceeded, store.BuildFailed, store.BuildCancelled:
+	default:
 		return store.Build{}, fmt.Errorf("memstore: build %s has not ended (%s)", finished.ID, finished.Status)
+	}
+	switch next.Kind {
+	case "", store.BuildFix, store.BuildChange, store.BuildStep:
+	default:
+		return store.Build{}, fmt.Errorf("memstore: the build queued after another is a fix, a change or a step, not %q", next.Kind)
 	}
 	old, ok := s.builds[finished.ID]
 	if !ok {
@@ -604,25 +898,27 @@ func (s *memStore) FinishBuildAndQueue(_ context.Context, finished store.Build, 
 	if next.ProjectID != old.ProjectID {
 		return store.Build{}, fmt.Errorf("memstore: the next build names another project")
 	}
-	for id, other := range s.builds {
-		if id != finished.ID && other.ProjectID == next.ProjectID && active(other) {
+	if next.Kind == store.BuildStep || next.Kind == "" {
+		if c, ok := s.nextAcceptedChange(next.ProjectID); ok {
+			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID}
+		}
+	}
+	if next.Kind != "" {
+		if err := checkBuild(&next); err != nil {
+			return store.Build{}, err
+		}
+		if s.otherActive(next.ProjectID, finished.ID) {
 			return store.Build{}, store.ErrConflict
 		}
 	}
-	now := s.now()
-	finished.ProjectID, finished.Kind, finished.CreatedAt, finished.UpdatedAt = old.ProjectID, old.Kind, old.CreatedAt, now
+	finished, err := s.written(old, finished)
+	if err != nil {
+		return store.Build{}, err
+	}
 	s.builds[finished.ID] = finished
 	delete(s.leases, finished.ID)
-	next.ID, next.CreatedAt, next.UpdatedAt = s.id("build"), now, now
-	if next.Status == "" {
-		next.Status = store.BuildQueued
+	if next.Kind == "" {
+		return store.Build{}, nil
 	}
-	if next.Stage == "" {
-		next.Stage = store.StageRepo
-	}
-	if next.Attempt == 0 {
-		next.Attempt = 1
-	}
-	s.builds[next.ID] = next
-	return next, nil
+	return s.insertBuild(next)
 }

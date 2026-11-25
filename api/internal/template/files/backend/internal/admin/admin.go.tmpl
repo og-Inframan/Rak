@@ -1,0 +1,133 @@
+// Package admin is the admin page's PIN: the API's admin routes take the
+// header X-Admin-PIN, compared in constant time with ADMIN_PIN, and a visitor
+// with 10 wrong in 15 minutes is answered 429 until they pass.
+package admin
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"app/internal/httpx"
+)
+
+const (
+	// Header is the header the admin page sends the PIN in.
+	Header = "X-Admin-PIN"
+	// MaxWrong wrong PINs from one visitor within Window answer 429.
+	MaxWrong = 10
+	Window   = 15 * time.Minute
+)
+
+// Guard checks the PIN of the admin routes it wraps.
+type Guard struct {
+	// pin is the PIN's hash, nil where ADMIN_PIN is not set: then no PIN is
+	// right.
+	pin []byte
+	// Now is the clock (time.Now).
+	Now func() time.Time
+
+	mu    sync.Mutex
+	wrong map[string][]time.Time // each visitor's wrong PINs within Window, oldest first
+}
+
+// New is the guard of pin; "" lets no one in.
+func New(pin string) *Guard {
+	g := &Guard{Now: time.Now, wrong: map[string][]time.Time{}}
+	if pin = strings.TrimSpace(pin); pin != "" {
+		sum := sha256.Sum256([]byte(pin))
+		g.pin = sum[:]
+	}
+	return g
+}
+
+// Require lets a request with the right PIN through to next. A wrong one is
+// 401, and a visitor with MaxWrong of them within Window is 429, with
+// Retry-After, until the oldest of them is Window old: the right PIN too.
+func (g *Guard) Require(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		visitor := Visitor(r)
+		if wait := g.locked(visitor); wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+			httpx.WriteError(w, http.StatusTooManyRequests, "Too many wrong PINs. Try again later.")
+			return
+		}
+		got := r.Header.Get(Header)
+		if g.pin == nil {
+			httpx.WriteError(w, http.StatusUnauthorized, "This app has no admin PIN set.")
+			return
+		}
+		if got == "" {
+			httpx.WriteError(w, http.StatusUnauthorized, "The admin PIN is needed.")
+			return
+		}
+		sum := sha256.Sum256([]byte(strings.TrimSpace(got)))
+		if subtle.ConstantTimeCompare(sum[:], g.pin) != 1 {
+			g.fail(visitor)
+			httpx.WriteError(w, http.StatusUnauthorized, "That PIN is not right.")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Visitor is who a request comes from: the last address in X-Forwarded-For,
+// which the platform's ingress wrote (any before it the visitor could have
+// written themselves), or the connection's own address where there is none.
+func Visitor(r *http.Request) string {
+	if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+		parts := strings.Split(xff[len(xff)-1], ",")
+		if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
+			return last
+		}
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+// locked is how long the visitor still waits, 0 where they may try.
+func (g *Guard) locked(visitor string) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.Now()
+	recent := g.recent(visitor, now)
+	if len(recent) < MaxWrong {
+		return 0
+	}
+	return recent[len(recent)-MaxWrong].Add(Window).Sub(now)
+}
+
+func (g *Guard) fail(visitor string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.Now()
+	g.wrong[visitor] = append(g.recent(visitor, now), now)
+	if len(g.wrong) > 10_000 {
+		for v := range g.wrong {
+			g.recent(v, now)
+		}
+	}
+}
+
+// recent is the visitor's wrong PINs within Window, the older forgotten.
+func (g *Guard) recent(visitor string, now time.Time) []time.Time {
+	ts := g.wrong[visitor]
+	i := 0
+	for i < len(ts) && now.Sub(ts[i]) >= Window {
+		i++
+	}
+	ts = ts[i:]
+	if len(ts) == 0 {
+		delete(g.wrong, visitor)
+		return nil
+	}
+	g.wrong[visitor] = ts
+	return ts
+}

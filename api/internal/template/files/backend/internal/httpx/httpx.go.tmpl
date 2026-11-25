@@ -1,0 +1,65 @@
+// Package httpx is the API's JSON: answers, errors and request bodies.
+package httpx
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+// MaxBody is the largest JSON body ReadJSON reads (1 MiB).
+const MaxBody = 1 << 20
+
+// WriteJSON answers v as JSON with status.
+func WriteJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// WriteError answers {"error": message}: a sentence the frontend shows as it
+// is, so it says what went wrong and what to do, in the app's language.
+func WriteError(w http.ResponseWriter, status int, message string) {
+	WriteJSON(w, status, map[string]string{"error": message})
+}
+
+// ReadJSON reads the request's body, one JSON value, into v: no field v
+// does not have, MaxBody at most. Its error is a sentence for a 400:
+//
+//	if err := httpx.ReadJSON(w, r, &in); err != nil {
+//		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+//		return
+//	}
+func ReadJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	if ct := r.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(strings.ToLower(ct), "application/json") {
+		return errors.New("The request must be JSON.")
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		var tooBig *http.MaxBytesError
+		var syntax *json.SyntaxError
+		var typ *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &tooBig):
+			return errors.New("The request is too large.")
+		case errors.Is(err, io.EOF):
+			return errors.New("The request is empty.")
+		case errors.As(err, &typ) && typ.Field != "":
+			return fmt.Errorf("The field %q has the wrong type.", typ.Field)
+		case errors.As(err, &syntax), errors.Is(err, io.ErrUnexpectedEOF):
+			return errors.New("The request is not valid JSON.")
+		case strings.HasPrefix(err.Error(), "json: unknown field "):
+			return fmt.Errorf("The request has a field the API does not take: %s.", strings.TrimPrefix(err.Error(), "json: unknown field "))
+		}
+		return errors.New("The request could not be read.")
+	}
+	if dec.More() {
+		return errors.New("The request must be one JSON value.")
+	}
+	return nil
+}

@@ -1,0 +1,81 @@
+// Command app is the app's backend: its JSON API, every route under /api,
+// on port 8080, its data in Postgres (DATABASE_URL). The web service's nginx
+// proxies /api/ to it with the path unchanged.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"app/internal/admin"
+	"app/internal/db"
+	"app/internal/rakkit"
+)
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, log); err != nil {
+		log.Error("stopped", "error", err.Error())
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, log *slog.Logger) error {
+	pool, err := db.Open(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	// The tables are made in the background, tried again until the database
+	// answers: the api serves meanwhile, and /api/health says how it stands.
+	state := db.MigrateInBackground(ctx, pool, log)
+
+	app := &App{Pool: pool, DB: state, Admin: admin.New(os.Getenv("ADMIN_PIN")), Log: log}
+	mux := app.Routes()
+	// Sign-in (with Google, or a code sent to a phone) and image uploads,
+	// through RAK Kit: its routes are under /api/auth and /api/uploads.
+	rakkit.Mount(mux, pool, rakkit.ConfigFromEnv())
+
+	addr := ":" + envOr("PORT", "8080")
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("listening", "addr", addr)
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	// Requests under way finish; a new release's pod takes the next ones.
+	stopping, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(stopping); err != nil {
+		_ = srv.Close()
+	}
+	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}

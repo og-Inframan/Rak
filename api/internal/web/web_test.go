@@ -142,7 +142,8 @@ func newRig(t *testing.T, o options) *rig {
 	}
 	pl := &fakePlanner{}
 	au := auth.New(auth.Config{PublicURL: "https://rak.example", DevLogin: true}, st)
-	h := New(Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond}, st, pl, au)
+	h := New(Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
+		CardPoll: 10 * time.Millisecond}, st, pl, au)
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
 	return &rig{t: t, store: st, pg: pg, planner: pl, srv: srv}
@@ -315,7 +316,7 @@ func TestProjectsAreTheirCustomersAlone(t *testing.T) {
 
 	// Every route of a project answers 404 to another customer, as for no
 	// project.
-	spec, _ := r.store.ProposeSpec(context.Background(), pr.ID, "t", "s", "m")
+	spec, _ := r.store.ProposeSpec(context.Background(), pr.ID, "t", "s", "m", nil)
 	b, _ := r.store.CreateBuild(context.Background(), store.Build{ProjectID: pr.ID, Kind: store.BuildInitial})
 	for _, route := range []struct {
 		method, path string
@@ -381,7 +382,7 @@ func TestAChatIsRelayedAndKept(t *testing.T) {
 		emit(planner.Event{Kind: "text", Delta: "Let me write "})
 		emit(planner.Event{Kind: "tool", Tool: "rak_propose_spec", Summary: "Called rak_propose_spec"})
 		// The MCP server keeps the planner's proposal while it answers.
-		if _, err := r.store.ProposeSpec(ctx, pr.ID, "Bakery orders", "Take orders", "# Bakery"); err != nil {
+		if _, err := r.store.ProposeSpec(ctx, pr.ID, "Bakery orders", "Take orders", "# Bakery", nil); err != nil {
 			t.Error(err)
 		}
 		time.Sleep(50 * time.Millisecond) // a keep-alive or two
@@ -626,9 +627,13 @@ func TestACustomerWhoLeavesStillGetsTheAnswerKept(t *testing.T) {
 	}
 }
 
-func buildIt(c *customer, projectID, specID string) (int, map[string]any) {
+func buildIt(c *customer, projectID, specID string, designID int64) (int, map[string]any) {
 	var out map[string]any
-	status := c.do("POST", "/api/projects/"+projectID+"/build", map[string]string{"spec_id": specID}, &out)
+	body := map[string]any{"spec_id": specID}
+	if designID != 0 {
+		body["design_id"] = designID
+	}
+	status := c.do("POST", "/api/projects/"+projectID+"/build", body, &out)
 	return status, out
 }
 
@@ -639,31 +644,39 @@ func TestBuildIt(t *testing.T) {
 			ctx := context.Background()
 			c := r.customer("build@example.com")
 			pr := c.project("p")
-			old, _ := r.store.ProposeSpec(ctx, pr.ID, "Old", "s", "m")
-			spec, _ := r.store.ProposeSpec(ctx, pr.ID, "Bakery", "s", "m")
+			old, _ := r.store.ProposeSpec(ctx, pr.ID, "Old", "s", "m", nil)
+			spec, _ := r.store.ProposeSpec(ctx, pr.ID, "Bakery", "s", "m", twoSteps)
 
-			if status, out := buildIt(c, pr.ID, old.ID); status != 409 || out["code"] != "spec_not_current" {
+			// The old body, a spec and no design, builds nothing.
+			if status, out := buildIt(c, pr.ID, spec.ID, 0); status != 409 || out["code"] != "no_design" {
+				t.Fatalf("no design: %d %v", status, out)
+			}
+			chosen(t, r, pr.ID, spec.ID, sunrise)
+			design := designCard(t, r, pr.ID, "Search first", sunrise)
+			if status, out := buildIt(c, pr.ID, old.ID, design.ID); status != 409 || out["code"] != "spec_not_current" {
 				t.Fatalf("a superseded spec: %d %v", status, out)
 			}
-			status, out := buildIt(c, pr.ID, spec.ID)
+			status, out := buildIt(c, pr.ID, spec.ID, design.ID)
 			if status != 202 {
 				t.Fatalf("Build it: %d %v", status, out)
 			}
 			b := out["build"].(map[string]any)
-			if b["kind"] != "initial" || b["status"] != "queued" || b["stage"] != "repo" || b["attempt"] != 1.0 || b["spec_id"] != spec.ID {
+			if b["kind"] != "initial" || b["status"] != "queued" || b["stage"] != "repo" || b["attempt"] != 1.0 ||
+				b["spec_id"] != spec.ID || b["step"] != 1.0 {
 				t.Fatalf("build %v", b)
 			}
-			if got, _ := r.store.Spec(ctx, spec.ID); got.Status != store.SpecAccepted {
-				t.Fatalf("spec %s", got.Status)
+			if got, _ := r.store.Spec(ctx, spec.ID); got.Status != store.SpecAccepted || got.Design == nil ||
+				got.Design.MessageID != design.ID || got.Design.HTML != pageOf("Search first") || got.Design.Palette != sunrise {
+				t.Fatalf("spec %+v", got)
 			}
 			if got, _ := r.store.Project(ctx, pr.ID); got.Status != store.ProjectBuilding {
 				t.Fatalf("project %s", got.Status)
 			}
-			if status, out := buildIt(c, pr.ID, spec.ID); status != 409 || out["code"] != "build_running" {
+			if status, out := buildIt(c, pr.ID, spec.ID, design.ID); status != 409 || out["code"] != "build_running" {
 				t.Fatalf("Build it again: %d %v", status, out)
 			}
-			newer, _ := r.store.ProposeSpec(ctx, pr.ID, "Newer", "s", "m")
-			if status, out := buildIt(c, pr.ID, newer.ID); status != 409 || out["code"] != "build_running" {
+			newer, _ := r.store.ProposeSpec(ctx, pr.ID, "Newer", "s", "m", nil)
+			if status, out := buildIt(c, pr.ID, newer.ID, design.ID); status != 409 || out["code"] != "build_running" {
 				t.Fatalf("Build it while one runs: %d %v", status, out)
 			}
 			if got, _ := r.store.Spec(ctx, newer.ID); got.Status != store.SpecProposed {
@@ -687,23 +700,23 @@ func TestBuildIt(t *testing.T) {
 				t.Fatalf("a finished build: %v", detail)
 			}
 			msgs, _ := r.store.Messages(ctx, pr.ID, 0)
-			if len(msgs) != 1 || msgs[0].Role != store.RoleSystem || msgs[0].Text != "Build started: Bakery." {
+			if last := msgs[len(msgs)-1]; last.Role != store.RoleSystem || last.Text != "Build started: Bakery, with the design Search first." {
 				t.Fatalf("the transcript %+v", msgs)
 			}
 
 			// Another project's spec, and none.
-			otherSpec, _ := r.store.ProposeSpec(ctx, c.project("other").ID, "x", "s", "m")
-			if status, out := buildIt(c, pr.ID, otherSpec.ID); status != 404 || out["code"] != "spec_not_found" {
+			otherSpec, _ := r.store.ProposeSpec(ctx, c.project("other").ID, "x", "s", "m", nil)
+			if status, out := buildIt(c, pr.ID, otherSpec.ID, design.ID); status != 404 || out["code"] != "spec_not_found" {
 				t.Fatalf("another project's spec: %d %v", status, out)
 			}
-			if status, out := buildIt(c, pr.ID, "nope"); status != 404 {
+			if status, out := buildIt(c, pr.ID, "nope", design.ID); status != 404 {
 				t.Fatalf("no spec: %d %v", status, out)
 			}
 			// A live project builds no spec.
 			live, _ := r.store.Project(ctx, otherSpec.ProjectID)
 			live.Status = store.ProjectLive
 			_ = r.store.UpdateProject(ctx, live)
-			if status, out := buildIt(c, live.ID, otherSpec.ID); status != 409 || out["code"] != "project_live" {
+			if status, out := buildIt(c, live.ID, otherSpec.ID, design.ID); status != 409 || out["code"] != "project_live" {
 				t.Fatalf("a live project: %d %v", status, out)
 			}
 		})
@@ -735,17 +748,41 @@ func TestAcceptingAChange(t *testing.T) {
 				t.Fatalf("a superseded change: %d %v", status, out)
 			}
 			status, out := accept(ch.ID)
-			if status != 202 || out["build"].(map[string]any)["kind"] != "change" || out["build"].(map[string]any)["change_id"] != ch.ID {
+			if status != 202 || out["build"].(map[string]any)["kind"] != "change" || out["build"].(map[string]any)["change_id"] != ch.ID ||
+				out["change"].(map[string]any)["status"] != "accepted" || out["waits_for"] != nil {
 				t.Fatalf("accept: %d %v", status, out)
 			}
 			if got, _ := r.store.Project(ctx, pr.ID); got.Status != store.ProjectChanging || got.LiveURL != "https://web-p.example" {
 				t.Fatalf("project %+v", got)
 			}
-			if status, out := accept(ch.ID); status != 409 || out["code"] != "build_running" {
+			if status, out := accept(ch.ID); status != 409 || out["code"] != "change_not_current" {
 				t.Fatalf("accepted again: %d %v", status, out)
 			}
 			if status, out := accept("nope"); status != 404 || out["code"] != "change_not_found" {
 				t.Fatalf("no change: %d %v", status, out)
+			}
+
+			// Accepted while a build runs, a change waits for it: no build is
+			// made, and the change is the next to run.
+			running, _ := r.store.ActiveBuild(ctx, pr.ID)
+			next, _ := r.store.ProposeChange(ctx, pr.ID, "a bigger logo")
+			status, out = accept(next.ID)
+			if status != 202 || out["build"] != nil || out["waits_for"].(map[string]any)["id"] != running.ID ||
+				out["change"].(map[string]any)["id"] != next.ID || out["change"].(map[string]any)["status"] != "accepted" {
+				t.Fatalf("accepted while a build runs: %d %v", status, out)
+			}
+			if bs, _ := r.store.BuildsOf(ctx, pr.ID); len(bs) != 1 {
+				t.Fatalf("%d builds", len(bs))
+			}
+			// The change build runs first; the one accepted after it waits.
+			running.Status = store.BuildSucceeded
+			_ = r.store.UpdateBuild(ctx, running)
+			if waiting, err := r.store.NextAcceptedChange(ctx, pr.ID); err != nil || waiting.ID != next.ID {
+				t.Fatalf("the change waiting: %+v %v", waiting, err)
+			}
+			msgs, _ := r.store.Messages(ctx, pr.ID, 0)
+			if last := msgs[len(msgs)-1]; last.Text != "Change accepted: it runs once the build under way is done." {
+				t.Fatalf("the transcript %+v", msgs)
 			}
 		})
 	}

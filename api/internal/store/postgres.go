@@ -1,12 +1,14 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -518,13 +520,24 @@ func (p *Postgres) ProjectOfConversation(ctx context.Context, conversationID str
 
 // ---- Messages ----
 
-const messageCols = "id, project_id::text, role, text, created_at"
+// messageCols reads a message as every read but DesignHTML gives it: a
+// design card's data without its HTML, and has_html saying whether it has
+// any.
+const messageCols = `id, project_id::text, role, kind, text,
+	CASE WHEN kind = 'design' AND data IS NOT NULL
+		THEN (data - 'html') || jsonb_build_object('has_html', COALESCE(data->>'html', '') <> '')
+		ELSE data END AS data,
+	created_at`
 
 func scanMessage(row pgx.Row) (Message, error) {
 	var m Message
-	var role string
-	err := row.Scan(&m.ID, &m.ProjectID, &role, &m.Text, &m.CreatedAt)
-	m.Role = MessageRole(role)
+	var role, kind string
+	var data []byte
+	err := row.Scan(&m.ID, &m.ProjectID, &role, &kind, &m.Text, &data, &m.CreatedAt)
+	m.Role, m.Kind = MessageRole(role), MessageKind(kind)
+	if len(data) > 0 {
+		m.Data = json.RawMessage(data)
+	}
 	return m, mapErr(err)
 }
 
@@ -536,18 +549,70 @@ func validRole(r MessageRole) bool {
 	return false
 }
 
+// checkMessage fills a message's kind ("" is text) and refuses one whose
+// kind, role and data do not go together: words carry no data, the
+// planner's cards are the assistant's and the customer's replies the user's,
+// and a card's data is a JSON object that reads as its card.
+func checkMessage(m *Message) error {
+	if !validRole(m.Role) {
+		return fmt.Errorf("store: %q is no message role", m.Role)
+	}
+	if m.Kind == "" {
+		m.Kind = KindText
+	}
+	var card any
+	var role MessageRole
+	switch m.Kind {
+	case KindText:
+		if len(bytes.TrimSpace(m.Data)) > 0 && string(bytes.TrimSpace(m.Data)) != "null" {
+			return errors.New("store: a text message carries no data")
+		}
+		m.Data = nil
+		return nil
+	case KindQuestions:
+		card, role = &QuestionsCard{}, RoleAssistant
+	case KindPalettes:
+		card, role = &PalettesCard{}, RoleAssistant
+	case KindDesign:
+		card, role = &DesignCard{}, RoleAssistant
+	case KindAnswers:
+		card, role = &AnswersCard{}, RoleUser
+	case KindChoice:
+		card, role = &ChoiceCard{}, RoleUser
+	default:
+		return fmt.Errorf("store: %q is no message kind", m.Kind)
+	}
+	if m.Role != role {
+		return fmt.Errorf("store: a %s message is the %s's, not the %s's", m.Kind, role, m.Role)
+	}
+	data := bytes.TrimSpace(m.Data)
+	if len(data) == 0 || data[0] != '{' || json.Unmarshal(data, card) != nil {
+		return fmt.Errorf("store: a %s message's data is not its card", m.Kind)
+	}
+	m.Data = json.RawMessage(data)
+	return nil
+}
+
+// nullJSON is an optional jsonb column's value.
+func nullJSON(raw []byte) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	return string(raw)
+}
+
 // AddMessage keeps a message of the project's transcript; its ID and time are
-// the store's.
+// the store's. It is returned as Messages reads it: a design's HTML left out.
 func (p *Postgres) AddMessage(ctx context.Context, m Message) (Message, error) {
 	if !isID(m.ProjectID) {
 		return Message{}, ErrNotFound
 	}
-	if !validRole(m.Role) {
-		return Message{}, fmt.Errorf("store: %q is no message role", m.Role)
+	if err := checkMessage(&m); err != nil {
+		return Message{}, err
 	}
-	return scanMessage(p.pool.QueryRow(ctx, `INSERT INTO messages (project_id, user_id, role, text)
-		SELECT id, user_id, $2, $3 FROM projects WHERE id = $1 RETURNING `+messageCols,
-		m.ProjectID, string(m.Role), m.Text))
+	return scanMessage(p.pool.QueryRow(ctx, `INSERT INTO messages (project_id, user_id, role, kind, text, data)
+		SELECT id, user_id, $2, $3, $4, $5::jsonb FROM projects WHERE id = $1 RETURNING `+messageCols,
+		m.ProjectID, string(m.Role), string(m.Kind), m.Text, nullJSON(m.Data)))
 }
 
 // Messages is the project's transcript, oldest first: all of it with limit 0,
@@ -601,14 +666,46 @@ func (p *Postgres) CustomerMessagesSince(ctx context.Context, userID string, sin
 
 // ---- Specs ----
 
-const specCols = "id::text, project_id::text, version, title, summary, markdown, status, created_at"
+// specCols reads a spec as every read but Spec gives it: its design's HTML
+// left out; specColsWithHTML keeps it.
+const (
+	specColsHead = "id::text, project_id::text, version, title, summary, markdown, steps, palette, "
+	specColsTail = ", status, created_at"
+	specCols     = specColsHead + `CASE WHEN design IS NULL THEN NULL
+		ELSE (design - 'html') || jsonb_build_object('has_html', COALESCE(design->>'html', '') <> '') END` + specColsTail
+	specColsWithHTML = specColsHead + `CASE WHEN design IS NULL THEN NULL
+		ELSE design || jsonb_build_object('has_html', COALESCE(design->>'html', '') <> '') END` + specColsTail
+)
 
 func scanSpec(row pgx.Row) (Spec, error) {
 	var s Spec
 	var status string
-	err := row.Scan(&s.ID, &s.ProjectID, &s.Version, &s.Title, &s.Summary, &s.Markdown, &status, &s.CreatedAt)
+	var steps, palette, design []byte
+	err := row.Scan(&s.ID, &s.ProjectID, &s.Version, &s.Title, &s.Summary, &s.Markdown, &steps, &palette, &design,
+		&status, &s.CreatedAt)
+	if err != nil {
+		return Spec{}, mapErr(err)
+	}
 	s.Status = SpecStatus(status)
-	return s, mapErr(err)
+	s.Steps = []Step{}
+	if len(steps) > 0 {
+		if err := json.Unmarshal(steps, &s.Steps); err != nil {
+			return Spec{}, fmt.Errorf("store: a spec's steps could not be read: %w", err)
+		}
+	}
+	if len(palette) > 0 {
+		s.Palette = &Palette{}
+		if err := json.Unmarshal(palette, s.Palette); err != nil {
+			return Spec{}, fmt.Errorf("store: a spec's palette could not be read: %w", err)
+		}
+	}
+	if len(design) > 0 {
+		s.Design = &ChosenDesign{}
+		if err := json.Unmarshal(design, s.Design); err != nil {
+			return Spec{}, fmt.Errorf("store: a spec's design could not be read: %w", err)
+		}
+	}
+	return s, nil
 }
 
 // lockProject takes the project's row for the transaction: what proposes and
@@ -619,12 +716,19 @@ func lockProject(ctx context.Context, tx pgx.Tx, projectID string) (ProjectStatu
 	return ProjectStatus(status), mapErr(err)
 }
 
-// ProposeSpec keeps the planner's spec as the project's newest, supersedes
-// the one proposed before it, and moves a chatting (or failed) project to
-// spec_proposed.
-func (p *Postgres) ProposeSpec(ctx context.Context, projectID, title, summary, markdown string) (Spec, error) {
+// ProposeSpec keeps the planner's spec, and the steps it is built in, as the
+// project's newest, supersedes the one proposed before it, and moves a
+// chatting (or failed) project to spec_proposed.
+func (p *Postgres) ProposeSpec(ctx context.Context, projectID, title, summary, markdown string, steps []Step) (Spec, error) {
 	if !isID(projectID) {
 		return Spec{}, ErrNotFound
+	}
+	if steps == nil {
+		steps = []Step{}
+	}
+	stepsJSON, err := json.Marshal(steps)
+	if err != nil {
+		return Spec{}, err
 	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
@@ -637,9 +741,9 @@ func (p *Postgres) ProposeSpec(ctx context.Context, projectID, title, summary, m
 	if _, err := tx.Exec(ctx, "UPDATE specs SET status = 'superseded' WHERE project_id = $1 AND status = 'proposed'", projectID); err != nil {
 		return Spec{}, err
 	}
-	s, err := scanSpec(tx.QueryRow(ctx, `INSERT INTO specs (id, project_id, version, title, summary, markdown, status)
-		SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, $5, 'proposed' FROM specs WHERE project_id = $2
-		RETURNING `+specCols, newID(), projectID, title, summary, markdown))
+	s, err := scanSpec(tx.QueryRow(ctx, `INSERT INTO specs (id, project_id, version, title, summary, markdown, steps, status)
+		SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6::jsonb, 'proposed' FROM specs WHERE project_id = $2
+		RETURNING `+specCols, newID(), projectID, title, summary, markdown, string(stepsJSON)))
 	if err != nil {
 		return Spec{}, err
 	}
@@ -654,15 +758,16 @@ func (p *Postgres) ProposeSpec(ctx context.Context, projectID, title, summary, m
 	return s, nil
 }
 
+// Spec is a spec, its design's HTML included: what the orchestrator commits.
 func (p *Postgres) Spec(ctx context.Context, id string) (Spec, error) {
 	if !isID(id) {
 		return Spec{}, ErrNotFound
 	}
-	return scanSpec(p.pool.QueryRow(ctx, "SELECT "+specCols+" FROM specs WHERE id = $1", id))
+	return scanSpec(p.pool.QueryRow(ctx, "SELECT "+specColsWithHTML+" FROM specs WHERE id = $1", id))
 }
 
 // LatestSpec is the project's spec of the highest version, whatever its
-// status.
+// status, its design's HTML left out.
 func (p *Postgres) LatestSpec(ctx context.Context, projectID string) (Spec, error) {
 	if !isID(projectID) {
 		return Spec{}, ErrNotFound
@@ -689,6 +794,20 @@ func (p *Postgres) AcceptSpec(ctx context.Context, id string) (Spec, error) {
 // acceptSpec accepts the spec if it is its project's newest and proposed, in
 // tx, with the project's row taken.
 func acceptSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error) {
+	s, err := newestProposedSpec(ctx, tx, id)
+	if err != nil {
+		return Spec{}, err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE specs SET status = 'accepted' WHERE id = $1", id); err != nil {
+		return Spec{}, err
+	}
+	s.Status = SpecAccepted
+	return s, nil
+}
+
+// newestProposedSpec is the spec, in tx, with its project's row taken;
+// ErrConflict where it is not its project's newest, or not proposed.
+func newestProposedSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error) {
 	if !isID(id) {
 		return Spec{}, ErrNotFound
 	}
@@ -710,10 +829,6 @@ func acceptSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error) {
 	if s.Status != SpecProposed || s.Version != newest {
 		return Spec{}, fmt.Errorf("%w: spec %d is %s, and the newest is %d", ErrConflict, s.Version, s.Status, newest)
 	}
-	if _, err := tx.Exec(ctx, "UPDATE specs SET status = 'accepted' WHERE id = $1", id); err != nil {
-		return Spec{}, err
-	}
-	s.Status = SpecAccepted
 	return s, nil
 }
 
@@ -837,22 +952,22 @@ func (p *Postgres) MarkChangeDone(ctx context.Context, id string) error {
 // ---- Builds ----
 
 const buildCols = `id::text, project_id::text, kind, COALESCE(spec_id::text, ''), COALESCE(change_id::text, ''),
-	attempt, status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error,
-	started_at, finished_at, created_at, updated_at`
+	step, attempt, status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error,
+	not_before, started_at, finished_at, created_at, updated_at`
 
 func scanBuild(row pgx.Row) (Build, error) {
 	var b Build
 	var kind, status, stage string
-	err := row.Scan(&b.ID, &b.ProjectID, &kind, &b.SpecID, &b.ChangeID, &b.Attempt, &status, &stage,
+	err := row.Scan(&b.ID, &b.ProjectID, &kind, &b.SpecID, &b.ChangeID, &b.Step, &b.Attempt, &status, &stage,
 		&b.RunID, &b.PRNumber, &b.PRURL, &b.MergedSHA, &b.Revision, &b.CostMicros, &b.Error,
-		&b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt)
+		&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt)
 	b.Kind, b.Status, b.Stage = BuildKind(kind), BuildStatus(status), BuildStage(stage)
 	return b, mapErr(err)
 }
 
 func validKind(k BuildKind) bool {
 	switch k {
-	case BuildInitial, BuildChange, BuildFix:
+	case BuildInitial, BuildStep, BuildChange, BuildFix:
 		return true
 	}
 	return false
@@ -860,7 +975,7 @@ func validKind(k BuildKind) bool {
 
 func validBuildStatus(s BuildStatus) bool {
 	switch s {
-	case BuildQueued, BuildRunning, BuildSucceeded, BuildFailed:
+	case BuildQueued, BuildRunning, BuildSucceeded, BuildFailed, BuildCancelled:
 		return true
 	}
 	return false
@@ -868,17 +983,31 @@ func validBuildStatus(s BuildStatus) bool {
 
 func validStage(s BuildStage) bool {
 	switch s {
-	case StageRepo, StageApp, StageBuilder, StageRun, StagePullRequest, StageMerge, StageRelease, StageSmoke, StageDone:
+	case StageRepo, StageApp, StageBuilder, StageGo, StageRun, StagePullRequest, StageMerge, StageRelease, StageSmoke, StageDone:
 		return true
 	}
 	return false
 }
 
 // checkBuild fills a new build's defaults (queued, at the repo stage, attempt
-// 1) and refuses what is not a build.
+// 1, and an initial build's step 1) and refuses what is not a build: an
+// initial build builds step 1, a step build a later one, and a change none.
 func checkBuild(b *Build) error {
 	if !validKind(b.Kind) {
 		return fmt.Errorf("store: %q is no build kind", b.Kind)
+	}
+	if b.Kind == BuildInitial && b.Step == 0 {
+		b.Step = 1
+	}
+	switch {
+	case b.Step < 0:
+		return fmt.Errorf("store: a build's step is 1 or later, or 0 for a change; not %d", b.Step)
+	case b.Kind == BuildInitial && b.Step != 1:
+		return fmt.Errorf("store: an initial build builds step 1, not step %d", b.Step)
+	case b.Kind == BuildStep && b.Step < 2:
+		return fmt.Errorf("store: a step build builds step 2 or later, not step %d", b.Step)
+	case b.Kind == BuildChange && b.Step != 0:
+		return fmt.Errorf("store: a change build builds no step, not step %d", b.Step)
 	}
 	if b.Status == "" {
 		b.Status = BuildQueued
@@ -909,13 +1038,14 @@ func insertBuild(ctx context.Context, q querier, b Build) (Build, error) {
 	if err := checkBuild(&b); err != nil {
 		return Build{}, err
 	}
-	return scanBuild(q.QueryRow(ctx, `INSERT INTO builds (id, project_id, kind, spec_id, change_id, attempt,
-		status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error, started_at, finished_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+	return scanBuild(q.QueryRow(ctx, `INSERT INTO builds (id, project_id, kind, spec_id, change_id, step, attempt,
+		status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error, not_before,
+		started_at, finished_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		RETURNING `+buildCols,
-		newID(), b.ProjectID, string(b.Kind), nullID(b.SpecID), nullID(b.ChangeID), b.Attempt,
+		newID(), b.ProjectID, string(b.Kind), nullID(b.SpecID), nullID(b.ChangeID), b.Step, b.Attempt,
 		string(b.Status), string(b.Stage), b.RunID, b.PRNumber, b.PRURL, b.MergedSHA, b.Revision,
-		b.CostMicros, b.Error, b.StartedAt, b.FinishedAt))
+		b.CostMicros, b.Error, b.NotBefore, b.StartedAt, b.FinishedAt))
 }
 
 // CreateBuild keeps a new build, queued at the repo stage on attempt 1 unless
@@ -961,9 +1091,10 @@ func (p *Postgres) ActiveBuild(ctx context.Context, projectID string) (Build, er
 }
 
 // ClaimBuild takes, in the one statement that picks it, the oldest build that
-// no live lease holds — queued with none, or running with its lease run out (a
-// replica that stopped) — and sets it running (started_at too, the first
-// time), leased to worker until lease from now. A row another claimer has
+// no live lease holds — queued with none and its not_before passed (a build
+// handed back to wait is not taken before it), or running with its lease run
+// out (a replica that stopped) — and sets it running (started_at too, the
+// first time), leased to worker until lease from now. A row another claimer has
 // picked is passed over (FOR UPDATE SKIP LOCKED), and a build once claimed
 // holds a live lease, so claimers at once take different builds and a queued
 // build is never claimed twice.
@@ -982,6 +1113,7 @@ func (p *Postgres) ClaimBuild(ctx context.Context, worker string, lease time.Dur
 			SELECT id FROM builds
 			WHERE status IN ('queued', 'running')
 			  AND (lease_until IS NULL OR lease_until < clock_timestamp())
+			  AND (status = 'running' OR not_before IS NULL OR not_before <= clock_timestamp())
 			ORDER BY created_at, id
 			LIMIT 1
 			FOR UPDATE SKIP LOCKED)
@@ -1024,9 +1156,13 @@ type execQuerier interface {
 }
 
 // UpdateBuild writes everything of the build but its ID, project, kind and
-// creation, and renews its lease for as long as its claim gave while it runs
-// (a build no longer running holds none). With WithLeaseHolder it fences;
-// without, it does not.
+// creation, and renews its lease for as long as its claim gave while it runs.
+// A build no longer running holds none: one written queued (a wait handed
+// back) is let go of, claimable again from its not_before. A spec or change
+// the build has is never taken from it: one written as "" keeps the one
+// stored, so a holder that read the build before QueueDesignBuild gave it its
+// spec does not undo that. With WithLeaseHolder it fences; without, it does
+// not.
 func (p *Postgres) UpdateBuild(ctx context.Context, b Build) error {
 	return updateBuild(ctx, p.pool, b, LeaseHolder(ctx))
 }
@@ -1038,6 +1174,9 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 	if b.Attempt <= 0 {
 		b.Attempt = 1
 	}
+	if b.Step < 0 {
+		return fmt.Errorf("store: a build's step is 1 or later, or 0 for a change; not %d", b.Step)
+	}
 	if !validBuildStatus(b.Status) {
 		return fmt.Errorf("store: %q is no build status", b.Status)
 	}
@@ -1047,38 +1186,66 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 	if (b.SpecID != "" && !isID(b.SpecID)) || (b.ChangeID != "" && !isID(b.ChangeID)) {
 		return ErrNotFound
 	}
-	tag, err := q.Exec(ctx, `UPDATE builds SET spec_id = $2, change_id = $3, attempt = $4, status = $5,
+	tag, err := q.Exec(ctx, `UPDATE builds SET spec_id = COALESCE($2::uuid, spec_id),
+		change_id = COALESCE($3::uuid, change_id), attempt = $4, status = $5,
 		stage = $6, run_id = $7, pr_number = $8, pr_url = $9, merged_sha = $10, revision = $11,
-		cost_micros = $12, error = $13, started_at = $14, finished_at = $15,
+		cost_micros = $12, error = $13, started_at = $14, finished_at = $15, step = $17, not_before = $18,
 		lease_until = CASE WHEN $5 = 'running' THEN clock_timestamp() + lease_for END,
+		lease_owner = CASE WHEN $5 = 'queued' THEN '' ELSE lease_owner END,
 		updated_at = clock_timestamp()
-		WHERE id = $1 AND ($16::text = '' OR lease_owner = $16::text)`,
+		WHERE id = $1 AND ($16::text = '' OR lease_owner = $16::text)
+		  AND NOT ($5 = 'cancelled' AND $2::uuid IS NULL AND spec_id IS NOT NULL)`,
 		b.ID, nullID(b.SpecID), nullID(b.ChangeID), b.Attempt, string(b.Status), string(b.Stage), b.RunID,
-		b.PRNumber, b.PRURL, b.MergedSHA, b.Revision, b.CostMicros, b.Error, b.StartedAt, b.FinishedAt, holder)
+		b.PRNumber, b.PRURL, b.MergedSHA, b.Revision, b.CostMicros, b.Error, b.StartedAt, b.FinishedAt, holder,
+		b.Step, b.NotBefore)
 	if err != nil {
 		return mapErr(err)
 	}
 	if tag.RowsAffected() == 0 {
 		var owner string
-		if err := q.QueryRow(ctx, "SELECT lease_owner FROM builds WHERE id = $1", b.ID).Scan(&owner); err != nil {
+		var hasSpec bool
+		if err := q.QueryRow(ctx, "SELECT lease_owner, spec_id IS NOT NULL FROM builds WHERE id = $1", b.ID).Scan(&owner, &hasSpec); err != nil {
 			return mapErr(err)
+		}
+		if b.Status == BuildCancelled && b.SpecID == "" && hasSpec && (holder == "" || owner == holder) {
+			return ErrGivenASpec
 		}
 		return ErrLeaseLost
 	}
 	return nil
 }
 
-// FinishBuildAndQueue writes finished, a build ending (succeeded or failed),
-// and makes next, another build of its project (a fix, queued), in one
-// transaction: a crash between the two never loses the fix. next's project
-// is finished's where it names none. With WithLeaseHolder it fences as
-// UpdateBuild does. It returns the build made.
+// ErrGivenASpec is a background build cancelled by a holder that read it
+// before QueueDesignBuild gave it a spec: it is not cancelled, and the holder
+// reads it again. It is ErrConflict.
+var ErrGivenASpec = fmt.Errorf("%w: the build was given a spec while it waited; read it again", ErrConflict)
+
+// FinishBuildAndQueue writes finished, a build ending (succeeded, failed or
+// cancelled), and makes next, the project's next build (a fix, a change or a
+// step, queued), in one transaction: a crash between the two never loses the
+// work after it. next's project is finished's where it names none; a next
+// with no kind is nothing to queue. A change build made so is its change's
+// build: NextAcceptedChange passes the change over from then on.
+//
+// It keeps the rule that a change the customer accepts runs before the steps
+// still to build: where next is a step, or nothing, and a change accepted
+// while finished ran waits with no build (one the caller's NextAcceptedChange
+// did not see yet), that change's build is made in next's place. The build
+// returned is the one made, Build{} where none was. With WithLeaseHolder it
+// fences as UpdateBuild does.
 func (p *Postgres) FinishBuildAndQueue(ctx context.Context, finished Build, next Build) (Build, error) {
-	if finished.Status != BuildSucceeded && finished.Status != BuildFailed {
-		return Build{}, fmt.Errorf("store: a build finished has succeeded or failed, not %q", finished.Status)
+	switch finished.Status {
+	case BuildSucceeded, BuildFailed, BuildCancelled:
+	default:
+		return Build{}, fmt.Errorf("store: a build finished has succeeded, failed or been cancelled, not %q", finished.Status)
 	}
 	if !isID(finished.ID) {
 		return Build{}, ErrNotFound
+	}
+	switch next.Kind {
+	case "", BuildFix, BuildChange, BuildStep:
+	default:
+		return Build{}, fmt.Errorf("store: the build queued after another is a fix, a change or a step, not %q", next.Kind)
 	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
@@ -1086,7 +1253,16 @@ func (p *Postgres) FinishBuildAndQueue(ctx context.Context, finished Build, next
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
 	var projectID string
-	if err := tx.QueryRow(ctx, "SELECT project_id::text FROM builds WHERE id = $1 FOR UPDATE", finished.ID).Scan(&projectID); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT project_id::text FROM builds WHERE id = $1", finished.ID).Scan(&projectID); err != nil {
+		return Build{}, mapErr(err)
+	}
+	// The project's row first, as QueueChangeBuild and QueueDesignBuild take
+	// it, then the build's: a change accepted meanwhile is seen here.
+	if _, err := lockProject(ctx, tx, projectID); err != nil {
+		return Build{}, err
+	}
+	var one int
+	if err := tx.QueryRow(ctx, "SELECT 1 FROM builds WHERE id = $1 FOR UPDATE", finished.ID).Scan(&one); err != nil {
 		return Build{}, mapErr(err)
 	}
 	switch next.ProjectID {
@@ -1098,6 +1274,21 @@ func (p *Postgres) FinishBuildAndQueue(ctx context.Context, finished Build, next
 	}
 	if err := updateBuild(ctx, tx, finished, LeaseHolder(ctx)); err != nil {
 		return Build{}, err
+	}
+	if next.Kind == BuildStep || next.Kind == "" {
+		c, err := nextAcceptedChange(ctx, tx, projectID)
+		switch {
+		case err == nil:
+			next = Build{ProjectID: projectID, Kind: BuildChange, ChangeID: c.ID}
+		case !errors.Is(err, ErrNotFound):
+			return Build{}, err
+		}
+	}
+	if next.Kind == "" {
+		if err := tx.Commit(ctx); err != nil {
+			return Build{}, mapErr(err)
+		}
+		return Build{}, nil
 	}
 	made, err := insertBuild(ctx, tx, next)
 	if err != nil {
@@ -1174,6 +1365,10 @@ func (p *Postgres) QueueSpecBuild(ctx context.Context, specID string) (Spec, Bui
 
 // QueueChangeBuild is the customer's accepting a change request, as
 // QueueSpecBuild: the change accepted, its build queued, the project changing.
+// While another build of the project is queued or running, the change is
+// accepted and no build is made: it waits, for the orchestrator to run next
+// (NextAcceptedChange), and the build returned is the one it waits for, which
+// is not the change's (its ChangeID is another's, or none).
 func (p *Postgres) QueueChangeBuild(ctx context.Context, changeID string) (ChangeRequest, Build, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
@@ -1182,6 +1377,17 @@ func (p *Postgres) QueueChangeBuild(ctx context.Context, changeID string) (Chang
 	defer tx.Rollback(ctx) //nolint:errcheck
 	c, err := acceptChange(ctx, tx, changeID)
 	if err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	active, err := scanBuild(tx.QueryRow(ctx, "SELECT "+buildCols+` FROM builds
+		WHERE project_id = $1 AND status IN ('queued', 'running') LIMIT 1`, c.ProjectID))
+	switch {
+	case err == nil:
+		if err := tx.Commit(ctx); err != nil {
+			return ChangeRequest{}, Build{}, mapErr(err)
+		}
+		return c, active, nil
+	case !errors.Is(err, ErrNotFound):
 		return ChangeRequest{}, Build{}, err
 	}
 	b, err := insertBuild(ctx, tx, Build{ProjectID: c.ProjectID, Kind: BuildChange, ChangeID: c.ID})

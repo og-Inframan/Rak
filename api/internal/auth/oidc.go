@@ -32,9 +32,10 @@ const (
 	keysAtMostEvery = time.Minute
 )
 
-// provider is an OpenID Connect provider (Google), its discovery document and
-// keys fetched as they are needed and kept.
-type provider struct {
+// Provider is an OpenID Connect provider (Google), its discovery document and
+// keys fetched as they are needed and kept. RAK's own sign-in and RAK Kit's
+// (internal/kit) share it.
+type Provider struct {
 	issuer       string
 	clientID     string
 	clientSecret string
@@ -42,46 +43,60 @@ type provider struct {
 	now          func() time.Time
 
 	mu          sync.Mutex
-	disc        discovery
+	disc        Discovery
 	discAt      time.Time
 	keys        map[string]*rsa.PublicKey
 	keysFetched time.Time
 }
 
-type discovery struct {
+// NewProvider is the issuer's provider (Google's: GoogleIssuer) for an OAuth
+// client. now is the clock (time.Now where nil).
+func NewProvider(issuer, clientID, clientSecret string, client *http.Client, now func() time.Time) *Provider {
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &Provider{issuer: strings.TrimSuffix(issuer, "/"), clientID: clientID, clientSecret: clientSecret,
+		http: client, now: now}
+}
+
+// Discovery is the part of a provider's discovery document RAK reads.
+type Discovery struct {
 	Issuer                string `json:"issuer"`
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
 	JWKSURI               string `json:"jwks_uri"`
 }
 
-// discovery is the provider's document, read again after an hour.
-func (p *provider) discovery(ctx context.Context) (discovery, error) {
+// Discovery is the provider's document, read again after an hour.
+func (p *Provider) Discovery(ctx context.Context) (Discovery, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.disc.TokenEndpoint != "" && p.now().Sub(p.discAt) < discoveryFor {
 		return p.disc, nil
 	}
-	var d discovery
+	var d Discovery
 	if err := p.getJSON(ctx, p.issuer+"/.well-known/openid-configuration", &d); err != nil {
 		if p.disc.TokenEndpoint != "" {
 			return p.disc, nil // the one read before serves while the provider does not answer
 		}
-		return discovery{}, fmt.Errorf("the sign-in provider's discovery document could not be read: %w", err)
+		return Discovery{}, fmt.Errorf("the sign-in provider's discovery document could not be read: %w", err)
 	}
 	if strings.TrimSuffix(d.Issuer, "/") != p.issuer {
-		return discovery{}, fmt.Errorf("the discovery document names the issuer %q, not %q", d.Issuer, p.issuer)
+		return Discovery{}, fmt.Errorf("the discovery document names the issuer %q, not %q", d.Issuer, p.issuer)
 	}
 	for _, u := range []string{d.AuthorizationEndpoint, d.TokenEndpoint, d.JWKSURI} {
 		if parsed, err := url.Parse(u); err != nil || parsed.Scheme != "https" && !strings.HasPrefix(p.issuer, "http://") {
-			return discovery{}, fmt.Errorf("the discovery document's endpoint %q is not an https address", u)
+			return Discovery{}, fmt.Errorf("the discovery document's endpoint %q is not an https address", u)
 		}
 	}
 	p.disc, p.discAt = d, p.now()
 	return d, nil
 }
 
-func (p *provider) getJSON(ctx context.Context, u string, out any) error {
+func (p *Provider) getJSON(ctx context.Context, u string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return err
@@ -100,8 +115,8 @@ func (p *provider) getJSON(ctx context.Context, u string, out any) error {
 
 // key is the provider's RSA key of an ID, its keys fetched again for one not
 // known, at most once a minute.
-func (p *provider) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
-	d, err := p.discovery(ctx)
+func (p *Provider) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+	d, err := p.Discovery(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -154,10 +169,10 @@ func (p *provider) key(ctx context.Context, kid string) (*rsa.PublicKey, error) 
 	return nil, fmt.Errorf("the token is signed by key %q, which the provider does not have", kid)
 }
 
-// exchange trades an authorization code (and its PKCE verifier) for the
+// Exchange trades an authorization code (and its PKCE verifier) for the
 // provider's ID token.
-func (p *provider) exchange(ctx context.Context, code, verifier, redirectURI string) (string, error) {
-	d, err := p.discovery(ctx)
+func (p *Provider) Exchange(ctx context.Context, code, verifier, redirectURI string) (string, error) {
+	d, err := p.Discovery(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -199,9 +214,11 @@ func (p *provider) exchange(ctx context.Context, code, verifier, redirectURI str
 
 // Identity is who an ID token says signed in.
 type Identity struct {
-	Subject string
-	Email   string
-	Name    string
+	Subject       string
+	Email         string
+	EmailVerified bool
+	Name          string
+	Picture       string
 }
 
 // audience is a token's aud: one string or several.
@@ -244,14 +261,32 @@ type idClaims struct {
 	Email         string   `json:"email"`
 	EmailVerified flexBool `json:"email_verified"`
 	Name          string   `json:"name"`
+	Picture       string   `json:"picture"`
 	Nonce         string   `json:"nonce"`
 	Exp           float64  `json:"exp"`
 	Iat           float64  `json:"iat"`
 }
 
-// verify checks an ID token, signed with RS256 by a key of the provider's, for
-// RAK's client and the sign-in's nonce, and says who it names.
-func (p *provider) verify(ctx context.Context, token, nonce string) (Identity, error) {
+// verify is VerifyIDToken for RAK's own sign-in, which takes only an account
+// whose email is verified.
+func (p *Provider) verify(ctx context.Context, token, nonce string) (Identity, error) {
+	who, err := p.VerifyIDToken(ctx, token, nonce)
+	switch {
+	case err != nil:
+		return Identity{}, err
+	case !who.EmailVerified:
+		return Identity{}, errors.New("the account's email is not verified")
+	case who.Email == "":
+		return Identity{}, errors.New("the ID token names no email")
+	}
+	return who, nil
+}
+
+// VerifyIDToken checks an ID token, signed with RS256 by a key of the
+// provider's, for the client and the sign-in's nonce, and says who it names:
+// its subject, and its email (whether verified or not), name and picture as
+// the token gives them.
+func (p *Provider) VerifyIDToken(ctx context.Context, token, nonce string) (Identity, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return Identity{}, errors.New("the ID token is not a JWT")
@@ -296,12 +331,11 @@ func (p *provider) verify(ctx context.Context, token, nonce string) (Identity, e
 		return Identity{}, errors.New("the ID token is issued in the future")
 	case nonce == "" || subtle.ConstantTimeCompare([]byte(c.Nonce), []byte(nonce)) != 1:
 		return Identity{}, errors.New("the ID token is not this sign-in's (its nonce differs)")
-	case !c.EmailVerified.set || !c.EmailVerified.value:
-		return Identity{}, errors.New("the account's email is not verified")
-	case c.Sub == "" || c.Email == "":
-		return Identity{}, errors.New("the ID token names no subject or email")
+	case c.Sub == "":
+		return Identity{}, errors.New("the ID token names no subject")
 	}
-	return Identity{Subject: c.Sub, Email: c.Email, Name: c.Name}, nil
+	return Identity{Subject: c.Sub, Email: c.Email, EmailVerified: c.EmailVerified.set && c.EmailVerified.value,
+		Name: c.Name, Picture: c.Picture}, nil
 }
 
 func (a audience) has(s string) bool {

@@ -1,0 +1,69 @@
+package config
+
+import "fmt"
+
+// Kit is RAK Kit's settings (cmd/kit, docs/plans/kit.md). Every one is
+// required but where uploads are kept: the kit is one service every app RAK
+// builds relies on, and one that started without a setting would fail an
+// app's users, not its start. Uploads are kept once the media bucket is
+// granted (docs/plans/kit.md, "What a person does once"); until then they
+// answer 503.
+type Kit struct {
+	// Port is where the kit listens (PORT, 8080).
+	Port int
+	// DatabaseURL is RAK's Postgres (DATABASE_URL), where the kit keeps its
+	// tables beside RAK's own and reads where each app is served.
+	DatabaseURL string
+	// PublicURL is the kit's own address (KIT_PUBLIC_URL), an https origin
+	// with no trailing slash: Google returns to it, and an upload's address
+	// begins with it.
+	PublicURL string
+	// KeySecret is what app keys are made from (KIT_KEY_SECRET: the secret
+	// rak-session-secret, as RAK's orchestrator makes the keys it writes into
+	// each app's inframan.yaml).
+	KeySecret []byte
+	// GoogleClientID and GoogleClientSecret are RAK's Google OAuth client.
+	GoogleClientID     string
+	GoogleClientSecret string
+	// Fast2SMSKey is Fast2SMS's API key (FAST2SMS_API_KEY).
+	Fast2SMSKey string
+	// MediaBucket is the Cloud Storage bucket uploads are kept in
+	// (KIT_MEDIA_BUCKET: the connection storage/rak-media gives its name).
+	MediaBucket string
+	// MediaDir is a folder uploads are kept in instead (KIT_MEDIA_DIR), for
+	// a kit run on a machine of its own.
+	MediaDir string
+}
+
+// LoadKit reads the kit's settings, saying each one that is missing or
+// wrong.
+func LoadKit(getenv Getenv) (Kit, error) {
+	r := reader{get: getenv}
+	k := Kit{
+		Port:               r.port(),
+		DatabaseURL:        r.required("DATABASE_URL", "RAK's Postgres, where the kit keeps its tables and reads where each app is served"),
+		PublicURL:          r.url("KIT_PUBLIC_URL", true, true),
+		GoogleClientID:     r.required("GOOGLE_CLIENT_ID", "RAK's Google OAuth client, which every app's users sign in with Google through"),
+		GoogleClientSecret: r.required("GOOGLE_CLIENT_SECRET", "the secret of RAK's Google OAuth client"),
+		Fast2SMSKey:        r.required("FAST2SMS_API_KEY", "Fast2SMS's API key, which one-time codes are sent with"),
+		MediaBucket:        getenv("KIT_MEDIA_BUCKET"),
+		MediaDir:           getenv("KIT_MEDIA_DIR"),
+	}
+	if k.MediaBucket != "" && k.MediaDir != "" {
+		r.fail("KIT_MEDIA_BUCKET and KIT_MEDIA_DIR are both set: uploads are kept in one place, so set one")
+	}
+	// The secret is taken as it is, spaces and all: the orchestrator makes
+	// the same keys from the same value.
+	switch secret := getenv("KIT_KEY_SECRET"); {
+	case secret == "":
+		r.fail("KIT_KEY_SECRET is not set: app keys are made from it (the secret rak-session-secret)")
+	case len(secret) < MinSecretLen:
+		r.fail(fmt.Sprintf("KIT_KEY_SECRET is %d characters; it must be %d at least", len(secret), MinSecretLen))
+	default:
+		k.KeySecret = []byte(secret)
+	}
+	if len(r.problems) > 0 {
+		return Kit{}, r.problems
+	}
+	return k, nil
+}

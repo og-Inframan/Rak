@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,11 +39,11 @@ func TestTheMemoryStoreKeepsTheStoresRules(t *testing.T) {
 	}
 
 	// Specs: a later proposal supersedes; only the newest is accepted, once.
-	s1, _ := st.ProposeSpec(ctx, p1.ID, "One", "s", "m")
+	s1, _ := st.ProposeSpec(ctx, p1.ID, "One", "s", "m", nil)
 	if p, _ := st.Project(ctx, p1.ID); p.Status != store.ProjectSpecProposed {
 		t.Errorf("a project with a spec proposed is %s", p.Status)
 	}
-	s2, _ := st.ProposeSpec(ctx, p1.ID, "Two", "s", "m")
+	s2, _ := st.ProposeSpec(ctx, p1.ID, "Two", "s", "m", nil)
 	if s2.Version != 2 {
 		t.Errorf("the second spec is version %d", s2.Version)
 	}
@@ -106,5 +108,115 @@ func TestTheMemoryStoreKeepsTheStoresRules(t *testing.T) {
 	}
 	if ms, _ := st.Messages(ctx, p1.ID, 2); len(ms) != 2 || ms[0].Text != "b" || ms[1].Text != "c" {
 		t.Errorf("the newest two messages are %+v", ms)
+	}
+}
+
+// The design flow's rules (docs/plans/design-flow.md), as the orchestrator
+// relies on them.
+func TestTheMemoryStoreKeepsTheDesignFlowsRules(t *testing.T) {
+	ctx := context.Background()
+	st := newMemStore()
+	clock := time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)
+	st.now = func() time.Time { return clock }
+	u, _ := st.UpsertGoogleUser(ctx, "a@example.com", "A", "sub-1")
+	p, _ := st.CreateProject(ctx, u.ID, "Bakery")
+
+	// A design card's HTML is read by DesignHTML alone.
+	data, _ := json.Marshal(store.DesignCard{Name: "Counter", Idea: "Cakes first.", HTML: "<!doctype html><html></html>"})
+	m, _ := st.AddMessage(ctx, store.Message{ProjectID: p.ID, Role: store.RoleAssistant, Kind: store.KindDesign, Text: "Counter", Data: data})
+	if strings.Contains(string(m.Data), "doctype") || !strings.Contains(string(m.Data), `"has_html":true`) {
+		t.Errorf("a design card was answered with its HTML: %s", m.Data)
+	}
+	if got, _ := st.MessageByID(ctx, p.ID, m.ID); strings.Contains(string(got.Data), "doctype") {
+		t.Errorf("MessageByID gave the HTML: %s", got.Data)
+	}
+	if html, err := st.DesignHTML(ctx, p.ID, m.ID); err != nil || html != "<!doctype html><html></html>" {
+		t.Errorf("DesignHTML is %q, %v", html, err)
+	}
+	if text, _ := st.AddMessage(ctx, store.Message{ProjectID: p.ID, Role: store.RoleUser, Text: "hi"}); text.Kind != store.KindText {
+		t.Errorf("a message of no kind is %q", text.Kind)
+	}
+
+	// Steps and a palette; a palette of an older spec refused.
+	old, _ := st.ProposeSpec(ctx, p.ID, "One", "s", "m", nil)
+	sp, _ := st.ProposeSpec(ctx, p.ID, "Two", "s", "m", []store.Step{{Title: "Browse"}, {Title: "Order"}})
+	if sp.StepCount() != 2 {
+		t.Errorf("the spec has %d steps", sp.StepCount())
+	}
+	if _, err := st.ChooseSpecPalette(ctx, old.ID, store.Palette{Name: "x"}); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("an older spec's palette was chosen: %v", err)
+	}
+	if got, _ := st.ChooseSpecPalette(ctx, sp.ID, store.Palette{Name: "Warm"}); got.Palette == nil || got.Palette.Name != "Warm" {
+		t.Errorf("the palette chosen is %+v", got.Palette)
+	}
+
+	// The background build: one, with no spec; a wait handed back is not
+	// claimed before its time, and no one holds it.
+	bg, made, _ := st.PrewarmBuild(ctx, p.ID)
+	if !made || bg.SpecID != "" || bg.Step != 1 || bg.Kind != store.BuildInitial {
+		t.Fatalf("the background build is %+v, %v", bg, made)
+	}
+	if again, made, _ := st.PrewarmBuild(ctx, p.ID); made || again.ID != bg.ID {
+		t.Errorf("a second background build: %+v", again)
+	}
+	claimed, _, _ := st.ClaimBuild(ctx, "w1", 2*time.Minute)
+	later := clock.Add(5 * time.Second)
+	claimed.Status, claimed.Stage, claimed.NotBefore = store.BuildQueued, store.StageGo, &later
+	_ = st.UpdateBuild(ctx, claimed)
+	if _, ok, _ := st.ClaimBuild(ctx, "w2", 2*time.Minute); ok {
+		t.Error("a wait was claimed before its not_before")
+	}
+
+	// Build with this design: the background build given the spec, at once.
+	_, given, err := st.QueueDesignBuild(ctx, sp.ID, store.ChosenDesign{MessageID: m.ID})
+	if err != nil || given.ID != bg.ID || given.SpecID != sp.ID || given.NotBefore != nil {
+		t.Fatalf("Build with this design gave %+v, %v", given, err)
+	}
+	full, _ := st.Spec(ctx, sp.ID)
+	if full.Status != store.SpecAccepted || full.Design == nil || full.Design.Name != "Counter" || full.Design.HTML == "" {
+		t.Errorf("the spec accepted is %+v", full)
+	}
+	if latest, _ := st.LatestSpec(ctx, p.ID); latest.Design == nil || latest.Design.HTML != "" {
+		t.Errorf("LatestSpec gave the design's HTML")
+	}
+	if pr, _ := st.Project(ctx, p.ID); pr.Status != store.ProjectBuilding {
+		t.Errorf("the project is %s", pr.Status)
+	}
+	// A cancel written by a holder that read the build before it was given
+	// its spec is refused.
+	claimed.Status, claimed.SpecID = store.BuildCancelled, ""
+	if err := st.UpdateBuild(ctx, claimed); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("a build given a spec was cancelled: %v", err)
+	}
+	b, ok, _ := st.ClaimBuild(ctx, "w2", 2*time.Minute)
+	if !ok || b.ID != bg.ID || b.SpecID != sp.ID {
+		t.Fatalf("the build given its spec is claimed as %+v, %v", b, ok)
+	}
+
+	// A change accepted while it runs waits, and is what comes next in
+	// place of the step.
+	c, _ := st.ProposeChange(ctx, p.ID, "Bigger photos.")
+	c, _ = st.AcceptChange(ctx, c.ID)
+	if next, err := st.NextAcceptedChange(ctx, p.ID); err != nil || next.ID != c.ID {
+		t.Errorf("the change waiting is %+v, %v", next, err)
+	}
+	b.Status = store.BuildSucceeded
+	next, err := st.FinishBuildAndQueue(ctx, b, store.Build{Kind: store.BuildStep, SpecID: sp.ID, Step: 2})
+	if err != nil || next.Kind != store.BuildChange || next.ChangeID != c.ID || next.Step != 0 {
+		t.Fatalf("after the step came %+v, %v", next, err)
+	}
+	if _, err := st.NextAcceptedChange(ctx, p.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a change with its build still waits: %v", err)
+	}
+	cb, _, _ := st.ClaimBuild(ctx, "w1", 2*time.Minute)
+	cb.Status = store.BuildSucceeded
+	if made, err := st.FinishBuildAndQueue(ctx, cb, store.Build{}); err != nil || made.ID != "" {
+		t.Errorf("nothing to queue made %+v, %v", made, err)
+	}
+	if _, err := st.ActiveBuild(ctx, p.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a build is active: %v", err)
+	}
+	if _, err := st.CreateBuild(ctx, store.Build{ProjectID: p.ID, Kind: store.BuildStep, Step: 1}); err == nil {
+		t.Error("a step build of step 1 was made")
 	}
 }

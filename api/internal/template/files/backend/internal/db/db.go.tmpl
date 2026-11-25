@@ -1,0 +1,111 @@
+// Package db is the app's Postgres: the pool, and the tables it makes at
+// every start.
+package db
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Open is the pool of the database at url (DATABASE_URL, which Inframan sets
+// from the app's connection to its Postgres). It connects as it is used, so
+// a database still starting does not stop the app from starting.
+func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("DATABASE_URL is not a connection string Postgres takes: %w", err)
+	}
+	cfg.MaxConns = 10
+	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
+	return pgxpool.NewWithConfig(ctx, cfg)
+}
+
+// lockKey is the advisory lock migrations hold: two pods starting together
+// make the tables one after the other.
+const lockKey = 7_352_001
+
+// Migrate runs steps in order, in one transaction under lockKey. Every step
+// is idempotent (CREATE TABLE IF NOT EXISTS, ALTER TABLE … ADD COLUMN IF NOT
+// EXISTS), so they all run at every start.
+func Migrate(ctx context.Context, pool *pgxpool.Pool, steps []string) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // after Commit, a no-op
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", lockKey); err != nil {
+		return err
+	}
+	for i, step := range steps {
+		if _, err := tx.Exec(ctx, step); err != nil {
+			return fmt.Errorf("migration %d of %d: %w", i+1, len(steps), err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// State is how the database stands: whether the tables are made yet, and
+// whether it answers now.
+type State struct {
+	pool  *pgxpool.Pool
+	ready atomic.Bool
+}
+
+// NewState is the state of pool, its tables not made yet.
+func NewState(pool *pgxpool.Pool) *State { return &State{pool: pool} }
+
+// Ready says the tables are made.
+func (s *State) Ready() bool { return s.ready.Load() }
+
+// MarkReady says the tables are made.
+func (s *State) MarkReady() { s.ready.Store(true) }
+
+// Status is "starting" until the tables are made, then "up" or "down" as
+// the database answers within a second or not.
+func (s *State) Status(ctx context.Context) string {
+	if !s.Ready() || s.pool == nil {
+		return "starting"
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := s.pool.Ping(ctx); err != nil {
+		return "down"
+	}
+	return "up"
+}
+
+// MigrateInBackground makes the tables (Migrations) in the background,
+// trying again, a second and then up to half a minute apart, until the
+// database takes them or ctx ends.
+func MigrateInBackground(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) *State {
+	s := NewState(pool)
+	go func() {
+		wait := time.Second
+		for {
+			try, cancel := context.WithTimeout(ctx, time.Minute)
+			err := Migrate(try, pool, Migrations)
+			cancel()
+			if err == nil {
+				s.MarkReady()
+				log.Info("the database's tables are ready", "migrations", len(Migrations))
+				return
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			log.Warn("the database's tables could not be made yet; trying again", "error", err.Error(), "in", wait.String())
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = min(wait*2, 30*time.Second)
+		}
+	}()
+	return s
+}

@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"app/internal/admin"
+	"app/internal/db"
+	"app/internal/rakkit"
+)
+
+// testApp is the API with no database: what it answers before the database
+// is up.
+func testApp(t *testing.T, pin string) http.Handler {
+	t.Helper()
+	pool, err := db.Open(context.Background(), "postgres://app@127.0.0.1:1/app?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a := &App{Pool: pool, DB: db.NewState(pool), Admin: admin.New(pin), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	mux := a.Routes()
+	rakkit.Mount(mux, pool, rakkit.Config{})
+	return mux
+}
+
+func get(t *testing.T, h http.Handler, path string, header map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, path, nil)
+	for k, v := range header {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestHealthAnswersWhileTheDatabaseIsNotUp(t *testing.T) {
+	w := get(t, testApp(t, ""), "/api/health", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("/api/health answered %d", w.Code)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["status"] != "ok" || body["database"] != "starting" {
+		t.Fatalf("/api/health said %s (%v)", w.Body.String(), err)
+	}
+}
+
+func TestAnAPIPathThereIsNoRouteForIsAJSON404(t *testing.T) {
+	w := get(t, testApp(t, ""), "/api/nothing-here", nil)
+	if w.Code != http.StatusNotFound || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("answered %d, %s", w.Code, w.Header().Get("Content-Type"))
+	}
+}
+
+func TestTheAdminCheckTakesThePIN(t *testing.T) {
+	h := testApp(t, "246810")
+	if w := get(t, h, "/api/admin/check", map[string]string{admin.Header: "246810"}); w.Code != http.StatusNoContent {
+		t.Fatalf("the right PIN answered %d", w.Code)
+	}
+	if w := get(t, h, "/api/admin/check", map[string]string{admin.Header: "111111"}); w.Code != http.StatusUnauthorized {
+		t.Fatalf("a wrong PIN answered %d", w.Code)
+	}
+}
+
+func TestSignInIsMounted(t *testing.T) {
+	if w := get(t, testApp(t, ""), "/api/auth/me", nil); w.Code == http.StatusNotFound {
+		t.Fatal("/api/auth/me is not mounted")
+	}
+}
+
+func TestADatabaseHandlerWaitsForTheTables(t *testing.T) {
+	a := &App{DB: db.NewState(nil)}
+	w := httptest.NewRecorder()
+	if a.ready(w) || w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ready before the tables: %d", w.Code)
+	}
+	a.DB.MarkReady()
+	if !a.ready(httptest.NewRecorder()) {
+		t.Fatal("not ready once the tables are made")
+	}
+}

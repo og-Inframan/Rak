@@ -8,7 +8,7 @@ const FOCUSABLE =
  * A modal dialog: focus moves into it and stays there, Escape and the backdrop
  * close it (unless it is busy), and focus goes back where it was.
  */
-export default function Dialog({ open, title, description, onClose, busy = false, children, footer, initialFocus }) {
+export default function Dialog({ open, title, description, onClose, busy = false, children, footer, initialFocus, className = '' }) {
   const titleId = useId();
   const descId = useId();
   const panel = useRef(null);
@@ -65,7 +65,7 @@ export default function Dialog({ open, title, description, onClose, busy = false
     >
       <div
         ref={panel}
-        className="dialog"
+        className={`dialog ${className}`.trim()}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

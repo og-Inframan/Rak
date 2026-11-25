@@ -27,7 +27,7 @@ export function humanize(word) {
 export const BUILD_STEPS = [
   { key: 'repository', label: 'Making your repository', stages: ['repo'] },
   { key: 'hosting', label: 'Setting up hosting', stages: ['app', 'builder'] },
-  { key: 'writing', label: 'Writing your app', stages: ['run'] },
+  { key: 'writing', label: 'Writing your app', stages: ['go', 'run'] },
   { key: 'checking', label: 'Checking it', stages: ['pull_request', 'merge'] },
   { key: 'publishing', label: 'Publishing', stages: ['release'] },
   { key: 'testing', label: 'Testing it live', stages: ['smoke'] },
@@ -66,14 +66,82 @@ export function stepStates(build) {
   return states;
 }
 
+/**
+ * The background build: the first build, begun when a palette is chosen and
+ * given its spec only at Build with this design (spec_id "" until then). The
+ * customer sees it as one quiet line, not as a build's progress.
+ */
+export function isBackgroundBuild(build) {
+  return Boolean(build) && build.kind === 'initial' && !build.spec_id;
+}
+
+/** The spec's steps, as the page names them: none for a spec built in one go. */
+export function specSteps(spec) {
+  const steps = Array.isArray(spec?.steps) ? spec.steps : [];
+  return steps.length > 1 ? steps : [];
+}
+
+/** The step of the spec a build builds, from 1; 0 for a change (or a fix of one). */
+export function stepOfBuild(build) {
+  if (!build) return 0;
+  if (build.step > 0) return build.step;
+  return build.kind === 'initial' ? 1 : 0;
+}
+
+/**
+ * A build's step in words, "Step 1 of 4: Browse shops"; "" where the spec has
+ * no steps or the build builds none (a change).
+ */
+export function stepLabel(build, spec) {
+  const steps = specSteps(spec);
+  const n = stepOfBuild(build);
+  if (!steps.length || n < 1 || n > steps.length) return '';
+  const title = steps[n - 1]?.title;
+  return `Step ${n} of ${steps.length}${title ? `: ${title}` : ''}`;
+}
+
 /** A build's kind (store.BuildKind) as the title of its progress. */
-export function buildTitle(build) {
+export function buildTitle(build, spec) {
+  const step = stepLabel(build, spec);
   switch (build?.kind) {
     case 'change':
       return 'Making your change';
     case 'fix':
-      return 'Fixing your app';
+      return step ? `Fixing ${step.charAt(0).toLowerCase()}${step.slice(1)}` : 'Fixing your app';
     default:
-      return 'Building your app';
+      return step || 'Building your app';
   }
+}
+
+const BUILDS_A_STEP = new Set(['initial', 'step', 'fix']);
+
+/**
+ * Where each of the spec's steps is: live (a build of it, or of a later one,
+ * succeeded), building (the active build builds it), failed (the newest build
+ * built it and failed, and nothing runs), or later. Null for a spec with no
+ * steps.
+ * @returns {Array<{n: number, title: string, description: string, state: 'live' | 'building' | 'failed' | 'later'}> | null}
+ */
+export function stepsProgress(spec, builds = [], active = null) {
+  const steps = specSteps(spec);
+  if (!steps.length) return null;
+  const ofSteps = (b) => b && BUILDS_A_STEP.has(b.kind) && stepOfBuild(b) > 0 && !isBackgroundBuild(b);
+  let live = 0;
+  for (const b of builds) {
+    if (b.status === 'succeeded' && ofSteps(b)) live = Math.max(live, stepOfBuild(b));
+  }
+  const building = isActiveBuild(active) && ofSteps(active) ? stepOfBuild(active) : 0;
+  let failed = 0;
+  if (!isActiveBuild(active)) {
+    const newest = [...builds].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
+    if (newest?.status === 'failed' && ofSteps(newest) && stepOfBuild(newest) > live) failed = stepOfBuild(newest);
+  }
+  return steps.map((s, i) => {
+    const n = i + 1;
+    let state = 'later';
+    if (n <= live) state = 'live';
+    else if (n === building) state = 'building';
+    else if (n === failed) state = 'failed';
+    return { n, title: s.title ?? '', description: s.description ?? '', state };
+  });
 }
