@@ -10,6 +10,7 @@ import PalettesCard from './cards/PalettesCard.jsx';
 import QuestionsCard from './cards/QuestionsCard.jsx';
 import { AnswersReply, ChoiceReply } from './cards/Replies.jsx';
 import Notice from './Notice.jsx';
+import { useSettleIn } from './settle.js';
 import { fromSaved, isCard, isNotice, mergeNotices, newestID, nextKey, orderTurns, readCards } from './transcript.js';
 
 export const MESSAGE_MAX = 4000;
@@ -200,6 +201,7 @@ export default function Chat({
   const inputRef = useRef(null);
   const inputId = useId();
   const hintId = useId();
+  useSettleIn(logRef);
 
   const setDraft = useCallback((update) => {
     draftRef.current = typeof update === 'function' ? update(draftRef.current) : update;

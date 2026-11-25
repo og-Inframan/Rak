@@ -22,26 +22,103 @@ const STEPS = [
   },
 ];
 
+/** Each feature shown as it looks in an app, in small: a picture, not a control. */
+function ShowSignIn() {
+  return (
+    <span className="show show-signin">
+      <span className="show-pill">
+        <span className="show-g" />
+        Continue with Google
+      </span>
+      <span className="show-field">
+        <b>+91</b>
+        <span>Mobile number</span>
+      </span>
+    </span>
+  );
+}
+
+/** Three photos, drawn: a cake, a loaf and the shop's front. */
+function ShowPhotos() {
+  return (
+    <span className="show show-photos">
+      <svg viewBox="0 0 56 56" className="show-photo" focusable="false">
+        <rect width="56" height="56" fill="#f1dcc0" />
+        <ellipse cx="28" cy="45" rx="20" ry="4.5" fill="#e3c39c" />
+        <rect x="13" y="26" width="30" height="18" rx="3" fill="#7a3f1f" />
+        <path d="M13 29c3 0 3 5 6 5s3-4 6-4 3 6 6 6 3-5 6-5 3 3 6 3v-6a3 3 0 0 0-3-3H16a3 3 0 0 0-3 3z" fill="#f6ecdc" />
+        <rect x="18" y="16" width="20" height="11" rx="2.5" fill="#9a4d22" />
+        <circle cx="28" cy="13" r="3" fill="#c7372f" />
+      </svg>
+      <svg viewBox="0 0 56 56" className="show-photo" focusable="false">
+        <rect width="56" height="56" fill="#2a1a10" />
+        <path d="M9 38c0-12 8-20 19-20s19 8 19 20c0 3-2 5-5 5H14c-3 0-5-2-5-5z" fill="#c98a4b" />
+        <path d="M18 27l5 8M26 24l5 9M34 25l5 8" stroke="#8a4f22" strokeWidth="2.5" strokeLinecap="round" />
+      </svg>
+      <svg viewBox="0 0 56 56" className="show-photo" focusable="false">
+        <rect width="56" height="56" fill="#e7cfae" />
+        <rect x="8" y="22" width="40" height="28" fill="#fffaf1" />
+        <path d="M6 14h44l-3 9H9z" fill="#b4602e" />
+        <path d="M15 14l-2 9M24 14l-1 9M33 14l1 9M42 14l2 9" stroke="#f6ecdc" strokeWidth="3" />
+        <rect x="23" y="31" width="10" height="19" fill="#2a1a10" />
+        <rect x="11" y="30" width="9" height="8" fill="#e6b26a" />
+        <rect x="36" y="30" width="9" height="8" fill="#e6b26a" />
+      </svg>
+      <span className="show-add">+</span>
+    </span>
+  );
+}
+
+function ShowAdmin() {
+  return (
+    <span className="show show-admin">
+      <span className="show-admin-head">Staff only</span>
+      <span className="show-pin">
+        <i />
+        <i />
+        <i />
+        <i />
+      </span>
+    </span>
+  );
+}
+
+function ShowAddress() {
+  return (
+    <span className="show show-address">
+      <span className="show-url">web-your-app.prod-1a2b3c4d.inframan.live</span>
+      <span className="show-home">
+        <span />
+        Add to home screen
+      </span>
+    </span>
+  );
+}
+
 const EVERY = [
   {
     icon: 'person',
     title: 'Sign-in for your customers',
     body: 'Continue with Google, or an Indian mobile number and a 6-digit code. No passwords to forget.',
+    Show: ShowSignIn,
   },
   {
     icon: 'photo',
     title: 'Your photos',
     body: 'Add photos of your products, your menu or your place, from your phone or a computer.',
+    Show: ShowPhotos,
   },
   {
     icon: 'key',
     title: 'An admin for your staff',
     body: 'Orders, bookings and members on one page, behind a PIN or a staff sign-in, with the owner able to do more.',
+    Show: ShowAdmin,
   },
   {
     icon: 'globe',
     title: 'Its own web address',
     body: 'It opens on any phone or computer, and people can add it to their home screen to open like an app.',
+    Show: ShowAddress,
   },
 ];
 
@@ -167,13 +244,16 @@ export default function Landing() {
           <p className="band-lede">Whatever it does, each app RAK makes comes with these.</p>
         </div>
         <ul className="every">
-          {EVERY.map((item) => (
-            <li key={item.title} className="every-item">
-              <Icon name={item.icon} size={22} className="every-icon" />
-              <div>
-                <h3>{item.title}</h3>
-                <p>{item.body}</p>
+          {EVERY.map(({ icon, title, body, Show }) => (
+            <li key={title} className="every-item">
+              <Icon name={icon} size={22} className="every-icon" />
+              <div className="every-words">
+                <h3>{title}</h3>
+                <p>{body}</p>
               </div>
+              <span className="every-show" aria-hidden="true">
+                <Show />
+              </span>
             </li>
           ))}
         </ul>

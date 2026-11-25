@@ -1150,6 +1150,11 @@ body:has(.landing) .site-header {
   border-bottom-color: transparent;
 }
 
+/* One left edge for the header, the hero and every band. */
+body:has(.landing) .site-header-inner {
+  max-width: var(--band);
+}
+
 :root {
   --garland-room: 50px;
   --band: 1240px;
@@ -1169,7 +1174,7 @@ body:has(.landing) .site-header {
 
 .hero-inner {
   position: relative;
-  max-width: var(--band);
+  max-width: calc(var(--band) - 2 * var(--gutter));
   margin: 0 auto;
   display: grid;
   gap: 48px;
@@ -2482,7 +2487,7 @@ body:has(.landing) .site-header {
 /* A bulb hangs over each card, lighting the screen it holds. */
 .example-lamp {
   position: relative;
-  height: 400px;
+  height: 380px;
   padding: 42px 18px 0;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -3108,7 +3113,7 @@ body:has(.landing) .site-header {
   transition-delay: calc(var(--i) * 140ms);
 }
 
-/* In every app */
+/* In every app: each thing in words, and as it looks in an app */
 
 .every {
   list-style: none;
@@ -3121,14 +3126,22 @@ body:has(.landing) .site-header {
 .every-item {
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr);
-  gap: 18px;
-  padding: 24px 0;
+  grid-template-areas:
+    'icon words'
+    '. show';
+  column-gap: 18px;
+  padding: 26px 0 28px;
   border-bottom: 1px solid var(--border);
 }
 
 .every-icon {
+  grid-area: icon;
   margin-top: 1px;
   color: var(--accent-ink);
+}
+
+.every-words {
+  grid-area: words;
 }
 
 .every-item h3 {
@@ -3139,6 +3152,162 @@ body:has(.landing) .site-header {
   margin-top: 6px;
   max-width: 50ch;
   color: var(--text-2);
+}
+
+.every-show {
+  grid-area: show;
+  margin-top: 18px;
+}
+
+/* A piece of an app, in small: set on its own page, in the app's colours. */
+.show {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: #f6ecdc;
+  color: #2a1a10;
+  font-size: 13px;
+  box-shadow: var(--shadow-md);
+}
+
+.show-signin {
+  flex-direction: column;
+  gap: 8px;
+  width: 248px;
+}
+
+.show-pill,
+.show-field {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #fffaf1;
+  box-shadow: inset 0 0 0 1px #e4cfaf;
+  font-weight: 650;
+}
+
+.show-g {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 3px solid #4285f4;
+  border-right-color: #34a853;
+  border-bottom-color: #fbbc05;
+  border-left-color: #ea4335;
+}
+
+.show-field b {
+  padding-right: 9px;
+  border-right: 1px solid #e4cfaf;
+}
+
+.show-field span {
+  font-weight: 450;
+  color: #7a5f4b;
+}
+
+.show-photos {
+  gap: 8px;
+}
+
+.show-photo {
+  display: block;
+  width: 56px;
+  height: 56px;
+  border-radius: 11px;
+}
+
+.show-add {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 1.5px dashed #c9a57c;
+  border-radius: 11px;
+  font-size: 22px;
+  color: #9a4d22;
+}
+
+.show-admin {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 200px;
+  background: #2a1a10;
+  color: #f6ecdc;
+  border-color: #3d2a1c;
+}
+
+.show-admin-head {
+  font-weight: 700;
+}
+
+.show-pin {
+  display: flex;
+  gap: 7px;
+}
+
+.show-pin i {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 42px;
+  border-radius: 10px;
+  background: #3a2718;
+  box-shadow: inset 0 0 0 1px #5a3f2c;
+}
+
+.show-pin i::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #f6ecdc;
+}
+
+.show-pin i:last-child::after {
+  width: 2px;
+  height: 18px;
+  border-radius: 1px;
+  background: #e6b26a;
+  animation: pulse 1.2s steps(2) infinite;
+}
+
+.show-address {
+  flex-direction: column;
+  gap: 8px;
+  width: 260px;
+}
+
+.show-url {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #fffaf1;
+  box-shadow: inset 0 0 0 1px #e4cfaf;
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.show-home {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 4px;
+  font-weight: 650;
+}
+
+.show-home span {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: #b4602e;
+  box-shadow: inset 0 0 0 4px #e6b26a;
 }
 
 /* Questions */
@@ -3212,17 +3381,17 @@ body:has(.landing) .site-header {
   top: 0;
 }
 
-.closing::after {
+.closing .signin-options::before {
   content: '';
   position: absolute;
-  left: 50%;
-  bottom: -70px;
-  width: min(720px, 90vw);
-  height: 200px;
-  transform: translateX(-50%);
+  left: 8%;
+  right: 8%;
+  bottom: -34px;
+  height: 56px;
+  z-index: -1;
   border-radius: 50%;
-  background: var(--glow-faint);
-  filter: blur(40px);
+  background: var(--glow);
+  filter: blur(30px);
   pointer-events: none;
 }
 
@@ -3321,6 +3490,19 @@ body:has(.landing) .site-header {
     border-top: 1px solid var(--border);
   }
 
+  /* The questions sit beside their heading. */
+  .band-faq {
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    gap: 48px;
+    align-items: start;
+  }
+
+  .band-faq .band-head {
+    position: sticky;
+    top: 32px;
+  }
+
   .site-footer {
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
@@ -3333,7 +3515,7 @@ body:has(.landing) .site-header {
 
 @media (min-width: 960px) {
   .hero {
-    padding-bottom: 104px;
+    padding-bottom: 40px;
   }
 
   .hero-inner {
@@ -3412,7 +3594,7 @@ body:has(.landing) .site-header {
   }
 
   .example-lamp {
-    height: 430px;
+    height: 410px;
     padding-left: 26px;
     padding-right: 26px;
   }
@@ -3424,6 +3606,7 @@ body:has(.landing) .site-header {
   position: relative;
   display: grid;
   place-items: start center;
+  align-content: start;
   min-height: calc(100dvh - var(--header-h));
   padding-top: 0;
 }
