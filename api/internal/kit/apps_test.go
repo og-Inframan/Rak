@@ -1,0 +1,122 @@
+package kit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+var testSecret = []byte(strings.Repeat("s", 40))
+
+func TestAppKeysRoundTrip(t *testing.T) {
+	// Many slugs, so some keys' macs hold "_" or "-" of their own.
+	underscores := 0
+	for i := 0; i < 300; i++ {
+		slug := fmt.Sprintf("app-%d", i)
+		key := AppKey(testSecret, slug)
+		if !strings.HasPrefix(key, "rkp_"+slug+"_") || len(key) != len("rkp_"+slug+"_")+macLen {
+			t.Fatalf("the key of %q is %q", slug, key)
+		}
+		if strings.Contains(key[len(key)-macLen:], "_") {
+			underscores++
+		}
+		got, ok := SlugOfKey(testSecret, key)
+		if !ok || got != slug {
+			t.Fatalf("SlugOfKey(%q) = %q, %v", key, got, ok)
+		}
+	}
+	if underscores == 0 {
+		t.Fatal("no key's mac held an underscore: the test does not cover it")
+	}
+}
+
+func TestKeysRAKDidNotMake(t *testing.T) {
+	key := AppKey(testSecret, "bakery")
+	mac := key[len(key)-macLen:]
+	flipped := []byte(key)
+	if flipped[len(flipped)-1] == 'A' {
+		flipped[len(flipped)-1] = 'B'
+	} else {
+		flipped[len(flipped)-1] = 'A'
+	}
+	for name, k := range map[string]string{
+		"empty":                  "",
+		"no prefix":              strings.TrimPrefix(key, "rkp_"),
+		"another prefix":         "rks_" + strings.TrimPrefix(key, "rkp_"),
+		"a forged mac":           string(flipped),
+		"another slug, same mac": "rkp_cafe_" + mac,
+		"another secret's":       AppKey([]byte(strings.Repeat("x", 40)), "bakery"),
+		"no slug":                "rkp__" + mac,
+		"short":                  "rkp_bakery_abc",
+		"no separator":           "rkp_bakery" + mac,
+		"very long":              "rkp_" + strings.Repeat("a", 300) + "_" + mac,
+	} {
+		if slug, ok := SlugOfKey(testSecret, k); ok {
+			t.Errorf("%s: %q read as %q's", name, k, slug)
+		}
+	}
+	// Another slug's key names that slug, not this one.
+	if slug, ok := SlugOfKey(testSecret, AppKey(testSecret, "cafe")); !ok || slug != "cafe" {
+		t.Fatalf("another slug's key: %q %v", slug, ok)
+	}
+}
+
+func TestAnAppAllowsOnlyItsOwnOrigins(t *testing.T) {
+	a := App{Slug: "bakery", Origins: []string{"https://bakery.example", "https://www.bakery.example"}}
+	for u, want := range map[string]bool{
+		"https://bakery.example":                       true,
+		"https://bakery.example/":                      true,
+		"https://BAKERY.example/api/auth/callback?x=1": true,
+		"https://www.bakery.example/cb":                true,
+		"http://bakery.example/cb":                     false, // http
+		"https://evil.example/cb":                      false, // another host
+		"https://bakery.example.evil.example/cb":       false,
+		"https://evilbakery.example/cb":                false,
+		"https://bakery.example:8443/cb":               false, // another port is another origin
+		"https://user@bakery.example/cb":               false, // userinfo
+		"https://user:pw@bakery.example/cb":            false,
+		"https://evil.example@bakery.example/cb":       false,
+		`https://evil.example\@bakery.example/cb`:      false,
+		`https://bakery.example\@evil.example/`:        false,
+		"https://bakery.example /cb":                   false,
+		"//bakery.example/cb":                          false,
+		"/cb":                                          false,
+		"https:bakery.example":                         false,
+		"javascript:alert(1)//https://bakery.example":  false,
+		"":         false,
+		"https://": false,
+		"https://bakery.example\r\nLocation: evil":      false,
+		"ftp://bakery.example/":                         false,
+		"HTTPS://bakery.example/cb":                     true,
+		"https://bakery.example/../../evil.example/x":   true, // the same origin, whatever the path
+		"https://bakery.example#https://evil.example/x": true,
+	} {
+		if got := a.Allows(u); got != want {
+			t.Errorf("Allows(%q) = %v, want %v", u, got, want)
+		}
+	}
+	if (App{Slug: "not-live"}).Allows("https://bakery.example/") {
+		t.Fatal("an app with no origins allows one")
+	}
+}
+
+func TestTheMemoryAppDirectory(t *testing.T) {
+	apps := NewMemoryApps(App{Slug: "bakery", Origins: []string{"https://bakery.example"}})
+	a, err := apps.App(context.Background(), "bakery")
+	if err != nil || !a.Allows("https://bakery.example/x") {
+		t.Fatalf("%+v %v", a, err)
+	}
+	a.Origins[0] = "https://evil.example"
+	if b, _ := apps.App(context.Background(), "bakery"); b.Origins[0] != "https://bakery.example" {
+		t.Fatal("a caller changed the directory's app")
+	}
+	if _, err := apps.App(context.Background(), "nobody"); !errors.Is(err, ErrUnknownApp) {
+		t.Fatalf("no such app: %v", err)
+	}
+	apps.Set(App{Slug: "nobody"})
+	if a, err := apps.App(context.Background(), "nobody"); err != nil || len(a.Origins) != 0 {
+		t.Fatalf("%+v %v", a, err)
+	}
+}
