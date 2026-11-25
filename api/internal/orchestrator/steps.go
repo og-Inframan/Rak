@@ -204,6 +204,12 @@ func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 		if b.SpecID == "" || b.ChangeID != "" || stepOf(b) == 0 || b.Status == store.BuildCancelled {
 			continue
 		}
+		if b.Kind == store.BuildSteps && b.Status == store.BuildFailed && b.TaskChangeID != "" {
+			// It failed at a change (or its fix), which stops no step, as a
+			// change build's failure does not: the steps it put live are
+			// live, and the next goes on.
+			b.Status = store.BuildSucceeded
+		}
 		last = &b
 	}
 	if last == nil || last.Status != store.BuildSucceeded {

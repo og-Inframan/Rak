@@ -223,6 +223,12 @@ func (w *work) runSteps(ctx context.Context) error {
 			return w.advance(ctx, store.StageDone)
 		}
 		why := runEnding(run)
+		if w.b.Task == store.TaskFix {
+			// The release of its last pull request failed, and the run ended
+			// before it published the fix: a fix build mends it, as one that
+			// fails after a run of one task ends.
+			return w.fixAfterRun(ctx, why)
+		}
 		if w.b.TasksLive > 0 {
 			return w.endWithWorkLeft(ctx, why)
 		}
@@ -313,8 +319,10 @@ func (w *work) nextTask(ctx context.Context, total int) (store.BuildTask, string
 }
 
 // taskLive records the steps build's task live, its release out and the
-// app answering: the customer told (a notice of its own, kept once by its
-// key), and the run given its next task, which rak_next_task answers it.
+// app answering: the customer told (taskLiveNotice, in a notice of its own,
+// kept once by the task's key), and the run given its next task, which
+// rak_next_task answers it. The project reads changing while the run has a
+// task, and live once it has none.
 func (w *work) taskLive(ctx context.Context) error {
 	app, err := w.application(ctx, w.p.AppID)
 	if err != nil {
@@ -329,81 +337,55 @@ func (w *work) taskLive(ctx context.Context) error {
 		return err
 	}
 	total := len(sp.Steps)
-	card := store.NoticeCard{BuildID: w.b.ID, BuildKind: w.b.Kind, URL: live}
-	var key, said, logged string
-	switch w.b.Task {
-	case store.TaskChange:
+	var logged string
+	if w.changes() {
+		// A change, or the fix of one: the change is live.
 		if err := w.e.store.MarkChangeDone(ctx, w.b.TaskChangeID); err != nil {
 			return err
 		}
-		card.Event = store.NoticeChangeLive
-		key = "change:" + w.b.ID + ":" + w.b.TaskChangeID
-		said = fmt.Sprintf("Your change is live: %s.", live)
 		logged = fmt.Sprintf("The change is live at %s.", live)
-	default:
-		if w.b.TaskChangeID != "" {
-			// A fix of a change: the change is live.
-			if err := w.e.store.MarkChangeDone(ctx, w.b.TaskChangeID); err != nil {
-				return err
-			}
-			card.Event = store.NoticeChangeLive
-			key = "change:" + w.b.ID + ":" + w.b.TaskChangeID
-			said = fmt.Sprintf("Your change is live: %s.", live)
-			logged = fmt.Sprintf("The change is live at %s.", live)
-			break
+	} else {
+		w.b.LiveThrough = max(w.b.LiveThrough, w.b.Step)
+		name := stepName(sp, w.b.Step)
+		if name == "" {
+			name = fmt.Sprintf("step %d", w.b.Step)
 		}
-		k := w.b.Step
-		w.b.LiveThrough = max(w.b.LiveThrough, k)
-		card.Step, card.Steps = k, total
-		if k >= 1 && k <= total {
-			card.Title = stepTitle(sp.Steps[k-1])
-		}
-		key = fmt.Sprintf("live:%s:%d", w.b.ID, k)
-		if k < total {
-			card.Event = store.NoticeLive
-			said = fmt.Sprintf("Step %d of %d, %s, is live: %s.", k, total, card.Title, live)
-		} else {
-			card.Event = store.NoticeAllLive
-			said = fmt.Sprintf("All %d steps are live: %s.", total, live)
-		}
-		logged = upperFirst(stepName(sp, k)) + ", is live at " + live + "."
+		logged = upperFirst(name) + ", is live at " + live + "."
 	}
 	next, changeID, err := w.nextTask(ctx, total)
 	if err != nil {
 		return err
 	}
-	var nextWords string
-	switch next {
-	case store.TaskChange:
+	var change *store.ChangeRequest
+	if next == store.TaskChange {
 		c, err := w.e.store.Change(ctx, changeID)
 		if err != nil {
 			return err
 		}
-		card.Next = &store.NoticeNext{BuildID: w.b.ID, BuildKind: w.b.Kind, Change: changeWords(c.Description)}
-		your := "your"
-		if card.Event == store.NoticeChangeLive {
-			your = "your next"
-		}
-		nextWords = fmt.Sprintf("Now making %s change: %s", your, card.Next.Change)
-		if !strings.HasSuffix(nextWords, "…") {
-			nextWords = sentence(nextWords)
-		}
-	case store.TaskStep:
-		n := w.b.LiveThrough + 1
-		card.Next = &store.NoticeNext{BuildID: w.b.ID, BuildKind: w.b.Kind, Step: n, Steps: total, Title: stepTitle(sp.Steps[n-1])}
-		nextWords = fmt.Sprintf("Now building step %d of %d: %s.", n, total, card.Next.Title)
+		change = &c
 	}
-	if nextWords != "" {
-		said += " " + nextWords
+	nextStep := min(w.b.LiveThrough+1, total)
+	notice, err := w.taskLiveNotice(ctx, live, next, nextStep, change)
+	if err != nil {
+		return err
 	}
-	card.Sentence = said
-	if err := w.keepNotice(ctx, key, card); err != nil {
-		w.e.cfg.Log.Error("orchestrator: tell the customer a task went live", "build", w.b.ID, "err", err)
+	if notice != nil {
+		// Kept before the task moves on: a write that fails leaves the build
+		// at its smoke stage, which tells it again, once, by its key.
+		if _, _, err := w.e.store.AddNotice(ctx, *notice); err != nil {
+			return err
+		}
 	}
 	if err := w.event(ctx, "%s", logged); err != nil {
 		return err
 	}
-	if err := w.updateProject(ctx, func(p *store.Project) { p.LiveURL, p.Error, p.Status = live, "", store.ProjectChanging }); err != nil {
+	if err := w.updateProject(ctx, func(p *store.Project) {
+		p.LiveURL, p.Error, p.Status = live, "", store.ProjectChanging
+		if next == "" {
+			// Nothing left for the run: it ends with its summary.
+			p.Status = store.ProjectLive
+		}
+	}); err != nil {
 		return err
 	}
 	// The task's end and the next task, in one write: rak_next_task answers
@@ -411,23 +393,9 @@ func (w *work) taskLive(ctx context.Context) error {
 	w.b.TasksLive++
 	w.b.LastPR, w.b.PRNumber, w.b.PRURL, w.b.MergedSHA, w.b.Revision = w.b.PRNumber, 0, "", "", 0
 	w.b.RunFixes, w.b.TaskError, w.b.Task, w.b.TaskChangeID = 0, "", next, changeID
-	if next == store.TaskStep {
-		w.b.Step = w.b.LiveThrough + 1
-	}
+	w.b.Step = nextStep
 	w.b.TaskSeq++
 	return w.advance(ctx, store.StageRun)
-}
-
-// keepNotice keeps a notice of the steps build once by its key.
-func (w *work) keepNotice(ctx context.Context, key string, card store.NoticeCard) error {
-	data, err := jsonOf(card)
-	if err != nil {
-		return err
-	}
-	_, _, err = w.e.store.AddNotice(ctx, store.Notice{Key: key, Message: store.Message{
-		ProjectID: w.b.ProjectID, Role: store.RoleAssistant, Kind: store.KindNotice, Text: card.Sentence, Data: data,
-	}})
-	return err
 }
 
 // stepsReleaseFailed is a steps build's task whose release failed: while its
@@ -442,8 +410,14 @@ func (w *work) stepsReleaseFailed(ctx context.Context, revision int, why, text s
 		return fail("The app's release %d failed, and RAK's %d fixes did not mend it.", revision, w.b.RunFixes)
 	}
 	running := false
-	if run, err := w.e.infra.AgentRun(ctx, w.b.RunID); err == nil {
+	run, err := w.e.infra.AgentRun(ctx, w.b.RunID)
+	switch {
+	case err == nil:
 		running = !run.Status.Finished()
+	case !permanent(err):
+		// Whether the run goes on decides who fixes it: the build is left
+		// for the next claim, which reads the release again.
+		return err
 	}
 	words, err := w.taskWords(ctx)
 	if err != nil {
@@ -456,7 +430,7 @@ func (w *work) stepsReleaseFailed(ctx context.Context, revision int, why, text s
 	if !running {
 		return w.queueFix(ctx, revision, msg)
 	}
-	msg += fmt.Sprintf(" RAK asked the builder to fix %s in its run (fix %d of %d).", strings.TrimPrefix(words, "the fix of "), w.b.RunFixes+1, w.e.cfg.Fixes)
+	msg += fmt.Sprintf(" RAK asked the builder's run to fix %s (fix %d of %d).", strings.TrimPrefix(words, "the fix of "), w.b.RunFixes+1, w.e.cfg.Fixes)
 	if err := w.event(ctx, "%s", msg); err != nil {
 		return err
 	}
@@ -471,6 +445,19 @@ func (w *work) stepsReleaseFailed(ctx context.Context, revision int, why, text s
 	return w.advance(ctx, store.StageRun)
 }
 
+// fixAfterRun ends a steps build whose run ended with a fix to make (a
+// release failed, and the run had not published its fix), and queues the
+// fix build: the fix the run was given and never made is not counted.
+func (w *work) fixAfterRun(ctx context.Context, why string) error {
+	w.b.RunFixes = max(0, w.b.RunFixes-1)
+	msg := fmt.Sprintf("The builder's run ended before it fixed release %d (%s).", w.b.Revision, strings.TrimSuffix(why, "."))
+	if w.b.Revision == 0 {
+		msg = fmt.Sprintf("The builder's run ended before it fixed the release (%s).", strings.TrimSuffix(why, "."))
+	}
+	w.b.RunID = ""
+	return w.queueFix(ctx, w.b.Revision, msg)
+}
+
 // endWithWorkLeft ends a steps build whose run ended with work left, having
 // put something live: the build has succeeded as far as it went, and a new
 // build goes on from the next step not live (the change it was making, if
@@ -480,7 +467,7 @@ func (w *work) endWithWorkLeft(ctx context.Context, why string) error {
 	if err != nil {
 		return err
 	}
-	if err := w.event(ctx, "The builder's run ended with %s still to do (%s): RAK goes on with it in a new run.", words, strings.TrimSuffix(why, ".")); err != nil {
+	if err := w.event(ctx, "The builder's run ended (%s) before %s: RAK goes on from there in a new run.", strings.TrimSuffix(why, "."), words); err != nil {
 		return err
 	}
 	t := w.now()

@@ -37,6 +37,9 @@ type noticeDraft struct {
 	// last of them said comes next) says it is not that.
 	quiet     bool
 	announced func(made store.Build) bool
+	// nextKind, where set, is the kind the notice says comes next: a steps
+	// build's next task is the same build.
+	nextKind store.BuildKind
 }
 
 // notice is the notice as it is kept, given what was queued with the build's
@@ -49,6 +52,9 @@ func (d *noticeDraft) notice(made store.Build, change *store.ChangeRequest) *sto
 		return nil
 	}
 	if next != nil {
+		if d.nextKind != "" {
+			next.BuildKind = d.nextKind
+		}
 		card.Next = next
 		sentence = strings.TrimSpace(sentence + " " + words)
 	}
@@ -178,7 +184,7 @@ func (w *work) spanOf(ctx context.Context) (step, steps int, title string, err e
 
 // nextSpecOf is the spec of the step queued next, where it is one.
 func (w *work) nextSpecOf(ctx context.Context, next *store.Build) (*store.Spec, error) {
-	if next == nil || next.Kind != store.BuildStep || next.SpecID == "" {
+	if next == nil || (next.Kind != store.BuildStep && next.Kind != store.BuildSteps) || next.SpecID == "" {
 		return nil, nil
 	}
 	sp, err := w.e.store.Spec(ctx, next.SpecID)
@@ -195,8 +201,46 @@ func (w *work) changes() bool {
 	return w.b.Kind == store.BuildChange || w.b.ChangeID != "" || (w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "")
 }
 
-// jsonOf is a notice's card as it is kept.
-func jsonOf(card store.NoticeCard) ([]byte, error) { return json.Marshal(card) }
+// taskNoticeKey is the notice a steps build's task going live is told in:
+// one a task, each task its own number in the build (TaskSeq).
+func taskNoticeKey(buildID string, seq int) string { return fmt.Sprintf("task:%s:%d", buildID, seq) }
+
+// taskLiveNotice is "step N went live" in a steps run (steps_run.go,
+// taskLive): the notice of the steps build's task gone live at live, in the
+// words a build's end tells it in (liveNotice), with the run's next task as
+// what comes next ("Step 2 of 4, …, is live: <url>. Now building step 3 of
+// 4: …."; "Now making your change: …"; nothing after the last). It is kept
+// as it happens, once by its task's key, while the run goes on: next is the
+// next task (a step, nextStep; a change, change; "" for none).
+func (w *work) taskLiveNotice(ctx context.Context, live string, next store.BuildTask, nextStep int, change *store.ChangeRequest) (*store.Notice, error) {
+	d, err := w.liveNotice(ctx, live, nil)
+	if err != nil {
+		return nil, err
+	}
+	var made store.Build
+	switch next {
+	case store.TaskStep:
+		made = store.Build{ID: w.b.ID, Kind: store.BuildSteps, SpecID: w.b.SpecID, Step: nextStep}
+		if d.nextSpec, err = w.nextSpecOf(ctx, &made); err != nil {
+			return nil, err
+		}
+	case store.TaskChange:
+		if change == nil {
+			return nil, errors.New("orchestrator: a change task's notice names its change")
+		}
+		// The change is the same run's next task: the notice says it as a
+		// change's, of this build.
+		made = store.Build{ID: w.b.ID, Kind: store.BuildChange, ChangeID: change.ID}
+		d.nextKind = store.BuildSteps
+	}
+	n := d.notice(made, change)
+	if n == nil {
+		return nil, nil
+	}
+	n.Key = taskNoticeKey(w.b.ID, w.b.TaskSeq)
+	n.Message.ProjectID = w.b.ProjectID
+	return n, nil
+}
 
 // liveNotice is the notice of a build that went live at live: "Step 1 of 4,
 // See our work and book a cut, is live: <url>.", "All 4 steps are live:

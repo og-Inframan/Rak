@@ -685,9 +685,11 @@ func (s *Store) nextAcceptedChange(projectID string) *store.ChangeRequest {
 		}
 		built := false
 		for _, l := range s.builds {
-			// A change an active steps build has taken as its task waits for
-			// it; once that build ends, it is free again.
-			built = built || l.b.ChangeID == c.ID || (l.b.TaskChangeID == c.ID && active(l.b))
+			// A change a steps build has taken as its task waits for it while
+			// it runs, and is the build's once it failed at it, as a change
+			// build's is; a build that ended short of it (its run ended with
+			// work left, or it was cancelled) lets it go.
+			built = built || l.b.ChangeID == c.ID || (l.b.TaskChangeID == c.ID && (active(l.b) || l.b.Status == store.BuildFailed))
 		}
 		if !built && (next == nil || c.CreatedAt.Before(next.CreatedAt)) {
 			next = c
@@ -896,6 +898,14 @@ func (s *Store) finishBuild(ctx context.Context, finished store.Build, next stor
 	if next.ProjectID != l.b.ProjectID {
 		return store.Build{}, fmt.Errorf("storefake: the next build names another project")
 	}
+	w, err := s.written(l, finished)
+	if err != nil {
+		return store.Build{}, err
+	}
+	was := *l
+	// The build is written first, as Postgres writes it in its transaction:
+	// a change its end lets go of is free for the next build.
+	l.b = w
 	if next.Kind == store.BuildStep || next.Kind == store.BuildSteps || next.Kind == "" {
 		if c := s.nextAcceptedChange(next.ProjectID); c != nil {
 			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID}
@@ -903,18 +913,14 @@ func (s *Store) finishBuild(ctx context.Context, finished store.Build, next stor
 	}
 	if next.Kind != "" {
 		if err := checkBuild(&next); err != nil {
+			*l = was
 			return store.Build{}, err
 		}
 		if s.activeBuild(next.ProjectID, finished.ID) != nil {
+			*l = was
 			return store.Build{}, store.ErrConflict
 		}
 	}
-	w, err := s.written(l, finished)
-	if err != nil {
-		return store.Build{}, err
-	}
-	was := *l
-	l.b = w
 	l.worker, l.until = "", time.Time{}
 	var made store.Build
 	if next.Kind != "" {

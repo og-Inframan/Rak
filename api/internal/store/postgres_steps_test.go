@@ -243,3 +243,47 @@ func TestOnlyAStepsBuildHasATask(t *testing.T) {
 		t.Fatalf("written %+v", got)
 	}
 }
+
+// A change a steps build failed at is that build's, as a change build that
+// failed holds its change: it is not made again. One the build let go of as
+// its run ended with work left waits for the next build.
+func TestAChangeAStepsBuildFailedAtIsNotMadeAgain(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	pr := newProject(t, st, newUser(t, st, "f@example.com"), "f")
+	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", []Step{{Title: "a"}, {Title: "b"}, {Title: "c"}}))
+	for _, ended := range []BuildStatus{BuildFailed, BuildSucceeded} {
+		ch := must(st.AcceptChange(ctx, must(st.ProposeChange(ctx, pr.ID, "Change "+string(ended)+".")).ID))
+		must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildSteps, SpecID: spec.ID, Step: 2}))
+		b, ok, err := st.ClaimBuild(ctx, "w", time.Minute)
+		if err != nil || !ok {
+			t.Fatalf("claim: %v %v", ok, err)
+		}
+		lctx := WithLeaseHolder(ctx, "w")
+		b.Task, b.TaskChangeID, b.TaskSeq, b.Stage = TaskChange, ch.ID, 2, StageRun
+		if err := st.UpdateBuild(lctx, b); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		b.Status, b.FinishedAt = ended, &now
+		if ended == BuildFailed {
+			b.Task = TaskFix
+		}
+		if _, err := st.FinishBuildAndQueue(lctx, b, Build{}); err != nil && ended == BuildFailed {
+			t.Fatal(err)
+		}
+		next, err := st.NextAcceptedChange(ctx, pr.ID)
+		switch ended {
+		case BuildFailed:
+			if !errors.Is(err, ErrNotFound) {
+				t.Fatalf("the change a steps build failed at waits again: %+v, %v", next, err)
+			}
+		default:
+			// The store made its change build as the steps build ended.
+			bs := must(st.BuildsOf(ctx, pr.ID))
+			if bs[0].Kind != BuildChange || bs[0].ChangeID != ch.ID {
+				t.Fatalf("the change let go of was not made: %+v", bs[0])
+			}
+		}
+	}
+}

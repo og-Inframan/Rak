@@ -254,6 +254,10 @@ type fakeRun struct {
 type stepsRun struct {
 	work      int
 	stopAfter int
+	// endAtTask ends the run as end when it is given its endAtTask-th task
+	// (from 1), before it builds it: a run that runs out of time or budget
+	// as it waits for RAK. 0 for never.
+	endAtTask int
 	end       inframan.RunStatus
 	cost      int64
 	files     int
@@ -330,8 +334,14 @@ type fakePlatform struct {
 	// one run open several.
 	severalPRs bool
 	// stepsRun is how a steps build's run goes (one task's work two looks
-	// unless set).
-	stepsRun stepsRun
+	// unless set); stepsScripts, while it has any, how the next ones go,
+	// each taken in turn.
+	stepsRun     stepsRun
+	stepsScripts []stepsRun
+	// onTask is called (with the platform's lock held: it may use the store,
+	// not the platform) as a steps run takes a task, with how many it has
+	// taken.
+	onTask func(n int, a buildtask.Answer)
 	// stopped is every run stopped, in order.
 	stopped []string
 }
@@ -495,6 +505,9 @@ func (f *fakePlatform) RunAgent(_ context.Context, serviceID, input string) (inf
 	r := &fakeRun{id: fmt.Sprintf("run-%d", len(f.runs)+1), service: serviceID, input: input, script: script}
 	if strings.HasPrefix(input, "This run builds ") {
 		sr := f.stepsRun
+		if len(f.stepsScripts) > 0 {
+			sr, f.stepsScripts = f.stepsScripts[0], f.stepsScripts[1:]
+		}
 		if sr.work == 0 {
 			sr.work = 2
 		}
@@ -601,18 +614,16 @@ func (f *fakePlatform) stepLocked(r *fakeRun) {
 		pr.Seq = len(sr.prs) + 1
 		sr.prs = append(sr.prs, pr)
 		sr.published = pr.Number
-		if err := f.st.PublishTask(ctx, b.ID, sr.seq, pr.Number); err != nil {
-			panic(err)
-		}
+		// RAK's MCP server keeps the builder's word; a write of it that
+		// fails loses nothing the run's pull requests do not say.
+		_ = f.st.PublishTask(ctx, b.ID, sr.seq, pr.Number)
 		if sr.stopAfter > 0 && len(sr.prs) >= sr.stopAfter {
 			sr.ended, sr.status = true, sr.end
 		}
 		return
 	}
-	if len(sr.tasks) == 0 {
-		// The first task is the run's input; it is asked for all the same,
-		// as the builder may.
-	}
+	// The first task is the run's input; it is asked for all the same, as
+	// the builder may.
 	a, ready, err := buildtask.Next(ctx, f.st, b, sr.published)
 	if err != nil || !ready {
 		return
@@ -622,7 +633,14 @@ func (f *fakePlatform) stepLocked(r *fakeRun) {
 		sr.ended, sr.status = true, inframan.RunSucceeded
 		return
 	}
+	if sr.endAtTask > 0 && len(sr.tasks)+1 >= sr.endAtTask {
+		sr.ended, sr.status = true, sr.end
+		return
+	}
 	sr.tasks = append(sr.tasks, a)
+	if f.onTask != nil {
+		f.onTask(len(sr.tasks), a)
+	}
 	sr.seq = b.TaskSeq
 	sr.working = sr.work
 }

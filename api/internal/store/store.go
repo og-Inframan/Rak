@@ -481,8 +481,9 @@ type Store interface {
 	AcceptChange(ctx context.Context, id string) (ChangeRequest, error)
 	MarkChangeDone(ctx context.Context, id string) error
 	// NextAcceptedChange is the project's oldest change accepted and not done
-	// that no build has been made for, and no active steps build has taken as
-	// its task; ErrNotFound when none waits.
+	// that no build has been made for, and no steps build holds as its task
+	// (one queued or running, or one that failed at it, as a change build
+	// that failed holds its change); ErrNotFound when none waits.
 	NextAcceptedChange(ctx context.Context, projectID string) (ChangeRequest, error)
 
 	// Builds. CreateBuild refuses (ErrConflict) a project with a build queued
