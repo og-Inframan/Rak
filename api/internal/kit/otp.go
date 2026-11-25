@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -30,8 +31,9 @@ const (
 	otpMaxTries = 5
 	// otpResendAfter is the least time between two sends to one phone.
 	otpResendAfter = 30 * time.Second
-	// otpPhoneHourly and otpAddressHourly are the most sends an hour to one
-	// phone, and from one caller's address, whichever app asks.
+	// otpPhoneHourly is the most sends an hour to one phone, whichever app
+	// asks. otpAddressHourly is the most an hour an app's one visitor may
+	// ask for (or, where the app names none, its one caller's address).
 	otpPhoneHourly   = 5
 	otpAddressHourly = 20
 )
@@ -83,7 +85,7 @@ func (s *Server) mountOTP(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/otp/verify", s.verifyOTP)
 }
 
-// sendOTP is POST /v1/otp/send, {"phone"}.
+// sendOTP is POST /v1/otp/send, {"phone", "visitor"}.
 func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 	app, ok := s.appOfRequest(w, r)
 	if !ok {
@@ -95,6 +97,11 @@ func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Phone string `json:"phone"`
+		// Visitor is the address of the person the app asks for, as the
+		// app's own backend read it: every app's backend reaches the kit
+		// from its cluster's one outbound address, so that address alone
+		// would hold every app's visitors to one limit.
+		Visitor string `json:"visitor"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -106,13 +113,24 @@ func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	phone := "+91" + digits
 
-	// The limits are a phone's and an address's, whichever app asks: an app's
-	// key is publishable, so a limit an app would let anyone with the keys
-	// of many apps text one phone over and over.
+	visitor, ok := visitorAddress(req.Visitor)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad_request", "visitor must be an IP address: the address of the person asking, as the app read it.")
+		return
+	}
+	if visitor == "" {
+		visitor = callerAddress(r)
+	}
+
+	// A phone's limits hold whichever app asks: an app's key is
+	// publishable, so a limit an app's alone would let anyone with the keys
+	// of many apps text one phone over and over. A visitor's is the app's:
+	// the address is the app's word, and what it says can spend only its
+	// own allowance (its daily quota holds that).
 	rules := []limitRule{
 		{key: "otp-send-30s:" + phone, max: 1, window: otpResendAfter, why: "A code was just sent to this number."},
 		{key: "otp-send-hour:" + phone, max: otpPhoneHourly, window: time.Hour, why: "This number has been sent as many codes as it may be in an hour."},
-		{key: "otp-send-address:" + callerAddress(r), max: otpAddressHourly, window: time.Hour, why: "This address has asked for as many codes as it may in an hour."},
+		{key: "otp-send-visitor:" + app.Slug + ":" + visitor, max: otpAddressHourly, window: time.Hour, why: "This address has asked for as many codes as it may in an hour."},
 	}
 	allowed, wait, refusing, undo := s.limiter.allowAll(rules)
 	if !allowed {
@@ -306,6 +324,20 @@ const (
 	// countTry: the code stands, one try fewer.
 	countTry
 )
+
+// visitorAddress is the visitor an app named, written as netip writes it,
+// "" for none; false for one that is no IP address.
+func visitorAddress(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", true
+	}
+	addr, err := netip.ParseAddr(v)
+	if err != nil {
+		return "", false
+	}
+	return addr.Unmap().String(), true
+}
 
 // callerAddress is who asks: the last X-Forwarded-For entry, the one the
 // platform's own ingress appended, else the connection's address.

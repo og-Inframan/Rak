@@ -565,10 +565,14 @@ func TestTwentySendsAnAddressAnHour(t *testing.T) {
 			t.Fatalf("send %d with no address: %d", i, status)
 		}
 	}
-	// Another app's send from the same address is held to the same limit.
-	status, out, _ := h.call("/v1/otp/send", "salon", "", map[string]string{"phone": phone(20)})
+	// Every app's backend comes from its cluster's one address, so another
+	// app's send from it is held to a limit of its own.
+	if status, out, _ := h.call("/v1/otp/send", "salon", "", map[string]string{"phone": phone(20)}); status != http.StatusOK {
+		t.Fatalf("another app's send from the same address: %d %v, want 200", status, out)
+	}
+	status, out, _ := h.call("/v1/otp/send", "bakery", "", map[string]string{"phone": phone(21)})
 	if status != http.StatusTooManyRequests || out["code"] != "too_many" || out["retry_after"] != float64(3600) {
-		t.Fatalf("the 21st send from one address: %d %v, want 429 too_many, retry_after 3600", status, out)
+		t.Fatalf("the app's 21st send from one address: %d %v, want 429 too_many, retry_after 3600", status, out)
 	}
 	if msg, _ := out["error"].(string); !strings.Contains(msg, "address") {
 		t.Errorf("the refusal says %q", msg)
@@ -597,6 +601,36 @@ func TestTwentySendsAnAddressAnHour(t *testing.T) {
 	}
 	if status, _ := h.send("bakery", "203.0.113.8", phone(61)); status != http.StatusOK {
 		t.Errorf("a send from another address: %d, want 200", status)
+	}
+}
+
+// An app names the visitor it asks for: each visitor is held to twenty sends
+// an hour, whatever address the app's backend comes from, and a visitor that
+// is no address is refused.
+func TestAnAppsVisitorIsHeldToTwentySendsAnHour(t *testing.T) {
+	h := newOTPHarness(t, otpOptions{})
+	phone := func(i int) string { return "98765433" + string(rune('0'+i/10)) + string(rune('0'+i%10)) }
+	send := func(visitor string, i int) (int, map[string]any) {
+		status, out, _ := h.call("/v1/otp/send", "bakery", "", map[string]string{"phone": phone(i), "visitor": visitor})
+		return status, out
+	}
+	for i := 0; i < 20; i++ {
+		if status, out := send("203.0.113.5", i); status != http.StatusOK {
+			t.Fatalf("send %d for 203.0.113.5: %d %v", i, status, out)
+		}
+	}
+	if status, out := send("203.0.113.5", 20); status != http.StatusTooManyRequests || out["code"] != "too_many" {
+		t.Fatalf("the visitor's 21st send: %d %v, want 429 too_many", status, out)
+	}
+	// The same visitor written another way is the same visitor.
+	if status, _ := send("::ffff:203.0.113.5", 21); status != http.StatusTooManyRequests {
+		t.Fatalf("the visitor as an IPv4-mapped address: %d, want 429", status)
+	}
+	if status, _ := send("203.0.113.6", 22); status != http.StatusOK {
+		t.Fatalf("another visitor through the same backend: %d, want 200", status)
+	}
+	if status, out := send("not an address", 23); status != http.StatusBadRequest || out["code"] != "bad_request" {
+		t.Fatalf("a visitor that is no address: %d %v, want 400 bad_request", status, out)
 	}
 }
 

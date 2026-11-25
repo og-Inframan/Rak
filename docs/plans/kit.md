@@ -87,14 +87,19 @@ client.
 
 ### One-time codes by SMS (K2): Fast2SMS
 
-- **`POST /v1/otp/send`** (bearer key), `{"phone"}`.
+- **`POST /v1/otp/send`** (bearer key), `{"phone", "visitor"}`: `visitor`,
+  optional, is the address of the person asking, as the app's backend read
+  it.
   - The phone is an Indian mobile number: 10 digits starting 6–9, a leading
     `+91`, `91` or `0` and spaces taken off. Any other is 400 `bad_phone`.
   - The kit makes a 6-digit code (`crypto/rand`), keeps it hashed with the
     app and the phone for 5 minutes, and sends it through Fast2SMS's OTP route.
-  - Limits: one send a phone every 30 seconds, 5 a phone an hour, 20 a
-    caller's address an hour. A send over a limit is 429 `too_many`, with
-    `retry_after`.
+  - Limits: one send a phone every 30 seconds and 5 a phone an hour,
+    whichever app asks; and 20 an hour for one of an app's visitors (the
+    caller's address where the app names none). Every app's backend reaches
+    the kit from its cluster's one outbound address, so a limit on that
+    address alone would hold every app's visitors to one count. A send over a
+    limit is 429 `too_many`, with `retry_after`.
   - It counts against the quota.
   - Answers `{"sent": true, "expires_in": 300, "resend_after": 30}`.
   - Fast2SMS refusing, or not answering, is 502 `sms_failed`, with a sentence

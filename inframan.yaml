@@ -81,6 +81,39 @@ services:
     secrets:
       RAK_MCP_TOKEN: rak-mcp-token
 
+  # RAK Kit (docs/plans/kit.md): Google sign-in, one-time codes by SMS and
+  # image uploads, run once for every app RAK builds. Public, at
+  # https://kit-rak.prod-f498af8b.alpha.inframan.live: an app's visitors are
+  # sent to it to sign in with Google, and their browsers post uploads to it.
+  # The api's image, started as its third binary. One replica: its rate
+  # limits are kept in memory.
+  kit:
+    type: web
+    path: api
+    port: 8080
+    start_command: exec /app/kit
+    auto_domain: true
+    scaling: {type: "off", min_replicas: 1}
+    # An upload is decoded within a budget of 512 MiB, and one at 40
+    # megapixels alone takes most of that.
+    resources: {cpu_request: "20m", memory_request: "128Mi", cpu_limit: "1", memory_limit: "1Gi"}
+    network:
+      readiness_probe: {path: /healthz}
+      liveness_probe: {path: /healthz}
+    build: {method: docker, dockerfile: ./Dockerfile}
+    env:
+      GOMEMLIMIT: 900MiB
+      KIT_PUBLIC_URL: https://kit-rak.prod-f498af8b.alpha.inframan.live
+      GOOGLE_CLIENT_ID: 106214098701-bchcc0822oqbhin3g8u762vl8d6g4qkl.apps.googleusercontent.com
+    connections:
+      DATABASE_URL: postgres/rak-db
+    secrets:
+      # App keys are made from the session secret, as the orchestrator makes
+      # the keys it writes into each app.
+      KIT_KEY_SECRET: rak-session-secret
+      GOOGLE_CLIENT_SECRET: rak-google-client-secret
+      FAST2SMS_API_KEY: THELAWALA_FAST2SMS_API_KEY
+
   # RAK's planner: it finds out what a business needs and proposes a spec.
   # It has no public address (only the api talks to it), no tool but RAK's
   # four, and no way out.
