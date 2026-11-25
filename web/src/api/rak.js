@@ -69,6 +69,19 @@ export async function getMessages(id) {
 }
 
 /**
+ * The messages kept after a message (its ID), oldest first, of a kind alone
+ * where one is named: how the page reads the notices RAK writes while it
+ * shows the project. `more` says there are more after the last.
+ * @returns {Promise<{messages: object[], more: boolean}>}
+ */
+export async function getMessagesAfter(id, after, { kind } = {}) {
+  const q = new URLSearchParams({ after: String(Math.max(0, Number(after) || 0)) });
+  if (kind) q.set('kind', kind);
+  const body = await request(`/api/projects/${p(id)}/messages?${q}`);
+  return { messages: Array.isArray(body?.messages) ? body.messages : [], more: Boolean(body?.more) };
+}
+
+/**
  * Build with this design: the spec accepted with a design card of the chat
  * (its message ID), and its build queued or the background build given it.
  * @returns {Promise<object>} the build
