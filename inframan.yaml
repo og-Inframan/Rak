@@ -51,7 +51,7 @@ services:
       # organization (its record's id). Empty, the api finds Prod's pipeline
       # named rak and the GitHub App of RAK_GITHUB_ORG.
       RAK_INFRAMAN_PIPELINE_ID: d65934f8-3876-4dab-9c4c-c1e4c94341cb
-      RAK_INFRAMAN_GITHUB_APP_ID: ""
+      RAK_INFRAMAN_GITHUB_APP_ID: "5"
     connections:
       DATABASE_URL: postgres/db
       PLANNER_URL: service/rak/planner
