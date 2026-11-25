@@ -18,6 +18,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -281,39 +282,113 @@ var tools = []tool{
 		Name: "get_project",
 		Description: "Reads the project this conversation is about: its name and status (chatting, spec_proposed, " +
 			"building, live, changing or failed), its live address and any error, the newest spec you proposed " +
-			"(version, title, summary, status), the newest build (status, stage, pull request, error) and the newest " +
-			"change request. Call it first in a conversation, and whenever the customer asks how things stand.",
+			"(version, title, summary, status, its steps, the palette the customer chose and the design they built " +
+			"with), the newest build (status, stage, the step it builds as step 2 of 4, pull request, error) and the " +
+			"newest change request. Call it first in a conversation, and whenever the customer asks how things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
+		Name: "ask_questions",
+		Description: "Asks the customer one to four questions, each with two to six options they tap, shown as a card " +
+			"under your words; a question can take one option or several, and can offer a free-text Something else. " +
+			"Use it whenever you would ask the customer something: who comes to the app, what its first screen must " +
+			"do, phone or computer first, its mood and its words. Write a line or two first, then call it, then end " +
+			"your turn: their answers come as their next message. Not while the app's first version is being built.",
+		InputSchema: json.RawMessage(askQuestionsSchema),
+	},
+	{
 		Name: "propose_spec",
-		Description: "Proposes what to build: a title, a summary of a few sentences, and the full spec in Markdown, " +
-			"which the builder reads as SPEC.md. It replaces the spec you proposed before. It builds nothing: the " +
-			"customer reads it and presses Build it to start the build. Not for a live app: propose a change " +
-			"with propose_change.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"title":{"type":"string","minLength":1,"maxLength":120,"description":"The app's name and what it is, on one line."},` +
-			`"summary":{"type":"string","minLength":1,"maxLength":600,"description":"What the app does, in a few sentences the customer reads."},` +
-			`"markdown":{"type":"string","minLength":1,"maxLength":20000,"description":"The whole spec, in Markdown: pages, data, who uses it and how."}},` +
-			`"required":["title","summary","markdown"],"additionalProperties":false}`),
+		Description: "Proposes what to build: a title, a summary of a few sentences, the full spec in Markdown, which " +
+			"the builder reads as SPEC.md, and the steps it is built in: two to six, step 1 the smallest version worth " +
+			"putting live (the main page or two, with sample content), each later step a slice the customer can see " +
+			"(a form, the admin page). It replaces the spec you proposed before, and builds nothing. In the same turn, " +
+			"call propose_palettes. Not for a live app: propose a change with propose_change.",
+		InputSchema: json.RawMessage(proposeSpecSchema),
+	},
+	{
+		Name: "propose_palettes",
+		Description: "Proposes exactly three colour palettes for the app, shown to the customer as swatches to tap: " +
+			"each a name, a mood in a line, six colours (background, surface, text, muted, primary, accent, each " +
+			"#rrggbb) and two Google Fonts (heading and body). The text must read at 4.5:1 on the background and on " +
+			"the surface, and white or the text at 3:1 on the primary, which buttons are. Call it right after " +
+			"propose_spec, then end your turn: the customer's choice comes as their next message.",
+		InputSchema: json.RawMessage(proposePalettesSchema),
+	},
+	{
+		Name: "propose_design",
+		Description: "Proposes one design of the app's home screen, in the palette the customer chose: a name, its idea " +
+			"in a sentence (\"Search first: one big box that finds any shop or item\"), and the screen as one " +
+			"self-contained HTML document at phone width, from <!doctype html> to </html>, its styles in a <style> of " +
+			"its own in the palette's colours and fonts. A design runs no script, frames nothing, sends no form, links " +
+			"to #, and loads nothing but Google Fonts and photos from https://images.unsplash.com. Call it three times " +
+			"after the customer chooses a palette, one design a call, each a different idea; the build starts when the " +
+			"customer chooses one.",
+		InputSchema: json.RawMessage(proposeDesignSchema),
 	},
 	{
 		Name: "get_build_status",
-		Description: "Reads the project's newest build: its status (queued, running, succeeded or failed, or none), the " +
-			"stage it is at, its last ten progress lines, the app's live address and any error, in words the " +
-			"customer can read.",
+		Description: "Reads the project's newest build: its status (queued, running, succeeded, failed or cancelled, or " +
+			"none), the stage it is at, the step it builds (step 2 of 4: List your shop), its last ten progress " +
+			"lines, the app's live address and any error, in words the customer can read.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
 		Name: "propose_change",
 		Description: "Proposes a change to the live app: what to change, in plain words the builder can act on. It " +
 			"replaces the change you proposed before. It changes nothing: the customer reads it and accepts it to " +
-			"start the change. Only for a live app.",
+			"start the change. Only for a live app, which includes one whose later steps are being built: a change " +
+			"accepted then waits, and runs before the steps left.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"description":{"type":"string","minLength":1,"maxLength":4000,"description":"What to change and why, as the builder should read it."}},` +
 			`"required":["description"],"additionalProperties":false}`),
 	},
 }
+
+const askQuestionsSchema = `{"type":"object","properties":{
+"intro":{"type":"string","maxLength":300,"description":"A line shown above the questions, if any."},
+"questions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","properties":{
+"id":{"type":"string","pattern":"^[a-z0-9_]+$","maxLength":32,"description":"The question's own name, as who or first_screen."},
+"text":{"type":"string","minLength":1,"maxLength":200,"description":"The question, as you would ask it."},
+"multiple":{"type":"boolean","description":"true where the customer may pick several options."},
+"options":{"type":"array","minItems":2,"maxItems":6,"items":{"type":"object","properties":{
+"label":{"type":"string","minLength":1,"maxLength":60,"description":"What the customer taps."},
+"hint":{"type":"string","maxLength":120,"description":"A few words under it, if any."}},
+"required":["label"],"additionalProperties":false}},
+"other":{"type":"boolean","description":"true to offer a free-text Something else."}},
+"required":["id","text","options"],"additionalProperties":false}}},
+"required":["questions"],"additionalProperties":false}`
+
+const proposeSpecSchema = `{"type":"object","properties":{
+"title":{"type":"string","minLength":1,"maxLength":120,"description":"The app's name and what it is, on one line."},
+"summary":{"type":"string","minLength":1,"maxLength":600,"description":"What the app does, in a few sentences the customer reads."},
+"markdown":{"type":"string","minLength":1,"maxLength":20000,"description":"The whole spec, in Markdown: pages, data, who uses it and how."},
+"steps":{"type":"array","minItems":2,"maxItems":6,"description":"The app in the order it is built; step 1 goes live first.","items":{"type":"object","properties":{
+"title":{"type":"string","minLength":1,"maxLength":80,"description":"The step in a few words, as the customer sees it: Browse shops."},
+"description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it."}},
+"required":["title","description"],"additionalProperties":false}}},
+"required":["title","summary","markdown","steps"],"additionalProperties":false}`
+
+const colorSchema = `{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"}`
+
+const proposePalettesSchema = `{"type":"object","properties":{
+"palettes":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"object","properties":{
+"name":{"type":"string","minLength":1,"maxLength":40,"description":"The palette's name, as Harbour or Bakery morning."},
+"mood":{"type":"string","minLength":1,"maxLength":160,"description":"Its mood, in a line the customer reads."},
+"colors":{"type":"object","properties":{"background":` + colorSchema + `,"surface":` + colorSchema + `,"text":` + colorSchema +
+	`,"muted":` + colorSchema + `,"primary":` + colorSchema + `,"accent":` + colorSchema + `},
+"required":["background","surface","text","muted","primary","accent"],"additionalProperties":false},
+"fonts":{"type":"object","properties":{
+"heading":{"type":"string","minLength":1,"maxLength":40,"description":"A Google Fonts family, as Fraunces."},
+"body":{"type":"string","minLength":1,"maxLength":40,"description":"A Google Fonts family, as Inter."}},
+"required":["heading","body"],"additionalProperties":false}},
+"required":["name","mood","colors","fonts"],"additionalProperties":false}}},
+"required":["palettes"],"additionalProperties":false}`
+
+const proposeDesignSchema = `{"type":"object","properties":{
+"name":{"type":"string","minLength":1,"maxLength":40,"description":"The design's name, as Search first."},
+"idea":{"type":"string","minLength":1,"maxLength":300,"description":"The idea in a sentence the customer reads."},
+"html":{"type":"string","minLength":1,"maxLength":30000,"description":"The home screen as one HTML document, from <!doctype html> to </html>."}},
+"required":["name","idea","html"],"additionalProperties":false}`
 
 func toolNamed(name string) (tool, bool) {
 	for _, t := range tools {
@@ -369,8 +444,14 @@ func (s *server) call(ctx context.Context, conversation string, t tool, raw json
 		return s.getProject(ctx, project)
 	case "get_build_status":
 		return s.getBuildStatus(ctx, project)
+	case "ask_questions":
+		return s.askQuestions(ctx, project, args)
 	case "propose_spec":
 		return s.proposeSpec(ctx, project, args)
+	case "propose_palettes":
+		return s.proposePalettes(ctx, project, args)
+	case "propose_design":
+		return s.proposeDesign(ctx, project, args)
 	case "propose_change":
 		return s.proposeChange(ctx, project, args)
 	}
@@ -419,15 +500,30 @@ type projectView struct {
 }
 
 type specView struct {
-	Version int    `json:"version"`
-	Title   string `json:"title"`
-	Summary string `json:"summary"`
-	Status  string `json:"status"`
+	Version int        `json:"version"`
+	Title   string     `json:"title"`
+	Summary string     `json:"summary"`
+	Status  string     `json:"status"`
+	Steps   []stepView `json:"steps"`
+	// Palette is the name of the palette the customer chose, and Design the
+	// design they built with.
+	Palette string `json:"palette,omitempty"`
+	Design  string `json:"design,omitempty"`
+	// DesignsShown is how many designs you proposed in the palette chosen,
+	// while the spec waits for one.
+	DesignsShown *int `json:"designs_shown,omitempty"`
+}
+
+type stepView struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
 }
 
 type buildView struct {
+	Kind   string `json:"kind"`
 	Status string `json:"status"`
 	Stage  string `json:"stage"`
+	Step   string `json:"step,omitempty"`
 	PRURL  string `json:"pr_url"`
 	Error  string `json:"error"`
 }
@@ -467,7 +563,25 @@ func (s *server) getProject(ctx context.Context, p store.Project) map[string]any
 	spec, err := s.store.LatestSpec(ctx, p.ID)
 	switch {
 	case err == nil:
-		out["spec"] = specView{Version: spec.Version, Title: spec.Title, Summary: spec.Summary, Status: string(spec.Status)}
+		view := specView{Version: spec.Version, Title: spec.Title, Summary: spec.Summary, Status: string(spec.Status),
+			Steps: make([]stepView, 0, len(spec.Steps))}
+		for _, st := range spec.Steps {
+			view.Steps = append(view.Steps, stepView{Title: st.Title, Description: st.Description})
+		}
+		if spec.Palette != nil {
+			view.Palette = spec.Palette.Name
+			if spec.Status == store.SpecProposed {
+				n, err := s.designsSinceChoice(ctx, p.ID, *spec.Palette)
+				if err != nil {
+					return refusal(unreadable)
+				}
+				view.DesignsShown = &n
+			}
+		}
+		if spec.Design != nil {
+			view.Design = spec.Design.Name
+		}
+		out["spec"] = view
 	case !errors.Is(err, store.ErrNotFound):
 		return refusal(unreadable)
 	}
@@ -476,7 +590,12 @@ func (s *server) getProject(ctx context.Context, p store.Project) map[string]any
 		return refusal(unreadable)
 	}
 	if ok {
-		out["build"] = buildView{Status: string(b.Status), Stage: string(b.Stage), PRURL: b.PRURL, Error: b.Error}
+		step, err := s.stepWords(ctx, b)
+		if err != nil {
+			return refusal(unreadable)
+		}
+		out["build"] = buildView{Kind: string(b.Kind), Status: string(b.Status), Stage: string(b.Stage), Step: step,
+			PRURL: b.PRURL, Error: b.Error}
 	}
 	ch, err := s.store.LatestChange(ctx, p.ID)
 	switch {
@@ -486,6 +605,31 @@ func (s *server) getProject(ctx context.Context, p store.Project) map[string]any
 		return refusal(unreadable)
 	}
 	return result(out)
+}
+
+// stepWords is what a build builds, as the customer reads it: "step 2 of 4:
+// List your shop", the background build's getting ready, or "" for a change.
+func (s *server) stepWords(ctx context.Context, b store.Build) (string, error) {
+	switch {
+	case b.Kind == store.BuildInitial && b.SpecID == "":
+		return "getting the app's home ready (its repository, app and database) while the customer chooses a design", nil
+	case b.Step <= 0:
+		return "", nil
+	case b.SpecID == "":
+		return fmt.Sprintf("step %d", b.Step), nil
+	}
+	spec, err := s.store.Spec(ctx, b.SpecID)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Sprintf("step %d", b.Step), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	words := fmt.Sprintf("step %d of %d", b.Step, spec.StepCount())
+	if b.Step <= len(spec.Steps) {
+		words += ": " + spec.Steps[b.Step-1].Title
+	}
+	return words, nil
 }
 
 type eventView struct {
@@ -499,7 +643,7 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 	if err != nil {
 		return refusal(unreadable)
 	}
-	out := map[string]any{"status": "none", "stage": "", "events": []eventView{}, "live_url": p.LiveURL, "error": p.Error}
+	out := map[string]any{"status": "none", "stage": "", "step": "", "events": []eventView{}, "live_url": p.LiveURL, "error": p.Error}
 	if !ok {
 		return result(out)
 	}
@@ -514,7 +658,11 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 	for _, e := range events {
 		views = append(views, eventView{At: e.At.UTC().Format("2006-01-02T15:04:05Z"), Stage: string(e.Stage), Message: e.Message})
 	}
-	out["status"], out["stage"], out["events"] = string(b.Status), string(b.Stage), views
+	step, err := s.stepWords(ctx, b)
+	if err != nil {
+		return refusal(unreadable)
+	}
+	out["status"], out["stage"], out["events"], out["step"] = string(b.Status), string(b.Stage), views, step
 	if b.Error != "" {
 		out["error"] = b.Error
 	}
@@ -522,7 +670,7 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 }
 
 func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[string]any) map[string]any {
-	if why := unexpected(args, "title", "summary", "markdown"); why != "" {
+	if why := unexpected(args, "title", "summary", "markdown", "steps"); why != "" {
 		return refusal(why)
 	}
 	title, why := text(args, "title", MaxTitle)
@@ -537,13 +685,17 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[stri
 	if why != "" {
 		return refusal(why)
 	}
+	planned, why := steps(args)
+	if why != "" {
+		return refusal(why)
+	}
 	switch p.Status {
 	case store.ProjectBuilding:
 		return refusal("The app is being built from the spec the customer accepted, so a new spec cannot be proposed now. Call get_build_status to follow it.")
 	case store.ProjectLive, store.ProjectChanging:
 		return refusal("The app is live, so its spec is not proposed again: propose what to change with propose_change.")
 	}
-	spec, err := s.store.ProposeSpec(ctx, p.ID, title, summary, markdown, nil)
+	spec, err := s.store.ProposeSpec(ctx, p.ID, title, summary, markdown, planned)
 	if errors.Is(err, store.ErrConflict) {
 		return refusal("The spec could not be proposed while the project is " + string(p.Status) + ".")
 	}
@@ -553,8 +705,9 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[stri
 	}
 	return result(map[string]any{
 		"spec_version": spec.Version,
-		"note": "The spec is shown to the customer with a Build it button. Nothing is built until they press it: " +
-			"tell them to read it and press Build it, or say what to change.",
+		"note": fmt.Sprintf("The spec and its %d steps are shown to the customer. Nothing is built yet. Now call "+
+			"propose_palettes with three palettes, in this turn: the customer chooses one, then a design in it, and "+
+			"choosing the design starts the build.", len(planned)),
 	})
 }
 
@@ -566,12 +719,26 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 	if why != "" {
 		return refusal(why)
 	}
-	switch p.Status {
-	case store.ProjectLive:
-	case store.ProjectChanging:
-		return refusal("A change to the app is being made now. Propose the next one once it is done: get_build_status follows it.")
-	default:
+	if p.Status != store.ProjectLive && p.Status != store.ProjectChanging {
 		return refusal("A change is proposed only for a live app, and this one is " + string(p.Status) + ".")
+	}
+	// While a later step of the app is built, a change waits for it; while a
+	// change is made, the next one is proposed once it is done.
+	var waitsFor string
+	b, err := s.store.ActiveBuild(ctx, p.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		if p.Status == store.ProjectChanging {
+			return refusal("A change to the app is being made now. Propose the next one once it is done: get_build_status follows it.")
+		}
+	case err != nil:
+		return refusal(unreadable)
+	case b.Step > 0:
+		if waitsFor, err = s.stepWords(ctx, b); err != nil {
+			return refusal(unreadable)
+		}
+	default:
+		return refusal("A change to the app is being made now. Propose the next one once it is done: get_build_status follows it.")
 	}
 	ch, err := s.store.ProposeChange(ctx, p.ID, description)
 	if errors.Is(err, store.ErrConflict) {
@@ -581,9 +748,12 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 		s.log.Error("mcp: propose_change", "err", err)
 		return refusal("RAK could not keep the change just now. Try again in a moment.")
 	}
-	return result(map[string]any{
-		"change_id": ch.ID,
-		"note": "The change is shown to the customer to accept. Nothing changes until they accept it: tell them " +
-			"to read it and accept it, or say what to change.",
-	})
+	note := "The change is shown to the customer to accept. Nothing changes until they accept it: tell them " +
+		"to read it and accept it, or say what to change."
+	if waitsFor != "" {
+		note = "The change is shown to the customer to accept. The app is being built now (" + waitsFor + "), so a " +
+			"change they accept waits for that build and runs next, before the steps left: tell them so, and to read it " +
+			"and accept it."
+	}
+	return result(map[string]any{"change_id": ch.ID, "note": note})
 }

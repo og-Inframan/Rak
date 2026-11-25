@@ -830,12 +830,21 @@ func TestQueueingABuildAcceptsAndQueuesTogether(t *testing.T) {
 	if got := must(st.Project(ctx, pr.ID)); got.Status != ProjectChanging {
 		t.Fatalf("project %s", got.Status)
 	}
+	// A change accepted while a build is active is accepted and waits: no
+	// build is made, and the one it waits for is returned.
 	ch2 := must(st.ProposeChange(ctx, pr.ID, "smaller font"))
-	if _, _, err := st.QueueChangeBuild(ctx, ch2.ID); !errors.Is(err, ErrConflict) {
-		t.Fatalf("a change build while one is active: %v", err)
+	c2, waits, err := st.QueueChangeBuild(ctx, ch2.ID)
+	if err != nil {
+		t.Fatalf("a change accepted while a build is active: %v", err)
 	}
-	if got := must(st.Change(ctx, ch2.ID)); got.Status != ChangeProposed {
-		t.Fatalf("the refused change became %s", got.Status)
+	if c2.Status != ChangeAccepted || waits.ID != cb.ID || waits.ChangeID == ch2.ID {
+		t.Fatalf("accepted %+v, waiting for %+v", c2, waits)
+	}
+	if builds := must(st.BuildsOf(ctx, pr.ID)); len(builds) != 2 {
+		t.Fatalf("%d builds: a build was made for the waiting change", len(builds))
+	}
+	if next := must(st.NextAcceptedChange(ctx, pr.ID)); next.ID != ch2.ID {
+		t.Fatalf("the change waiting is %s", next.ID)
 	}
 	if _, _, err := st.QueueChangeBuild(ctx, ch.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("an accepted change queued again: %v", err)

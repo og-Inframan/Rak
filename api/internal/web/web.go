@@ -34,8 +34,11 @@ type Config struct {
 	// Heartbeat is how often a quiet answer's stream sends a comment, so no
 	// proxy between takes it for dead (15 s).
 	Heartbeat time.Duration
-	Logger    *slog.Logger
-	Now       func() time.Time
+	// CardPoll is how often an answer looks for the cards the planner keeps,
+	// once it has called a card's tool, so each is shown as it is kept (1 s).
+	CardPoll time.Duration
+	Logger   *slog.Logger
+	Now      func() time.Time
 }
 
 // Server is the web API.
@@ -64,6 +67,9 @@ func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
 	if cfg.Heartbeat <= 0 {
 		cfg.Heartbeat = 15 * time.Second
 	}
+	if cfg.CardPoll <= 0 {
+		cfg.CardPoll = time.Second
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
@@ -89,6 +95,7 @@ func (s *Server) routes() {
 	m.Handle("GET /api/projects/{id}", user(s.ownProject(s.handleGetProject)))
 	m.Handle("GET /api/projects/{id}/messages", user(s.ownProject(s.handleMessages)))
 	m.Handle("POST /api/projects/{id}/messages", user(s.ownProject(s.handlePostMessage)))
+	m.Handle("GET /api/projects/{id}/designs/{messageId}", user(s.ownProject(s.handleDesign)))
 	m.Handle("POST /api/projects/{id}/build", user(s.ownProject(s.handleBuild)))
 	m.Handle("POST /api/projects/{id}/changes/{changeId}/accept", user(s.ownProject(s.handleAcceptChange)))
 	m.Handle("GET /api/projects/{id}/builds/{buildId}/events", user(s.ownProject(s.handleBuildEvents)))
