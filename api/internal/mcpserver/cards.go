@@ -126,7 +126,9 @@ func question(raw any, path string) (store.Question, string) {
 	if q.Multiple, why = flag(m, "multiple", path+".multiple"); why != "" {
 		return q, why
 	}
-	if q.Other, why = flag(m, "other", path+".other"); why != "" {
+	// Something else is on unless the planner turns it off, so the customer
+	// can always type an answer of their own but to a fixed choice.
+	if q.Other, why = flagOr(m, "other", path+".other", true); why != "" {
 		return q, why
 	}
 	options, why := list(m, "options", path+".options", MinOptions, MaxOptions)

@@ -384,7 +384,8 @@ var tools = []tool{
 	{
 		Name: "ask_questions",
 		Description: "Asks the customer one to four questions, each with two to six options they tap, shown as a card " +
-			"under your words; a question can take one option or several, and can offer a free-text Something else. " +
+			"under your words; a question can take one option or several, and offers a free-text Something else " +
+			"unless other is false, which is only for a fixed choice such as how people sign in. " +
 			"Use it whenever you would ask the customer something: who comes to the app, what its first screen must " +
 			"do, phone or computer first, its mood and its words. Write a line or two first, then call it, then end " +
 			"your turn: their answers come as their next message. For someone who doesn't know what to build, write " +
@@ -451,7 +452,7 @@ const askQuestionsSchema = `{"type":"object","properties":{
 "label":{"type":"string","minLength":1,"maxLength":60,"description":"What the customer taps."},
 "hint":{"type":"string","maxLength":120,"description":"A few words under it, if any."}},
 "required":["label"],"additionalProperties":false}},
-"other":{"type":"boolean","description":"true to offer a free-text Something else."}},
+"other":{"type":"boolean","description":"Offers a free-text Something else, so the customer can type an answer of their own. On unless false: set false only for a fixed choice, where RAK has no other way, such as how people sign in (Google or a phone code) or how the staff get into the admin page (sign-in or a PIN)."}},
 "required":["id","text","options"],"additionalProperties":false}}},
 "required":["questions"],"additionalProperties":false}`
 
