@@ -1,0 +1,58 @@
+package main
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"app/internal/admin"
+	"app/internal/db"
+	"app/internal/httpx"
+)
+
+// App is what the API's handlers share.
+type App struct {
+	Pool  *pgxpool.Pool
+	DB    *db.State
+	Admin *admin.Guard
+	Log   *slog.Logger
+}
+
+// Routes is the API. Every route is under /api; a route of the admin page is
+// wrapped in a.Admin.Require, which checks the PIN the page sends.
+func (a *App) Routes() *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", a.health)
+	// The admin page asks this with the PIN it was given, to know it is
+	// right before it shows anything.
+	mux.Handle("GET /api/admin/check", a.Admin.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	// Every other /api path is the API's own 404, never the frontend's page.
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteError(w, http.StatusNotFound, "There is nothing at "+r.URL.Path+".")
+	})
+	return mux
+}
+
+// health answers 200 whether or not the database is up: a release waits for
+// it, and the database may still be starting. It says how the database
+// stands.
+func (a *App) health(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok", "database": a.DB.Status(r.Context())})
+}
+
+// ready says whether the tables are there, answering 503 where they are not
+// yet: a handler that reads or writes the database begins with it.
+//
+//	if !a.ready(w) {
+//		return
+//	}
+func (a *App) ready(w http.ResponseWriter) bool {
+	if a.DB.Ready() {
+		return true
+	}
+	httpx.WriteError(w, http.StatusServiceUnavailable, "The app is starting. Try again in a moment.")
+	return false
+}

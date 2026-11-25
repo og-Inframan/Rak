@@ -1,40 +1,42 @@
 package main
 
 import (
-	"reflect"
-	"sort"
 	"strings"
 	"testing"
 
+	"github.com/og-inframan/rak/api/internal/kit"
 	"github.com/og-inframan/rak/api/internal/template"
 )
 
 // What RAK commits to a new project's repository, through the template
-// package the orchestrator uses: the builder's inframan.yaml and a README,
-// the project's slug in each. shared/inframan_yaml's rak_manifests_test.go
-// holds the inframan.yaml to the validator.
+// package the orchestrator uses: the builder and the starter app it extends
+// in inframan.yaml, the starter app itself, the design skills and a README,
+// the project's slug and its RAK Kit key in them. shared/inframan_yaml's
+// rak_manifests_test.go holds the inframan.yaml to the validator.
 func TestTheTemplateRendersForAProject(t *testing.T) {
-	files, err := template.Render("crumb-and-co")
+	key := kit.AppKey([]byte("the-evals-kit-secret-of-forty-characters"), "crumb-and-co")
+	files, err := template.Render("crumb-and-co", template.Vars{
+		template.VarKitURL: "https://kit-rak.prod-f498af8b.alpha.inframan.live", template.VarKitKey: key,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for name := range files {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	if !reflect.DeepEqual(names, []string{"README.md", "inframan.yaml"}) {
-		t.Fatalf("the template renders %v", names)
+	for _, want := range []string{"README.md", "inframan.yaml", "frontend/package.json", "frontend/package-lock.json",
+		"backend/go.mod", "backend/main.go", ".rak/skills/impeccable/SKILL.md", ".rak/skills/frontend-design/SKILL.md"} {
+		if _, ok := files[want]; !ok {
+			t.Errorf("the template has no %s", want)
+		}
 	}
 	yaml := string(files["inframan.yaml"])
-	for _, want := range []string{"application: crumb-and-co ", "namespace: crumb-and-co ", "API_URL: service/crumb-and-co/api"} {
+	for _, want := range []string{"application: crumb-and-co ", "namespace: crumb-and-co ", "API_URL: service/crumb-and-co/api",
+		"crumb-and-co-db:", `RAK_KIT_KEY: "` + key + `"`} {
 		if !strings.Contains(yaml, want) {
 			t.Errorf("the project's inframan.yaml does not say %q", want)
 		}
 	}
-	for name, content := range files {
-		if strings.Contains(string(content), "__APP__") {
-			t.Errorf("%s still says __APP__", name)
+	for _, name := range []string{"inframan.yaml", "README.md", "frontend/nginx.conf.template"} {
+		if strings.Contains(string(files[name]), "__APP__") || strings.Contains(string(files[name]), "__RAK_KIT_") {
+			t.Errorf("%s still has a placeholder", name)
 		}
 	}
 	if !strings.HasPrefix(string(files["README.md"]), "# crumb-and-co\n") {

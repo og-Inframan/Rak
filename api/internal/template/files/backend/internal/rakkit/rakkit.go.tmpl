@@ -1,0 +1,63 @@
+// Package rakkit is the app's side of RAK Kit, the service RAK runs for every
+// app it builds: sign-in with Google, sign-in with a one-time code sent to a
+// phone, and image uploads.
+//
+// This is the package's outline: Mount registers its routes, which answer
+// 501 until the kit's client is in.
+package rakkit
+
+import (
+	"net/http"
+	"os"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"app/internal/httpx"
+)
+
+// Config is where RAK Kit is and the app's key there, which inframan.yaml
+// gives the api as RAK_KIT_URL and RAK_KIT_KEY.
+type Config struct {
+	URL string
+	Key string
+}
+
+// ConfigFromEnv is Config from RAK_KIT_URL and RAK_KIT_KEY.
+func ConfigFromEnv() Config {
+	return Config{
+		URL: strings.TrimSuffix(strings.TrimSpace(os.Getenv("RAK_KIT_URL")), "/"),
+		Key: strings.TrimSpace(os.Getenv("RAK_KIT_KEY")),
+	}
+}
+
+// User is a person signed in to the app.
+type User struct {
+	ID, Name, Email, Phone, Picture string
+}
+
+// Mount registers the sign-in and upload routes on mux, keeping the app's
+// users and sessions in pool.
+func Mount(mux *http.ServeMux, pool *pgxpool.Pool, cfg Config) {
+	_, _ = pool, cfg
+	notYet := func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteError(w, http.StatusNotImplemented, "Sign-in and uploads are not in this app yet.")
+	}
+	for _, route := range []string{
+		"GET /api/auth/google/start", "GET /api/auth/google/callback",
+		"POST /api/auth/otp/send", "POST /api/auth/otp/verify",
+		"POST /api/auth/logout", "POST /api/uploads/ticket",
+	} {
+		mux.HandleFunc(route, notYet)
+	}
+	mux.HandleFunc("GET /api/auth/me", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteError(w, http.StatusUnauthorized, "Not signed in.")
+	})
+}
+
+// CurrentUser is the person the request is signed in as, ok false where it
+// is not signed in.
+func CurrentUser(r *http.Request) (User, bool) {
+	_ = r
+	return User{}, false
+}

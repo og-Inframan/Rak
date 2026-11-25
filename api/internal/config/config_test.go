@@ -46,6 +46,24 @@ func TestTheAPIsSettings(t *testing.T) {
 	if c.SignInWarning() != nil {
 		t.Fatal("Google is on")
 	}
+	if c.KitPublicURL != DefaultKitPublicURL {
+		t.Fatalf("RAK Kit is %q by default", c.KitPublicURL)
+	}
+}
+
+func TestRAKKitsAddress(t *testing.T) {
+	m := apiEnv()
+	m["KIT_PUBLIC_URL"] = "https://kit.example/"
+	c, err := LoadAPI(env(m))
+	if err != nil || c.KitPublicURL != "https://kit.example" {
+		t.Fatalf("KIT_PUBLIC_URL read as %q, %v", c.KitPublicURL, err)
+	}
+	for _, bad := range []string{"http://kit.example", "https://kit.example/v1", "kit.example"} {
+		m["KIT_PUBLIC_URL"] = bad
+		if _, err := LoadAPI(env(m)); err == nil || !strings.Contains(err.Error(), "KIT_PUBLIC_URL") {
+			t.Errorf("KIT_PUBLIC_URL %q: %v", bad, err)
+		}
+	}
 }
 
 func TestWhatStopsTheAPI(t *testing.T) {
@@ -120,6 +138,9 @@ func TestDevelopmentWithoutGoogle(t *testing.T) {
 	}
 	if !c.DevLogin || c.GoogleEnabled() || c.SessionSecret != nil || c.SignInWarning() != nil {
 		t.Fatalf("development: %+v", c)
+	}
+	if !strings.Contains(strings.Join(c.EngineProblems, "|"), "RAK_SESSION_SECRET is not set: each app's RAK Kit key") {
+		t.Fatalf("the orchestrator would make apps' keys of no secret: %v", c.EngineProblems)
 	}
 	delete(m, "RAK_DEV_LOGIN")
 	c, _ = LoadAPI(env(m))

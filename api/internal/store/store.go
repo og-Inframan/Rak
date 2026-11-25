@@ -396,7 +396,8 @@ type Store interface {
 	// QueueDesignBuild is Build with this design, in one transaction: the
 	// spec accepted with the design, the project building, and the project's
 	// background build (initial, SpecID "", queued or running) given the
-	// spec, or, with none, a new initial build of step 1 queued. ErrConflict
+	// spec and its NotBefore cleared (a wait handed back is claimable at
+	// once), or, with none, a new initial build of step 1 queued. ErrConflict
 	// where the spec is not the newest proposed, or another build is active.
 	QueueDesignBuild(ctx context.Context, specID string, d ChosenDesign) (Spec, Build, error)
 
@@ -426,12 +427,19 @@ type Store interface {
 	ClaimBuild(ctx context.Context, worker string, lease time.Duration) (b Build, ok bool, err error)
 	// UpdateBuild writes everything but ID, ProjectID, Kind and CreatedAt, and
 	// renews the caller's lease; a build written queued (a wait handed back)
-	// is let go of, claimable again from its NotBefore.
+	// is let go of, claimable again from its NotBefore. A SpecID written ""
+	// keeps the one the build has: QueueDesignBuild gives a running
+	// background build its spec, which the holder's next write of the copy it
+	// read before must not take away. FinishBuildAndQueue keeps it alike.
 	UpdateBuild(ctx context.Context, b Build) error
-	// FinishBuildAndQueue writes finished (a build ending, succeeded or
-	// failed) and creates next (the project's next build: a fix, a change, a
-	// step, queued) in one transaction, so a crash between the two never
-	// loses the work after it. A change build made so marks its change
+	// FinishBuildAndQueue writes finished (a build ending, succeeded,
+	// failed or cancelled) and creates next (the project's next build: a
+	// fix, a change, a step, queued) in one transaction, so a crash between
+	// the two never loses the work after it. A next with no Kind is nothing
+	// to queue; where next is a step or nothing, a change accepted while
+	// finished ran and waiting with no build is made in its place (a change
+	// runs before the steps still to build). It returns the build made,
+	// Build{} where none was. A change build made so marks its change
 	// request as having a build.
 	FinishBuildAndQueue(ctx context.Context, finished Build, next Build) (Build, error)
 	AddBuildEvent(ctx context.Context, buildID string, stage BuildStage, message string) error

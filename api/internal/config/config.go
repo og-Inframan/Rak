@@ -44,6 +44,13 @@ type Config struct {
 	// development only.
 	DevLogin bool
 
+	// KitPublicURL is RAK Kit's address (KIT_PUBLIC_URL, an https origin;
+	// DefaultKitPublicURL), which the orchestrator writes into each app's
+	// inframan.yaml with the app's key (docs/plans/kit.md). The key is
+	// kit.AppKey of SessionSecret, the secret the kit is given as
+	// KIT_KEY_SECRET.
+	KitPublicURL string
+
 	// MCPToken is the bearer token the agent gateway adds to the planner's
 	// calls of RAK's MCP server (RAK_MCP_TOKEN).
 	MCPToken string
@@ -96,6 +103,10 @@ func (c Config) GoogleEnabled() bool { return c.GoogleClientID != "" }
 // EngineReady says whether the orchestrator has what it needs.
 func (c Config) EngineReady() bool { return len(c.EngineProblems) == 0 }
 
+// DefaultKitPublicURL is RAK Kit's address on Prod: its service's automatic
+// address there.
+const DefaultKitPublicURL = "https://kit-rak.prod-f498af8b.alpha.inframan.live"
+
 // MinSecretLen is the shortest RAK_SESSION_SECRET and RAK_MCP_TOKEN may be.
 const MinSecretLen = 32
 
@@ -120,6 +131,9 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		DevLogin:    r.boolean("RAK_DEV_LOGIN"),
 		MaxProjects: r.positive("RAK_MAX_PROJECTS", 5),
 	}
+	if c.KitPublicURL = r.url("KIT_PUBLIC_URL", false, true); c.KitPublicURL == "" {
+		c.KitPublicURL = DefaultKitPublicURL
+	}
 	c.GoogleClientID = strings.TrimSpace(getenv("GOOGLE_CLIENT_ID"))
 	c.GoogleClientSecret = strings.TrimSpace(getenv("GOOGLE_CLIENT_SECRET"))
 	switch {
@@ -137,6 +151,11 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		r.fail("RAK_SESSION_SECRET is not set: sign-in with Google signs its state cookie with it (openssl rand -base64 48)")
 	}
 	c.Inframan, c.GitHub, c.EngineProblems = engine(getenv)
+	if len(c.SessionSecret) == 0 {
+		// Each app's RAK Kit key is made from it: an app built without it
+		// could use none of the kit.
+		c.EngineProblems = append(c.EngineProblems, "RAK_SESSION_SECRET is not set: each app's RAK Kit key is made from it")
+	}
 	if len(r.problems) > 0 {
 		return Config{}, r.problems
 	}

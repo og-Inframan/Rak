@@ -1,0 +1,14 @@
+/* The app's palette and fonts. RAK writes this file with the ones its owner
+   chose (DESIGN.md says them). Take every colour and font of the app from
+   these custom properties, and leave their values as they are. */
+:root {
+  --color-background: #fafaf9;
+  --color-surface: #ffffff;
+  --color-text: #1c1917;
+  --color-muted: #6b625c;
+  --color-primary: #1c1917;
+  --color-accent: #b45309;
+  --color-on-primary: #ffffff;
+  --font-heading: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}

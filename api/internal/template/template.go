@@ -1,31 +1,108 @@
-// Package template is the files RAK commits to a new project's repository:
-// inframan.yaml declaring the builder agent alone, and a README. Their content
-// is files/; __APP__ is the project's slug.
+// Package template is the files RAK commits to a new project's repository
+// (docs/plans/design-flow.md, "Template, starter app and skills"):
+// inframan.yaml with the builder agent and the starter app it extends (api,
+// web and the app's database), the starter app itself (frontend/ and
+// backend/), the design skills the builder follows (.rak/skills/), a README
+// and the .gitignore files. Their content is files/.
+//
+// A file named *.tmpl is a template: its placeholders are filled and the
+// suffix taken off. __APP__ is the project's slug, and __NAME__ is the
+// variable NAME of Vars (RAK_KIT_URL and RAK_KIT_KEY, which RAK Kit gives the
+// app's api). Every other file is committed byte for byte, so nothing
+// vendored or generated (Impeccable's skill, package-lock.json) is ever
+// changed by a fill. Go's own files are templates too, for another reason: a
+// go.mod, or a .go file the api module would compile, cannot be embedded as
+// it is, so the starter's backend is go.mod.tmpl and *.go.tmpl here.
 package template
 
 import (
 	"embed"
+	"fmt"
 	"io/fs"
+	"regexp"
+	"sort"
 	"strings"
 )
 
-//go:embed files
+//go:embed all:files
 var files embed.FS
 
-// Render is the template's files for app, path → content, ".tmpl" taken off.
-func Render(app string) (map[string][]byte, error) {
+// Vars are the values a template's placeholders take, by name: Vars{
+// "RAK_KIT_URL": "https://kit-…"} fills __RAK_KIT_URL__.
+type Vars map[string]string
+
+// The variables every template file may name besides __APP__.
+const (
+	VarKitURL = "RAK_KIT_URL" // RAK Kit's public address, an https origin
+	VarKitKey = "RAK_KIT_KEY" // the app's RAK Kit key, kit.AppKey of its slug
+)
+
+var (
+	slugRe        = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	varNameRe     = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+	placeholderRe = regexp.MustCompile(`__[A-Z][A-Z0-9_]*__`)
+)
+
+// Render is the template's files for app, path → content, ".tmpl" taken off
+// and each placeholder filled. It refuses an app that is not a slug, a value
+// a file could not hold as it is (a quote, a backslash, a dollar, a control
+// character: the values go into YAML strings and nginx's configuration), and
+// a template file that names a placeholder no variable fills.
+func Render(app string, vars Vars) (map[string][]byte, error) {
+	return render(files, "files", app, vars)
+}
+
+func render(fsys fs.FS, root, app string, vars Vars) (map[string][]byte, error) {
+	if !slugRe.MatchString(app) {
+		return nil, fmt.Errorf("template: %q is not an app's slug (lower-case letters, digits and hyphens)", app)
+	}
+	fill := []string{"__APP__", app}
+	known := map[string]bool{"__APP__": true}
+	names := make([]string, 0, len(vars))
+	for name := range vars {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		value := vars[name]
+		if !varNameRe.MatchString(name) || name == "APP" {
+			return nil, fmt.Errorf("template: %q is not a variable's name", name)
+		}
+		if value == "" || strings.ContainsAny(value, "\"\\'`$") || strings.ContainsFunc(value, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+			return nil, fmt.Errorf("template: %s is %q: a variable is one line with no quote, backslash, dollar or control character", name, value)
+		}
+		fill = append(fill, "__"+name+"__", value)
+		known["__"+name+"__"] = true
+	}
+	replacer := strings.NewReplacer(fill...)
+
 	out := map[string][]byte{}
-	err := fs.WalkDir(files, "files", func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(fsys, root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		raw, err := files.ReadFile(path)
+		raw, err := fs.ReadFile(fsys, path)
 		if err != nil {
 			return err
 		}
-		name := strings.TrimSuffix(strings.TrimPrefix(path, "files/"), ".tmpl")
-		out[name] = []byte(strings.ReplaceAll(string(raw), "__APP__", app))
+		name := strings.TrimPrefix(path, root+"/")
+		if !strings.HasSuffix(name, ".tmpl") {
+			out[name] = raw
+			return nil
+		}
+		name = strings.TrimSuffix(name, ".tmpl")
+		// The placeholders are read from the file as written, not as filled:
+		// a value may hold what looks like one.
+		for _, p := range placeholderRe.FindAllString(string(raw), -1) {
+			if _, ok := known[p]; !ok {
+				return fmt.Errorf("template: %s names %s, which no variable fills", name, p)
+			}
+		}
+		out[name] = []byte(replacer.Replace(string(raw)))
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }

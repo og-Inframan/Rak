@@ -127,6 +127,8 @@ func run(ctx context.Context, o options, stdout io.Writer) error {
 		Branch:           "main",
 		Worker:           "rak-evals-" + host + "-" + runID,
 		Poll:             10 * time.Second,
+		KitURL:           cfg.kitURL,
+		KitKeySecret:     cfg.kitSecret,
 	}, st, platform, gh)
 	return evaluate(ctx, o, briefs, st, engine, platform, runID, stdout)
 }
@@ -289,6 +291,11 @@ type config struct {
 	token            string
 	infrastructureID string
 	github           githubapp.Config
+	// kitURL is RAK Kit's address (KIT_PUBLIC_URL, Prod's unless given), and
+	// kitSecret the secret its app keys are made from (RAK_SESSION_SECRET,
+	// rak-session-secret on Prod): each eval's app is given its key.
+	kitURL    string
+	kitSecret []byte
 }
 
 func configFromEnv() (config, error) {
@@ -309,6 +316,8 @@ func configFromEnv() (config, error) {
 	c.github.Org = get("RAK_GITHUB_ORG")
 	appID, installation := get("RAK_GITHUB_APP_ID"), get("RAK_GITHUB_INSTALLATION_ID")
 	key := get("RAK_GITHUB_APP_PRIVATE_KEY_FILE")
+	c.kitSecret = []byte(get("RAK_SESSION_SECRET"))
+	c.kitURL = strings.TrimSuffix(strings.TrimSpace(os.Getenv("KIT_PUBLIC_URL")), "/")
 	if len(missing) > 0 {
 		return c, fmt.Errorf("set %s (README.md)", strings.Join(missing, ", "))
 	}

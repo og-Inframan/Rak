@@ -57,14 +57,25 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 		b.PRURL != "https://github.com/rak-apps/bakery/pull/1" || b.MergedSHA == "" || b.Revision != 2 || b.CostMicros != 2_920_000 {
 		t.Fatalf("build = %+v", b)
 	}
-	// The repository: the template, and SPEC.md from the accepted spec, in
-	// one commit.
-	if e.gh.commits != 1 || e.gh.file("rak-apps/bakery", "SPEC.md") != specMarkdown {
+	// The repository: the template with its starter app, which releases;
+	// then, at go, SPEC.md from the accepted spec (from before steps, so as
+	// it is) and the product brief, in a commit that releases nothing.
+	if e.gh.commits != 2 || e.gh.file("rak-apps/bakery", "SPEC.md") != specMarkdown {
 		t.Fatalf("commits %d, SPEC.md %q", e.gh.commits, e.gh.file("rak-apps/bakery", "SPEC.md"))
 	}
 	if !strings.Contains(e.gh.file("rak-apps/bakery", "inframan.yaml"), "application: bakery") ||
-		!strings.Contains(e.gh.file("rak-apps/bakery", "README.md"), "bakery") {
+		!strings.Contains(e.gh.file("rak-apps/bakery", "README.md"), "bakery") ||
+		e.gh.file("rak-apps/bakery", "frontend/package.json") == "" || e.gh.file("rak-apps/bakery", "backend/main.go") == "" {
 		t.Fatalf("the template was not committed")
+	}
+	if strings.Contains(e.gh.messages[0], "[skip ci]") || !strings.Contains(e.gh.messages[1], "[skip ci]") {
+		t.Fatalf("commit messages %q", e.gh.messages)
+	}
+	if got := strings.Join(e.gh.committed[1], " "); got != "PRODUCT.md SPEC.md" {
+		t.Fatalf("the go commit wrote %s", got)
+	}
+	if len(e.builds()) != 1 {
+		t.Fatalf("a spec from before steps was built in %d builds", len(e.builds()))
 	}
 	if in := e.pf.inputs()[0]; in != fmt.Sprintf("Build the app SPEC.md describes.\n\n(RAK build %s, run 1.)", b.ID) {
 		t.Fatalf("input = %q", in)
@@ -79,10 +90,11 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 	lines := e.messages(b.ID)
 	for _, want := range []string{
 		"repo: Making the app's repository.",
-		"repo: Wrote the app's template and SPEC.md to rak-apps/bakery.",
+		"repo: Wrote the app's template and its starter app to rak-apps/bakery.",
 		"app: Making the app on Inframan.",
 		"builder: Waiting for the builder to be ready.",
 		"builder: The builder is ready.",
+		"go: Wrote SPEC.md to rak-apps/bakery.",
 		"run: The builder is writing the app.",
 		"run: Writing api/main.go",
 		"run: The builder opened pull request #1.",
@@ -160,11 +172,11 @@ func TestABuildResumesAfterACrashAtEveryStep(t *testing.T) {
 		e.runAll(e.engine("w2"))
 		_, b = e.reload()
 		e.checkLive(b, 1, 1)
-		if b.CostMicros != 2_920_000 || e.gh.commits != 1 {
+		if b.CostMicros != 2_920_000 || e.gh.commits != 2 {
 			t.Fatalf("write %d: cost %d, commits %d", n, b.CostMicros, e.gh.commits)
 		}
 	}
-	for _, s := range []store.BuildStage{store.StageRepo, store.StageApp, store.StageBuilder, store.StageRun,
+	for _, s := range []store.BuildStage{store.StageRepo, store.StageApp, store.StageBuilder, store.StageGo, store.StageRun,
 		store.StagePullRequest, store.StageMerge, store.StageRelease, store.StageSmoke, store.StageDone} {
 		if !stagesCrashed[s] {
 			t.Errorf("no crash at stage %s", s)
@@ -612,7 +624,7 @@ func TestAChangesFailedReleaseIsFixedAsAChange(t *testing.T) {
 	}
 }
 
-func TestAFirstBuildAgainWritesOnlySPECmd(t *testing.T) {
+func TestAFirstBuildAgainWritesOnlyTheSpec(t *testing.T) {
 	e := newEnv(t)
 	e.pf.scripts = []runScript{{status: inframan.RunFailed, polls: 1}, {status: inframan.RunFailed, polls: 1}}
 	e.runAll(e.engine("w1"))
@@ -639,6 +651,9 @@ func TestAFirstBuildAgainWritesOnlySPECmd(t *testing.T) {
 	}
 	if e.gh.file("rak-apps/bakery", "SPEC.md") != "# Ana's Bakery, again\n" || !strings.Contains(e.gh.file("rak-apps/bakery", "inframan.yaml"), "web: {}") {
 		t.Fatal("the template was written over the builder's inframan.yaml")
+	}
+	if last := e.gh.committed[len(e.gh.committed)-1]; strings.Join(last, " ") != "PRODUCT.md SPEC.md" {
+		t.Fatalf("the second first build wrote %v", last)
 	}
 	if e.pf.created != 1 || e.gh.created != 1 {
 		t.Fatalf("apps %d, repos %d", e.pf.created, e.gh.created)

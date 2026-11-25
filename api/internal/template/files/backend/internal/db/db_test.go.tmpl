@@ -1,0 +1,39 @@
+package db
+
+import (
+	"context"
+	"os"
+	"testing"
+)
+
+func TestTheStateBeforeTheTables(t *testing.T) {
+	s := NewState(nil)
+	if s.Ready() || s.Status(context.Background()) != "starting" {
+		t.Fatal("ready before the tables were made")
+	}
+}
+
+// With TEST_DATABASE_URL, the migrations run twice against a real Postgres:
+// each is idempotent.
+func TestTheMigrationsRunTwice(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for i := 0; i < 2; i++ {
+		if err := Migrate(ctx, pool, Migrations); err != nil {
+			t.Fatalf("run %d: %v", i+1, err)
+		}
+	}
+	s := NewState(pool)
+	s.MarkReady()
+	if got := s.Status(ctx); got != "up" {
+		t.Fatalf("the database is %s", got)
+	}
+}

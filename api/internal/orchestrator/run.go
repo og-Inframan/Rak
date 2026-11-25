@@ -46,6 +46,8 @@ func (w *work) what() string {
 		return "the change"
 	case store.BuildFix:
 		return "the fix"
+	case store.BuildStep:
+		return fmt.Sprintf("step %d", stepOf(w.b))
 	}
 	return "the app"
 }
@@ -154,18 +156,26 @@ func (w *work) startRun(ctx context.Context) error {
 	}
 	switch w.b.Kind {
 	case store.BuildChange:
-		err = w.event(ctx, "The builder is making the change%s.", again)
+		return w.event(ctx, "The builder is making the change%s.", again)
 	case store.BuildFix:
-		err = w.event(ctx, "The builder is fixing the release%s.", again)
-	default:
-		err = w.event(ctx, "The builder is writing the app%s.", again)
+		return w.event(ctx, "The builder is fixing the release%s.", again)
 	}
-	return err
+	sp, err := w.buildSpec(ctx)
+	if err != nil {
+		return err
+	}
+	if sp != nil {
+		if name := stepName(*sp, stepOf(w.b)); name != "" {
+			return w.event(ctx, "The builder is building %s%s.", name, again)
+		}
+	}
+	return w.event(ctx, "The builder is writing the app%s.", again)
 }
 
-// runInput is what the builder is asked: to build the app SPEC.md
-// describes, to make the change requested, or to mend the release that
-// failed; and, on a second try, what ended the first.
+// runInput is what the builder is asked: to build a step of the app SPEC.md
+// describes (all of it, for a spec from before steps), to make the change
+// requested, or to mend the release that failed; and, on a second try, what
+// ended the first.
 func (w *work) runInput(ctx context.Context) (string, error) {
 	var input string
 	switch w.b.Kind {
@@ -185,7 +195,11 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 		}
 		input = text
 	default:
-		input = "Build the app SPEC.md describes."
+		sp, err := w.spec(ctx)
+		if err != nil {
+			return "", err
+		}
+		input = stepInput(sp, stepOf(w.b))
 	}
 	if w.b.Attempt > 1 {
 		events, err := w.e.store.BuildEvents(ctx, w.b.ID, 0)
@@ -243,7 +257,17 @@ func (w *work) fixInput(ctx context.Context) (string, error) {
 	if refused != nil || strings.TrimSpace(text) == "" {
 		text = fmt.Sprintf("Release %d failed, and Inframan said nothing of why.", revision)
 	}
-	return "The release of your last change failed. Fix what made it fail, so it releases.\n\n" + strings.TrimSpace(text), nil
+	intro := "The release of your last change failed. Fix what made it fail, so it releases."
+	sp, err := w.buildSpec(ctx)
+	if err != nil {
+		return "", err
+	}
+	if sp != nil {
+		if name := stepName(*sp, stepOf(w.b)); name != "" {
+			intro = fmt.Sprintf("You were building %s, and its release failed. Fix what made it fail, so it releases; build nothing of the later steps.", name)
+		}
+	}
+	return intro + "\n\n" + strings.TrimSpace(text), nil
 }
 
 // followRun waits for the build's run to end, turning its tool calls into

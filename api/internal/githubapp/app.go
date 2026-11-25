@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type Config struct {
@@ -342,6 +343,12 @@ func repoPath(repo string) (string, error) {
 // and returns the branch's commit. Files whose content is already there are
 // left; when nothing differs no commit is made and the branch's head is
 // returned.
+//
+// A text file's content goes in the tree itself, which GitHub makes its blob
+// of: a new repository's template is about a hundred files, and a blob
+// written for each would pass GitHub's limit of 80 requests that make
+// content a minute. A file that is not UTF-8 text, or past what one tree
+// takes inline (inlineFileMax, inlineTotalMax), is a blob of its own.
 func (a *App) PutFiles(ctx context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
 	rp, err := repoPath(repo)
 	if err != nil {
@@ -424,9 +431,15 @@ func (a *App) putFilesOnce(ctx context.Context, rp, branch string, files map[str
 	}
 	sort.Strings(paths)
 	var entries []map[string]any
+	inline := 0
 	for _, p := range paths {
 		content := files[p]
 		if !tree.Truncated && have[p] == blobSHA(content) {
+			continue
+		}
+		if inlineable(content) && len(content) <= inlineFileMax && inline+len(content) <= inlineTotalMax {
+			inline += len(content)
+			entries = append(entries, map[string]any{"path": p, "mode": "100644", "type": "blob", "content": string(content)})
 			continue
 		}
 		var blob struct {
@@ -468,6 +481,18 @@ func (a *App) putFilesOnce(ctx context.Context, rp, branch string, files map[str
 		return "", err
 	}
 	return made.SHA, nil
+}
+
+// What one tree takes inline: a file of 1 MiB at most, 4 MiB in all.
+const (
+	inlineFileMax  = 1 << 20
+	inlineTotalMax = 4 << 20
+)
+
+// inlineable says content is text a tree's entry carries as it is: UTF-8,
+// with no NUL.
+func inlineable(content []byte) bool {
+	return utf8.Valid(content) && bytes.IndexByte(content, 0) < 0
 }
 
 // escapeRef escapes each segment of a branch name.

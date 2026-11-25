@@ -408,13 +408,7 @@ func (s *Store) LatestSpec(_ context.Context, projectID string) (store.Spec, err
 	if latest == nil {
 		return store.Spec{}, store.ErrNotFound
 	}
-	out := *latest
-	if out.Design != nil {
-		d := *out.Design
-		d.HTML = ""
-		out.Design = &d
-	}
-	return out, nil
+	return withoutDesignHTML(*latest), nil
 }
 
 // latestSpec is the project's newest spec, under the lock.
@@ -469,20 +463,57 @@ func (s *Store) QueueDesignBuild(_ context.Context, specID string, d store.Chose
 		}
 		bg = l
 	}
+	if d.MessageID != 0 {
+		// What d leaves out is the card's, as the Postgres store fills it.
+		m, ok := s.message(sp.ProjectID, d.MessageID)
+		if !ok || m.Kind != store.KindDesign {
+			return store.Spec{}, store.Build{}, store.ErrNotFound
+		}
+		var card store.DesignCard
+		if err := json.Unmarshal(m.Data, &card); err != nil {
+			return store.Spec{}, store.Build{}, err
+		}
+		if d.Name == "" {
+			d.Name = card.Name
+		}
+		if d.Idea == "" {
+			d.Idea = card.Idea
+		}
+		if d.Palette == (store.Palette{}) {
+			d.Palette = card.Palette
+		}
+		if d.HTML == "" {
+			d.HTML = card.HTML
+		}
+	}
+	d.HasHTML = d.HTML != ""
 	chosen := d
 	sp.Design, sp.Status = &chosen, store.SpecAccepted
 	if p, ok := s.projects[sp.ProjectID]; ok {
 		p.Status, p.Error = store.ProjectBuilding, ""
 	}
+	out := withoutDesignHTML(*sp)
 	if bg != nil {
-		bg.b.SpecID, bg.b.UpdatedAt = sp.ID, s.now()
-		return *sp, bg.b, nil
+		// Given its spec, a background build waiting at go is claimable at
+		// once.
+		bg.b.SpecID, bg.b.NotBefore, bg.b.UpdatedAt = sp.ID, nil, s.now()
+		return out, bg.b, nil
 	}
-	s.order++
-	b := store.Build{ID: newID(), ProjectID: sp.ProjectID, Kind: store.BuildInitial, SpecID: sp.ID, Step: 1,
-		Attempt: 1, Status: store.BuildQueued, CreatedAt: s.now().Add(time.Duration(s.order)), UpdatedAt: s.now()}
-	s.builds[b.ID] = &leased{b: b, order: s.order}
-	return *sp, b, nil
+	b, err := s.insertBuild(store.Build{ProjectID: sp.ProjectID, Kind: store.BuildInitial, SpecID: sp.ID, Step: 1})
+	if err != nil {
+		return store.Spec{}, store.Build{}, err
+	}
+	return out, b, nil
+}
+
+// withoutDesignHTML is the spec as every read but Spec gives it.
+func withoutDesignHTML(sp store.Spec) store.Spec {
+	if sp.Design != nil {
+		d := *sp.Design
+		d.HTML = ""
+		sp.Design = &d
+	}
+	return sp
 }
 
 func (s *Store) AcceptSpec(_ context.Context, id string) (store.Spec, error) {
@@ -576,6 +607,15 @@ func (s *Store) MarkChangeDone(_ context.Context, id string) error {
 func (s *Store) NextAcceptedChange(_ context.Context, projectID string) (store.ChangeRequest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if next := s.nextAcceptedChange(projectID); next != nil {
+		return *next, nil
+	}
+	return store.ChangeRequest{}, store.ErrNotFound
+}
+
+// nextAcceptedChange is the project's oldest change accepted and not done
+// that no build has been made for, under the lock.
+func (s *Store) nextAcceptedChange(projectID string) *store.ChangeRequest {
 	var next *store.ChangeRequest
 	for _, c := range s.changes {
 		if c.ProjectID != projectID || c.Status != store.ChangeAccepted {
@@ -589,10 +629,7 @@ func (s *Store) NextAcceptedChange(_ context.Context, projectID string) (store.C
 			next = c
 		}
 	}
-	if next == nil {
-		return store.ChangeRequest{}, store.ErrNotFound
-	}
-	return *next, nil
+	return next
 }
 
 // PrewarmBuild queues the project's background build, where it has no
@@ -615,10 +652,10 @@ func (s *Store) PrewarmBuild(_ context.Context, projectID string) (store.Build, 
 	if p.RepoFullName != "" {
 		return store.Build{}, false, nil
 	}
-	s.order++
-	b := store.Build{ID: newID(), ProjectID: projectID, Kind: store.BuildInitial, Step: 1, Attempt: 1,
-		Status: store.BuildQueued, CreatedAt: s.now().Add(time.Duration(s.order)), UpdatedAt: s.now()}
-	s.builds[b.ID] = &leased{b: b, order: s.order}
+	b, err := s.insertBuild(store.Build{ProjectID: projectID, Kind: store.BuildInitial, Step: 1})
+	if err != nil {
+		return store.Build{}, false, err
+	}
 	return b, true, nil
 }
 
@@ -635,18 +672,63 @@ func (s *Store) CreateBuild(_ context.Context, b store.Build) (store.Build, erro
 	if _, ok := s.projects[b.ProjectID]; !ok {
 		return store.Build{}, store.ErrNotFound
 	}
-	for _, l := range s.builds {
-		if l.b.ProjectID == b.ProjectID && active(l.b) {
-			return store.Build{}, store.ErrConflict
+	if s.activeBuild(b.ProjectID, "") != nil {
+		return store.Build{}, store.ErrConflict
+	}
+	return s.insertBuild(b)
+}
+
+// activeBuild is the project's build queued or running but except, under the
+// lock.
+func (s *Store) activeBuild(projectID, except string) *leased {
+	for id, l := range s.builds {
+		if id != except && l.b.ProjectID == projectID && active(l.b) {
+			return l
 		}
 	}
-	b.ID = newID()
+	return nil
+}
+
+// checkBuild is the Postgres store's rules of a new build, and its defaults:
+// an initial build builds step 1, a step build step 2 or later, a change no
+// step; queued at the repo stage on attempt 1 unless it says otherwise.
+func checkBuild(b *store.Build) error {
+	switch b.Kind {
+	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix:
+	default:
+		return fmt.Errorf("storefake: %q is no build kind", b.Kind)
+	}
+	if b.Kind == store.BuildInitial && b.Step == 0 {
+		b.Step = 1
+	}
+	switch {
+	case b.Step < 0:
+		return fmt.Errorf("storefake: a build's step is 1 or later, or 0 for a change; not %d", b.Step)
+	case b.Kind == store.BuildInitial && b.Step != 1:
+		return fmt.Errorf("storefake: an initial build builds step 1, not step %d", b.Step)
+	case b.Kind == store.BuildStep && b.Step < 2:
+		return fmt.Errorf("storefake: a step build builds step 2 or later, not step %d", b.Step)
+	case b.Kind == store.BuildChange && b.Step != 0:
+		return fmt.Errorf("storefake: a change build builds no step, not step %d", b.Step)
+	}
 	if b.Status == "" {
 		b.Status = store.BuildQueued
 	}
-	if b.Attempt == 0 {
+	if b.Stage == "" {
+		b.Stage = store.StageRepo
+	}
+	if b.Attempt <= 0 {
 		b.Attempt = 1
 	}
+	return nil
+}
+
+// insertBuild keeps a new build, under the lock.
+func (s *Store) insertBuild(b store.Build) (store.Build, error) {
+	if err := checkBuild(&b); err != nil {
+		return store.Build{}, err
+	}
+	b.ID = newID()
 	s.order++
 	// The order a build was made in breaks a tie on the clock.
 	b.CreatedAt, b.UpdatedAt = s.now().Add(time.Duration(s.order)), s.now()
@@ -654,9 +736,48 @@ func (s *Store) CreateBuild(_ context.Context, b store.Build) (store.Build, erro
 	return b, nil
 }
 
+// errGivenASpec is the Postgres store's ErrGivenASpec: a background build
+// cancelled by a holder that read it before QueueDesignBuild gave it a spec
+// is not cancelled.
+var errGivenASpec = fmt.Errorf("%w: the build was given a spec while it waited; read it again", store.ErrConflict)
+
+// fence is the Postgres store's lease check: a write made under
+// store.WithLeaseHolder is the lease holder's alone.
+func fence(ctx context.Context, l *leased) error {
+	if holder := store.LeaseHolder(ctx); holder != "" && l.worker != holder {
+		return store.ErrLeaseLost
+	}
+	return nil
+}
+
+// written is b as UpdateBuild and FinishBuildAndQueue write it over l: its
+// identity kept, and a spec or change it has never taken away. A cancel
+// written with no spec, of a build given one meanwhile, is errGivenASpec.
+func (s *Store) written(l *leased, b store.Build) (store.Build, error) {
+	keep := l.b
+	if b.Status == store.BuildCancelled && b.SpecID == "" && keep.SpecID != "" {
+		return store.Build{}, errGivenASpec
+	}
+	b.ProjectID, b.Kind, b.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
+	if b.SpecID == "" {
+		b.SpecID = keep.SpecID
+	}
+	if b.ChangeID == "" {
+		b.ChangeID = keep.ChangeID
+	}
+	if b.Attempt <= 0 {
+		b.Attempt = 1
+	}
+	b.UpdatedAt = s.now()
+	return b, nil
+}
+
 // FinishBuildAndQueue ends finished and queues next in one step, as the
-// Postgres store's transaction does.
-func (s *Store) FinishBuildAndQueue(_ context.Context, finished store.Build, next store.Build) (store.Build, error) {
+// Postgres store's transaction does: a next with no kind is nothing to
+// queue, and a step or nothing gives way to a change accepted meanwhile that
+// waits with no build. Another build of the project active is ErrConflict,
+// and nothing is written.
+func (s *Store) FinishBuildAndQueue(ctx context.Context, finished store.Build, next store.Build) (store.Build, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.fail("FinishBuildAndQueue"); err != nil {
@@ -665,9 +786,17 @@ func (s *Store) FinishBuildAndQueue(_ context.Context, finished store.Build, nex
 	if finished.Status != store.BuildSucceeded && finished.Status != store.BuildFailed && finished.Status != store.BuildCancelled {
 		return store.Build{}, fmt.Errorf("storefake: build %s has not ended (%s)", finished.ID, finished.Status)
 	}
+	switch next.Kind {
+	case "", store.BuildFix, store.BuildChange, store.BuildStep:
+	default:
+		return store.Build{}, fmt.Errorf("storefake: the build queued after another is a fix, a change or a step, not %q", next.Kind)
+	}
 	l, ok := s.builds[finished.ID]
 	if !ok {
 		return store.Build{}, store.ErrNotFound
+	}
+	if err := fence(ctx, l); err != nil {
+		return store.Build{}, err
 	}
 	if next.ProjectID == "" {
 		next.ProjectID = l.b.ProjectID
@@ -675,27 +804,29 @@ func (s *Store) FinishBuildAndQueue(_ context.Context, finished store.Build, nex
 	if next.ProjectID != l.b.ProjectID {
 		return store.Build{}, fmt.Errorf("storefake: the next build names another project")
 	}
-	for id, o := range s.builds {
-		if id != finished.ID && o.b.ProjectID == next.ProjectID && active(o.b) {
+	if next.Kind == store.BuildStep || next.Kind == "" {
+		if c := s.nextAcceptedChange(next.ProjectID); c != nil {
+			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID}
+		}
+	}
+	if next.Kind != "" {
+		if err := checkBuild(&next); err != nil {
+			return store.Build{}, err
+		}
+		if s.activeBuild(next.ProjectID, finished.ID) != nil {
 			return store.Build{}, store.ErrConflict
 		}
 	}
-	keep := l.b
-	finished.ProjectID, finished.Kind, finished.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
-	finished.UpdatedAt = s.now()
-	l.b = finished
+	w, err := s.written(l, finished)
+	if err != nil {
+		return store.Build{}, err
+	}
+	l.b = w
 	l.worker, l.until = "", time.Time{}
-	next.ID = newID()
-	if next.Status == "" {
-		next.Status = store.BuildQueued
+	if next.Kind == "" {
+		return store.Build{}, nil
 	}
-	if next.Attempt == 0 {
-		next.Attempt = 1
-	}
-	s.order++
-	next.CreatedAt, next.UpdatedAt = s.now().Add(time.Duration(s.order)), s.now()
-	s.builds[next.ID] = &leased{b: next, order: s.order}
-	return next, nil
+	return s.insertBuild(next)
 }
 
 func (s *Store) Build(_ context.Context, id string) (store.Build, error) {
@@ -779,7 +910,11 @@ func (s *Store) Worker(id string) (string, time.Time) {
 	return "", time.Time{}
 }
 
-func (s *Store) UpdateBuild(_ context.Context, b store.Build) error {
+// UpdateBuild writes the build as the Postgres store does: fenced by the
+// lease holder ctx names, a spec or change it has kept (QueueDesignBuild's
+// spec is not undone by a write of a copy read before it), and a cancel of
+// a build given a spec meanwhile refused.
+func (s *Store) UpdateBuild(ctx context.Context, b store.Build) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.fail("UpdateBuild"); err != nil {
@@ -789,9 +924,13 @@ func (s *Store) UpdateBuild(_ context.Context, b store.Build) error {
 	if !ok {
 		return store.ErrNotFound
 	}
-	keep := l.b
-	b.ProjectID, b.Kind, b.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
-	b.UpdatedAt = s.now()
+	if err := fence(ctx, l); err != nil {
+		return err
+	}
+	b, err := s.written(l, b)
+	if err != nil {
+		return err
+	}
 	l.b = b
 	switch {
 	case b.Status == store.BuildQueued || !active(b):
