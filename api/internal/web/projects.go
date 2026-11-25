@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/og-inframan/rak/api/internal/auth"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -49,22 +50,35 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_name", fmt.Sprintf("A project needs a name of 1 to %d characters.", MaxProjectName))
 		return
 	}
+	// The plan's projects, or RAK's own limit where that is fewer. A plan
+	// lowered keeps the projects made before, past its limit: no more are
+	// made until the account is back under it.
+	a, err := s.store.Account(r.Context(), u.ID, s.cfg.Now())
+	if err != nil {
+		s.failed(w, "the customer's plan could not be read", err)
+		return
+	}
+	plan := plans.Of(a.Plan)
+	max, byPlan := s.projectLimit(plan)
 	var pr store.Project
-	var err error
 	if within, ok := s.store.(projectsWithin); ok {
-		pr, err = within.CreateProjectWithin(r.Context(), u.ID, name, s.cfg.MaxProjects)
+		pr, err = within.CreateProjectWithin(r.Context(), u.ID, name, max)
 	} else {
 		var mine []store.Project
 		if mine, err = s.store.ProjectsOf(r.Context(), u.ID); err == nil {
-			if len(mine) >= s.cfg.MaxProjects {
+			if len(mine) >= max {
 				err = store.ErrLimit
 			} else {
 				pr, err = s.store.CreateProject(r.Context(), u.ID, name)
 			}
 		}
 	}
-	if errors.Is(err, store.ErrLimit) {
-		writeError(w, http.StatusConflict, "project_limit", fmt.Sprintf("You can have %d projects at most.", s.cfg.MaxProjects))
+	switch {
+	case errors.Is(err, store.ErrLimit) && byPlan:
+		writePlanLimit(w, s.planLimitWords(plan))
+		return
+	case errors.Is(err, store.ErrLimit):
+		writeError(w, http.StatusConflict, "project_limit", fmt.Sprintf("You can have %d projects at most.", max))
 		return
 	}
 	if err != nil {
@@ -194,6 +208,9 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	if s.cardRefused(w, why, err) {
 		return
 	}
+	if s.refuseBuild(ctx, w, pr) {
+		return
+	}
 
 	_, build, err := s.store.QueueDesignBuild(ctx, spec.ID, design)
 	if errors.Is(err, store.ErrNotFound) {
@@ -206,6 +223,17 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	s.note(ctx, pr.ID, fmt.Sprintf("Build started: %s, with the design %s.", spec.Title, design.Name))
 	s.log.Info("build queued", "project", pr.ID, "build", build.ID, "kind", build.Kind, "design", design.MessageID)
 	writeJSON(w, http.StatusAccepted, map[string]any{"build": build})
+}
+
+// refuseBuild refuses a build the owner's plan or credits cannot start now:
+// a build needs the plan's MinToBuild (refuseWork).
+func (s *Server) refuseBuild(ctx context.Context, w http.ResponseWriter, pr store.Project) bool {
+	a, err := s.accountOf(ctx, pr.UserID)
+	if err != nil {
+		s.failed(w, "the customer's plan could not be read", err)
+		return true
+	}
+	return s.refuseWork(ctx, w, a, a.Plan.MinToBuild())
 }
 
 // isBackgroundBuild is the build a palette choice begins: initial, with no
@@ -284,6 +312,9 @@ func (s *Server) handleAcceptChange(w http.ResponseWriter, r *http.Request) {
 	}
 	if change.Status != store.ChangeProposed || latest.ID != change.ID {
 		writeError(w, http.StatusConflict, "change_not_current", "This change request is no longer the newest one proposed.")
+		return
+	}
+	if s.refuseBuild(ctx, w, pr) {
 		return
 	}
 

@@ -61,10 +61,11 @@ func TestThePlannersOwnAPIThroughTheRelay(t *testing.T) {
 	rt := &runtime{alive: map[string]bool{}}
 	plannerSrv := httptest.NewServer(rt)
 	defer plannerSrv.Close()
-	au := auth.New(auth.Config{PublicURL: "https://rak.example", DevLogin: true}, pg)
-	srv := httptest.NewTLSServer(New(Config{Heartbeat: time.Second}, pg, planner.NewClient(plannerSrv.URL), au))
+	au := auth.New(auth.Config{PublicURL: "https://rak.example", DevLogin: true}, newBilledStore(pg))
+	st := newBilledStore(pg)
+	srv := httptest.NewTLSServer(New(Config{Heartbeat: time.Second}, st, planner.NewClient(plannerSrv.URL), au))
 	defer srv.Close()
-	r := &rig{t: t, store: pg, pg: pg, srv: srv}
+	r := &rig{t: t, store: st, pg: pg, srv: srv}
 	c := r.customer("runtime@example.com")
 	pr := c.project("p")
 
@@ -76,7 +77,7 @@ func TestThePlannersOwnAPIThroughTheRelay(t *testing.T) {
 	rt.alive = map[string]bool{}
 	rt.mu.Unlock()
 	events := c.chat(pr.ID, "And cakes")
-	if names(events) != "message,text,done" || events[2].data["message"].(map[string]any)["text"] != "Noted." {
+	if done, _ := eventNamed(events, "done"); names(events) != "message,text,done" || done.data["message"].(map[string]any)["text"] != "Noted." {
 		t.Fatalf("events %s", names(events))
 	}
 	rt.mu.Lock()

@@ -190,6 +190,21 @@ func (g *fakeGitHub) MergePullRequest(_ context.Context, repo string, number int
 	return sha, nil
 }
 
+// File is a file's content on main.
+func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.repos[repo]
+	if !ok || branch != "main" {
+		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
+	}
+	content, ok := r.files[path]
+	if !ok {
+		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
+	}
+	return append([]byte(nil), content...), nil
+}
+
 // mergedSHAs is the repository's merges, in order.
 func (g *fakeGitHub) mergedSHAs(repo string) []string {
 	g.mu.Lock()

@@ -235,6 +235,25 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && strings.HasPrefix(rest, "contents/"):
+		c, ok := repo.commits[repo.refs[r.URL.Query().Get("ref")]]
+		if !ok {
+			f.json(w, 404, map[string]string{"message": "No commit found for the ref"})
+			return
+		}
+		blob, ok := repo.trees[c.tree][strings.TrimPrefix(rest, "contents/")]
+		if !ok {
+			f.json(w, 404, map[string]string{"message": "Not Found"})
+			return
+		}
+		// GitHub writes the base64 in lines of 60.
+		enc := base64.StdEncoding.EncodeToString(repo.blobs[blob])
+		var lines []string
+		for len(enc) > 60 {
+			lines, enc = append(lines, enc[:60]), enc[60:]
+		}
+		lines = append(lines, enc)
+		f.json(w, 200, map[string]any{"type": "file", "encoding": "base64", "content": strings.Join(lines, "\n") + "\n"})
 	case r.Method == http.MethodGet && strings.HasPrefix(rest, "git/ref/heads/"):
 		if f.emptyFor > 0 {
 			f.emptyFor--

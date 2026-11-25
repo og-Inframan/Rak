@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -23,11 +25,25 @@ type fixture struct {
 	conv    string
 }
 
+// newFixture is a project of a customer on Pro, whose tools take every
+// spec and design RAK had before plans.
 func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	return newFixtureOn(t, plans.Pro)
+}
+
+// newFixtureOn is a project of a customer on plan.
+func newFixtureOn(t *testing.T, plan plans.ID) *fixture {
 	t.Helper()
 	st := storefake.New(nil)
 	ctx := context.Background()
 	u, _ := st.UpsertGoogleUser(ctx, "ana@bakery.example", "Ana", "sub-1")
+	if plan != plans.Free {
+		until := time.Now().AddDate(1, 0, 0)
+		if _, _, err := st.SetPlan(ctx, u.ID, plan, &until, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	p, err := st.CreateProject(ctx, u.ID, "Ana's Bakery")
 	if err != nil {
 		t.Fatal(err)

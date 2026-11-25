@@ -554,6 +554,39 @@ func (a *App) PullRequest(ctx context.Context, repo string, number int) (PullReq
 	return out, nil
 }
 
+// File is a file's content on branch, through the contents API: a file of
+// 1 MiB at most, which inframan.yaml and every file RAK reads are.
+func (a *App) File(ctx context.Context, repo, branch, path string) ([]byte, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	path = strings.Trim(path, "/")
+	if path == "" || strings.Contains(path, "..") {
+		return nil, fmt.Errorf("githubapp: %q is not a file's path", path)
+	}
+	var out struct {
+		Type     string `json:"type"`
+		Encoding string `json:"encoding"`
+		Content  string `json:"content"`
+	}
+	if err := a.call(ctx, http.MethodGet, rp+"/contents/"+escapeRef(path)+"?ref="+url.QueryEscape(branch), nil, &out); err != nil {
+		return nil, err
+	}
+	if out.Type != "file" {
+		return nil, fmt.Errorf("githubapp: %s in %s is a %s, not a file", path, repo, out.Type)
+	}
+	if out.Encoding != "base64" {
+		return nil, fmt.Errorf("githubapp: %s in %s is too large to read through the contents API", path, repo)
+	}
+	// GitHub breaks its base64 into lines.
+	content, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(out.Content), ""))
+	if err != nil {
+		return nil, fmt.Errorf("githubapp: %s in %s: its content does not decode: %w", path, repo, err)
+	}
+	return content, nil
+}
+
 // MergePullRequest squash-merges the pull request and returns the commit it
 // made.
 func (a *App) MergePullRequest(ctx context.Context, repo string, number int, title string) (string, error) {
