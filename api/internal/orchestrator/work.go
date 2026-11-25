@@ -1,0 +1,978 @@
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	sdk "github.com/inframan-tech/inframan-go"
+
+	"github.com/og-inframan/rak/api/internal/githubapp"
+	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/store"
+)
+
+// work is one claimed build as this process advances it.
+type work struct {
+	e *Engine
+	b store.Build
+	p store.Project
+
+	// lastWrite is when the build was last written, which renewed its lease.
+	lastWrite time.Time
+	// started is when this process found each waiting stage begun.
+	started map[store.BuildStage]time.Time
+	// offset is where the run's transcript was last read to; lastProgress
+	// and pending are the newest progress line written and the one waiting
+	// its turn.
+	offset       int
+	lastProgress time.Time
+	pending      string
+}
+
+// failure is a build that cannot go on: its sentence is the customer's.
+type failure struct{ sentence string }
+
+func (f failure) Error() string { return f.sentence }
+
+func fail(format string, args ...any) error { return failure{fmt.Sprintf(format, args...)} }
+
+func (w *work) now() time.Time { return w.e.cfg.Now() }
+
+func (w *work) run(ctx context.Context) error {
+	if w.b.Status == store.BuildSucceeded || w.b.Status == store.BuildFailed {
+		return nil
+	}
+	p, err := w.e.store.Project(ctx, w.b.ProjectID)
+	if err != nil {
+		return err
+	}
+	w.p = p
+	if w.b.Status != store.BuildRunning || w.b.StartedAt == nil || w.b.Stage == "" || w.b.Attempt == 0 {
+		w.b.Status = store.BuildRunning
+		if w.b.StartedAt == nil {
+			t := w.now()
+			w.b.StartedAt = &t
+		}
+		if w.b.Stage == "" {
+			w.b.Stage = store.StageRepo
+		}
+		if w.b.Attempt == 0 {
+			w.b.Attempt = 1
+		}
+		if err := w.write(ctx); err != nil {
+			return err
+		}
+	}
+	if err := w.projectStarted(ctx); err != nil {
+		return err
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var err error
+		switch w.b.Stage {
+		case store.StageRepo:
+			err = w.repo(ctx)
+		case store.StageApp:
+			err = w.app(ctx)
+		case store.StageBuilder:
+			err = w.builder(ctx)
+		case store.StageRun:
+			err = w.runStage(ctx)
+		case store.StagePullRequest:
+			err = w.pullRequest(ctx)
+		case store.StageMerge:
+			err = w.merge(ctx)
+		case store.StageRelease:
+			err = w.release(ctx)
+		case store.StageSmoke:
+			err = w.smoke(ctx)
+		case store.StageDone:
+			err = w.done(ctx)
+		default:
+			err = fail("RAK does not know the build's stage %q.", w.b.Stage)
+		}
+		var f failure
+		switch {
+		case errors.Is(err, errDone):
+			return nil
+		case errors.As(err, &f):
+			return w.fail(ctx, f.sentence)
+		case err != nil:
+			return err
+		}
+	}
+}
+
+// write writes the build, which renews its lease.
+func (w *work) write(ctx context.Context) error {
+	if err := w.e.store.UpdateBuild(ctx, w.b); err != nil {
+		return err
+	}
+	w.lastWrite = w.now()
+	return nil
+}
+
+// advance records the build at its next stage, with what the last made.
+func (w *work) advance(ctx context.Context, next store.BuildStage) error {
+	w.b.Stage = next
+	return w.write(ctx)
+}
+
+// event is a line of the build's progress, at its stage.
+func (w *work) event(ctx context.Context, format string, args ...any) error {
+	return w.e.store.AddBuildEvent(ctx, w.b.ID, w.b.Stage, fmt.Sprintf(format, args...))
+}
+
+// wait sleeps a poll, writing the build first where its lease wants it.
+func (w *work) wait(ctx context.Context) error {
+	if w.now().Sub(w.lastWrite) >= w.e.cfg.Lease/4 {
+		if err := w.write(ctx); err != nil {
+			return err
+		}
+	}
+	return w.e.cfg.Sleep(ctx, w.e.cfg.Poll)
+}
+
+// stageStart is when the build's stage began: its first event at the stage,
+// written by the process that began it, so a stage resumed elsewhere keeps
+// its deadline. A stage with none begins now, with entry as its event.
+func (w *work) stageStart(ctx context.Context, entry string) (time.Time, error) {
+	if t, ok := w.started[w.b.Stage]; ok {
+		return t, nil
+	}
+	events, err := w.e.store.BuildEvents(ctx, w.b.ID, 0)
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, ev := range events {
+		if ev.Stage == w.b.Stage {
+			w.started[w.b.Stage] = ev.At
+			return ev.At, nil
+		}
+	}
+	t := w.now()
+	if err := w.event(ctx, "%s", entry); err != nil {
+		return time.Time{}, err
+	}
+	w.started[w.b.Stage] = t
+	return t, nil
+}
+
+// updateProject reads the project again, changes it and writes it: the web
+// API writes projects too, and a write of an old copy would undo its own.
+func (w *work) updateProject(ctx context.Context, change func(p *store.Project)) error {
+	p, err := w.e.store.Project(ctx, w.b.ProjectID)
+	if err != nil {
+		return err
+	}
+	change(&p)
+	if err := w.e.store.UpdateProject(ctx, p); err != nil {
+		return err
+	}
+	w.p = p
+	return nil
+}
+
+// builds is the project's builds, oldest first.
+func (w *work) builds(ctx context.Context) ([]store.Build, error) {
+	bs, err := w.e.store.BuildsOf(ctx, w.b.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(bs, func(i, j int) bool { return bs[i].CreatedAt.Before(bs[j].CreatedAt) })
+	return bs, nil
+}
+
+// before is the project's builds made before this one, oldest first.
+func (w *work) before(ctx context.Context) ([]store.Build, error) {
+	bs, err := w.builds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []store.Build
+	for _, b := range bs {
+		if b.ID == w.b.ID {
+			break
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// firstBuild says no build of the project has succeeded before this one: its
+// failure fails the project, where a later one's leaves it live.
+func (w *work) firstBuild(ctx context.Context) (bool, error) {
+	bs, err := w.before(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, b := range bs {
+		if b.Status == store.BuildSucceeded {
+			return false, nil
+		}
+	}
+	return w.p.LiveURL == "", nil
+}
+
+// projectStarted puts the project in the status of the build it is having.
+func (w *work) projectStarted(ctx context.Context) error {
+	first, err := w.firstBuild(ctx)
+	if err != nil {
+		return err
+	}
+	want := store.ProjectChanging
+	if first {
+		want = store.ProjectBuilding
+	}
+	if w.p.Status == want && w.p.Error == "" {
+		return nil
+	}
+	return w.updateProject(ctx, func(p *store.Project) { p.Status, p.Error = want, "" })
+}
+
+// fail ends the build with a sentence the customer reads, on the build and
+// on the project: a first build's failure fails the project, a later one's
+// leaves it live.
+func (w *work) fail(ctx context.Context, sentence string) error {
+	first, err := w.firstBuild(ctx)
+	if err != nil {
+		return err
+	}
+	if err := w.updateProject(ctx, func(p *store.Project) {
+		p.Error = sentence
+		if first {
+			p.Status = store.ProjectFailed
+		} else {
+			p.Status = store.ProjectLive
+		}
+	}); err != nil {
+		return err
+	}
+	if err := w.event(ctx, "%s", sentence); err != nil {
+		return err
+	}
+	t := w.now()
+	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, sentence, &t
+	return w.write(ctx)
+}
+
+// permanent says a platform's answer will be the same when asked again: a
+// refusal (4xx but a time-out or a rate limit).
+func permanent(err error) bool {
+	status := sdk.StatusOf(err)
+	if status == 0 {
+		status = githubapp.StatusOf(err)
+	}
+	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
+}
+
+// cause is what went wrong, in the platform's own words.
+func cause(err error) string {
+	var se *sdk.Error
+	var ge *githubapp.Error
+	msg := err.Error()
+	switch {
+	case errors.As(err, &se) && se.Message != "":
+		msg = se.Message
+	case errors.As(err, &ge) && ge.Message != "":
+		msg = ge.Message
+	}
+	msg = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(msg), "."))
+	if r := []rune(msg); len(r) > 300 {
+		msg = string(r[:300]) + "…"
+	}
+	return msg
+}
+
+// tries is how often a step is tried before the build is left for a later
+// claim; a refusal is not tried again.
+const tries = 4
+
+// try calls fn until it works, is refused, or has failed tries times, a poll
+// apart; refused is the refusal, for the build's failure.
+func (w *work) try(ctx context.Context, fn func() error) (refused error, err error) {
+	for i := 0; ; i++ {
+		err = fn()
+		if err == nil {
+			return nil, nil
+		}
+		if permanent(err) {
+			return err, nil
+		}
+		if i+1 >= tries || ctx.Err() != nil {
+			return nil, err
+		}
+		if werr := w.wait(ctx); werr != nil {
+			return nil, werr
+		}
+	}
+}
+
+// reads is how many reads in a row of a waiting stage may fail before the
+// build is left for a later claim.
+const reads = 6
+
+// readFailed counts a waiting stage's read that failed: n is how many in a
+// row; the build is left once there have been reads of them.
+func readFailed(n *int, err error) error {
+	*n++
+	if *n >= reads {
+		return err
+	}
+	return nil
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	line, _, _ := strings.Cut(s, "\n")
+	return strings.TrimSpace(line)
+}
+
+func sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	if !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "!") && !strings.HasSuffix(s, "?") {
+		s += "."
+	}
+	return s
+}
+
+// The stages.
+
+func (w *work) repo(ctx context.Context) error {
+	if w.b.Kind == store.BuildFix {
+		// The fix is the builder's: the repository is as the release left it.
+		return w.advance(ctx, store.StageApp)
+	}
+	if w.p.RepoFullName == "" {
+		if w.b.Kind == store.BuildChange {
+			return fail("The app has no repository to change.")
+		}
+		if err := w.event(ctx, "Making the app's repository."); err != nil {
+			return err
+		}
+		var repo githubapp.Repo
+		refused, err := w.try(ctx, func() error {
+			var err error
+			repo, err = w.e.github.CreateRepo(ctx, w.p.Slug, fmt.Sprintf("%s for %s.", githubapp.MadeByRAK, w.p.Name))
+			return err
+		})
+		if refused != nil {
+			return fail("RAK could not make the app's repository: %s.", cause(refused))
+		}
+		if err != nil {
+			return err
+		}
+		if err := w.updateProject(ctx, func(p *store.Project) { p.RepoFullName = repo.FullName }); err != nil {
+			return err
+		}
+	}
+	files, message, err := w.repoFiles(ctx)
+	if err != nil {
+		return err
+	}
+	refused, err := w.try(ctx, func() error {
+		_, err := w.e.github.PutFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch, files, message)
+		return err
+	})
+	if refused != nil {
+		return fail("RAK could not write to the app's repository: %s.", cause(refused))
+	}
+	if err != nil {
+		return err
+	}
+	if w.b.Kind == store.BuildChange {
+		err = w.event(ctx, "Wrote the change request to CHANGES.md in %s.", w.p.RepoFullName)
+	} else {
+		err = w.event(ctx, "Wrote the app's template and SPEC.md to %s.", w.p.RepoFullName)
+	}
+	if err != nil {
+		return err
+	}
+	return w.advance(ctx, store.StageApp)
+}
+
+// repoFiles is what the build commits: a first build the template and
+// SPEC.md, a change CHANGES.md with every change made so far and this one,
+// dated. Both are worked out from the store, so a commit made again is the
+// same commit, which PutFiles leaves.
+func (w *work) repoFiles(ctx context.Context) (map[string][]byte, string, error) {
+	if w.b.Kind == store.BuildChange {
+		changes, err := w.changesSoFar(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		var md strings.Builder
+		md.WriteString("# Changes\n\nWhat the app's owner asked to change since it was first built, oldest first.\n")
+		for _, c := range changes {
+			fmt.Fprintf(&md, "\n## %s\n\n%s\n", c.CreatedAt.UTC().Format("2006-01-02"), strings.TrimSpace(c.Description))
+		}
+		return map[string][]byte{"CHANGES.md": []byte(md.String())}, "RAK: a change request", nil
+	}
+	spec, err := w.spec(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	md := strings.TrimSpace(spec.Markdown) + "\n"
+	if w.p.AppID != "" {
+		// A first build again, after one that failed: the application, and
+		// what the builder made of the template, are there already. The
+		// template's inframan.yaml written again would take the builder's
+		// services out of it, which a release refuses.
+		return map[string][]byte{"SPEC.md": []byte(md)}, "RAK: SPEC.md", nil
+	}
+	files, err := renderTemplate(w.p.Slug)
+	if err != nil {
+		return nil, "", fmt.Errorf("orchestrator: the template: %w", err)
+	}
+	files["SPEC.md"] = []byte(md)
+	return files, "RAK: the app's template and SPEC.md", nil
+}
+
+// spec is the accepted spec the build is of.
+func (w *work) spec(ctx context.Context) (store.Spec, error) {
+	if w.b.SpecID != "" {
+		sp, err := w.e.store.Spec(ctx, w.b.SpecID)
+		if errors.Is(err, store.ErrNotFound) {
+			return store.Spec{}, fail("The spec this build is of is gone.")
+		}
+		return sp, err
+	}
+	sp, err := w.e.store.LatestSpec(ctx, w.b.ProjectID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && sp.Status != store.SpecAccepted) {
+		return store.Spec{}, fail("The build has no accepted spec to build.")
+	}
+	return sp, err
+}
+
+// changesSoFar is the change requests of the project's change builds up to
+// this one, in the order they were made.
+func (w *work) changesSoFar(ctx context.Context) ([]store.ChangeRequest, error) {
+	bs, err := w.before(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bs = append(bs, w.b)
+	seen := map[string]bool{}
+	var out []store.ChangeRequest
+	for _, b := range bs {
+		if b.Kind != store.BuildChange || b.ChangeID == "" || seen[b.ChangeID] {
+			continue
+		}
+		seen[b.ChangeID] = true
+		c, err := w.e.store.Change(ctx, b.ChangeID)
+		if errors.Is(err, store.ErrNotFound) {
+			if b.ID == w.b.ID {
+				return nil, fail("The change request this build is of is gone.")
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if b.ID == w.b.ID || b.Status == store.BuildSucceeded || c.Status == store.ChangeDone {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+func (w *work) app(ctx context.Context) error {
+	var services []inframan.Service
+	if w.p.AppID == "" {
+		if err := w.event(ctx, "Making the app on Inframan."); err != nil {
+			return err
+		}
+		var app inframan.Application
+		refused, err := w.try(ctx, func() error {
+			var err error
+			app, err = w.e.infra.CreateApplication(ctx, inframan.CreateApplicationInput{
+				Name: w.p.Slug, Repository: w.p.RepoFullName, Branch: w.e.cfg.Branch, InfrastructureID: w.e.cfg.InfrastructureID,
+				PipelineID: w.e.cfg.PipelineID, GitHubAppID: w.e.cfg.GitHubAppID,
+			})
+			return err
+		})
+		if refused != nil {
+			return fail("Inframan could not make the app: %s.", cause(refused))
+		}
+		if err != nil {
+			return err
+		}
+		if err := w.updateProject(ctx, func(p *store.Project) { p.AppID = app.ID }); err != nil {
+			return err
+		}
+		services = app.Services
+	}
+	if w.p.BuilderServiceID == "" {
+		if services == nil {
+			var app inframan.Application
+			refused, err := w.try(ctx, func() error {
+				var err error
+				app, err = w.e.infra.Application(ctx, w.p.AppID)
+				return err
+			})
+			if refused != nil {
+				return fail("Inframan could not read the app: %s.", cause(refused))
+			}
+			if err != nil {
+				return err
+			}
+			services = app.Services
+		}
+		builder := ""
+		for _, s := range services {
+			if s.Name == "builder" && s.Type == "agent" {
+				builder = s.ID
+			}
+		}
+		if builder == "" {
+			return fail("The app's inframan.yaml declares no builder agent, so nothing can build it.")
+		}
+		if err := w.updateProject(ctx, func(p *store.Project) { p.BuilderServiceID = builder }); err != nil {
+			return err
+		}
+	}
+	return w.advance(ctx, store.StageBuilder)
+}
+
+func (w *work) builder(ctx context.Context) error {
+	start, err := w.stageStart(ctx, "Waiting for the builder to be ready.")
+	if err != nil {
+		return err
+	}
+	failed := 0
+	for {
+		a, err := w.e.infra.Agent(ctx, w.p.BuilderServiceID)
+		switch {
+		case err != nil && permanent(err):
+			return fail("Inframan could not read the builder: %s.", cause(err))
+		case err != nil:
+			if lerr := readFailed(&failed, err); lerr != nil {
+				return lerr
+			}
+		default:
+			failed = 0
+			switch a.Status {
+			case "ready", "last_run_failed", "running":
+				if err := w.event(ctx, "The builder is ready."); err != nil {
+					return err
+				}
+				return w.advance(ctx, store.StageRun)
+			case "failing":
+				why := sentence(a.StatusDetail)
+				if why == "" {
+					why = "its release failed."
+				}
+				return fail("The builder could not be released: %s", lowerFirst(why))
+			}
+			if w.now().Sub(start) >= w.e.cfg.BuilderWait {
+				why := ""
+				if d := sentence(a.StatusDetail); d != "" {
+					why = " " + d
+				}
+				return fail("The builder was not ready after %s.%s", minutes(w.e.cfg.BuilderWait), why)
+			}
+		}
+		if err := w.wait(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func minutes(d time.Duration) string {
+	m := int(d.Round(time.Minute) / time.Minute)
+	if m == 1 {
+		return "a minute"
+	}
+	return fmt.Sprintf("%d minutes", m)
+}
+
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	if len(r) > 1 && r[1] >= 'A' && r[1] <= 'Z' {
+		return s // an acronym
+	}
+	if r[0] >= 'A' && r[0] <= 'Z' {
+		r[0] += 'a' - 'A'
+	}
+	return string(r)
+}
+
+func (w *work) pullRequest(ctx context.Context) error {
+	var pr githubapp.PullRequest
+	refused, err := w.try(ctx, func() error {
+		var err error
+		pr, err = w.e.github.PullRequest(ctx, w.p.RepoFullName, w.b.PRNumber)
+		return err
+	})
+	if refused != nil {
+		return fail("RAK could not read the builder's pull request #%d: %s.", w.b.PRNumber, cause(refused))
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case pr.Merged:
+	case pr.State != "open":
+		return fail("The builder's pull request #%d was closed without being merged.", w.b.PRNumber)
+	case len(pr.Files) == 0:
+		return fail("The builder's pull request #%d changes no files.", w.b.PRNumber)
+	default:
+		n := "files"
+		if len(pr.Files) == 1 {
+			n = "file"
+		}
+		if err := w.event(ctx, "The builder's pull request #%d changes %d %s.", w.b.PRNumber, len(pr.Files), n); err != nil {
+			return err
+		}
+	}
+	return w.advance(ctx, store.StageMerge)
+}
+
+// merges is how often a merge is tried before the build fails.
+const merges = 6
+
+func (w *work) merge(ctx context.Context) error {
+	if w.b.MergedSHA != "" {
+		return w.advance(ctx, store.StageRelease)
+	}
+	var lastErr error
+	for i := 0; i < merges; i++ {
+		var pr githubapp.PullRequest
+		refused, err := w.try(ctx, func() error {
+			var err error
+			pr, err = w.e.github.PullRequest(ctx, w.p.RepoFullName, w.b.PRNumber)
+			return err
+		})
+		if refused != nil {
+			return fail("RAK could not read the builder's pull request #%d: %s.", w.b.PRNumber, cause(refused))
+		}
+		if err != nil {
+			return err
+		}
+		if pr.Merged && pr.MergeSHA != "" {
+			return w.merged(ctx, pr.MergeSHA)
+		}
+		if pr.State != "open" {
+			return fail("The builder's pull request #%d was closed without being merged.", w.b.PRNumber)
+		}
+		if pr.Mergeable != nil && !*pr.Mergeable {
+			return fail("The builder's pull request #%d cannot be merged: it conflicts with %s.", w.b.PRNumber, w.e.cfg.Branch)
+		}
+		title := strings.TrimSpace(pr.Title)
+		if title == "" {
+			title = "The builder's change"
+		}
+		sha, err := w.e.github.MergePullRequest(ctx, w.p.RepoFullName, w.b.PRNumber, fmt.Sprintf("%s (#%d)", title, w.b.PRNumber))
+		if err == nil {
+			return w.merged(ctx, sha)
+		}
+		lastErr = err
+		if err := w.wait(ctx); err != nil {
+			return err
+		}
+	}
+	if permanent(lastErr) {
+		return fail("RAK could not merge the builder's pull request #%d: %s.", w.b.PRNumber, cause(lastErr))
+	}
+	return lastErr
+}
+
+func (w *work) merged(ctx context.Context, sha string) error {
+	w.b.MergedSHA = sha
+	if err := w.event(ctx, "Merged the builder's pull request #%d.", w.b.PRNumber); err != nil {
+		return err
+	}
+	return w.advance(ctx, store.StageRelease)
+}
+
+// releaseOf is the newest release of the commit, matched on the short SHA
+// the release names.
+func releaseOf(rels []inframan.Release, sha string) (inframan.Release, bool) {
+	sha = strings.ToLower(sha)
+	var best inframan.Release
+	found := false
+	for _, r := range rels {
+		c := strings.ToLower(r.Commit)
+		if len(c) < 7 || !strings.HasPrefix(sha, c) {
+			continue
+		}
+		if !found || r.Revision > best.Revision {
+			best, found = r, true
+		}
+	}
+	return best, found
+}
+
+func (w *work) release(ctx context.Context) error {
+	start, err := w.stageStart(ctx, "Releasing the app.")
+	if err != nil {
+		return err
+	}
+	failed := 0
+	for {
+		rels, err := w.e.infra.Releases(ctx, w.p.AppID)
+		switch {
+		case err != nil && permanent(err):
+			return fail("Inframan could not read the app's releases: %s.", cause(err))
+		case err != nil:
+			if lerr := readFailed(&failed, err); lerr != nil {
+				return lerr
+			}
+		default:
+			failed = 0
+			if r, ok := releaseOf(rels, w.b.MergedSHA); ok {
+				if r.Status == "superseded" {
+					// A newer release served first, and carries this commit:
+					// the newest of them that ended is this one's outcome.
+					newest := r
+					for _, n := range rels {
+						if n.Revision > newest.Revision && (n.Status == "succeeded" || n.Status == "failed") {
+							newest = n
+						}
+					}
+					r = newest
+				}
+				switch r.Status {
+				case "succeeded":
+					w.b.Revision = r.Revision
+					if err := w.event(ctx, "Release %d is out.", r.Revision); err != nil {
+						return err
+					}
+					return w.advance(ctx, store.StageSmoke)
+				case "failed":
+					w.b.Revision = r.Revision
+					return w.releaseFailed(ctx, r)
+				}
+			}
+			if w.now().Sub(start) >= w.e.cfg.ReleaseWait {
+				return fail("The release of the builder's change did not finish within %s.", minutes(w.e.cfg.ReleaseWait))
+			}
+		}
+		if err := w.wait(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// releaseFailed ends the build and, where the release's fixes are not spent,
+// starts a fix build: the builder is given what went wrong.
+func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
+	text, err := w.e.infra.ReleaseFailure(ctx, w.p.AppID, r.Revision)
+	if err != nil {
+		text = r.Error
+	}
+	why := failureLine(text)
+	fixes, err := w.fixesSoFar(ctx)
+	if err != nil {
+		return err
+	}
+	if fixes >= w.e.cfg.Fixes {
+		if why != "" {
+			return fail("The app's release %d failed, and RAK's %d fixes did not mend it: %s", r.Revision, fixes, sentence(why))
+		}
+		return fail("The app's release %d failed, and RAK's %d fixes did not mend it.", r.Revision, fixes)
+	}
+	msg := fmt.Sprintf("Release %d failed.", r.Revision)
+	if why != "" {
+		msg = fmt.Sprintf("Release %d failed: %s", r.Revision, sentence(why))
+	}
+	msg += fmt.Sprintf(" RAK asked the builder to fix it (fix %d of %d).", fixes+1, w.e.cfg.Fixes)
+	if err := w.event(ctx, "%s", msg); err != nil {
+		return err
+	}
+	t := w.now()
+	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, msg, &t
+	// The project keeps the status of the build it is having: the fix build
+	// is the same work. The build ends and its fix is queued in one write, so
+	// a crash between the two never loses the fix.
+	fix := store.Build{
+		ProjectID: w.b.ProjectID, Kind: store.BuildFix, SpecID: w.b.SpecID, ChangeID: w.b.ChangeID,
+		Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo,
+	}
+	refused, err := w.try(ctx, func() error {
+		_, err := w.e.store.FinishBuildAndQueue(ctx, w.b, fix)
+		switch {
+		case errors.Is(err, store.ErrLeaseLost):
+			return err // another worker holds the build now: it decides
+		case errors.Is(err, store.ErrConflict):
+			// Another build of the project is queued or running already:
+			// this one still ends.
+			return w.write(ctx)
+		case err == nil:
+			w.lastWrite = w.now()
+		}
+		return err
+	})
+	if refused == nil && err == nil {
+		return errDone
+	}
+	if err == nil {
+		err = refused
+	}
+	// The build has ended, and nothing will take it again: the project is
+	// told, so it does not read as being built for good.
+	first, ferr := w.firstBuild(ctx)
+	if ferr == nil {
+		said := fmt.Sprintf("Release %d failed, and RAK could not start its fix.", r.Revision)
+		_ = w.updateProject(ctx, func(p *store.Project) {
+			p.Error = said
+			if first {
+				p.Status = store.ProjectFailed
+			} else {
+				p.Status = store.ProjectLive
+			}
+		})
+	}
+	return fmt.Errorf("orchestrator: the fix of release %d was not queued: %w", r.Revision, err)
+}
+
+// failureLine is the line of a release's failure a customer reads: the step
+// that failed.
+func failureLine(text string) string {
+	for _, l := range strings.Split(text, "\n") {
+		if l = strings.TrimSpace(l); strings.HasPrefix(l, "Service ") {
+			return l
+		}
+	}
+	return firstLine(text)
+}
+
+// fixesSoFar is how many fix builds have followed the change or first build
+// this one carries on, this one included.
+func (w *work) fixesSoFar(ctx context.Context) (int, error) {
+	bs, err := w.before(ctx)
+	if err != nil {
+		return 0, err
+	}
+	bs = append(bs, w.b)
+	n := 0
+	for _, b := range bs {
+		if b.Kind == store.BuildFix {
+			n++
+		} else {
+			n = 0
+		}
+	}
+	return n, nil
+}
+
+// webHost is the app's web service's automatic address, once it has one.
+func webHost(app inframan.Application) string {
+	for _, s := range app.Services {
+		if s.Name == "web" && s.AutoDomainHost != "" {
+			return s.AutoDomainHost
+		}
+	}
+	return ""
+}
+
+func (w *work) smoke(ctx context.Context) error {
+	start, err := w.stageStart(ctx, "Checking that the app answers.")
+	if err != nil {
+		return err
+	}
+	failed := 0
+	why := "its web service still had no address"
+	for {
+		app, err := w.e.infra.Application(ctx, w.p.AppID)
+		switch {
+		case err != nil && permanent(err):
+			return fail("Inframan could not read the app: %s.", cause(err))
+		case err != nil:
+			if lerr := readFailed(&failed, err); lerr != nil {
+				return lerr
+			}
+		default:
+			failed = 0
+			if host := webHost(app); host != "" {
+				ok := true
+				for _, path := range []string{"/", "/api/health"} {
+					if good, said := w.ask(ctx, host, path); !good {
+						ok, why = false, said
+						break
+					}
+				}
+				if ok {
+					return w.advance(ctx, store.StageDone)
+				}
+			}
+			if w.now().Sub(start) >= w.e.cfg.SmokeWait {
+				return fail("The app was released, but after %s %s.", minutes(w.e.cfg.SmokeWait), why)
+			}
+		}
+		if err := w.wait(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// ask says whether the app answers path with 200, and what it said where not.
+func (w *work) ask(ctx context.Context, host, path string) (bool, string) {
+	url := w.e.cfg.SmokeURL(host, path)
+	shown := "https://" + host + path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false, shown + " still could not be asked"
+	}
+	req.Header.Set("User-Agent", "rak-smoke")
+	resp, err := w.e.cfg.HTTP.Do(req)
+	if err != nil {
+		return false, shown + " still did not answer"
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Sprintf("%s still answered %d, not 200", shown, resp.StatusCode)
+	}
+	return true, ""
+}
+
+func (w *work) done(ctx context.Context) error {
+	var app inframan.Application
+	refused, err := w.try(ctx, func() error {
+		var err error
+		app, err = w.e.infra.Application(ctx, w.p.AppID)
+		return err
+	})
+	if refused != nil {
+		return fail("Inframan could not read the app: %s.", cause(refused))
+	}
+	if err != nil {
+		return err
+	}
+	live := w.p.LiveURL
+	if host := webHost(app); host != "" {
+		live = "https://" + host
+	}
+	if err := w.updateProject(ctx, func(p *store.Project) {
+		p.Status, p.LiveURL, p.Error = store.ProjectLive, live, ""
+	}); err != nil {
+		return err
+	}
+	if w.b.ChangeID != "" {
+		if err := w.e.store.MarkChangeDone(ctx, w.b.ChangeID); err != nil {
+			return err
+		}
+	}
+	if err := w.event(ctx, "The app is live at %s.", live); err != nil {
+		return err
+	}
+	t := w.now()
+	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildSucceeded, "", &t
+	if err := w.write(ctx); err != nil {
+		return err
+	}
+	return errDone
+}

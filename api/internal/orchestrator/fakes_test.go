@@ -1,0 +1,641 @@
+package orchestrator
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	sdk "github.com/inframan-tech/inframan-go"
+
+	"github.com/og-inframan/rak/api/internal/githubapp"
+	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
+	"github.com/og-inframan/rak/api/internal/store"
+)
+
+// clock is a clock whose sleeps move it on at once.
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func newClock() *clock { return &clock{t: time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)} }
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) Add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+func (c *clock) Sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.Add(d)
+	return nil
+}
+
+// fakeGitHub is RAK's GitHub App over repositories in memory.
+type fakeGitHub struct {
+	mu      sync.Mutex
+	repos   map[string]*ghRepo
+	created int
+	commits int
+	puts    int
+	merges  int
+	nextPR  int
+	sha     int
+	// theirs are names someone else's repositories have.
+	theirs map[string]bool
+	// mergeFails is how many merges fail before one goes.
+	mergeFails int
+}
+
+type ghRepo struct {
+	files map[string][]byte
+	head  string
+	prs   map[int]*ghPR
+}
+
+type ghPR struct {
+	pr githubapp.PullRequest
+}
+
+func newFakeGitHub() *fakeGitHub {
+	return &fakeGitHub{repos: map[string]*ghRepo{}, theirs: map[string]bool{}, nextPR: 1}
+}
+
+func (g *fakeGitHub) newSHA() string {
+	g.sha++
+	h := sha1.Sum([]byte(strconv.Itoa(g.sha)))
+	return hex.EncodeToString(h[:])
+}
+
+func (g *fakeGitHub) CreateRepo(_ context.Context, name, description string) (githubapp.Repo, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	full := "rak-apps/" + name
+	if g.theirs[name] {
+		return githubapp.Repo{}, errors.New("githubapp: rak-apps/" + name + " already exists and RAK did not make it")
+	}
+	if !strings.Contains(description, githubapp.MadeByRAK) {
+		return githubapp.Repo{}, errors.New("a description without the mark")
+	}
+	if _, ok := g.repos[full]; !ok {
+		g.created++
+		g.repos[full] = &ghRepo{files: map[string][]byte{"README.md": []byte("# init\n")}, head: g.newSHA(), prs: map[int]*ghPR{}}
+	}
+	return githubapp.Repo{FullName: full, DefaultBranch: "main", HTMLURL: "https://github.com/" + full}, nil
+}
+
+func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[string][]byte, _ string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.repos[repo]
+	if !ok || branch != "main" {
+		return "", &githubapp.Error{Method: "GET", Path: "/repos/" + repo, Status: 404, Message: "Not Found"}
+	}
+	g.puts++
+	changed := false
+	for p, c := range files {
+		if !bytes.Equal(r.files[p], c) {
+			changed = true
+		}
+	}
+	if !changed {
+		return r.head, nil
+	}
+	for p, c := range files {
+		r.files[p] = c
+	}
+	g.commits++
+	r.head = g.newSHA()
+	return r.head, nil
+}
+
+// openPR is the builder's pull request: files it changes.
+func (g *fakeGitHub) openPR(repo string, files int) inframan.PullRequest {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := g.nextPR
+	g.nextPR++
+	var names []string
+	for i := 0; i < files; i++ {
+		names = append(names, fmt.Sprintf("web/src/f%d.jsx", i))
+	}
+	yes := true
+	g.repos[repo].prs[n] = &ghPR{pr: githubapp.PullRequest{Number: n, State: "open", Mergeable: &yes, HeadSHA: "head", Title: "Build the app", Files: names}}
+	return inframan.PullRequest{Number: n, URL: fmt.Sprintf("https://github.com/%s/pull/%d", repo, n), Branch: "inframan/agent-builder", State: "open"}
+}
+
+func (g *fakeGitHub) PullRequest(_ context.Context, repo string, number int) (githubapp.PullRequest, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.repos[repo]
+	if !ok || r.prs[number] == nil {
+		return githubapp.PullRequest{}, &githubapp.Error{Status: 404, Message: "Not Found"}
+	}
+	return r.prs[number].pr, nil
+}
+
+func (g *fakeGitHub) MergePullRequest(_ context.Context, repo string, number int, title string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	pr := g.repos[repo].prs[number]
+	if pr == nil || pr.pr.State != "open" {
+		return "", &githubapp.Error{Status: 405, Message: "Pull Request is not mergeable"}
+	}
+	if g.mergeFails > 0 {
+		g.mergeFails--
+		return "", &githubapp.Error{Status: 405, Message: "Base branch was modified. Review and try the merge again."}
+	}
+	g.merges++
+	sha := g.newSHA()
+	pr.pr.State, pr.pr.Merged, pr.pr.MergeSHA = "closed", true, sha
+	pr.pr.Title = title
+	g.repos[repo].head = sha
+	return sha, nil
+}
+
+// mergedSHAs is the repository's merges, in order.
+func (g *fakeGitHub) mergedSHAs(repo string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.repos[repo]
+	if !ok {
+		return nil
+	}
+	var out []string
+	for n := 1; n < g.nextPR; n++ {
+		if pr := r.prs[n]; pr != nil && pr.pr.Merged {
+			out = append(out, pr.pr.MergeSHA)
+		}
+	}
+	return out
+}
+
+func (g *fakeGitHub) file(repo, path string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if r, ok := g.repos[repo]; ok {
+		return string(r.files[path])
+	}
+	return ""
+}
+
+// runScript is how a run goes: it ends after polls looks, as status, with a
+// pull request or none.
+type runScript struct {
+	status inframan.RunStatus
+	err    string
+	cost   int64
+	pr     bool
+	files  int
+	polls  int
+	events []inframan.RunEvent
+}
+
+var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true, files: 12, polls: 3,
+	events: []inframan.RunEvent{
+		{N: 1, Kind: "text", Text: "I will start with the API."},
+		{N: 2, Kind: "tool", Text: "write api/main.go"},
+		{N: 3, Kind: "tool", Text: "bash cd web && npm test"},
+		{N: 4, Kind: "tool", Text: "platform_open_pull_request Build the bakery app"},
+	}}
+
+type fakeRun struct {
+	id, service, input string
+	script             runScript
+	looks              int
+	pr                 *inframan.PullRequest
+	stopped            bool
+}
+
+// fakePlatform is Inframan as RAK uses it, in memory, driven by how often
+// it is asked.
+type fakePlatform struct {
+	mu sync.Mutex
+	gh *fakeGitHub
+
+	apps    map[string]*fakeApp
+	creates int
+	created int
+	// createErr is what CreateApplication answers.
+	createErr  error
+	lastCreate inframan.CreateApplicationInput
+
+	// readyAfter is how many looks at an agent find it not released yet;
+	// status, when set, is what an agent always reads.
+	readyAfter  int
+	agentLooks  map[string]int
+	status      string
+	statusWhy   string
+	scripts     []runScript
+	runs        []*fakeRun
+	runAgentErr []error
+	// loseOne makes the first run started answer an error, as a reply lost.
+	loseOne    bool
+	remembered map[string]string
+
+	// releases is each merge's release's outcome, in order: succeeded,
+	// failed or never; releaseAfter is how many looks a release is pending.
+	releases     []string
+	releaseAfter int
+	releaseLooks map[string]int
+	webHost      string
+}
+
+type fakeApp struct {
+	app  inframan.Application
+	repo string
+}
+
+func newFakePlatform(gh *fakeGitHub) *fakePlatform {
+	return &fakePlatform{gh: gh, apps: map[string]*fakeApp{}, agentLooks: map[string]int{}, readyAfter: 2,
+		remembered: map[string]string{}, releaseAfter: 2, releaseLooks: map[string]int{}}
+}
+
+func (f *fakePlatform) CreateApplication(_ context.Context, in inframan.CreateApplicationInput) (inframan.Application, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.creates++
+	f.lastCreate = in
+	if f.createErr != nil {
+		return inframan.Application{}, f.createErr
+	}
+	for _, a := range f.apps {
+		if a.app.Name == in.Name && a.repo == in.Repository {
+			return a.app, nil
+		}
+	}
+	f.created++
+	id := "app-" + in.Name
+	f.apps[id] = &fakeApp{repo: in.Repository, app: inframan.Application{ID: id, Name: in.Name, Namespace: in.Name, Status: "active",
+		Services: []inframan.Service{{ID: "svc-" + in.Name + "-builder", Name: "builder", Type: "agent"}}}}
+	return f.apps[id].app, nil
+}
+
+func (f *fakePlatform) Application(_ context.Context, appID string) (inframan.Application, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, ok := f.apps[appID]
+	if !ok {
+		return inframan.Application{}, &sdk.Error{Status: 404, Message: "application not found"}
+	}
+	app := a.app
+	app.Services = append([]inframan.Service{}, a.app.Services...)
+	// The web service is the builder's, and has its address once a release
+	// of it served.
+	if f.servedLocked(a) {
+		app.Services = append(app.Services,
+			inframan.Service{ID: "svc-" + app.Name + "-api", Name: "api", Type: "web"},
+			inframan.Service{ID: "svc-" + app.Name + "-web", Name: "web", Type: "web", AutoDomainHost: f.hostOf(app.Name)})
+	}
+	return app, nil
+}
+
+func (f *fakePlatform) hostOf(name string) string {
+	if f.webHost != "" {
+		return f.webHost
+	}
+	return "web-" + name + ".prod-1234abcd.inframan.live"
+}
+
+func (f *fakePlatform) servedLocked(a *fakeApp) bool {
+	for i, sha := range f.gh.mergedSHAs(a.repo) {
+		if f.releaseStatusLocked(i, sha, false) == "succeeded" {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakePlatform) Agent(_ context.Context, serviceID string) (inframan.Agent, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.agentLooks[serviceID]++
+	if f.status != "" {
+		return inframan.Agent{ServiceID: serviceID, Status: f.status, StatusDetail: f.statusWhy}, nil
+	}
+	if f.agentLooks[serviceID] <= f.readyAfter {
+		return inframan.Agent{ServiceID: serviceID, Status: "not_released", StatusDetail: "No release of it has served yet."}, nil
+	}
+	return inframan.Agent{ServiceID: serviceID, Status: "ready"}, nil
+}
+
+func (f *fakePlatform) RunAgent(_ context.Context, serviceID, input string) (inframan.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.runAgentErr) > 0 {
+		err := f.runAgentErr[0]
+		f.runAgentErr = f.runAgentErr[1:]
+		return inframan.Run{}, err
+	}
+	script := success
+	if len(f.scripts) > 0 {
+		script = f.scripts[0]
+		f.scripts = f.scripts[1:]
+	}
+	r := &fakeRun{id: fmt.Sprintf("run-%d", len(f.runs)+1), service: serviceID, input: input, script: script}
+	f.runs = append(f.runs, r)
+	if f.loseOne {
+		f.loseOne = false
+		return inframan.Run{}, &sdk.Error{Status: 502, Message: "Bad Gateway"}
+	}
+	return inframan.Run{ID: r.id, Status: inframan.RunQueued}, nil
+}
+
+func (f *fakePlatform) runLocked(id string) (*fakeRun, error) {
+	for _, r := range f.runs {
+		if r.id == id {
+			return r, nil
+		}
+	}
+	return nil, &sdk.Error{Status: 404, Message: "This agent has no run of that ID"}
+}
+
+func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
+	out := inframan.Run{ID: r.id, Status: inframan.RunRunning}
+	if r.looks <= r.script.polls && !r.stopped {
+		return out
+	}
+	out.Status, out.Error, out.CostMicros = r.script.status, r.script.err, r.script.cost
+	if r.stopped {
+		out.Status = inframan.RunCancelled
+	}
+	if r.script.pr && out.Status == inframan.RunSucceeded {
+		if r.pr == nil {
+			repo := ""
+			for _, a := range f.apps {
+				for _, s := range a.app.Services {
+					if s.ID == r.service {
+						repo = a.repo
+					}
+				}
+			}
+			pr := f.gh.openPR(repo, r.script.files)
+			r.pr = &pr
+		}
+		out.PullRequest = r.pr
+	}
+	return out
+}
+
+func (f *fakePlatform) AgentRun(_ context.Context, runID string) (inframan.Run, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, err := f.runLocked(runID)
+	if err != nil {
+		return inframan.Run{}, err
+	}
+	r.looks++
+	return f.viewLocked(r), nil
+}
+
+func (f *fakePlatform) RunEvents(_ context.Context, runID string, offset int) ([]inframan.RunEvent, int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, err := f.runLocked(runID)
+	if err != nil {
+		return nil, offset, err
+	}
+	// The transcript grows as the run is looked at.
+	n := len(r.script.events)
+	if r.looks < r.script.polls && r.script.polls > 0 {
+		n = n * r.looks / r.script.polls
+	}
+	if offset >= n {
+		return nil, offset, nil
+	}
+	return append([]inframan.RunEvent{}, r.script.events[offset:n]...), n, nil
+}
+
+func (f *fakePlatform) StopRun(_ context.Context, runID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, err := f.runLocked(runID)
+	if err == nil {
+		r.stopped = true
+	}
+	return err
+}
+
+func (f *fakePlatform) FindRun(_ context.Context, serviceID, marker string) (inframan.Run, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := len(f.runs) - 1; i >= 0; i-- {
+		if r := f.runs[i]; r.service == serviceID && strings.Contains(r.input, marker) {
+			return f.viewLocked(r), true, nil
+		}
+	}
+	return inframan.Run{}, false, nil
+}
+
+func (f *fakePlatform) RememberRun(runID, serviceID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.remembered[runID] = serviceID
+}
+
+// releaseStatusLocked is the release of the i-th merge's status, the look
+// counted when look is set.
+func (f *fakePlatform) releaseStatusLocked(i int, sha string, look bool) string {
+	if look {
+		f.releaseLooks[sha]++
+	}
+	want := "succeeded"
+	if i < len(f.releases) {
+		want = f.releases[i]
+	}
+	if want == "never" || f.releaseLooks[sha] <= f.releaseAfter {
+		return "pending"
+	}
+	return want
+}
+
+func (f *fakePlatform) Releases(_ context.Context, appID string) ([]inframan.Release, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, ok := f.apps[appID]
+	if !ok {
+		return nil, &sdk.Error{Status: 404, Message: "application not found"}
+	}
+	out := []inframan.Release{}
+	shas := f.gh.mergedSHAs(a.repo)
+	for i := len(shas) - 1; i >= 0; i-- {
+		out = append(out, inframan.Release{Revision: i + 2, Commit: shas[i][:7], Status: f.releaseStatusLocked(i, shas[i], true)})
+	}
+	out = append(out, inframan.Release{Revision: 1, Status: "succeeded"})
+	return out, nil
+}
+
+func (f *fakePlatform) ReleaseFailure(_ context.Context, appID string, revision int) (string, error) {
+	return fmt.Sprintf("Release %d (Push (main, abc1234)) failed.\n\nService web: step \"Build image\" (build) failed.\nsrc/App.jsx: Unexpected token (12:4)\nnpm ERR! build failed\n", revision), nil
+}
+
+func (f *fakePlatform) Deactivate(context.Context, string) error { return nil }
+
+func (f *fakePlatform) inputs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, r := range f.runs {
+		out = append(out, r.input)
+	}
+	return out
+}
+
+// env is a project with an accepted spec and its first build queued, and
+// everything a build reaches.
+type env struct {
+	t       *testing.T
+	clock   *clock
+	st      *storefake.Store
+	gh      *fakeGitHub
+	pf      *fakePlatform
+	smoke   *httptest.Server
+	health  atomic.Int32 // what /api/health answers
+	asked   atomic.Value // the host the smoke stage asked
+	project store.Project
+	spec    store.Spec
+	build   store.Build
+	real    bool
+}
+
+const specMarkdown = "# Ana's Bakery\n\nCustomers order cakes online; Ana sees the orders.\n"
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{t: t, clock: newClock()}
+	e.health.Store(200)
+	e.st = storefake.New(e.clock.Now)
+	e.gh = newFakeGitHub()
+	e.pf = newFakePlatform(e.gh)
+	e.smoke = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			w.WriteHeader(200)
+		case "/api/health":
+			w.WriteHeader(int(e.health.Load()))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(e.smoke.Close)
+	ctx := context.Background()
+	u, _ := e.st.UpsertGoogleUser(ctx, "ana@bakery.example", "Ana", "sub-ana")
+	e.project, _ = e.st.CreateProject(ctx, u.ID, "Bakery")
+	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes, ordered online.", specMarkdown)
+	e.spec, _ = e.st.AcceptSpec(ctx, e.spec.ID)
+	var err error
+	e.build, err = e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: e.spec.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *env) config(worker string) Config {
+	cfg := Config{
+		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
+		PipelineID: "pl-rak", GitHubAppID: "3",
+		Now: e.clock.Now, Sleep: e.clock.Sleep,
+		HTTP: e.smoke.Client(),
+		SmokeURL: func(host, path string) string {
+			e.asked.Store(host)
+			return e.smoke.URL + path
+		},
+	}
+	if e.real {
+		cfg.Now, cfg.Sleep, cfg.Poll = nil, nil, time.Millisecond
+	}
+	return cfg
+}
+
+func (e *env) engine(worker string) *Engine {
+	return New(e.config(worker), e.st, e.pf, e.gh)
+}
+
+// runAll advances every build there is until none is left to claim, as
+// replicas would; it fails the test when a build stops short.
+func (e *env) runAll(eng *Engine) {
+	e.t.Helper()
+	for i := 0; i < 20; i++ {
+		ok, err := eng.RunOnce(context.Background())
+		if err != nil {
+			e.t.Fatalf("a build stopped short: %v", err)
+		}
+		if !ok {
+			return
+		}
+	}
+	e.t.Fatal("builds did not end")
+}
+
+func (e *env) reload() (store.Project, store.Build) {
+	e.t.Helper()
+	ctx := context.Background()
+	p, err := e.st.Project(ctx, e.project.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	b, err := e.st.Build(ctx, e.build.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return p, b
+}
+
+func (e *env) events(buildID string) []store.BuildEvent {
+	evs, err := e.st.BuildEvents(context.Background(), buildID, 0)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return evs
+}
+
+func (e *env) messages(buildID string) []string {
+	var out []string
+	for _, ev := range e.events(buildID) {
+		out = append(out, string(ev.Stage)+": "+ev.Message)
+	}
+	return out
+}
+
+func (e *env) builds() []store.Build {
+	bs, err := e.st.BuildsOf(context.Background(), e.project.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	// Oldest first.
+	for i, j := 0, len(bs)-1; i < j; i, j = i+1, j-1 {
+		bs[i], bs[j] = bs[j], bs[i]
+	}
+	return bs
+}
+
+func hasLine(lines []string, want string) bool {
+	for _, l := range lines {
+		if strings.Contains(l, want) {
+			return true
+		}
+	}
+	return false
+}

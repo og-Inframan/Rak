@@ -1,0 +1,198 @@
+// Package orchestrator turns a project's accepted spec or change request into
+// a running app: the build stages of store.BuildStage, resumable, on any
+// replica (docs/plans/rak-platform.md, C4).
+//
+// A build is claimed with a lease (Config.Lease), which every write of it
+// renews; a stage that waits writes the build every quarter of a lease, so a
+// replica that stops holding it lets another take it within a lease. Every
+// stage records what it made before the build moves on, and a stage begun
+// again finds what it made: a repository already there is RAK's own, an
+// application already made is returned by name, a run is found by the line
+// its input ends with, a merge by the pull request it merged.
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/og-inframan/rak/api/internal/githubapp"
+	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/store"
+)
+
+type Config struct {
+	// InfrastructureID is the Inframan infrastructure every project runs on.
+	InfrastructureID string
+	// Branch is the branch a project's repository releases from ("main").
+	Branch string
+	// Worker names this process in the builds it claims.
+	Worker string
+	// Poll is how often a waiting stage looks again (10 s).
+	Poll time.Duration
+	// PipelineID is the infrastructure's pipeline a project's application is
+	// linked to, and GitHubAppID the instance's record of the GitHub App on
+	// RAK's organization (get_github_app_status's id). Each empty is looked
+	// up by the platform.
+	PipelineID  string
+	GitHubAppID string
+
+	// Lease is how long a claim holds a build without a write (2 minutes).
+	Lease time.Duration
+	// Builds is how many builds this process advances at once (4).
+	Builds int
+	// BuilderWait, ReleaseWait and SmokeWait are how long the builder,
+	// release and smoke stages wait (20, 30 and 5 minutes).
+	BuilderWait time.Duration
+	ReleaseWait time.Duration
+	SmokeWait   time.Duration
+	// ProgressEvery is the least time between two progress lines of a run
+	// (5 s).
+	ProgressEvery time.Duration
+	// Fixes is how many fix builds a failed release may start, in a row (2).
+	Fixes int
+
+	// Now and Sleep are the clock (time.Now, and a timer that ctx ends).
+	Now   func() time.Time
+	Sleep func(ctx context.Context, d time.Duration) error
+	// HTTP is the client the smoke stage asks the app with (15 s time-out).
+	HTTP *http.Client
+	// SmokeURL is the address of path at the app's host
+	// ("https://<host><path>").
+	SmokeURL func(host, path string) string
+	// Log is where the engine says what went wrong (slog.Default()).
+	Log *slog.Logger
+}
+
+type Engine struct {
+	cfg    Config
+	store  store.Store
+	infra  inframan.Platform
+	github githubapp.GitHub
+}
+
+func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *Engine {
+	if cfg.Branch == "" {
+		cfg.Branch = "main"
+	}
+	if cfg.Worker == "" {
+		cfg.Worker = "rak"
+	}
+	if cfg.Poll <= 0 {
+		cfg.Poll = 10 * time.Second
+	}
+	if cfg.Lease <= 0 {
+		cfg.Lease = 2 * time.Minute
+	}
+	if cfg.Builds <= 0 {
+		cfg.Builds = 4
+	}
+	if cfg.BuilderWait <= 0 {
+		cfg.BuilderWait = 20 * time.Minute
+	}
+	if cfg.ReleaseWait <= 0 {
+		cfg.ReleaseWait = 30 * time.Minute
+	}
+	if cfg.SmokeWait <= 0 {
+		cfg.SmokeWait = 5 * time.Minute
+	}
+	if cfg.ProgressEvery <= 0 {
+		cfg.ProgressEvery = 5 * time.Second
+	}
+	if cfg.Fixes <= 0 {
+		cfg.Fixes = 2
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Sleep == nil {
+		cfg.Sleep = sleep
+	}
+	if cfg.HTTP == nil {
+		cfg.HTTP = &http.Client{Timeout: 15 * time.Second}
+	}
+	if cfg.SmokeURL == nil {
+		cfg.SmokeURL = func(host, path string) string { return "https://" + host + path }
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	return &Engine{cfg: cfg, store: st, infra: p, github: gh}
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// Run claims and advances builds until ctx ends, then waits for the builds it
+// is advancing to stop at their next step; it returns nil once ctx has ended.
+// A build it stops holding is resumed by whichever replica claims it next.
+func (e *Engine) Run(ctx context.Context) error {
+	// A slot is a build being advanced; one is taken before a claim.
+	slots := make(chan struct{}, e.cfg.Builds)
+	var running sync.WaitGroup
+	defer running.Wait()
+	for {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			return nil
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		b, ok, err := e.store.ClaimBuild(ctx, e.cfg.Worker, e.cfg.Lease)
+		if err != nil || !ok {
+			<-slots
+			if err != nil && ctx.Err() == nil {
+				e.cfg.Log.Error("orchestrator: claim a build", "err", err)
+			}
+			if e.cfg.Sleep(ctx, e.cfg.Poll) != nil {
+				return nil
+			}
+			continue
+		}
+		running.Add(1)
+		go func(b store.Build) {
+			defer func() { <-slots; running.Done() }()
+			if err := e.Advance(ctx, b); err != nil && ctx.Err() == nil {
+				e.cfg.Log.Error("orchestrator: a build stopped short; another claim resumes it", "build", b.ID, "stage", b.Stage, "err", err)
+			}
+		}(b)
+	}
+}
+
+// RunOnce claims one build and advances it until it ends or a step fails;
+// ok is false when there was none to claim.
+func (e *Engine) RunOnce(ctx context.Context) (ok bool, err error) {
+	b, ok, err := e.store.ClaimBuild(ctx, e.cfg.Worker, e.cfg.Lease)
+	if err != nil || !ok {
+		return false, err
+	}
+	return true, e.Advance(ctx, b)
+}
+
+// Advance advances a build this process has claimed, stage by stage, until
+// it has succeeded or failed. An error is a step that could not be taken now
+// (the store or a platform could not be reached): the build is left as it
+// was last written, for the next claim of it to resume.
+func (e *Engine) Advance(ctx context.Context, b store.Build) error {
+	// Every write of the build is fenced by this process's lease: one that
+	// stalled past it and was taken over writes nothing.
+	ctx = store.WithLeaseHolder(ctx, e.cfg.Worker)
+	w := &work{e: e, b: b, lastWrite: e.cfg.Now(), started: map[store.BuildStage]time.Time{}}
+	return w.run(ctx)
+}
+
+// errDone ends a build's work: it has succeeded or failed, and is written so.
+var errDone = errors.New("orchestrator: the build has ended")

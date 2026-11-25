@@ -1,0 +1,445 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/og-inframan/rak/api/internal/auth"
+	"github.com/og-inframan/rak/api/internal/planner"
+	"github.com/og-inframan/rak/api/internal/store"
+)
+
+// MaxMessage is the longest a customer's message may be, in characters.
+const MaxMessage = 4000
+
+// A conversation started again after the planner lost one is seeded with the
+// newest messages of the transcript, as many as fit.
+const (
+	SeedMessages = 20
+	SeedChars    = 6000
+	SeedHeader   = "Earlier in this conversation (it ended):"
+	// seedLine is the longest one message of the seed may be.
+	seedLine = 1500
+)
+
+// handlePostMessage takes a customer's message to the planner and streams the
+// answer as server-sent events: message (the customer's, kept), text and tool
+// as the planner answers, spec and change for what it proposed meanwhile, and
+// done (its answer, kept) or error.
+func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
+	u, _ := auth.UserFrom(r.Context())
+	pr := projectOf(r)
+	var body struct {
+		Text string `json:"text"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	switch {
+	case text == "" || !utf8.ValidString(text):
+		writeError(w, http.StatusBadRequest, "empty_message", "A message needs some text.")
+		return
+	case utf8.RuneCountInString(text) > MaxMessage:
+		writeError(w, http.StatusBadRequest, "message_too_long", fmt.Sprintf("A message can be %d characters at most.", MaxMessage))
+		return
+	}
+	ok, wait, err := s.limit.allow(r.Context(), u.ID)
+	if err != nil {
+		s.failed(w, "the customer's messages could not be counted", err)
+		return
+	}
+	if !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+		writeError(w, http.StatusTooManyRequests, "rate_limited",
+			fmt.Sprintf("You have sent %d messages in the last hour. Try again in %s.", s.cfg.MessagesPerHour, minutesWords(wait)))
+		return
+	}
+	msg, err := s.store.AddMessage(r.Context(), store.Message{ProjectID: pr.ID, Role: store.RoleUser, Text: text})
+	if err != nil {
+		s.failed(w, "a message could not be kept", err)
+		return
+	}
+
+	out := openStream(w)
+	out.send("message", map[string]any{"message": msg})
+	// The answer is the planner's whether or not the customer stays to read
+	// it: a closed tab does not end it, and its end is kept.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.cfg.AnswerTimeout)
+	defer cancel()
+	stop := out.keepAlive(s.cfg.Heartbeat)
+	defer stop()
+	s.relay(ctx, out, pr, msg)
+}
+
+func minutesWords(d time.Duration) string {
+	m := int((d + time.Minute - 1) / time.Minute)
+	if m <= 1 {
+		return "a minute"
+	}
+	return fmt.Sprintf("%d minutes", m)
+}
+
+// answer is what the planner said of one message.
+type answer struct {
+	text     strings.Builder
+	relayed  bool // a text or tool event was sent on
+	done     bool
+	cost     int64
+	errCode  string
+	errWords string
+}
+
+// relay sends the message to the project's conversation, and the answer on.
+func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg store.Message) {
+	props := s.proposalsNow(ctx, pr.ID)
+	conv, fresh, err := s.conversation(ctx, pr.ID)
+	if err != nil {
+		s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
+		return
+	}
+	prompt, seeded := msg.Text, false
+	if fresh {
+		prompt, seeded = s.seeded(ctx, pr.ID, msg)
+	}
+
+	var a *answer
+	restarted := false
+	for {
+		a = &answer{}
+		err = s.planner.Send(ctx, conv.ID, prompt, func(e planner.Event) { s.onEvent(ctx, out, pr.ID, a, props, e) })
+		if a.relayed {
+			break
+		}
+		if !restarted && lostConversation(err, a) {
+			// The planner no longer has the conversation (released again, idle,
+			// or full): another, told what was said.
+			restarted = true
+			s.log.Info("the planner's conversation is gone; starting another", "project", pr.ID, "conversation", conv.ID)
+			if err := s.store.EndConversation(ctx, conv.ID); err != nil {
+				s.log.Warn("a conversation could not be ended", "conversation", conv.ID, "error", err.Error())
+			}
+			if conv, err = s.newConversation(ctx, pr.ID); err != nil {
+				s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
+				return
+			}
+			prompt, seeded = s.seeded(ctx, pr.ID, msg)
+			continue
+		}
+		if seeded && (refusalCode(err) == "message_too_long" || a.errCode == "message_too_long") {
+			// The planner takes no message as long as the history and the
+			// message together: the message alone.
+			s.log.Warn("the planner refused a seeded message as too long; sending it alone", "project", pr.ID)
+			prompt, seeded = msg.Text, false
+			continue
+		}
+		break
+	}
+
+	s.sendProposals(ctx, out, pr.ID, props)
+	switch {
+	case a.done:
+		saved, err := s.store.AddMessage(ctx, store.Message{ProjectID: pr.ID, Role: store.RoleAssistant, Text: a.text.String()})
+		if err != nil {
+			s.log.Error("the planner's answer could not be kept", "project", pr.ID, "error", err.Error())
+			out.send("error", map[string]string{"code": "internal", "message": "The planner's answer could not be kept. Ask again in a moment."})
+			return
+		}
+		s.log.Info("the planner answered", "project", pr.ID, "conversation", conv.ID, "cost_micros", a.cost)
+		out.send("done", map[string]any{"message": saved})
+	case a.errCode != "":
+		s.answerFailed(ctx, out, pr.ID, a.errCode, a.errWords, nil)
+	case err != nil:
+		code, words := plannerRefusal(err)
+		s.answerFailed(ctx, out, pr.ID, code, words, err)
+	default:
+		s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner's answer ended before it was done. Ask again.", nil)
+	}
+}
+
+// lostConversation is a conversation the planner no longer has, or one that
+// has had all its messages.
+func lostConversation(err error, a *answer) bool {
+	if errors.Is(err, planner.ErrConversationNotFound) {
+		return true
+	}
+	switch refusalCode(err) {
+	case planner.CodeConversationNotFound, planner.CodeConversationFull:
+		return true
+	}
+	return a.errCode == planner.CodeConversationNotFound || a.errCode == planner.CodeConversationFull
+}
+
+func refusalCode(err error) string {
+	var api *planner.APIError
+	if errors.As(err, &api) {
+		return api.Code
+	}
+	return ""
+}
+
+// plannerRefusal is the code and sentence the customer is shown for a
+// planner that refused or could not be reached.
+func plannerRefusal(err error) (string, string) {
+	var api *planner.APIError
+	if errors.As(err, &api) {
+		code, words := api.Code, api.Message
+		if code == "" {
+			code = "planner_unavailable"
+		}
+		if words == "" || api.Code == "" {
+			words = "The planner could not answer. Try again in a moment."
+		}
+		return code, words
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "answer_timeout", "The planner took too long to answer. Ask again."
+	}
+	return "planner_unavailable", "The planner could not be reached. Try again in a moment."
+}
+
+func (s *Server) onEvent(ctx context.Context, out *stream, projectID string, a *answer, props *proposals, e planner.Event) {
+	// The planner went on after proposing: what it proposed is in the store.
+	if props.pending {
+		props.pending = false
+		s.sendProposals(ctx, out, projectID, props)
+	}
+	switch e.Kind {
+	case "text":
+		a.relayed = true
+		if a.text.Len() < 1<<20 {
+			a.text.WriteString(e.Delta)
+		}
+		out.send("text", map[string]string{"delta": e.Delta})
+	case "tool":
+		a.relayed = true
+		out.send("tool", map[string]string{"tool": e.Tool, "summary": e.Summary})
+		step := e.Summary
+		if step == "" {
+			step = e.Tool
+		}
+		if _, err := s.store.AddMessage(ctx, store.Message{ProjectID: projectID, Role: store.RoleTool, Text: step}); err != nil {
+			s.log.Warn("a planner's step could not be kept", "project", projectID, "error", err.Error())
+		}
+		if strings.HasSuffix(e.Tool, "propose_spec") || strings.HasSuffix(e.Tool, "propose_change") {
+			props.pending = true
+		}
+	case "done":
+		a.done, a.cost = true, e.CostMicros
+	case "error":
+		a.errCode, a.errWords = e.Code, e.Message
+		if a.errCode == "" {
+			a.errCode = "planner_failed"
+		}
+		if a.errWords == "" {
+			a.errWords = "The planner could not answer. Try again in a moment."
+		}
+	}
+}
+
+// answerFailed tells the customer why there is no answer, and keeps it in
+// the transcript.
+func (s *Server) answerFailed(ctx context.Context, out *stream, projectID, code, words string, err error) {
+	if err != nil {
+		s.log.Warn("the planner did not answer", "project", projectID, "code", code, "error", err.Error())
+	} else {
+		s.log.Info("the planner did not answer", "project", projectID, "code", code)
+	}
+	s.note(ctx, projectID, "The planner could not answer: "+words)
+	out.send("error", map[string]string{"code": code, "message": words})
+}
+
+// conversation is the project's current conversation, or a new one; fresh
+// says it is new.
+func (s *Server) conversation(ctx context.Context, projectID string) (store.Conversation, bool, error) {
+	c, err := s.store.CurrentConversation(ctx, projectID)
+	if err == nil {
+		return c, false, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return store.Conversation{}, false, err
+	}
+	c, err = s.newConversation(ctx, projectID)
+	return c, true, err
+}
+
+func (s *Server) newConversation(ctx context.Context, projectID string) (store.Conversation, error) {
+	id, err := s.planner.NewConversation(ctx)
+	if err != nil {
+		return store.Conversation{}, err
+	}
+	return s.store.AddConversation(ctx, projectID, id)
+}
+
+// seeded is the message as a new conversation is sent it: after what was said
+// before it, where anything was.
+func (s *Server) seeded(ctx context.Context, projectID string, msg store.Message) (string, bool) {
+	msgs, err := s.store.Messages(ctx, projectID, 200)
+	if err != nil {
+		s.log.Warn("the transcript could not be read to seed a conversation", "project", projectID, "error", err.Error())
+		return msg.Text, false
+	}
+	seed := Seed(msgs, msg.ID)
+	if seed == "" {
+		return msg.Text, false
+	}
+	return seed + "\n\n" + msg.Text, true
+}
+
+// Seed is what a conversation started again is told of the one before: the
+// customer's and the planner's newest messages before message before, at
+// most SeedMessages of them and SeedChars characters in all, the oldest left
+// out first and a long one cut. Nothing was said, it is "".
+func Seed(msgs []store.Message, before int64) string {
+	var lines []string
+	for _, m := range msgs {
+		if before > 0 && m.ID >= before {
+			continue
+		}
+		text := strings.TrimSpace(m.Text)
+		if text == "" {
+			continue
+		}
+		switch m.Role {
+		case store.RoleUser:
+			lines = append(lines, "Customer: "+cut(text, seedLine))
+		case store.RoleAssistant:
+			lines = append(lines, "Planner: "+cut(text, seedLine))
+		}
+	}
+	if len(lines) > SeedMessages {
+		lines = lines[len(lines)-SeedMessages:]
+	}
+	budget := SeedChars - utf8.RuneCountInString(SeedHeader)
+	first := len(lines)
+	for i := len(lines) - 1; i >= 0; i-- {
+		n := utf8.RuneCountInString(lines[i]) + 2 // and the blank line before it
+		if n > budget {
+			break
+		}
+		budget -= n
+		first = i
+	}
+	lines = lines[first:]
+	if len(lines) == 0 {
+		return ""
+	}
+	return SeedHeader + "\n\n" + strings.Join(lines, "\n\n")
+}
+
+func cut(s string, max int) string {
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:max-1]) + "…"
+}
+
+// proposals is the project's newest spec and change request as the customer
+// has been shown them: one proposed while the planner answers is new.
+type proposals struct {
+	specID, changeID string
+	// pending says the planner proposed something whose result is not read
+	// yet.
+	pending bool
+}
+
+func (s *Server) proposalsNow(ctx context.Context, projectID string) *proposals {
+	p := &proposals{}
+	if spec, err := s.store.LatestSpec(ctx, projectID); err == nil {
+		p.specID = spec.ID
+	}
+	if change, err := s.store.LatestChange(ctx, projectID); err == nil {
+		p.changeID = change.ID
+	}
+	return p
+}
+
+// sendProposals sends a spec or change the planner proposed since they were
+// last read, the newest by when it was made.
+func (s *Server) sendProposals(ctx context.Context, out *stream, projectID string, p *proposals) {
+	if spec, err := s.store.LatestSpec(ctx, projectID); err == nil && spec.ID != p.specID {
+		p.specID = spec.ID
+		if spec.Status == store.SpecProposed {
+			out.send("spec", map[string]any{"spec": spec})
+		}
+	}
+	if change, err := s.store.LatestChange(ctx, projectID); err == nil && change.ID != p.changeID {
+		p.changeID = change.ID
+		if change.Status == store.ChangeProposed {
+			out.send("change", map[string]any{"change": change})
+		}
+	}
+}
+
+// stream writes server-sent events to the customer, each flushed as it is
+// written. A customer who is gone is written to no more.
+type stream struct {
+	mu   sync.Mutex
+	w    http.ResponseWriter
+	rc   *http.ResponseController
+	lost bool
+}
+
+func openStream(w http.ResponseWriter) *stream {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-cache, no-transform")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	s := &stream{w: w, rc: http.NewResponseController(w)}
+	s.write(": open\n\n")
+	return s
+}
+
+func (s *stream) send(event string, data any) {
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	s.write("event: " + event + "\ndata: " + string(encoded) + "\n\n")
+}
+
+func (s *stream) write(frame string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lost {
+		return
+	}
+	_ = s.rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	_, err := io.WriteString(s.w, frame)
+	if err == nil {
+		err = s.rc.Flush()
+	}
+	if err != nil {
+		s.lost = true
+	}
+}
+
+// keepAlive writes a comment every so often until stop is called.
+func (s *stream) keepAlive(every time.Duration) (stop func()) {
+	done := make(chan struct{})
+	var once sync.Once
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				s.write(": keep-alive\n\n")
+			}
+		}
+	}()
+	return func() { once.Do(func() { close(done) }) }
+}

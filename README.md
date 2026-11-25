@@ -1,1 +1,52 @@
-# Rak
+# RAK
+
+A small business tells RAK what it needs, in a chat. RAK's planner writes
+what to build, the customer presses **Build it**, and an Opus 5.5 builder
+agent on Inframan writes the app — a React frontend, a Go API and a Postgres
+database — into a repository of its own. RAK merges the builder's pull
+request, Inframan releases it, and the app is live at its own HTTPS address.
+
+RAK is an application on Inframan, and calls Inframan through the open-source
+[inframan-go](https://github.com/inframan-tech/inframan-go) SDK, signed in as
+a service account with its cloud identity and no stored key.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `inframan.yaml` | RAK on Inframan: `web`, `api`, `mcp`, the `planner` agent and Postgres |
+| `web/` | the web app (React and Vite, served by nginx, which proxies `/api/` to the api) |
+| `api/` | the backend (Go): sign-in, projects, the chat relay to the planner, and the orchestrator that turns an accepted spec into a running app; `cmd/mcp` is the MCP server the planner calls |
+| `api/internal/template/files/` | what every customer repository starts with: the builder agent alone |
+| `planner/AGENT.md` | the planner's instructions |
+| `evals/` | 15 briefs and a runner that builds each one for real (about $3 a brief: approve before running) |
+
+```
+customer ─▶ web ─/api─▶ api ─▶ planner (agent) ─MCP─▶ mcp
+                         │
+                         ├─▶ Inframan (inframan-go, as the rak-api service account)
+                         └─▶ GitHub (RAK's GitHub App): repositories, merges
+```
+
+## Develop
+
+```sh
+cd api && go test ./...            # with RAK_TEST_DATABASE_URL for the store and web tests
+cd web && npm ci && npm test && npm run build
+cd evals && go run . --dry-run      # checks the briefs; spends nothing
+```
+
+## Before it goes live
+
+1. A GitHub organization for customer repositories, with Inframan's GitHub App
+   installed on all its repositories, and RAK's own GitHub App (repository
+   create, contents, pull requests, merge) installed there.
+2. A Google OAuth client for RAK's sign-in.
+3. On Inframan's Prod: a pipeline named `rak` with no steps, for customer apps.
+4. The api's cloud identity (its Settings → Identity on Inframan), then that
+   account added as a service account in Inframan's Settings → Members, and
+   verified.
+5. The settings `inframan.yaml` leaves empty, and the secrets it names.
+6. A spend limit on the Anthropic workspace.
+
+The design and its contracts: Inframan's `docs/plans/rak-platform.md`.

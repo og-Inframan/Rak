@@ -1,0 +1,168 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { USER, json, mockFetch, project, renderApp } from '../test/helpers.jsx';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const signedOut = () => json({ error: 'Sign in.', code: 'unauthenticated' }, { status: 401 });
+
+describe('the landing page', () => {
+  it('says what RAK does in three steps, with Google sign-in', async () => {
+    mockFetch({ 'GET /api/me': signedOut(), 'GET /api/auth/config': json({ google: true, dev_login: false }) });
+    renderApp('/');
+    expect(await screen.findByRole('heading', { level: 1, name: /built for you/ })).toBeInTheDocument();
+    const steps = within(screen.getByRole('list'));
+    expect(steps.getAllByRole('listitem').map((li) => li.querySelector('h3').textContent)).toEqual([
+      'Tell us what you need',
+      'We write a plan you approve',
+      'Your app is live',
+    ]);
+    const google = await screen.findByRole('link', { name: 'Continue with Google' });
+    expect(google).toHaveAttribute('href', '/api/auth/google/start?next=%2Fprojects');
+    expect(screen.queryByRole('form', { name: 'Development sign-in' })).not.toBeInTheDocument();
+  });
+
+  it('offers the development sign-in where the backend allows it, and signs in with it', async () => {
+    const { calls } = mockFetch({
+      'GET /api/me': signedOut(),
+      'GET /api/auth/config': json({ google: false, dev_login: true }),
+      'POST /api/auth/dev-login': json({ user: USER }),
+      'GET /api/projects': json({ projects: [] }),
+    });
+    const user = userEvent.setup();
+    renderApp('/');
+    const form = await screen.findByRole('form', { name: 'Development sign-in' });
+    expect(screen.queryByRole('link', { name: 'Continue with Google' })).not.toBeInTheDocument();
+    await user.type(within(form).getByLabelText('Email'), 'rosie@example.com');
+    await user.type(within(form).getByLabelText('Name'), 'Rosie Baker');
+    await user.click(within(form).getByRole('button', { name: 'Sign in' }));
+
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post.url).toBe('/api/auth/dev-login');
+    expect(post.body).toEqual({ email: 'rosie@example.com', name: 'Rosie Baker' });
+    expect(post.headers.get('X-RAK')).toBe('1');
+    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects');
+  });
+
+  it('sends a signed-in person to their projects', async () => {
+    mockFetch({ 'GET /api/me': json({ user: USER }), 'GET /api/projects': json({ projects: [] }) });
+    renderApp('/');
+    expect(await screen.findByRole('heading', { name: 'Projects' })).toBeInTheDocument();
+  });
+});
+
+describe('signing in', () => {
+  it('a signed-out visit to a project goes to sign-in, which keeps where it was going', async () => {
+    mockFetch({ 'GET /api/me': signedOut(), 'GET /api/auth/config': json({ google: true, dev_login: false }) });
+    renderApp('/projects/p1');
+    expect(await screen.findByRole('heading', { name: 'Sign in to RAK' })).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/signin?next=%2Fprojects%2Fp1');
+    expect(await screen.findByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
+      'href',
+      '/api/auth/google/start?next=%2Fprojects%2Fp1',
+    );
+  });
+
+  it('a 401 from the api sends the person to sign in', async () => {
+    mockFetch({
+      'GET /api/me': json({ user: USER }),
+      'GET /api/projects': json({ error: 'Your session ended.', code: 'unauthenticated' }, { status: 401 }),
+      'GET /api/auth/config': json({ google: true, dev_login: false }),
+    });
+    renderApp('/projects');
+    expect(await screen.findByRole('heading', { name: 'Sign in to RAK' })).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/signin?next=%2Fprojects');
+  });
+
+  it('never sends a person to another site after signing in', async () => {
+    mockFetch({ 'GET /api/me': signedOut(), 'GET /api/auth/config': json({ google: true, dev_login: false }) });
+    renderApp('/signin?next=//evil.example.com');
+    expect(await screen.findByRole('link', { name: 'Continue with Google' })).toHaveAttribute(
+      'href',
+      '/api/auth/google/start?next=%2Fprojects',
+    );
+  });
+});
+
+describe('the projects page', () => {
+  it('lists each project with its status and live link', async () => {
+    mockFetch({
+      'GET /api/me': json({ user: USER }),
+      'GET /api/projects': json({
+        projects: [
+          project({ id: 'p1', name: "Rosie's Bakery", status: 'live', live_url: 'https://web-rosies-bakery.example.live' }),
+          project({ id: 'p2', name: 'Salon bookings', status: 'building' }),
+          project({ id: 'p3', name: 'Stock', status: 'chatting' }),
+        ],
+      }),
+    });
+    renderApp('/projects');
+    const bakery = (await screen.findByRole('link', { name: "Rosie's Bakery" })).closest('li');
+    expect(within(bakery).getByText('Live')).toBeInTheDocument();
+    expect(within(bakery).getByRole('link', { name: /web-rosies-bakery\.example\.live/ })).toHaveAttribute(
+      'href',
+      'https://web-rosies-bakery.example.live/',
+    );
+    const salon = screen.getByRole('link', { name: 'Salon bookings' }).closest('li');
+    expect(within(salon).getByText('Building')).toBeInTheDocument();
+    expect(within(salon).getByText('Not live yet')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Stock' })).toHaveAttribute('href', '/projects/p3');
+  });
+
+  it('New project asks a name, creates it and opens it', async () => {
+    const { calls } = mockFetch({
+      'GET /api/me': json({ user: USER }),
+      'GET /api/projects': json({ projects: [] }),
+      'POST /api/projects': json({ project: project({ id: 'p9', name: 'Cake orders' }) }, { status: 201 }),
+      'GET /api/projects/p9': json({ project: project({ id: 'p9', name: 'Cake orders' }), builds: [] }),
+      'GET /api/projects/p9/messages': json({ messages: [] }),
+    });
+    const user = userEvent.setup();
+    renderApp('/projects');
+    await screen.findByText('No projects yet');
+    await user.click(screen.getAllByRole('button', { name: 'New project' })[0]);
+    const dialog = screen.getByRole('dialog', { name: 'New project' });
+    await user.type(within(dialog).getByLabelText('Project name'), 'Cake orders');
+    await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
+
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post.body).toEqual({ name: 'Cake orders' });
+    expect(post.headers.get('X-RAK')).toBe('1');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p9'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Cake orders' })).toBeInTheDocument();
+  });
+
+  it('shows a refusal to make another project in the dialog', async () => {
+    mockFetch({
+      'GET /api/me': json({ user: USER }),
+      'GET /api/projects': json({ projects: [] }),
+      'POST /api/projects': json({ error: 'You can have 5 projects.', code: 'too_many_projects' }, { status: 409 }),
+    });
+    const user = userEvent.setup();
+    renderApp('/projects');
+    await screen.findByText('No projects yet');
+    await user.click(screen.getAllByRole('button', { name: 'New project' })[0]);
+    const dialog = screen.getByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Project name'), 'Sixth');
+    await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('You can have 5 projects.');
+  });
+
+  it('says so when the projects do not load, with Try again', async () => {
+    let n = 0;
+    mockFetch({
+      'GET /api/me': json({ user: USER }),
+      'GET /api/projects': () =>
+        n++ === 0 ? json({ error: 'RAK is restarting.', code: 'unavailable' }, { status: 503 }) : json({ projects: [] }),
+    });
+    const user = userEvent.setup();
+    renderApp('/projects');
+    expect(await screen.findByRole('alert')).toHaveTextContent('RAK is restarting.');
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No projects yet')).toBeInTheDocument();
+  });
+});
