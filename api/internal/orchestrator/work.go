@@ -298,9 +298,15 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 		}
 		// Build with this design gave it its spec as it failed: the
 		// customer's build has failed, and the project says so.
-		return w.updateProject(ctx, func(p *store.Project) {
+		if err := w.updateProject(ctx, func(p *store.Project) {
 			p.Status, p.Error = store.ProjectFailed, sentence
-		})
+		}); err != nil {
+			return err
+		}
+		if notice, err := w.failedNotice(ctx, sentence, true, nil); err == nil {
+			w.notify(ctx, notice)
+		}
+		return nil
 	}
 	first, err := w.firstBuild(ctx)
 	if err != nil {
@@ -336,7 +342,11 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 	if err := w.event(ctx, "%s", sentence); err != nil {
 		return err
 	}
-	return w.finish(ctx, next)
+	notice, err := w.failedNotice(ctx, sentence, first, next)
+	if err != nil {
+		return err
+	}
+	return w.finish(ctx, next, notice)
 }
 
 // permanent says a platform's answer will be the same when asked again: a
@@ -1076,7 +1086,11 @@ func (w *work) done(ctx context.Context) error {
 	if err := w.event(ctx, "%s", said); err != nil {
 		return err
 	}
-	if err := w.finish(ctx, next); err != nil {
+	notice, err := w.liveNotice(ctx, live, next)
+	if err != nil {
+		return err
+	}
+	if err := w.finish(ctx, next, notice); err != nil {
 		return err
 	}
 	return errDone

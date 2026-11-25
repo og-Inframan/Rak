@@ -35,6 +35,10 @@ type memStore struct {
 	builds        map[string]store.Build
 	leases        map[string]lease
 	events        []store.BuildEvent
+
+	// noticeKeys is the message each notice's key was kept as, by project
+	// and key (memstore_notices.go).
+	noticeKeys map[[2]string]int64
 }
 
 type session struct {
@@ -878,6 +882,12 @@ func (s *memStore) BuildEvents(_ context.Context, buildID string, afterID int64)
 func (s *memStore) FinishBuildAndQueue(_ context.Context, finished store.Build, next store.Build) (store.Build, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.finishBuild(finished, next, nil)
+}
+
+// finishBuild is FinishBuildAndQueue, and FinishBuildAndNotify with a notice
+// (memstore_notices.go), under the lock.
+func (s *memStore) finishBuild(finished store.Build, next store.Build, notice store.NoticeFunc) (store.Build, error) {
 	switch finished.Status {
 	case store.BuildSucceeded, store.BuildFailed, store.BuildCancelled:
 	default:
@@ -915,10 +925,27 @@ func (s *memStore) FinishBuildAndQueue(_ context.Context, finished store.Build, 
 	if err != nil {
 		return store.Build{}, err
 	}
+	was, held := s.leases[finished.ID]
 	s.builds[finished.ID] = finished
 	delete(s.leases, finished.ID)
-	if next.Kind == "" {
-		return store.Build{}, nil
+	var made store.Build
+	if next.Kind != "" {
+		if made, err = s.insertBuild(next); err != nil {
+			s.builds[finished.ID] = old
+			if held {
+				s.leases[finished.ID] = was
+			}
+			return store.Build{}, err
+		}
 	}
-	return s.insertBuild(next)
+	if err := s.keepNoticeOf(finished.ProjectID, made, notice); err != nil {
+		// One step: nothing of it is kept.
+		s.builds[finished.ID] = old
+		if held {
+			s.leases[finished.ID] = was
+		}
+		delete(s.builds, made.ID)
+		return store.Build{}, err
+	}
+	return made, nil
 }

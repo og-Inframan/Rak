@@ -116,7 +116,20 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// handleMessages is the project's transcript: its newest MaxTranscript
+// messages, or with after (a message's ID) the messages after it, oldest
+// first (store.MaxMessagesAfter at most; page on with the last one's ID),
+// and with kind those of a kind alone: what the web app reads for the
+// notices written while it shows the project (messages_after.go).
 func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
+	after, kind, ok := messagesAfterOf(w, r)
+	if !ok {
+		return
+	}
+	if after != nil {
+		s.messagesAfter(w, r, *after, kind)
+		return
+	}
 	msgs, err := s.store.Messages(r.Context(), projectOf(r).ID, MaxTranscript)
 	if err != nil {
 		s.failed(w, "messages could not be read", err)

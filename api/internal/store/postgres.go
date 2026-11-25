@@ -579,6 +579,8 @@ func checkMessage(m *Message) error {
 		card, role = &AnswersCard{}, RoleUser
 	case KindChoice:
 		card, role = &ChoiceCard{}, RoleUser
+	case KindNotice:
+		card, role = &NoticeCard{}, RoleAssistant
 	default:
 		return fmt.Errorf("store: %q is no message kind", m.Kind)
 	}
@@ -1234,6 +1236,11 @@ var ErrGivenASpec = fmt.Errorf("%w: the build was given a spec while it waited; 
 // returned is the one made, Build{} where none was. With WithLeaseHolder it
 // fences as UpdateBuild does.
 func (p *Postgres) FinishBuildAndQueue(ctx context.Context, finished Build, next Build) (Build, error) {
+	return p.finishBuild(ctx, finished, next, nil)
+}
+
+// finishBuild is FinishBuildAndQueue, and FinishBuildAndNotify with a notice.
+func (p *Postgres) finishBuild(ctx context.Context, finished Build, next Build, notice NoticeFunc) (Build, error) {
 	switch finished.Status {
 	case BuildSucceeded, BuildFailed, BuildCancelled:
 	default:
@@ -1284,14 +1291,13 @@ func (p *Postgres) FinishBuildAndQueue(ctx context.Context, finished Build, next
 			return Build{}, err
 		}
 	}
-	if next.Kind == "" {
-		if err := tx.Commit(ctx); err != nil {
-			return Build{}, mapErr(err)
+	var made Build
+	if next.Kind != "" {
+		if made, err = insertBuild(ctx, tx, next); err != nil {
+			return Build{}, err
 		}
-		return Build{}, nil
 	}
-	made, err := insertBuild(ctx, tx, next)
-	if err != nil {
+	if err := keepNoticeOf(ctx, tx, projectID, made, notice); err != nil {
 		return Build{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
