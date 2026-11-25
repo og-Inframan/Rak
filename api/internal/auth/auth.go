@@ -59,7 +59,7 @@ type Config struct {
 type Auth struct {
 	cfg    Config
 	store  store.Store
-	google *provider
+	google *Provider
 	log    *slog.Logger
 }
 
@@ -82,8 +82,7 @@ func New(cfg Config, st store.Store) *Auth {
 	}
 	a := &Auth{cfg: cfg, store: st, log: cfg.Logger}
 	if cfg.GoogleClientID != "" {
-		a.google = &provider{issuer: cfg.Issuer, clientID: cfg.GoogleClientID, clientSecret: cfg.GoogleClientSecret,
-			http: cfg.HTTPClient, now: cfg.Now}
+		a.google = NewProvider(cfg.Issuer, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.HTTPClient, cfg.Now)
 	}
 	return a
 }
@@ -111,7 +110,7 @@ func (a *Auth) handleGoogleStart(w http.ResponseWriter, r *http.Request) {
 		a.signInFailed(w, r, failNotConfigured, nil)
 		return
 	}
-	d, err := a.google.discovery(r.Context())
+	d, err := a.google.Discovery(r.Context())
 	if err != nil {
 		a.signInFailed(w, r, failUnreachable, err)
 		return
@@ -212,7 +211,7 @@ func (a *Auth) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 		a.signInFailed(w, r, failState, errors.New("the callback came with no code"))
 		return
 	}
-	idToken, err := a.google.exchange(r.Context(), code, st.Verifier, a.redirectURI())
+	idToken, err := a.google.Exchange(r.Context(), code, st.Verifier, a.redirectURI())
 	if err != nil {
 		a.signInFailed(w, r, failRefused, err)
 		return
