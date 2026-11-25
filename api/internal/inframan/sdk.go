@@ -1,6 +1,7 @@
 package inframan
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -440,7 +441,9 @@ func (r runAnswer) run() Run {
 		pr := r.PullRequest.pullRequest()
 		out.PullRequest = &pr
 	}
-	if len(r.PullRequests) > 0 {
+	// A platform that lists a run's pull requests writes the list whatever
+	// it holds, [] for none; one from before writes no such key.
+	if raw := bytes.TrimSpace(r.PullRequests); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 		out.SeveralPRs = true
 		var all []prAnswer
 		if json.Unmarshal(r.PullRequests, &all) == nil {

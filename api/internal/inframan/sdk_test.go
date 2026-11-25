@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -644,6 +645,74 @@ func TestARouteTheSDKHasIsLeftToIt(t *testing.T) {
 	for name := range routes {
 		if _, ok := sdk.RouteOf(name); !ok {
 			t.Errorf("%s is not registered", name)
+		}
+	}
+}
+
+// A run read from a platform that lists a run's pull requests (the release
+// that opens a run's next once the one before is merged) says so, whatever
+// it lists; one from before says nothing of them, and neither does a null.
+func TestARunSaysWhetherThePlatformTakesSeveralPullRequests(t *testing.T) {
+	read := func(t *testing.T, edit func(v map[string]any)) Run {
+		t.Helper()
+		f, p := newPlatform(t)
+		v := runView("run-1", "running")
+		edit(v)
+		f.answer("GET", "/v1/capabilities/agents/svc-builder/runs/run-1", 200, map[string]any{"run": v})
+		p.RememberRun("run-1", "svc-builder")
+		run, err := p.AgentRun(context.Background(), "run-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	pr := func(n, seq int, state string) map[string]any {
+		return map[string]any{"number": n, "url": fmt.Sprintf("https://github.com/rak-apps/bakery/pull/%d", n),
+			"branch": "inframan/agent-steps-bakery-1234abcd", "title": fmt.Sprintf("Step %d: …", seq+1), "state": state, "seq": seq}
+	}
+	if run := read(t, func(map[string]any) {}); run.SeveralPRs || run.PullRequests != nil {
+		t.Errorf("a platform from before: %+v", run)
+	}
+	if run := read(t, func(v map[string]any) { v["pull_requests"] = nil }); run.SeveralPRs {
+		t.Errorf("a null list read as the platform's: %+v", run)
+	}
+	if run := read(t, func(v map[string]any) { v["pull_requests"] = []any{} }); !run.SeveralPRs || len(run.PullRequests) != 0 {
+		t.Errorf("an empty list: %+v", run)
+	}
+	run := read(t, func(v map[string]any) {
+		v["pull_request"] = pr(13, 2, "open")
+		v["pull_requests"] = []any{pr(13, 2, "open"), pr(12, 1, "merged")}
+	})
+	want := []PullRequest{
+		{Number: 13, URL: "https://github.com/rak-apps/bakery/pull/13", Branch: "inframan/agent-steps-bakery-1234abcd", State: "open", Title: "Step 3: …", Seq: 2},
+		{Number: 12, URL: "https://github.com/rak-apps/bakery/pull/12", Branch: "inframan/agent-steps-bakery-1234abcd", State: "merged", Title: "Step 2: …", Seq: 1},
+	}
+	if !run.SeveralPRs || !reflect.DeepEqual(run.PullRequests, want) || run.PullRequest == nil || run.PullRequest.Number != 13 {
+		t.Errorf("a run of two pull requests: %+v", run)
+	}
+}
+
+// The builder's application is made in RAK's namespace, which
+// create_application is told; an application in its own name's is not.
+func TestCreateApplicationInANamespaceNamesIt(t *testing.T) {
+	for _, tc := range []struct {
+		namespace string
+		sent      any
+	}{{"rak", "rak"}, {"bakery-builder", nil}, {"", nil}} {
+		f, p := newPlatform(t)
+		f.answer("GET", "/v1/capabilities/applications", 200, []any{})
+		f.answer("GET", "/v1/capabilities/github/status", 200, githubStatus())
+		f.answer("GET", "/v1/capabilities/pipelines", 200, []any{pipeline("pl-rak", "rak", "push", "main", 0)})
+		f.answer("POST", "/v1/capabilities/applications", 200, map[string]any{"applications": []any{fullApp("app-1")}})
+		f.answer("GET", "/v1/capabilities/applications/app-1", 200, fullApp("app-1"))
+		in := bakery
+		in.Name, in.Namespace = "bakery-builder", tc.namespace
+		if _, err := p.CreateApplication(context.Background(), in); err != nil {
+			t.Fatal(err)
+		}
+		body := f.body("POST", "/v1/capabilities/applications")
+		if got := body["namespace"]; !reflect.DeepEqual(got, tc.sent) {
+			t.Errorf("namespace %q: create_application was sent %v", tc.namespace, got)
 		}
 	}
 }
