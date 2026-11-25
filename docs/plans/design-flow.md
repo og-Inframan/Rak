@@ -157,6 +157,16 @@ planner can act on; none builds anything.
 Stages, in order: `repo` → `app` → `builder` → **`go`** → `run` →
 `pull_request` → `merge` → `release` → `smoke` → `done`.
 
+- **A project is named from its plan.** It is made with the customer's
+  first words as its name ("a website for a jewellery store"), and its slug
+  names everything made for it: the repository, the applications, the RAK
+  Kit key in the template and the address (`web-<slug>…`). So `repo`, while
+  the project has no repository, first renames it from its plan's title
+  (`RenameProjectSlug`): the build's spec, or the background build's newest
+  proposed spec; the name becomes the title, the slug the title's
+  `SlugBase` and a random suffix, as at creation. With no spec, or a title
+  it is named already, nothing changes; once the repository exists the
+  store refuses a rename, so a retry or an older project keeps its name.
 - **The background build** is an `initial` build with `SpecID` "". `repo`
   makes the repository from the template **with the starter app** (below)
   and no SPEC.md; `app` makes the project's **two** Inframan applications

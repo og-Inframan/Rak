@@ -644,7 +644,7 @@ func TestAFirstBuildAgainWritesOnlyTheSpec(t *testing.T) {
 	e.gh.repos["rak-apps/bakery"].files["inframan.yaml"] = []byte("application: bakery\nservices:\n  builder: {}\n  web: {}\n")
 	e.gh.mu.Unlock()
 	ctx := context.Background()
-	sp, _ := e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes.", "# Ana's Bakery, again\n", nil)
+	sp, _ := e.st.ProposeSpec(ctx, e.project.ID, "Bakery", "Cakes.", "# Ana's Bakery, again\n", nil)
 	sp, _ = e.st.AcceptSpec(ctx, sp.ID)
 	b, err := e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: sp.ID})
 	if err != nil {

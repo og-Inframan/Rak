@@ -172,6 +172,63 @@ func (s *Store) CreateProject(_ context.Context, userID, name string) (store.Pro
 	return *p, nil
 }
 
+// slugHasBase says whether slug is one the fake makes of base: base, or
+// base-N.
+func slugHasBase(slug, base string) bool {
+	if slug == base {
+		return true
+	}
+	rest, ok := strings.CutPrefix(slug, base+"-")
+	if !ok || rest == "" {
+		return false
+	}
+	for _, r := range rest {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// RenameProjectSlug is Postgres's: the name written and the slug made from
+// it while the project has no repository, the slug kept where it is of the
+// name already, ErrConflict once it has one.
+func (s *Store) RenameProjectSlug(_ context.Context, projectID, name string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("RenameProjectSlug"); err != nil {
+		return store.Project{}, err
+	}
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		return store.Project{}, errors.New("storefake: a project needs a name")
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.Project{}, store.ErrNotFound
+	}
+	if p.RepoFullName != "" {
+		return store.Project{}, fmt.Errorf("%w: the project has its repository, %s, and keeps its slug", store.ErrConflict, p.RepoFullName)
+	}
+	base := slugOf(name)
+	if !slugHasBase(p.Slug, base) {
+		slug := base
+		for n := 2; ; n++ {
+			taken := false
+			for _, o := range s.projects {
+				taken = taken || (o.ID != p.ID && o.Slug == slug)
+			}
+			if !taken {
+				break
+			}
+			slug = base + "-" + itoa(n)
+		}
+		p.Slug = slug
+	}
+	p.Name, p.UpdatedAt = name, s.now()
+	return *p, nil
+}
+
 func itoa(n int) string {
 	if n < 10 {
 		return string(rune('0' + n))

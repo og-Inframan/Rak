@@ -128,6 +128,40 @@ describe("a project's state", () => {
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1')).toHaveLength(2));
   });
 
+  it('a project named from its plan is shown by its new name once it is read again', async () => {
+    // Made with the customer's first words; RAK names it from the plan's
+    // title before its repository is made (the orchestrator's repo stage).
+    const running = build({ status: 'running', stage: 'repo' });
+    let reads = 0;
+    const { calls } = mockFetch(
+      routes(
+        () => {
+          reads += 1;
+          return reads === 1
+            ? json({
+                project: project({ name: 'a website for a jewellery store', slug: 'a-website-for-a-jewellery-pgo5m', status: 'building' }),
+                spec: spec({ title: 'Snip & Shine', status: 'accepted' }),
+                build: running,
+                builds: [running],
+              })
+            : json({
+                project: project({ name: 'Snip & Shine', slug: 'snip-shine-k3m9q', status: 'live', live_url: LIVE }),
+                spec: spec({ title: 'Snip & Shine', status: 'accepted' }),
+                builds: [build({ status: 'succeeded', stage: 'done' })],
+              });
+        },
+        {
+          'GET /api/projects/p1/builds/b1/events': json({ build: build({ status: 'succeeded', stage: 'done' }), events: [] }),
+        },
+      ),
+    );
+    renderApp('/projects/p1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'a website for a jewellery store' })).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1')).toHaveLength(2));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Snip & Shine' })).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('Snip & Shine · RAK'));
+  });
+
   it('a project that is not there says so', async () => {
     mockFetch({
       'GET /api/me': json({ user: USER }),

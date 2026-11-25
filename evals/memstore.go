@@ -194,6 +194,43 @@ func (s *memStore) ProjectsOf(_ context.Context, userID string) ([]store.Project
 	return out, nil
 }
 
+// RenameProjectSlug is Postgres's: the name written and the slug made from
+// it while the project has no repository, as Postgres makes one (a random
+// suffix: an eval's repository and applications are named so, and must not
+// meet an earlier run's, which CreateProject's run stamp kept apart); the
+// slug kept where it is of the name already; ErrConflict once it has one.
+func (s *memStore) RenameProjectSlug(_ context.Context, projectID, name string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		return store.Project{}, fmt.Errorf("memstore: a project needs a name")
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.Project{}, store.ErrNotFound
+	}
+	if p.RepoFullName != "" {
+		return store.Project{}, fmt.Errorf("%w: the project has its repository, %s, and keeps its slug", store.ErrConflict, p.RepoFullName)
+	}
+	if base := store.SlugBase(name); !store.SlugHasBase(p.Slug, base) {
+		taken := map[string]bool{}
+		for _, o := range s.projects {
+			if o.ID != p.ID {
+				taken[o.Slug] = true
+			}
+		}
+		slug := store.NewSlug(base)
+		for taken[slug] {
+			slug = store.NewSlug(base)
+		}
+		p.Slug = slug
+	}
+	p.Name, p.UpdatedAt = name, s.now()
+	s.projects[p.ID] = p
+	return p, nil
+}
+
 func (s *memStore) UpdateProject(_ context.Context, p store.Project) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

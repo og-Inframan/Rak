@@ -357,7 +357,7 @@ func (p *Postgres) createProject(ctx context.Context, userID, name string, max i
 	}
 	base := SlugBase(name)
 	for attempt := 0; ; attempt++ {
-		pr, err := p.insertProject(ctx, userID, name, base+"-"+slugSuffix(), max)
+		pr, err := p.insertProject(ctx, userID, name, NewSlug(base), max)
 		if err == nil || !errors.Is(err, ErrConflict) || attempt >= 7 {
 			return pr, err
 		}
@@ -450,6 +450,47 @@ func (p *Postgres) UpdateProject(ctx context.Context, pr Project) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// RenameProjectSlug names the project from its plan while it has no
+// repository. The slug is made as createProject makes one, SlugBase of the
+// name, a hyphen and a random suffix, another suffix where a project has
+// it; one already of the name's base is kept. The update is conditional on
+// the project having no repository, so one given its repository meanwhile
+// keeps its slug.
+func (p *Postgres) RenameProjectSlug(ctx context.Context, projectID, name string) (Project, error) {
+	name = strings.Join(strings.Fields(name), " ")
+	if name == "" {
+		return Project{}, errors.New("store: a project needs a name")
+	}
+	pr, err := p.Project(ctx, projectID)
+	if err != nil {
+		return Project{}, err
+	}
+	if pr.RepoFullName != "" {
+		return Project{}, fmt.Errorf("%w: the project has its repository, %s, and keeps its slug", ErrConflict, pr.RepoFullName)
+	}
+	base := SlugBase(name)
+	for attempt := 0; ; attempt++ {
+		slug := pr.Slug
+		if !SlugHasBase(slug, base) {
+			slug = NewSlug(base)
+		}
+		got, err := scanProject(p.pool.QueryRow(ctx, `UPDATE projects SET name = $2, slug = $3, updated_at = clock_timestamp()
+			WHERE id = $1 AND repo_full_name = '' RETURNING `+projectCols, projectID, name, slug))
+		if errors.Is(err, ErrNotFound) {
+			// Given its repository (or deleted) since it was read.
+			now, rerr := p.Project(ctx, projectID)
+			if rerr != nil {
+				return Project{}, rerr
+			}
+			return Project{}, fmt.Errorf("%w: the project has its repository, %s, and keeps its slug", ErrConflict, now.RepoFullName)
+		}
+		if err == nil || !errors.Is(err, ErrConflict) || attempt >= 7 {
+			return got, err
+		}
+		// Another project has the slug: another suffix.
+	}
 }
 
 // ---- Conversations ----

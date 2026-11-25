@@ -433,6 +433,13 @@ func (w *work) repo(ctx context.Context) error {
 	if w.p.RepoFullName == "" && w.b.Kind == store.BuildChange {
 		return fail("The app has no repository to change.")
 	}
+	if w.p.RepoFullName == "" {
+		// Before anything is made under the slug: the repository, the
+		// template's RAK Kit key, the applications and the address.
+		if err := w.nameFromPlan(ctx); err != nil {
+			return err
+		}
+	}
 	// What the commit holds is worked out first: a template that cannot be
 	// made makes no repository either.
 	files, message, err := w.repoFiles(ctx)
@@ -481,6 +488,68 @@ func (w *work) repo(ctx context.Context) error {
 		return err
 	}
 	return w.advance(ctx, store.StageApp)
+}
+
+// nameFromPlan names a project that has no repository yet from its plan:
+// the title of the spec the build is of, or, for the background build (made
+// as a palette is chosen, before Build with this design gives it a spec),
+// of the project's newest spec proposed. A project is made with the
+// customer's first words as its name ("a website for a jewellery store"),
+// and its slug is the name of everything made for it (its repository, its
+// applications, its address), so it is named from what is built ("Snip &
+// Shine") before any of it is made. With no spec, or a plan of the name it
+// has, it keeps its name; once the repository exists the store refuses a
+// rename, and the project keeps the slug it was made under.
+func (w *work) nameFromPlan(ctx context.Context) error {
+	title, err := w.planTitle(ctx)
+	if err != nil || title == "" || title == w.p.Name {
+		return err
+	}
+	old := w.p.Slug
+	p, err := w.e.store.RenameProjectSlug(ctx, w.p.ID, title)
+	switch {
+	case errors.Is(err, store.ErrConflict):
+		// It has its repository after all, or no slug was free: it keeps
+		// what it has, read again.
+		w.e.cfg.Log.Warn("orchestrator: the project keeps its name", "project", w.p.ID, "title", title, "err", err)
+		if p, err = w.e.store.Project(ctx, w.p.ID); err != nil {
+			return err
+		}
+		w.p = p
+		return nil
+	case err != nil:
+		return err
+	}
+	w.p = p
+	if p.Slug == old {
+		return nil
+	}
+	return w.event(ctx, "Named the app %s, after its plan.", p.Slug)
+}
+
+// planTitle is the title of the build's plan, in one line; "" where it has
+// none.
+func (w *work) planTitle(ctx context.Context) (string, error) {
+	if err := w.refreshSpec(ctx); err != nil {
+		return "", err
+	}
+	var sp store.Spec
+	var err error
+	if w.b.SpecID != "" {
+		sp, err = w.e.store.Spec(ctx, w.b.SpecID)
+	} else {
+		sp, err = w.e.store.LatestSpec(ctx, w.b.ProjectID)
+		if err == nil && sp.Status != store.SpecProposed && sp.Status != store.SpecAccepted {
+			return "", nil
+		}
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(strings.Fields(sp.Title), " "), nil
 }
 
 // repoFiles is what the build commits: a first build the template with its

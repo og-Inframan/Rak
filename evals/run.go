@@ -168,6 +168,8 @@ func (r *runner) summarize(ctx context.Context, projectID string, res *Result) {
 	if err != nil {
 		return
 	}
+	// Named from its brief's title before its repository was made.
+	res.Slug = p.Slug
 	res.Status, res.Repo, res.AppID, res.BuilderAppID, res.LiveURL = string(p.Status), p.RepoFullName, p.AppID, p.BuilderAppID, p.LiveURL
 	if p.Error != "" && res.Error == "" {
 		res.Error = p.Error

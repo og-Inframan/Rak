@@ -368,6 +368,14 @@ type Store interface {
 	// UpdateProject writes Status, RepoFullName, AppID, BuilderAppID,
 	// BuilderServiceID, LiveURL and Error.
 	UpdateProject(ctx context.Context, p Project) error
+	// RenameProjectSlug names a project from its plan's title, before
+	// anything is made under its slug: name is written as the project's
+	// name, and the slug made from it as CreateProject makes one, free of
+	// every other project's. A slug already made from name's words is kept,
+	// so naming it again changes nothing. ErrConflict once the project has a
+	// repository: the slug is the repository's name, its applications' and
+	// its address's, and never changes after.
+	RenameProjectSlug(ctx context.Context, projectID, name string) (Project, error)
 
 	// Conversations.
 	AddConversation(ctx context.Context, projectID, conversationID string) (Conversation, error)

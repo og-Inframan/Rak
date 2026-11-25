@@ -218,6 +218,105 @@ func TestSlugBase(t *testing.T) {
 	}
 }
 
+func TestSlugHasBase(t *testing.T) {
+	for slug, want := range map[string]bool{
+		"snip-shine-k3m9q":   true,
+		"snip-shine-k3m9":    false, // the suffix is five
+		"snip-shine-k3m9qx":  false,
+		"snip-shine-K3M9Q":   false,
+		"snip-shine":         false,
+		"snip-shines-k3m9q":  false,
+		"snip-shine-x-k3m9q": false,
+	} {
+		if got := SlugHasBase(slug, "snip-shine"); got != want {
+			t.Errorf("SlugHasBase(%q, snip-shine) = %v", slug, got)
+		}
+	}
+}
+
+// A project is named from its plan while it has no repository: its name
+// written, its slug made from it as at creation, and kept once a repository
+// is made under it.
+func TestRenameProjectSlug(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	u := newUser(t, st, "r@example.com")
+	pr := newProject(t, st, u, "a website for a jewellery store")
+	if !SlugHasBase(pr.Slug, "a-website-for-a-jewellery") {
+		t.Fatalf("made as %q", pr.Slug)
+	}
+	named := must(st.RenameProjectSlug(ctx, pr.ID, "  Snip &   Shine "))
+	if named.Name != "Snip & Shine" || !SlugHasBase(named.Slug, "snip-shine") || named.ID != pr.ID || named.UserID != u.ID {
+		t.Fatalf("named %+v", named)
+	}
+	if got := must(st.Project(ctx, pr.ID)); got.Slug != named.Slug || got.Name != "Snip & Shine" || !got.UpdatedAt.After(pr.UpdatedAt) {
+		t.Fatalf("read back %+v", got)
+	}
+	// Named so again (a stage begun again), its slug is kept.
+	if again := must(st.RenameProjectSlug(ctx, pr.ID, "Snip & Shine")); again.Slug != named.Slug {
+		t.Fatalf("named again %q, was %q", again.Slug, named.Slug)
+	}
+	// Another project of the plan's name gets a slug of its own.
+	other := must(st.RenameProjectSlug(ctx, newProject(t, st, u, "salon").ID, "Snip & Shine"))
+	if !SlugHasBase(other.Slug, "snip-shine") || other.Slug == named.Slug {
+		t.Fatalf("the other is %q", other.Slug)
+	}
+	// Once its repository is made under the slug, the project keeps it.
+	named.RepoFullName = "rak-apps/" + named.Slug
+	if err := st.UpdateProject(ctx, named); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RenameProjectSlug(ctx, pr.ID, "Glam Studio"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a project with its repository renamed: %v", err)
+	}
+	if got := must(st.Project(ctx, pr.ID)); got.Slug != named.Slug || got.Name != "Snip & Shine" {
+		t.Fatalf("after a refusal %+v", got)
+	}
+	if _, err := st.RenameProjectSlug(ctx, newID(), "Glam Studio"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("no project: %v", err)
+	}
+	if _, err := st.RenameProjectSlug(ctx, "../etc", "Glam Studio"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a malformed ID: %v", err)
+	}
+	if _, err := st.RenameProjectSlug(ctx, other.ID, "   "); err == nil {
+		t.Fatal("a project named nothing")
+	}
+}
+
+// A slug another project has is passed over for another suffix.
+func TestRenameProjectSlugTakesAnotherSuffixWhereOneIsTaken(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	u := newUser(t, st, "c@example.com")
+	defer func() { slugSuffix = randomSuffix }()
+	// The suffixes given, in order, the last again once they run out.
+	suffixes := func(s ...string) {
+		slugSuffix = func() string {
+			v := s[0]
+			if len(s) > 1 {
+				s = s[1:]
+			}
+			return v
+		}
+	}
+	suffixes("aaaaa")
+	first := newProject(t, st, u, "Snip & Shine")
+	suffixes("zzzzz")
+	pr := newProject(t, st, u, "a website for a jewellery store")
+	if first.Slug != "snip-shine-aaaaa" || pr.Slug != "a-website-for-a-jewellery-zzzzz" {
+		t.Fatalf("made %q and %q", first.Slug, pr.Slug)
+	}
+	// The first slug tried is first's, which the unique index refuses.
+	suffixes("aaaaa", "bbbbb")
+	named := must(st.RenameProjectSlug(ctx, pr.ID, "Snip & Shine"))
+	if named.Slug != "snip-shine-bbbbb" || named.Name != "Snip & Shine" {
+		t.Fatalf("named %+v", named)
+	}
+	if got := must(st.Project(ctx, first.ID)); got.Slug != "snip-shine-aaaaa" {
+		t.Fatalf("the other project is now %q", got.Slug)
+	}
+}
+
 func TestProjects(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()

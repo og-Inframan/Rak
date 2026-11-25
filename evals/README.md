@@ -87,9 +87,12 @@ GOWORK=off go run . --approve-spend --only bakery,salon  # some
 | `--keep` | Leave each eval's applications running; both are deactivated otherwise. |
 | `--out FILE` | The results file (`results/<time>.json`). |
 
-Each eval is a project named `eval <brief> <MMDD-HHMM>`: a repository of that
-slug in RAK's GitHub organization, and on Prod an application of that name
-and its builder's, `<slug>-builder`. The repositories stay. A deactivated
+Each eval is a project made as `eval <brief> <MMDD-HHMM>` and named, as RAK
+names every project before its repository is made, from its plan: the
+brief's title, its slug the title's words and five random characters
+(`sunrise-bakery-k3m9q`, the results' `slug`). That slug is a repository in
+RAK's GitHub organization, and on Prod an application of that name and its
+builder's, `<slug>-builder`. The repositories stay. A deactivated
 application keeps its PostgreSQL, which is deleted from the console.
 
 ## Results

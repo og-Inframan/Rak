@@ -54,7 +54,7 @@ const designHTML = "<!doctype html><html><head><title>Home</title></head><body><
 func (e *env) proposeWithSteps(steps []store.Step) store.Spec {
 	e.t.Helper()
 	ctx := context.Background()
-	sp, err := e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes, ordered online.", stepsMarkdown, steps)
+	sp, err := e.st.ProposeSpec(ctx, e.project.ID, "Bakery", "Cakes, ordered online.", stepsMarkdown, steps)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestTheGoCommitsFiles(t *testing.T) {
 		}
 	}
 	design := e.gh.file(bakeryRepo, "DESIGN.md")
-	for _, want := range []string{"---\nname: \"Ana's Bakery\"", `  primary: "#9a3412"`, `fontFamily: "\"Young Serif\", system-ui, sans-serif"`,
+	for _, want := range []string{"---\nname: \"Bakery\"", `  primary: "#9a3412"`, `fontFamily: "\"Young Serif\", system-ui, sans-serif"`,
 		"The owner chose the palette **Warm crust**", "And the design **Counter**: The cakes first, as on the counter.",
 		"The home screen follows design/home.html", "Surface mode (Impeccable): **Operate**"} {
 		if !strings.Contains(design, want) {

@@ -70,10 +70,33 @@ func SlugBase(name string) string {
 	return s
 }
 
+// NewSlug is a slug made from name as a project's is: SlugBase(name), a
+// hyphen and SlugSuffixLen random letters and digits. It is free of other
+// projects' slugs but by chance, which the store's unique index catches.
+func NewSlug(name string) string { return SlugBase(name) + "-" + slugSuffix() }
+
+// SlugHasBase says whether slug is base and a suffix: one CreateProject (or
+// RenameProjectSlug) made from a name whose SlugBase is base.
+func SlugHasBase(slug, base string) bool {
+	rest, ok := strings.CutPrefix(slug, base+"-")
+	if !ok || len(rest) != SlugSuffixLen {
+		return false
+	}
+	for _, r := range rest {
+		if !strings.ContainsRune(suffixAlphabet, r) {
+			return false
+		}
+	}
+	return true
+}
+
 const suffixAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 
-// slugSuffix is SlugSuffixLen random letters and digits.
-func slugSuffix() string {
+// slugSuffix is SlugSuffixLen random letters and digits (a variable, for a
+// test to make one collide).
+var slugSuffix = randomSuffix
+
+func randomSuffix() string {
 	var raw [SlugSuffixLen]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		panic(err)
