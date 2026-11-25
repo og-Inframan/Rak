@@ -73,3 +73,28 @@ func TestWhatStopsTheKit(t *testing.T) {
 		}
 	}
 }
+
+// Uploads are kept in one place: a bucket, a folder, or nowhere yet.
+func TestTheKitsUploadsAreKeptInOnePlace(t *testing.T) {
+	env := map[string]string{
+		"DATABASE_URL":         "postgres://rak@db/rak",
+		"KIT_PUBLIC_URL":       "https://kit.example.com",
+		"GOOGLE_CLIENT_ID":     "id",
+		"GOOGLE_CLIENT_SECRET": "secret",
+		"FAST2SMS_API_KEY":     "f2s",
+		"KIT_KEY_SECRET":       strings.Repeat("k", MinSecretLen),
+	}
+	get := func(k string) string { return env[k] }
+	k, err := LoadKit(get)
+	if err != nil || k.MediaBucket != "" || k.MediaDir != "" {
+		t.Fatalf("no media settings: %+v %v", k, err)
+	}
+	env["KIT_MEDIA_BUCKET"] = "inframan-st-f498af8b-rak-media"
+	if k, err = LoadKit(get); err != nil || k.MediaBucket != "inframan-st-f498af8b-rak-media" {
+		t.Fatalf("a bucket: %+v %v", k, err)
+	}
+	env["KIT_MEDIA_DIR"] = "/tmp/media"
+	if _, err = LoadKit(get); err == nil || !strings.Contains(err.Error(), "set one") {
+		t.Fatalf("both set: %v", err)
+	}
+}

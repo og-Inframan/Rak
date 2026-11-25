@@ -40,6 +40,19 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		return err
 	}
 	defer pool.Close()
+	// Uploads are kept where the settings say, and answer 503 until then.
+	var (
+		media kit.MediaStore
+		blobs kit.Blobs
+	)
+	switch {
+	case cfg.MediaBucket != "":
+		media, blobs = kit.NewPostgresMediaStore(pool), kit.NewGCSBlobs(cfg.MediaBucket)
+	case cfg.MediaDir != "":
+		media, blobs = kit.NewPostgresMediaStore(pool), kit.NewDirBlobs(cfg.MediaDir)
+	default:
+		log.Warn("kit: uploads are not kept anywhere yet (KIT_MEDIA_BUCKET is not set), so they answer 503")
+	}
 	k := kit.New(kit.Config{
 		PublicURL:          cfg.PublicURL,
 		KeySecret:          cfg.KeySecret,
@@ -52,8 +65,8 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		Auth:  kit.NewPostgresAuthStore(pool),
 		OTP:   kit.NewPostgresOTPStore(pool),
 		SMS:   kit.NewFast2SMS(cfg.Fast2SMSKey),
-		Media: nil, // wired at integration
-		Blobs: nil, // wired at integration
+		Media: media,
+		Blobs: blobs,
 		Log:   log,
 	})
 	go k.SweepEvery(ctx, sweepEvery)
