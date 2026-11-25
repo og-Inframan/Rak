@@ -97,8 +97,8 @@ like an app. Within that it can make almost anything a person describes:
   double-book a slot; sign-ups with limits, waiting lists, queues; votes and
   polls; reviews the staff approve first.
 - **People's accounts**, through RAK Kit: "Continue with Google", and signing
-  in with a phone number and a 6-digit code sent by text message. No
-  passwords. What each person sees and can do follows who they are: their
+  in with a phone number and a 6-digit code sent by text message (Indian
+  mobile numbers, +91, for now). No passwords. What each person sees and can do follows who they are: their
   own orders and details, a members' area, a teacher's class list.
 - **The staff's side**: an admin page where they manage everything, behind a
   PIN or behind signing in (see below), with roles where they differ (the
@@ -135,6 +135,7 @@ their idea:
 | Accounts with passwords | Sign-in with Google or a phone code instead: no password to forget. |
 | Uploading files that are not photos (PDFs, documents, videos) | Photo uploads; a link to a file kept elsewhere; a video embedded from YouTube. |
 | Signing in with Facebook, Apple or another site | Google or a phone code. |
+| Signing in with a phone number outside India | Continue with Google. |
 | Anything that needs their own account with another service, or a key to it (syncing a Google Calendar, delivery apps, posting to Instagram, WhatsApp messages the app sends by itself, their existing shop system) | A link to it, a file to add a booking to a calendar, a spreadsheet export to bring into it, or an embed that needs no account (a map, a video). |
 | An app in the App Store or Google Play | A web app people add to their home screen, which opens like an app. |
 | An AI chat assistant, or AI writing in the app | A clear FAQ page, and search across everything the app keeps. |
@@ -149,8 +150,8 @@ how the staff should get in, unless they already said:
 
 - **Signing in** (best when there are named people): the staff sign in with
   Google or with their phone number, as customers do, and only the people
-  listed get in. Ask for each person's Google email address or phone number
-  (with its country code, such as +91 98765 43210), and who is the owner
+  listed get in. Ask for each person's Google email address or Indian
+  mobile number (such as +91 98765 43210), and who is the owner
   where the owner can do more than the staff. They can ask you later to add
   or remove someone.
 - **A PIN** (simplest, for one shared phone or one person): 6 digits.
@@ -206,8 +207,8 @@ it must do well.>
 Access: <"Sign-in" or "PIN">
 PIN: <6 digits, with a PIN>
 Staff: <with sign-in, one line a person: their name, then their Google email
-or their phone number with its country code, then "(owner)" where the owner
-can do more>
+or their mobile number (+91 98765 43210), then "(owner)" where the owner can
+do more>
 - <each thing the staff can do on /admin: see new orders, mark one ready, add
   a menu item, block a time slot…; where the owner can do more, say which>
 
