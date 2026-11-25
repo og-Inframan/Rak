@@ -164,6 +164,42 @@ func TestGoogleCancelledComesBackSaying(t *testing.T) {
 	}
 }
 
+func TestGoogleFailureAtTheKitComesBackWithItsWords(t *testing.T) {
+	a := newTestApp(t)
+	a.kit.failWith = "Google did not answer.\nTry again in a minute."
+	b := noFollow(a.browser)
+	resp := a.get(b, "/api/auth/google/start?next=/account")
+	kitStart := resp.Header.Get("Location")
+	resp, err := b.Get(kitStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	resp = a.get(b, strings.TrimPrefix(resp.Header.Get("Location"), a.srv.URL))
+	if loc := resp.Header.Get("Location"); loc != "/account?signin_error=failed" {
+		t.Fatalf("Location %q", loc)
+	}
+	c := cookieNamed(resp, signInErrorCookie)
+	if c == nil || c.HttpOnly || !c.Secure || c.Path != "/" || c.MaxAge != 60 {
+		t.Fatalf("the words' cookie is %+v", c)
+	}
+	if words, _ := url.QueryUnescape(c.Value); words != "Google did not answer. Try again in a minute." {
+		t.Fatalf("the words are %q", words)
+	}
+	if cookieNamed(resp, sessionCookie) != nil || a.kit.exchanges != 0 || a.me(a.browser) != nil {
+		t.Fatal("signed in")
+	}
+}
+
+func TestPlainWords(t *testing.T) {
+	if got := plainWords(" a\tb\r\n\x00c  "); got != "a b c" {
+		t.Fatalf("%q", got)
+	}
+	if got := plainWords(strings.Repeat("é", 300)); len([]rune(got)) != 201 || !strings.HasSuffix(got, "…") {
+		t.Fatalf("%d runes", len([]rune(got)))
+	}
+}
+
 func TestGoogleSignInNeverSendsThePersonAway(t *testing.T) {
 	a := newTestApp(t)
 	host := strings.TrimPrefix(a.srv.URL, "https://")

@@ -51,7 +51,8 @@
 // Every error is {"error": a sentence a person can read, "code": a word}:
 // show the sentence. A Google sign-in that did not finish comes back to next
 // with ?signin_error=cancelled, expired, failed or unavailable, which
-// GoogleButton shows.
+// GoogleButton shows (with RAK Kit's own words for a failure, where it gave
+// any).
 //
 // # The signed-in user in the app's own routes
 //

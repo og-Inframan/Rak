@@ -27,7 +27,8 @@ import (
 //
 //	RAK_TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' go test ./internal/rakkit/
 
-const testKey = "rkp_shop_0123456789abcdef"
+// testKey is opaque, as a real key is: its MAC part may hold "_".
+const testKey = "rkp_shop_Qx_3k-9_ZpLw7"
 
 // quiet is a logger for tests that look at no log.
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -84,6 +85,7 @@ type fakeKit struct {
 	exchanges  int               // exchanges that worked
 	identity   googleIdentity    // whom an exchange names
 	deny       bool              // the person cancels at Google
+	failWith   string            // the kit fails after Google, with these words
 	sends      []string          // phones a code was sent to
 	verifies   int
 	tickets    int
@@ -158,6 +160,9 @@ func (f *fakeKit) start(w http.ResponseWriter, r *http.Request) {
 	back := url.Values{"state": {q.Get("state")}}
 	if f.deny {
 		back.Set("error", "access_denied")
+	} else if f.failWith != "" {
+		back.Set("error", "server_error")
+		back.Set("error_description", f.failWith)
 	} else {
 		code := randomToken()
 		f.codes[code] = q.Get("code_challenge")

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // googleCookie holds a Google sign-in under way: its state, its PKCE
@@ -17,6 +18,10 @@ import (
 const (
 	googleCookie = "__Host-rak_google"
 	googleTTL    = 10 * time.Minute
+	// signInErrorCookie holds, for a minute, the kit's words for a sign-in
+	// that failed (?error=server_error&error_description=…), for
+	// GoogleButton to show. It is the one cookie the frontend reads.
+	signInErrorCookie = "__Host-rak_signin_error"
 )
 
 type googleAttempt struct {
@@ -65,7 +70,9 @@ func (k *kit) googleStart(w http.ResponseWriter, r *http.Request) {
 // browser back with ?code and ?state (or ?error): it checks the state,
 // exchanges the code with the verifier, signs the person in and sends the
 // browser to where the sign-in began. Anything that goes wrong goes there
-// too, with ?signin_error=cancelled, expired or failed.
+// too, with ?signin_error=cancelled, expired or failed; where the kit gave
+// words for the failure (?error=server_error&error_description=…), they go
+// with it in a cookie for GoogleButton to show.
 func (k *kit) googleCallback(w http.ResponseWriter, r *http.Request) {
 	att, ok := readAttempt(r)
 	clearCookie(w, googleCookie)
@@ -84,10 +91,24 @@ func (k *kit) googleCallback(w http.ResponseWriter, r *http.Request) {
 	if e := q.Get("error"); e != "" {
 		if e == "access_denied" {
 			fail("cancelled")
-		} else {
-			k.log.Warn("rakkit: Google sign-in came back with an error", "error", e)
-			fail("failed")
+			return
 		}
+		words := plainWords(q.Get("error_description"))
+		k.log.Warn("rakkit: Google sign-in came back with an error", "error", e, "description", words)
+		if words != "" {
+			// The kit's words, for GoogleButton to show: in a cookie of this
+			// host's own, not the URL, so no link can put words of its own
+			// there.
+			http.SetCookie(w, &http.Cookie{
+				Name:     signInErrorCookie,
+				Value:    url.QueryEscape(words),
+				Path:     "/",
+				MaxAge:   60,
+				Secure:   true,
+				SameSite: http.SameSiteLaxMode,
+			})
+		}
+		fail("failed")
 		return
 	}
 	code := q.Get("code")
@@ -115,6 +136,16 @@ func (k *kit) googleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect(w, next)
+}
+
+// plainWords is s on one line, without control characters, at most 200
+// characters.
+func plainWords(s string) string {
+	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+	if r := []rune(s); len(r) > 200 {
+		s = strings.TrimSpace(string(r[:200])) + "…"
+	}
+	return s
 }
 
 func readAttempt(r *http.Request) (googleAttempt, bool) {
