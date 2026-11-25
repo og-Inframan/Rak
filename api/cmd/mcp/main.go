@@ -1,6 +1,7 @@
-// Command mcp is the MCP server RAK's planner agent calls. It is a service of
-// its own, from the api's image, so the planner (which the api calls) and the
-// server it calls make no cycle of connections.
+// Command mcp is the MCP server RAK's planner agent calls, and each project's
+// builders (rak_next_task). It is a service of its own, from the api's image,
+// so the planner (which the api calls) and the server it calls make no cycle
+// of connections.
 //
 // The api binary runs it too where RAK_ROLE=mcp (serve.RoleEnv).
 package main

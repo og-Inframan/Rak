@@ -98,12 +98,18 @@ func New(st store.Store, token string) http.Handler {
 // pull request live before it answers wait, and the clock it waits by.
 type Options struct {
 	// TaskWait is the longest one call waits (4 minutes: under the five a
-	// model's prompt cache keeps the run's conversation), TaskPoll how often
-	// it looks again (2 s).
+	// model's prompt cache keeps the run's conversation, and the builders'
+	// timeout_seconds of 600), TaskPoll how often it looks again (2 s).
 	TaskWait time.Duration
 	TaskPoll time.Duration
-	Now      func() time.Time
-	Sleep    func(ctx context.Context, d time.Duration) error
+	// RunWait is how long a call waits for the orchestrator to record the
+	// run it names (30 s): a run begins before RunAgent's answer is kept.
+	RunWait time.Duration
+	// Done, closed as the server stops, ends every wait at once with wait:
+	// the builder asks again, of a replica that is not stopping.
+	Done  <-chan struct{}
+	Now   func() time.Time
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 // NewWith is New with its options.
@@ -114,16 +120,22 @@ func NewWith(st store.Store, token string, o Options) http.Handler {
 	if o.TaskPoll <= 0 {
 		o.TaskPoll = 2 * time.Second
 	}
+	if o.RunWait <= 0 {
+		o.RunWait = 30 * time.Second
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
 	if o.Sleep == nil {
+		done := o.Done
 		o.Sleep = func(ctx context.Context, d time.Duration) error {
 			t := time.NewTimer(d)
 			defer t.Stop()
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
+			case <-done:
+				return errStopping
 			case <-t.C:
 				return nil
 			}

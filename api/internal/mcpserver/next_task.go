@@ -29,7 +29,10 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 	if c.run == "" {
 		return refusal("RAK knows a builder's task by its run, and this call names none.")
 	}
-	b, err := s.store.BuildOfRun(ctx, c.run)
+	b, err := s.buildOfRun(ctx, c.run)
+	if errors.Is(err, errStopping) {
+		return result(buildtask.Wait("RAK's server is restarting", 0))
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return refusal("RAK has no build of this run: end the run with your summary.")
 	}
@@ -70,11 +73,36 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			return result(buildtask.Wait(waitWords(b, published), 0))
 		}
 		if err := s.opts.Sleep(ctx, s.opts.TaskPoll); err != nil {
+			if errors.Is(err, errStopping) {
+				return result(buildtask.Wait("RAK's server is restarting", 0))
+			}
 			return refusal("The call ended before RAK had your next task: call rak_next_task again, with {}.")
 		}
 		if b, err = s.store.Build(ctx, b.ID); err != nil {
 			s.log.Error("mcp: next_task: the build could not be read again", "build", b.ID, "err", err)
 			return refusal(unreadable)
+		}
+	}
+}
+
+// errStopping is a wait ended as the server stops.
+var errStopping = errors.New("mcp: the server is stopping")
+
+// buildOfRun is the build of the run, waiting RunWait for the orchestrator
+// to record it: a run's first call can come before RunAgent's answer is
+// kept on its build.
+func (s *server) buildOfRun(ctx context.Context, run string) (store.Build, error) {
+	deadline := s.opts.Now().Add(s.opts.RunWait)
+	for {
+		b, err := s.store.BuildOfRun(ctx, run)
+		if !errors.Is(err, store.ErrNotFound) || !s.opts.Now().Before(deadline) {
+			return b, err
+		}
+		if err := s.opts.Sleep(ctx, s.opts.TaskPoll); err != nil {
+			if errors.Is(err, errStopping) {
+				return store.Build{}, err
+			}
+			return store.Build{}, store.ErrNotFound
 		}
 	}
 }
