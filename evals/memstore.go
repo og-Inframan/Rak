@@ -667,8 +667,8 @@ func (s *memStore) NextAcceptedChange(_ context.Context, projectID string) (stor
 }
 
 // nextAcceptedChange is the project's oldest change accepted and not done
-// that no build has been made for, and no active steps build has taken as
-// its task.
+// that no build has been made for, and no steps build holds as its task
+// (one queued or running, or one that failed at it).
 func (s *memStore) nextAcceptedChange(projectID string) (store.ChangeRequest, bool) {
 	var best *store.ChangeRequest
 	for _, c := range s.changes {
@@ -677,7 +677,7 @@ func (s *memStore) nextAcceptedChange(projectID string) (store.ChangeRequest, bo
 		}
 		built := false
 		for _, b := range s.builds {
-			built = built || b.ChangeID == c.ID || (b.TaskChangeID == c.ID && active(b))
+			built = built || b.ChangeID == c.ID || (b.TaskChangeID == c.ID && (active(b) || b.Status == store.BuildFailed))
 		}
 		if !built && (best == nil || c.CreatedAt.Before(best.CreatedAt) || (c.CreatedAt.Equal(best.CreatedAt) && c.ID < best.ID)) {
 			c := c
@@ -1003,6 +1003,13 @@ func (s *memStore) finishBuild(finished store.Build, next store.Build, notice st
 	if next.ProjectID != old.ProjectID {
 		return store.Build{}, fmt.Errorf("memstore: the next build names another project")
 	}
+	finished, err := s.written(old, finished)
+	if err != nil {
+		return store.Build{}, err
+	}
+	// The build is written first, as Postgres writes it in its transaction:
+	// a change its end lets go of is free for the next build.
+	s.builds[finished.ID] = finished
 	if next.Kind == store.BuildStep || next.Kind == store.BuildSteps || next.Kind == "" {
 		if c, ok := s.nextAcceptedChange(next.ProjectID); ok {
 			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID}
@@ -1010,18 +1017,15 @@ func (s *memStore) finishBuild(finished store.Build, next store.Build, notice st
 	}
 	if next.Kind != "" {
 		if err := checkBuild(&next); err != nil {
+			s.builds[finished.ID] = old
 			return store.Build{}, err
 		}
 		if s.otherActive(next.ProjectID, finished.ID) {
+			s.builds[finished.ID] = old
 			return store.Build{}, store.ErrConflict
 		}
 	}
-	finished, err := s.written(old, finished)
-	if err != nil {
-		return store.Build{}, err
-	}
 	was, held := s.leases[finished.ID]
-	s.builds[finished.ID] = finished
 	delete(s.leases, finished.ID)
 	var made store.Build
 	if next.Kind != "" {
