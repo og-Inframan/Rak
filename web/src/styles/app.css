@@ -1397,7 +1397,7 @@ body:has(.landing) .site-header-inner {
 }
 
 .demo-screen {
-  height: 452px;
+  height: 440px;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -1408,13 +1408,14 @@ body:has(.landing) .site-header-inner {
   line-height: 1.45;
 }
 
+/* The scene's name over its controls, the same at every scene, so the hero
+   never moves as the scenes change. */
 .demo-caption {
   position: relative;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   margin-top: 26px;
   padding: 0 2px;
 }
@@ -1445,6 +1446,7 @@ body:has(.landing) .site-header-inner {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  margin-left: -12px;
 }
 
 .demo-steps {
@@ -1456,7 +1458,7 @@ body:has(.landing) .site-header-inner {
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 36px;
+  width: 44px;
   height: 44px;
   padding: 0;
   border: 0;
@@ -1823,20 +1825,25 @@ body:has(.landing) .site-header-inner {
   white-space: nowrap;
 }
 
-.scene-palette .d-in-2 {
-  animation: d-settle 1s var(--ease) 0.6s both;
+.scene-palette .d-in-2,
+.scene-design .d-in-2 {
+  animation: d-settle 0.9s var(--ease) 0.7s both;
+}
+
+.scene-palette .d-in-3 {
+  animation: d-settle 1s var(--ease) 1.2s both;
 }
 
 .scene-palette .d-swatch {
-  animation: d-dim 0.9s var(--ease) 2.1s backwards;
+  animation: d-dim 0.9s var(--ease) 2.5s backwards;
 }
 
 .scene-palette .d-swatch.d-pick {
-  animation: d-lift 1.1s var(--ease) 2.1s backwards;
+  animation: d-lift 1.1s var(--ease) 2.5s backwards;
 }
 
 .scene-palette .d-chosen {
-  animation: d-settle 0.7s var(--ease) 2.6s both;
+  animation: d-settle 0.7s var(--ease) 2.9s both;
 }
 
 @keyframes d-dim {
@@ -1982,26 +1989,26 @@ body:has(.landing) .site-header-inner {
   color: var(--accent-soft-text);
 }
 
-.scene-design .d-in-2 {
-  animation: d-settle 1s var(--ease) 0.6s both;
+.scene-design .d-in-3 {
+  animation: d-settle 1s var(--ease) 1.2s both;
 }
 
 .scene-design .d-design {
-  animation: d-dim 0.9s var(--ease) 1.9s backwards;
+  animation: d-dim 0.9s var(--ease) 2.3s backwards;
 }
 
 .scene-design .d-design.d-lift {
-  animation: d-raise 1.2s var(--ease) 1.9s backwards;
+  animation: d-raise 1.2s var(--ease) 2.3s backwards;
 }
 
 .scene-design .d-design.d-lift .d-mini {
-  animation: d-light 1.2s var(--ease) 1.9s backwards;
+  animation: d-light 1.2s var(--ease) 2.3s backwards;
 }
 
 .scene-design .d-tap-4 {
   animation:
-    d-settle 0.8s var(--ease) 2.7s both,
-    d-press 0.6s var(--ease) 3.4s;
+    d-settle 0.8s var(--ease) 3s both,
+    d-press 0.6s var(--ease) 3.7s;
 }
 
 @keyframes d-raise {
@@ -3021,6 +3028,203 @@ body:has(.landing) .site-header-inner {
   color: #fff;
 }
 
+/* Not sure what to build: start from what you have */
+
+.hero-unsure {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 4px 0;
+  font-size: 15.5px;
+  text-decoration: none;
+  animation: rise var(--t-4) var(--ease) 0.65s both;
+}
+
+.hero-unsure-q {
+  color: var(--text-2);
+}
+
+.hero-unsure-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.hero-unsure:hover .hero-unsure-go {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.hero-unsure .icon {
+  transition: transform var(--t-3) var(--ease);
+}
+
+.hero-unsure:hover .icon {
+  transform: translateX(3px);
+}
+
+.band-ideas {
+  display: grid;
+  gap: 44px;
+}
+
+.ideas-words .band-lede {
+  margin-bottom: 28px;
+}
+
+.ideas-start {
+  gap: 10px;
+}
+
+.ideas {
+  position: relative;
+  width: 100%;
+  max-width: 520px;
+  margin: 0;
+  justify-self: center;
+}
+
+.ideas::before {
+  content: '';
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  bottom: 40px;
+  height: 80px;
+  border-radius: 50%;
+  background: var(--glow);
+  filter: blur(44px);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.ideas-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.45;
+  box-shadow:
+    var(--rim),
+    0 40px 70px -40px rgba(0, 0, 0, 0.9),
+    0 30px 60px -36px var(--glow);
+  transform: rotate(1.2deg);
+}
+
+.ideas-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-left: 40px;
+  padding: 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 18px;
+  background: var(--surface-2);
+}
+
+.ideas-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.idea {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.idea .d-check {
+  margin-top: 2px;
+}
+
+/* Picked ideas: lifted and lit, as the planner's options are. */
+.idea.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-1px);
+  box-shadow: 0 12px 20px -14px var(--glow);
+}
+
+.idea.is-on .d-check {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.idea.is-on .d-check::after {
+  content: '';
+  position: absolute;
+  left: 4.5px;
+  top: 1.5px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--accent-text);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.idea-words {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.idea-words b {
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.idea.is-on .idea-words b {
+  color: var(--accent-soft-text);
+}
+
+.idea-words span {
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.ideas-caption {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 26px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+@media (max-width: 559px) {
+  .ideas-card {
+    margin-left: 0;
+  }
+}
+
+@media (min-width: 960px) {
+  .band-ideas {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    align-items: center;
+    gap: 72px;
+  }
+}
+
 /* How it works: three steps, each lit as it comes into view */
 
 .how-steps {
@@ -3598,6 +3802,162 @@ body:has(.landing) .site-header-inner {
     padding-left: 26px;
     padding-right: 26px;
   }
+}
+
+/* --- Where a project starts ---------------------------------------------------- */
+
+.starts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.starts legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+
+.start-choices {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* Two ways in, each a card to pick up. */
+.start-choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 84px;
+  padding: 14px 14px 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: var(--surface-2);
+  cursor: pointer;
+  box-shadow: var(--rim);
+  transition:
+    transform var(--t-3) var(--ease),
+    border-color var(--t-2) ease,
+    background-color var(--t-2) ease,
+    box-shadow var(--t-3) var(--ease);
+}
+
+.start-choice:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent-line);
+}
+
+.start-choice.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  transform: translateY(-2px);
+  box-shadow: var(--rim), 0 16px 24px -16px var(--glow);
+}
+
+.start-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+
+.start-choice:has(.start-input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.start-title {
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.start-choice.is-on .start-title {
+  color: var(--accent-soft-text);
+}
+
+.start-hint {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.start-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  animation: settle var(--t-3) var(--ease) both;
+}
+
+.start-example {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 14.5px;
+  cursor: pointer;
+  transition:
+    transform var(--t-2) var(--ease),
+    border-color var(--t-2) ease,
+    background-color var(--t-2) ease;
+}
+
+.start-example:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-line);
+}
+
+.start-example[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.start-note {
+  font-size: 14px;
+  color: var(--text-3);
+}
+
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+/* The chat's second way in: what you have. */
+.suggestions-have {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.suggestions-have-head {
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+
+.suggestions.is-have {
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.suggestions.is-have .suggestion {
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 999px;
 }
 
 /* --- Sign in ---------------------------------------------------------------- */
@@ -4482,6 +4842,15 @@ span.project-card-live {
 .msg-avatar-space {
   flex: none;
   width: 30px;
+}
+
+/* A row of designs takes the conversation's whole width. */
+.msg-card[data-card-kind='designs'] {
+  gap: 0;
+}
+
+.msg-card[data-card-kind='designs'] .msg-avatar-space {
+  display: none;
 }
 
 @media (max-width: 559px) {

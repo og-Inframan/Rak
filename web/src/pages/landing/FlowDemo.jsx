@@ -8,10 +8,10 @@ import Icon from '../../components/Icon.jsx';
 // still, and the steps under the stage show each one.
 
 export const SCENES = [
-  { key: 'ask', label: 'Answer a few questions', ms: 5200 },
-  { key: 'palette', label: 'Pick a palette', ms: 3800 },
-  { key: 'design', label: 'Pick a design', ms: 4200 },
-  { key: 'build', label: 'Watch it being made', ms: 5000 },
+  { key: 'ask', label: 'Answer a few questions', ms: 5800 },
+  { key: 'palette', label: 'Pick a palette', ms: 4600 },
+  { key: 'design', label: 'Pick a design', ms: 5200 },
+  { key: 'build', label: 'Watch it being made', ms: 5400 },
   { key: 'live', label: 'Your app is live', ms: 5600 },
 ];
 
@@ -48,7 +48,7 @@ function Ask() {
       <div className="d-row d-you d-in-1">
         <p>We’re a bakery in Pune. I want people to order cakes for pickup.</p>
       </div>
-      <Planner className="d-in-2">Lovely. What should people be able to do?</Planner>
+      <Planner className="d-in-2">Lovely, cakes for pickup. A couple of quick questions.</Planner>
       <div className="d-card d-in-3">
         <p className="d-card-q">
           What should people do? <span>Pick any</span>
@@ -80,8 +80,11 @@ function Ask() {
 function Palettes() {
   return (
     <>
-      <Planner className="d-in-1">Here’s your plan, in three steps. Now, a palette.</Planner>
-      <div className="d-swatches d-in-2">
+      <div className="d-row d-you d-in-1">
+        <p>Order a cake, and pick a pickup time.</p>
+      </div>
+      <Planner className="d-in-2">Here’s your plan, in three steps. Now, a palette.</Planner>
+      <div className="d-swatches d-in-3">
         {PALETTES.map((p, i) => (
           <span key={p.name} className={`d-swatch${i === 0 ? ' d-pick' : ''}`}>
             <span className="d-swatch-sample" style={{ background: p.bg, color: p.text }}>
@@ -117,8 +120,11 @@ function MiniHome({ variant }) {
 function Designs() {
   return (
     <>
-      <Planner className="d-in-1">Three designs of your home, in Morning Bake.</Planner>
-      <div className="d-designs d-in-2">
+      <div className="d-row d-you d-in-1">
+        <p>I’ll take Morning Bake.</p>
+      </div>
+      <Planner className="d-in-2">Three designs of your home, in Morning Bake.</Planner>
+      <div className="d-designs d-in-3">
         {DESIGNS.map((name, i) => (
           <span key={name} className={`d-design${i === 1 ? ' d-lift' : ''}`}>
             <MiniHome variant={i} />
@@ -134,6 +140,7 @@ function Designs() {
 function Build() {
   return (
     <>
+      <Planner className="d-in-1">Building with Order counter. Keep chatting while it’s made.</Planner>
       <p className="d-build-title d-in-1">
         Made in 3 steps <span>Each goes live as it’s made</span>
       </p>

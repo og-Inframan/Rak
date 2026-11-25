@@ -28,6 +28,12 @@ describe('the landing page', () => {
       expect(link).toHaveAttribute('href', '/api/auth/google/start?next=%2Fprojects');
     }
     expect(screen.queryByRole('form', { name: 'Development sign-in' })).not.toBeInTheDocument();
+    // Someone who doesn't yet know what to build has a way in of their own.
+    expect(screen.getByRole('heading', { level: 2, name: 'Not sure what to build?' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Start from what you have' })).toHaveAttribute(
+      'href',
+      '/signin?next=%2Fprojects%3Fstart%3Dhave',
+    );
   });
 
   it('offers the development sign-in where the backend allows it, and signs in with it', async () => {
@@ -140,6 +146,38 @@ describe('the projects page', () => {
     expect(post.headers.get('X-RAK')).toBe('1');
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p9'));
     expect(await screen.findByRole('heading', { level: 1, name: 'Cake orders' })).toBeInTheDocument();
+  });
+
+  it('a new project can start from what the person has, its chat begun with those words', async () => {
+    const { calls } = mockFetch({
+      'GET /api/me': json({ user: USER }),
+      'GET /api/projects': json({ projects: [] }),
+      'POST /api/projects': json({ project: project({ id: 'p9', name: 'Dairy' }) }, { status: 201 }),
+      'GET /api/projects/p9': json({ project: project({ id: 'p9', name: 'Dairy' }), builds: [] }),
+      'GET /api/projects/p9/messages': json({ messages: [] }),
+    });
+    const user = userEvent.setup();
+    renderApp('/projects');
+    await screen.findByText('No projects yet');
+    await user.click(screen.getAllByRole('button', { name: 'New project' })[0]);
+    const dialog = screen.getByRole('dialog', { name: 'New project' });
+    await user.type(within(dialog).getByLabelText('Project name'), 'Dairy');
+    await user.click(within(dialog).getByRole('radio', { name: /Ideas for what I have/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'dairy' }));
+    expect(within(dialog).getByText('Your chat begins “I have a dairy.” Add your own words before you send it.')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
+
+    // Only the project is made: the words wait in the chat's box, unsent.
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ name: 'Dairy' }]);
+    expect(await screen.findByLabelText('Message the planner')).toHaveValue('I have a dairy.');
+  });
+
+  it('opens the new-project box on "what you have" when the landing sent the person there', async () => {
+    mockFetch({ 'GET /api/me': json({ user: USER }), 'GET /api/projects': json({ projects: [] }) });
+    renderApp('/projects?start=have');
+    const dialog = await screen.findByRole('dialog', { name: 'New project' });
+    expect(within(dialog).getByRole('radio', { name: /Ideas for what I have/ })).toBeChecked();
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(/^\/projects$/));
   });
 
   it('shows a refusal to make another project in the dialog', async () => {

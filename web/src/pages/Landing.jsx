@@ -122,6 +122,55 @@ const EVERY = [
   },
 ];
 
+/** The planner's ideas for an example dairy, as it offers them: apps RAK can make, to tap. */
+const IDEAS = [
+  { label: 'Daily milk orders', hint: 'Customers order tomorrow’s milk on their phone, no calls', on: true },
+  { label: 'Monthly bills', hint: 'Each with a UPI QR for the amount, marked paid by you', on: true },
+  { label: 'Deliveries your staff tick off', hint: 'Today’s homes, in order, done or not' },
+  { label: 'A page for new customers', hint: 'Your milk, your prices, and how to start' },
+];
+
+/** Where "Start from what you have" goes: sign in, then a new project begun from it. */
+export const START_FROM_WHAT_YOU_HAVE = `/signin?next=${encodeURIComponent('/projects?start=have')}`;
+
+function Ideas() {
+  return (
+    <figure className="ideas" aria-labelledby="ideas-caption">
+      <div className="ideas-stage">
+        <div className="d-row d-you">
+          <p>My family has a dairy in Nashik.</p>
+        </div>
+        <div className="d-row d-planner">
+          <span className="d-avatar" aria-hidden="true">
+            R
+          </span>
+          <p>A few ideas for you. I’d start with daily orders: it saves you the most calls.</p>
+        </div>
+        <div className="ideas-card">
+          <p className="d-card-q">
+            Which would help? <span>Pick any</span>
+          </p>
+          <ul className="ideas-list">
+            {IDEAS.map((idea) => (
+              <li key={idea.label} className={`idea${idea.on ? ' is-on' : ''}`}>
+                <span className="d-check" aria-hidden="true" />
+                <span className="idea-words">
+                  <b>{idea.label}</b>
+                  <span>{idea.hint}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      <figcaption id="ideas-caption" className="ideas-caption">
+        <span className="demo-example">Example</span>
+        <span>The planner’s ideas for a dairy</span>
+      </figcaption>
+    </figure>
+  );
+}
+
 const FAQ = [
   {
     q: 'Do I need to know how to code?',
@@ -210,6 +259,13 @@ export default function Landing() {
             </p>
             <SignInOptions next="/projects" />
             <p className="fineprint">No code to write, and nothing to set up.</p>
+            <a className="hero-unsure" href="#ideas">
+              <span className="hero-unsure-q">Not sure what to build?</span>{' '}
+              <span className="hero-unsure-go">
+                Start from what you have
+                <Icon name="arrowRight" size={16} />
+              </span>
+            </a>
           </div>
           <FlowDemo />
         </div>
@@ -225,6 +281,23 @@ export default function Landing() {
           </p>
         </div>
         <Examples />
+      </section>
+
+      <section className="band band-ideas" id="ideas" aria-labelledby="ideas-title">
+        <div className="ideas-words">
+          <h2 id="ideas-title" className="band-title">
+            Not sure what to build?
+          </h2>
+          <p className="band-lede">
+            Tell RAK what you have: a tuition class, a dairy, a temple trust, a shop. Its planner asks how your days run,
+            then suggests apps that would help. Tap the ones you like, and it plans from there.
+          </p>
+          <Link to={START_FROM_WHAT_YOU_HAVE} className="btn btn-secondary btn-lg ideas-start">
+            <span>Start from what you have</span>
+            <Icon name="arrowRight" size={18} />
+          </Link>
+        </div>
+        <Ideas />
       </section>
 
       <section className="band band-how" id="how" aria-labelledby="how-title">
