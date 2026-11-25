@@ -1,14 +1,44 @@
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import Icon from './Icon.jsx';
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+/** Keys that type into a field, where the arrow keys move the caret, not the dialog. */
+function typesText(el) {
+  return el?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el?.tagName);
+}
+
+/**
+ * Previous and next, for a dialog that shows one of several things larger:
+ * `nav` is { position: "Design 2 of 3", previous: "Previous design",
+ * next: "Next design", onPrevious, onNext }. It goes round, so a button never
+ * turns off under the person's finger (or their focus).
+ */
+function DialogNav({ nav }) {
+  return (
+    <div className="dialog-nav">
+      <button type="button" className="pager-btn" aria-label={nav.previous} onClick={nav.onPrevious}>
+        <Icon name="arrowLeft" size={18} />
+      </button>
+      <span className="dialog-nav-position" aria-live="polite">
+        {nav.position}
+      </span>
+      <button type="button" className="pager-btn" aria-label={nav.next} onClick={nav.onNext}>
+        <Icon name="arrowRight" size={18} />
+      </button>
+    </div>
+  );
+}
+
 /**
  * A modal dialog: focus moves into it and stays there, Escape and the backdrop
- * close it (unless it is busy), and focus goes back where it was.
+ * close it (unless it is busy), and focus goes back where it was. With `nav`,
+ * it shows one of several things and moves between them: its buttons, and the
+ * left and right arrow keys.
  */
-export default function Dialog({ open, title, description, onClose, busy = false, children, footer, initialFocus, className = '' }) {
+export default function Dialog({ open, title, description, onClose, busy = false, children, footer, initialFocus, className = '', nav }) {
   const titleId = useId();
   const descId = useId();
   const panel = useRef(null);
@@ -37,6 +67,12 @@ export default function Dialog({ open, title, description, onClose, busy = false
     if (e.key === 'Escape') {
       e.stopPropagation();
       if (!busy) onClose?.();
+      return;
+    }
+    if (nav && !busy && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !typesText(e.target)) {
+      e.preventDefault();
+      if (e.key === 'ArrowLeft') nav.onPrevious();
+      else nav.onNext();
       return;
     }
     if (e.key !== 'Tab') return;
@@ -81,6 +117,7 @@ export default function Dialog({ open, title, description, onClose, busy = false
             {description}
           </p>
         ) : null}
+        {nav ? <DialogNav nav={nav} /> : null}
         {children}
         {footer ? <div className="dialog-footer">{footer}</div> : null}
       </div>

@@ -200,7 +200,8 @@ export default function Chat({
   const [busy, setBusy] = useState(null); // {kind, id, index?}: the card whose answer is being sent
   const [cardErrors, setCardErrors] = useState({});
   const [building, setBuilding] = useState(null); // the design being built with
-  const [viewing, setViewing] = useState(null); // the design shown larger
+  // The design shown larger, and the ones drawn beside it to move through.
+  const [viewing, setViewing] = useState(null); // { item, designs }
   const [sendError, setSendError] = useState(null);
   const [announce, setAnnounce] = useState('');
   const abortRef = useRef(null);
@@ -546,7 +547,7 @@ export default function Chat({
             disabled={sending || (building != null && building !== item.id)}
             error={cardErrors[`design-${item.id}`]}
             onBuild={() => buildWith(item)}
-            onView={() => setViewing(item)}
+            onView={() => setViewing({ item, designs: group.designs })}
           />
         ))}
       </DesignRow>
@@ -575,7 +576,8 @@ export default function Chat({
   const tooLong = text.length > MESSAGE_MAX;
   const nearLimit = text.length > MESSAGE_MAX - 400;
   const empty = items && items.length === 0 && !draft;
-  const viewingItem = viewing ? (cardData.get(viewing.id) ?? viewing) : null;
+  const viewingItem = viewing ? (cardData.get(viewing.item.id) ?? viewing.item) : null;
+  const viewingDesigns = viewing ? viewing.designs.map((d) => cardData.get(d.id) ?? d) : [];
 
   return (
     <section className="chat card" aria-labelledby={`${inputId}-title`}>
@@ -665,6 +667,8 @@ export default function Chat({
       <DesignViewer
         projectId={projectId}
         item={viewingItem}
+        designs={viewingDesigns}
+        onMove={(next) => setViewing((v) => (v ? { ...v, item: next } : v))}
         open={Boolean(viewingItem)}
         onClose={() => setViewing(null)}
         canBuild={viewingItem ? canBuild(viewingItem) && !sending : false}
