@@ -63,7 +63,7 @@ func (k *kit) googleStart(w http.ResponseWriter, r *http.Request) {
 		"state":          {att.State},
 		"code_challenge": {challengeOf(att.Verifier)},
 	}
-	redirect(w, k.cfg.KitURL+"/v1/auth/google/start?"+q.Encode())
+	redirect(w, k.cfg.URL+"/v1/auth/google/start?"+q.Encode())
 }
 
 // googleCallback is GET /api/auth/google/callback, where the kit sends the

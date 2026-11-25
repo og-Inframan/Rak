@@ -320,7 +320,7 @@ func newTestApp(t *testing.T, opts ...func(*Config)) *testApp {
 	t.Cleanup(a.srv.Close)
 	a.kit.returnTo = a.srv.URL + "/api/auth/google/callback"
 	cfg := Config{
-		KitURL:    a.kit.srv.URL,
+		URL:       a.kit.srv.URL,
 		Key:       testKey,
 		PublicURL: a.srv.URL,
 		Logger:    slog.New(slog.NewTextHandler(a.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -330,6 +330,10 @@ func newTestApp(t *testing.T, opts ...func(*Config)) *testApp {
 		o(&cfg)
 	}
 	Mount(mux, pool, cfg)
+	// Mount makes the tables in the background; the tests read them at once.
+	if err := mounted.Load().ensureSchema(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	// The app's own routes.
 	mux.Handle("GET /api/whoami", RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, ok := CurrentUser(r)

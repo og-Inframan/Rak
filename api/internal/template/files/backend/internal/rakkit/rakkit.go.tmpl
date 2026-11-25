@@ -17,9 +17,9 @@ import (
 // Config is rakkit's settings. ConfigFromEnv reads them from the
 // environment RAK writes; the rest are optional.
 type Config struct {
-	// KitURL is RAK Kit's address, https and no trailing slash
+	// URL is RAK Kit's address, https and no trailing slash
 	// (RAK_KIT_URL).
-	KitURL string
+	URL string
 	// Key is the app's key at RAK Kit (RAK_KIT_KEY). It names the app; it is
 	// sent to the kit as a bearer token and never logged.
 	Key string
@@ -45,7 +45,7 @@ type Config struct {
 // APP_PUBLIC_URL.
 func ConfigFromEnv() Config {
 	return Config{
-		KitURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("RAK_KIT_URL")), "/"),
+		URL:       strings.TrimRight(strings.TrimSpace(os.Getenv("RAK_KIT_URL")), "/"),
 		Key:       strings.TrimSpace(os.Getenv("RAK_KIT_KEY")),
 		PublicURL: originOf(os.Getenv("APP_PUBLIC_URL")),
 	}
@@ -57,7 +57,7 @@ func (c Config) LogValue() slog.Value {
 	if c.Key != "" {
 		key = "(set)"
 	}
-	return slog.GroupValue(slog.String("kit_url", c.KitURL), slog.String("key", key),
+	return slog.GroupValue(slog.String("kit_url", c.URL), slog.String("key", key),
 		slog.String("public_url", c.PublicURL))
 }
 
@@ -90,30 +90,50 @@ type kit struct {
 var mounted atomic.Pointer[kit]
 
 // Mount serves rakkit's routes on mux, keeping users and sessions in pool's
-// database. It creates its tables at once where the database answers, and
-// again at the first sign-in where it did not, so an app whose database is
-// still starting starts all the same. Call it once, before the app's own
-// routes.
+// database. It returns at once: it makes its tables in the background, again
+// and again until the database answers, and at the first sign-in at the
+// latest, so the app serves while its database starts. Call it once, on the
+// mux every route is on.
 func Mount(mux *http.ServeMux, pool *pgxpool.Pool, cfg Config) {
 	k := newKit(pool, cfg)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	if err := k.ensureSchema(ctx); err != nil {
-		k.log.Warn("rakkit: the users and sessions tables are not made yet; they will be at the first sign-in", "error", err)
-	}
-	cancel()
 	k.routes(mux)
 	mounted.Store(k)
+	go k.makeTables()
+}
+
+// makeTables makes rakkit's tables, trying again (1 s, 2 s, … every 30 s, for
+// about ten minutes) while the database does not answer.
+func (k *kit) makeTables() {
+	wait := time.Second
+	for try := 1; ; try++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := k.ensureSchema(ctx)
+		cancel()
+		if err == nil {
+			return
+		}
+		if try == 1 {
+			k.log.Warn("rakkit: the users and sessions tables are not made yet; trying again until the database answers", "error", err)
+		}
+		if try == 25 {
+			k.log.Warn("rakkit: the users and sessions tables are still not made; the first sign-in will make them", "error", err)
+			return
+		}
+		time.Sleep(wait)
+		wait = min(wait*2, 30*time.Second)
+	}
 }
 
 // Migrate creates rakkit's tables (users and sessions) where they are not
-// there. Mount does it too; call Migrate first only where the app's own
-// migrations, run before Mount, refer to users.
+// there. Mount does it too, in the background; an app whose own tables refer
+// to users(id) calls Migrate first in its own migrations, so users is there
+// before them.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	return migrate(ctx, pool)
 }
 
 func newKit(pool *pgxpool.Pool, cfg Config) *kit {
-	cfg.KitURL = strings.TrimRight(strings.TrimSpace(cfg.KitURL), "/")
+	cfg.URL = strings.TrimRight(strings.TrimSpace(cfg.URL), "/")
 	cfg.Key = strings.TrimSpace(cfg.Key)
 	cfg.PublicURL = originOf(cfg.PublicURL)
 	if cfg.Logger == nil {
@@ -129,7 +149,7 @@ func newKit(pool *pgxpool.Pool, cfg Config) *kit {
 		cfg:    cfg,
 		pool:   pool,
 		log:    cfg.Logger,
-		client: &client{base: cfg.KitURL, key: cfg.Key, hc: cfg.HTTPClient},
+		client: &client{base: cfg.URL, key: cfg.Key, hc: cfg.HTTPClient},
 		now:    cfg.Now,
 		cop:    http.NewCrossOriginProtection(),
 		sends:  newLimiter(cfg.Now, visitorSendsAnHour, time.Hour),
@@ -154,7 +174,7 @@ func (k *kit) routes(mux *http.ServeMux) {
 }
 
 // configured is whether the kit's address and the app's key are set.
-func (k *kit) configured() bool { return k.cfg.KitURL != "" && k.cfg.Key != "" }
+func (k *kit) configured() bool { return k.cfg.URL != "" && k.cfg.Key != "" }
 
 // CurrentUser is the user r's session cookie names, and false for a visitor
 // who is not signed in (or whose session has ended).

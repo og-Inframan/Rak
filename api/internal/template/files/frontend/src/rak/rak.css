@@ -1,6 +1,7 @@
 /* The kit's components (frontend/src/rak), in the app's palette: every colour
-   and font is one of theme.css's custom properties (--color-*, --font-*),
-   with a neutral fallback where a page has none. Google's button keeps
+   and font is one of theme.css's custom properties (--color-*, --font-*), the
+   border, focus ring and radius styles.css's (--border, --focus, --radius),
+   each with a neutral fallback where a page has none. Google's button keeps
    Google's own colours, as Google asks. */
 
 .rak-form,
@@ -55,12 +56,12 @@
   font-size: max(16px, 1rem);
   color: var(--color-text, #1f2328);
   background: var(--color-surface, #ffffff);
-  border: 1px solid color-mix(in srgb, var(--color-muted, #5b6470) 60%, transparent);
+  border: 1px solid var(--border, color-mix(in srgb, var(--color-muted, #5b6470) 45%, transparent));
   border-radius: var(--radius, 10px);
 }
 
 .rak-input:focus-visible {
-  outline: 2px solid var(--color-primary, #1f6feb);
+  outline: 2px solid var(--focus, var(--color-primary, #1f6feb));
   outline-offset: 1px;
   border-color: var(--color-primary, #1f6feb);
 }
@@ -90,7 +91,7 @@
   font-size: max(16px, 1rem);
   color: var(--color-muted, #5b6470);
   background: color-mix(in srgb, var(--color-surface, #ffffff) 85%, var(--color-muted, #5b6470));
-  border: 1px solid color-mix(in srgb, var(--color-muted, #5b6470) 60%, transparent);
+  border: 1px solid var(--border, color-mix(in srgb, var(--color-muted, #5b6470) 45%, transparent));
   border-right: 0;
   border-radius: var(--radius, 10px) 0 0 var(--radius, 10px);
 }
@@ -130,7 +131,7 @@
 
 .rak-button:focus-visible,
 .rak-visually-hidden:focus-visible + .rak-button {
-  outline: 2px solid var(--color-primary, #1f6feb);
+  outline: 2px solid var(--focus, var(--color-primary, #1f6feb));
   outline-offset: 2px;
 }
 
@@ -191,7 +192,7 @@
 }
 
 .rak-google-button:focus-visible {
-  outline: 2px solid var(--color-primary, #1f6feb);
+  outline: 2px solid var(--focus, var(--color-primary, #1f6feb));
   outline-offset: 2px;
 }
 
@@ -208,7 +209,7 @@
   padding: 1rem;
   text-align: center;
   background: var(--color-surface, #ffffff);
-  border: 1.5px dashed color-mix(in srgb, var(--color-muted, #5b6470) 55%, transparent);
+  border: 1.5px dashed var(--border, color-mix(in srgb, var(--color-muted, #5b6470) 45%, transparent));
   border-radius: var(--radius, 10px);
 }
 

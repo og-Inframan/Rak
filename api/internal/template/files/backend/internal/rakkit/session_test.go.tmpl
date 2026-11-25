@@ -195,9 +195,16 @@ func TestMountStartsBeforeTheDatabaseAndMakesTheTablesLater(t *testing.T) {
 	defer pool.Close()
 	logs := &syncBuffer{}
 	mux := http.NewServeMux()
+	began := time.Now()
 	Mount(mux, pool, Config{Logger: slog.New(slog.NewTextHandler(logs, nil))})
-	if !strings.Contains(logs.String(), "not made yet") {
-		t.Fatalf("Mount did not say the tables are not made: %s", logs)
+	if d := time.Since(began); d > time.Second {
+		t.Fatalf("Mount waited %s for the database", d)
+	}
+	for i := 0; !strings.Contains(logs.String(), "not made yet"); i++ {
+		if i == 100 {
+			t.Fatalf("Mount did not say the tables are not made: %s", logs)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	// With the database down, a visitor with a cookie is told to try again.
 	r := httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
@@ -233,4 +240,23 @@ func readBody(t *testing.T, resp *http.Response) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestMountWithNoDatabaseServesAtOnce(t *testing.T) {
+	pool, err := pgxpool.New(context.Background(), "postgres://app@127.0.0.1:1/app?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	mux := http.NewServeMux()
+	began := time.Now()
+	Mount(mux, pool, Config{Logger: quiet})
+	if d := time.Since(began); d > 500*time.Millisecond {
+		t.Fatalf("Mount waited %s", d)
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/auth/me", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("me with no cookie and no database: %d %s", rec.Code, rec.Body)
+	}
 }

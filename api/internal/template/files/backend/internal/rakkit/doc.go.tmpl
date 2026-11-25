@@ -15,8 +15,9 @@
 //	mux := http.NewServeMux()
 //	rakkit.Mount(mux, pool, rakkit.ConfigFromEnv())
 //
-// Mount creates its tables (users and sessions) if they are not there. They
-// are rakkit's: never create, drop or rename a table of either name, and add
+// Mount returns at once and creates its tables (users and sessions) in the
+// background where they are not there, trying again until the database
+// answers. They are rakkit's: never create, drop or rename a table of either name, and add
 // no column to them. An app's own table that belongs to a person refers to
 // users(id), which is a uuid:
 //
@@ -26,8 +27,8 @@
 //	    ...
 //	);
 //
-// Run such migrations after Mount, or call rakkit.Migrate(ctx, pool) before
-// them.
+// Call rakkit.Migrate(ctx, pool) at the start of the app's own migrations,
+// so users is there before a table that refers to it.
 //
 // Its settings come from the api service's environment, which RAK writes into
 // inframan.yaml: RAK_KIT_URL and RAK_KIT_KEY (leave both as RAK wrote them),

@@ -244,7 +244,7 @@ func TestSafeNext(t *testing.T) {
 }
 
 func TestGoogleStartKeepsItsStateInACookie(t *testing.T) {
-	k := newKit(nil, Config{KitURL: "https://kit.example", Key: testKey, PublicURL: "https://shop.example", Logger: quiet})
+	k := newKit(nil, Config{URL: "https://kit.example", Key: testKey, PublicURL: "https://shop.example", Logger: quiet})
 	mux := http.NewServeMux()
 	k.routes(mux)
 	rec := httptest.NewRecorder()
@@ -293,7 +293,7 @@ func TestReturnToIsTheAppsOwnOrigin(t *testing.T) {
 		{"a laptop", "", nil, "localhost:5173", "http://localhost:5173"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			k := newKit(nil, Config{KitURL: "https://kit.example", Key: testKey, PublicURL: tc.public, Logger: quiet})
+			k := newKit(nil, Config{URL: "https://kit.example", Key: testKey, PublicURL: tc.public, Logger: quiet})
 			r := httptest.NewRequest(http.MethodGet, "/api/auth/google/start", nil)
 			r.Host = tc.host
 			for h, v := range tc.headers {

@@ -170,7 +170,7 @@ func TestAKeyTheKitRefusesIsTheAppsSetupAndNeverShown(t *testing.T) {
 func TestAKitThatDoesNotAnswer(t *testing.T) {
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
-	a := newTestApp(t, func(c *Config) { c.KitURL = gone.URL })
+	a := newTestApp(t, func(c *Config) { c.URL = gone.URL })
 	resp := a.post(a.browser, "/api/auth/otp/send", map[string]string{"phone": "9876543210"})
 	wantStatus(t, resp, http.StatusBadGateway)
 	if got := decode(t, resp); got["code"] != "kit_unavailable" {
@@ -185,7 +185,7 @@ func TestAKitThatDoesNotAnswer(t *testing.T) {
 		http.Error(w, "<html>bad gateway</html>", http.StatusBadGateway)
 	}))
 	defer html.Close()
-	b := newTestApp(t, func(c *Config) { c.KitURL = html.URL })
+	b := newTestApp(t, func(c *Config) { c.URL = html.URL })
 	resp = b.post(b.browser, "/api/auth/otp/verify", map[string]string{"phone": "9876543210", "code": "123456"})
 	wantStatus(t, resp, http.StatusBadGateway)
 	if got := decode(t, resp); got["code"] != "kit_unavailable" {
