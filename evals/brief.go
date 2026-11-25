@@ -44,7 +44,11 @@ var (
 	entityHeading = regexp.MustCompile(`^### [A-Z][A-Za-z ]*$`)
 	fieldLine     = regexp.MustCompile("^- `[a-z][a-z0-9_]*`: ")
 	pinLine       = regexp.MustCompile(`(?m)^PIN: ([0-9]{6})$`)
-	briefName     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,24}$`)
+	signInLine    = regexp.MustCompile(`(?m)^Access: Sign-in$`)
+	// staffLine is a person who signs in to the admin page: a Google email
+	// address or a phone number with its country code.
+	staffLine = regexp.MustCompile(`(?m)^(Staff: |- )?.*([^\s@]+@[^\s@]+\.[a-z]{2,}|\+[0-9][0-9 ]{7,})`)
+	briefName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,24}$`)
 )
 
 // ParseBrief reads a spec and says what is wrong with it: every problem,
@@ -168,10 +172,16 @@ func ParseBrief(name, markdown string) (Brief, []string) {
 		add("it keeps no data")
 	}
 
-	// Admin: a PIN of six digits, or None.
+	// Admin: a PIN of six digits, sign-in with the staff who may, or None.
 	admin := strings.TrimSpace(b.Sections["Admin"])
-	if admin != "None." && !pinLine.MatchString(admin) {
-		add("its Admin section gives neither a PIN of six digits (PIN: 123456) nor None.")
+	switch {
+	case admin == "None.", pinLine.MatchString(admin):
+	case signInLine.MatchString(admin):
+		if !staffLine.MatchString(strings.Replace(admin, "Access: Sign-in", "", 1)) {
+			add("its Admin section signs the staff in but names no one: a Google email or a phone number with its country code")
+		}
+	default:
+		add("its Admin section gives neither a PIN of six digits (PIN: 123456), Access: Sign-in with its staff, nor None.")
 	}
 	return b, problems
 }
