@@ -387,7 +387,8 @@ var tools = []tool{
 			"under your words; a question can take one option or several, and can offer a free-text Something else. " +
 			"Use it whenever you would ask the customer something: who comes to the app, what its first screen must " +
 			"do, phone or computer first, its mood and its words. Write a line or two first, then call it, then end " +
-			"your turn: their answers come as their next message. Not while the app's first version is being built.",
+			"your turn: their answers come as their next message. For someone who doesn't know what to build, write " +
+			"the ideas out in full in your words first, then ask which. Not while the app's first version is being built.",
 		InputSchema: json.RawMessage(askQuestionsSchema),
 	},
 	{
