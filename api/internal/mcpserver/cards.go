@@ -48,14 +48,15 @@ var (
 	fontFamily = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ]*$`)
 )
 
-// keepCard keeps a card as the planner's message, or says why it could not.
+// keepCard keeps a card as the planner's message, its text the summary on
+// one line, or says why it could not.
 func (s *server) keepCard(ctx context.Context, p store.Project, kind store.MessageKind, summary string, card any) (store.Message, map[string]any) {
 	data, err := json.Marshal(card)
 	if err != nil {
 		return store.Message{}, refusal("RAK could not write the card.")
 	}
 	m, err := s.store.AddMessage(ctx, store.Message{ProjectID: p.ID, Role: store.RoleAssistant, Kind: kind,
-		Text: cut(summary, 300), Data: data})
+		Text: cut(strings.Join(strings.Fields(summary), " "), 300), Data: data})
 	if err != nil {
 		s.log.Error("mcp: a card could not be kept", "kind", kind, "err", err)
 		return store.Message{}, refusal("RAK could not keep the card just now. Try again in a moment.")
