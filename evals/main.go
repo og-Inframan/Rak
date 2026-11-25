@@ -106,7 +106,7 @@ func run(ctx context.Context, o options, stdout io.Writer) error {
 		return nil
 	}
 	if !o.approve {
-		return fmt.Errorf("a run builds %d apps on Inframan and GitHub and costs about $%.0f (each run of a builder may spend up to $15): "+
+		return fmt.Errorf("a run builds %d apps on Inframan and GitHub and costs about $%.0f (a run of a builder may spend up to $8 on step 1 and $20 on the steps after it): "+
 			"pass --approve-spend once a person has approved it, or --dry-run to check the briefs alone",
 			len(briefs), costPerBrief*float64(len(briefs)))
 	}

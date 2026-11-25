@@ -243,6 +243,7 @@ func (s *memStore) UpdateProject(_ context.Context, p store.Project) error {
 		return store.ErrNotFound
 	}
 	old.Status, old.RepoFullName, old.AppID, old.BuilderAppID, old.BuilderServiceID = p.Status, p.RepoFullName, p.AppID, p.BuilderAppID, p.BuilderServiceID
+	old.StepsServiceID = p.StepsServiceID
 	old.LiveURL, old.Error, old.UpdatedAt = p.LiveURL, p.Error, s.now()
 	s.projects[p.ID] = old
 	return nil
@@ -666,7 +667,8 @@ func (s *memStore) NextAcceptedChange(_ context.Context, projectID string) (stor
 }
 
 // nextAcceptedChange is the project's oldest change accepted and not done
-// that no build has been made for.
+// that no build has been made for, and no active steps build has taken as
+// its task.
 func (s *memStore) nextAcceptedChange(projectID string) (store.ChangeRequest, bool) {
 	var best *store.ChangeRequest
 	for _, c := range s.changes {
@@ -675,7 +677,7 @@ func (s *memStore) nextAcceptedChange(projectID string) (store.ChangeRequest, bo
 		}
 		built := false
 		for _, b := range s.builds {
-			built = built || b.ChangeID == c.ID
+			built = built || b.ChangeID == c.ID || (b.TaskChangeID == c.ID && active(b))
 		}
 		if !built && (best == nil || c.CreatedAt.Before(best.CreatedAt) || (c.CreatedAt.Equal(best.CreatedAt) && c.ID < best.ID)) {
 			c := c
@@ -721,7 +723,7 @@ func (s *memStore) otherActive(projectID, except string) bool {
 // step; queued at the repo stage on attempt 1 unless it says otherwise.
 func checkBuild(b *store.Build) error {
 	switch b.Kind {
-	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix:
+	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps:
 	default:
 		return fmt.Errorf("memstore: %q is no build kind", b.Kind)
 	}
@@ -732,8 +734,23 @@ func checkBuild(b *store.Build) error {
 	case b.Step < 0,
 		b.Kind == store.BuildInitial && b.Step != 1,
 		b.Kind == store.BuildStep && b.Step < 2,
+		b.Kind == store.BuildSteps && b.Step < 2,
 		b.Kind == store.BuildChange && b.Step != 0:
 		return fmt.Errorf("memstore: a %s build does not build step %d", b.Kind, b.Step)
+	}
+	if b.Kind == store.BuildSteps {
+		// A steps build begins at its first step, its run's first task.
+		if b.FirstStep == 0 {
+			b.FirstStep = b.Step
+		}
+		if b.Task == "" {
+			b.Task = store.TaskStep
+		}
+		if b.TaskSeq == 0 {
+			b.TaskSeq = 1
+		}
+	} else if b.Task != "" {
+		return fmt.Errorf("memstore: a %s build has no task", b.Kind)
 	}
 	if b.Status == "" {
 		b.Status = store.BuildQueued
@@ -807,6 +824,42 @@ func (s *memStore) BuildsOf(_ context.Context, projectID string) ([]store.Build,
 	return out, nil
 }
 
+// BuildOfRun is the newest build whose run is runID.
+func (s *memStore) BuildOfRun(_ context.Context, runID string) (store.Build, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var pick *store.Build
+	for _, b := range s.builds {
+		if runID != "" && b.RunID == runID && (pick == nil || b.CreatedAt.After(pick.CreatedAt)) {
+			b := b
+			pick = &b
+		}
+	}
+	if pick == nil {
+		return store.Build{}, store.ErrNotFound
+	}
+	return *pick, nil
+}
+
+// PublishTask keeps what the builder said it published for task seq, while
+// that is the build's task.
+func (s *memStore) PublishTask(_ context.Context, buildID string, seq, pr int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.builds[buildID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if seq <= 0 || pr <= 0 {
+		return fmt.Errorf("memstore: a published task is a task's number and a pull request's")
+	}
+	if b.TaskSeq == seq {
+		b.PublishedPR, b.PublishedSeq = pr, seq
+		s.builds[buildID] = b
+	}
+	return nil
+}
+
 func (s *memStore) ActiveBuild(_ context.Context, projectID string) (store.Build, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -855,6 +908,11 @@ func (s *memStore) written(old, b store.Build) (store.Build, error) {
 		return store.Build{}, errGivenASpec
 	}
 	b.ProjectID, b.Kind, b.CreatedAt = old.ProjectID, old.Kind, old.CreatedAt
+	if b.Task != "" && b.Kind != store.BuildSteps {
+		return store.Build{}, fmt.Errorf("memstore: a %s build has no task", b.Kind)
+	}
+	// What the builder said it published is the MCP server's to write.
+	b.PublishedPR, b.PublishedSeq = old.PublishedPR, old.PublishedSeq
 	if b.SpecID == "" {
 		b.SpecID = old.SpecID
 	}
@@ -931,7 +989,7 @@ func (s *memStore) finishBuild(finished store.Build, next store.Build, notice st
 		return store.Build{}, fmt.Errorf("memstore: build %s has not ended (%s)", finished.ID, finished.Status)
 	}
 	switch next.Kind {
-	case "", store.BuildFix, store.BuildChange, store.BuildStep:
+	case "", store.BuildFix, store.BuildChange, store.BuildStep, store.BuildSteps:
 	default:
 		return store.Build{}, fmt.Errorf("memstore: the build queued after another is a fix, a change or a step, not %q", next.Kind)
 	}
@@ -945,7 +1003,7 @@ func (s *memStore) finishBuild(finished store.Build, next store.Build, notice st
 	if next.ProjectID != old.ProjectID {
 		return store.Build{}, fmt.Errorf("memstore: the next build names another project")
 	}
-	if next.Kind == store.BuildStep || next.Kind == "" {
+	if next.Kind == store.BuildStep || next.Kind == store.BuildSteps || next.Kind == "" {
 		if c, ok := s.nextAcceptedChange(next.ProjectID); ok {
 			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID}
 		}

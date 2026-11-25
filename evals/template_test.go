@@ -10,7 +10,8 @@ import (
 
 // What RAK commits to a new project's repository, through the template
 // package the orchestrator uses: inframan.yaml's two applications (the
-// starter app, and the builder that extends it on its own), the starter app
+// starter app, and the builders that extend it on their own, in RAK's
+// namespace beside the MCP server they ask for their next task), the starter app
 // itself, the design skills and a README, the project's slug and its RAK Kit
 // key in them. shared/inframan_yaml's
 // rak_manifests_test.go holds the inframan.yaml to the validator.
@@ -31,7 +32,8 @@ func TestTheTemplateRendersForAProject(t *testing.T) {
 	yaml := string(files["inframan.yaml"])
 	for _, want := range []string{"application: crumb-and-co ", "namespace: crumb-and-co ", "API_URL: service/crumb-and-co/api",
 		"crumb-and-co-db:", `RAK_KIT_KEY: "` + key + `"`, "\n  crumb-and-co-builder:\n",
-		"application: " + template.BuilderApplication("crumb-and-co") + " ", "namespace: crumb-and-co-builder "} {
+		"application: " + template.BuilderApplication("crumb-and-co") + " ", "namespace: rak ",
+		"builder-crumb-and-co:", "steps-crumb-and-co:", "target: service/rak/mcp"} {
 		if !strings.Contains(yaml, want) {
 			t.Errorf("the project's inframan.yaml does not say %q", want)
 		}
