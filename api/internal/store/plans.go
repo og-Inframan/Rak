@@ -110,8 +110,8 @@ type AccountSummary struct {
 // and no SMS is sent (docs/plans/plans-and-credits.md, Kit).
 type TestNumber struct {
 	ProjectID string `json:"project_id"`
-	// Phone is the number's digits with its country code ("919876543210"),
-	// as RAK Kit normalizes it.
+	// Phone is the number as RAK Kit normalizes it (kit.NormalizePhone):
+	// ten digits, with no country code.
 	Phone string `json:"phone"`
 	// CodeHash is kit.TestCodeHash of the code; the code itself is shown
 	// once, as it is set, and kept nowhere.

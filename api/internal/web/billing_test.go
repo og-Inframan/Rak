@@ -148,8 +148,8 @@ func (c *customer) checkout(product plans.ProductID) checkoutAnswer {
 	return out
 }
 
-// accountAnswer is what RAK's GET /api/account says, as verify answers it.
-type accountAnswer struct {
+// verifiedAccount is what RAK's GET /api/account says, as verify answers it.
+type verifiedAccount struct {
 	Plan      plans.Plan `json:"plan"`
 	PlanUntil *time.Time `json:"plan_until"`
 	Shape     string     `json:"shape"`
@@ -181,14 +181,14 @@ type accountAnswer struct {
 	Admin         bool `json:"admin"`
 }
 
-func (c *customer) verify(orderID, paymentID, signature string) (int, accountAnswer, string) {
+func (c *customer) verify(orderID, paymentID, signature string) (int, verifiedAccount, string) {
 	c.rig.t.Helper()
 	resp := c.request("POST", "/api/billing/verify", map[string]string{
 		"order_id": orderID, "payment_id": paymentID, "signature": signature}, true)
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	var out struct {
-		Account accountAnswer `json:"account"`
+		Account verifiedAccount `json:"account"`
 		Code    string        `json:"code"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {

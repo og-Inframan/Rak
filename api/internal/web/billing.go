@@ -181,7 +181,7 @@ func (s *Server) handleBillingVerify(w http.ResponseWriter, r *http.Request) {
 	if made {
 		s.log.Info("a payment was confirmed by the checkout", "user", u.ID, "order", paid.OrderID, "product", paid.Product)
 	}
-	acct, err := s.billingAccountJSON(r.Context(), u)
+	acct, err := s.viewAccount(r.Context(), u)
 	if err != nil {
 		s.failed(w, "an account could not be read", err)
 		return
@@ -307,61 +307,4 @@ func (s *Server) handleBillingWebhook(w http.ResponseWriter, r *http.Request) {
 		s.log.Info("a webhook's event is not one RAK reads; passed over", "event", ev.Event)
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ignored"})
 	}
-}
-
-// billingAccountJSON is the body of GET /api/account for the customer, as
-// docs/plans/plans-and-credits.md writes it, which POST /api/billing/verify
-// answers with.
-//
-// Track A writes GET /api/account in parallel (account.go); this and its
-// should become one function at integration.
-func (s *Server) billingAccountJSON(ctx context.Context, u store.User) (map[string]any, error) {
-	a, err := s.accountOf(ctx, u.ID)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := s.store.CreditEntries(ctx, u.ID, 20)
-	if err != nil {
-		return nil, err
-	}
-	projects, err := s.store.ProjectsOf(ctx, u.ID)
-	if err != nil {
-		return nil, err
-	}
-	payments, err := s.store.PaymentsOf(ctx, u.ID)
-	if err != nil {
-		return nil, err
-	}
-	recent := make([]map[string]any, 0, len(entries))
-	for _, e := range entries {
-		recent = append(recent, map[string]any{
-			"at": e.CreatedAt, "credits": plans.CreditsFloat(e.Milli), "note": e.Note, "project_id": e.ProjectID,
-		})
-	}
-	paid := make([]map[string]any, 0, len(payments))
-	for _, p := range payments {
-		paid = append(paid, map[string]any{
-			"product": p.Product, "amount_paise": p.AmountPaise, "status": p.Status, "created_at": p.CreatedAt,
-		})
-	}
-	max := a.Plan.MaxProjects
-	if s.cfg.MaxProjects < max {
-		max = s.cfg.MaxProjects
-	}
-	balance := a.Period.BalanceMilli()
-	return map[string]any{
-		"plan":       a.Plan,
-		"plan_until": a.Account.PlanUntil,
-		"shape":      s.shape(a.Plan).String(),
-		"period": map[string]any{
-			"starts_at": a.Period.StartsAt, "ends_at": a.Period.EndsAt,
-			"granted": plans.CreditsFloat(a.Period.GrantedMilli), "spent": plans.CreditsFloat(a.Period.SpentMilli),
-			"balance": plans.CreditsFloat(balance), "balance_words": plans.Credits(balance),
-		},
-		"recent":         recent,
-		"projects":       map[string]int{"count": len(projects), "max": max},
-		"payments":       paid,
-		"payments_ready": s.cfg.Payments != nil,
-		"admin":          s.isAdmin(u.Email),
-	}, nil
 }
