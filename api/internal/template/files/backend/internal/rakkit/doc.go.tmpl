@@ -77,7 +77,9 @@
 // that user, and the other way round, and a Google sign-in whose verified
 // email is already a user's is that user.
 //
-// Admin pages that use the admin PIN are not users: the PIN is the app's own.
+// The admin page is internal/admin's: behind its PIN, which is no user, or
+// behind the staff's sign-in, which is this package's sign-in held to the
+// people ADMIN_STAFF lists (admin.Guard.Require uses CurrentUser).
 //
 // # Uploads
 //
@@ -90,11 +92,11 @@
 //	cfg.CanUpload = func(r *http.Request, u rakkit.User) bool { return isStaff(r.Context(), u.ID) }
 //	rakkit.Mount(mux, pool, cfg)
 //
-// For uploads by the admin PIN, with no user, mount TicketHandler on a route
-// of the app's own behind its PIN check, and point ImageUpload's ticketUrl at
-// it (sending the PIN in its ticketHeaders):
+// For uploads by the staff, mount TicketHandler behind the admin guard, which
+// passes the PIN or the staff's sign-in alike, and point ImageUpload's
+// ticketUrl at it (sending the PIN in its ticketHeaders where there is one):
 //
-//	mux.Handle("POST /api/admin/uploads/ticket", requireAdminPIN(rakkit.TicketHandler()))
+//	mux.Handle("POST /api/admin/uploads/ticket", a.Admin.Require(rakkit.TicketHandler()))
 //
 // # Cross-site requests
 //
