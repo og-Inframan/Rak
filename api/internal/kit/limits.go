@@ -19,6 +19,9 @@ import (
 // which every replica counts in together; the memory one is for tests.
 type Limits interface {
 	AllowAll(ctx context.Context, rules []limitRule, now time.Time) (ok bool, wait time.Duration, refusing int, undo func(), err error)
+	// Tries is how many tries of key the window before now holds: what a
+	// limit that allowed a try has left to give.
+	Tries(ctx context.Context, key string, window time.Duration, now time.Time) (int, error)
 }
 
 // memoryLimits is Limits in this process alone.
@@ -30,6 +33,10 @@ func NewMemoryLimits(now func() time.Time) Limits { return memoryLimits{newLimit
 func (m memoryLimits) AllowAll(_ context.Context, rules []limitRule, _ time.Time) (bool, time.Duration, int, func(), error) {
 	ok, wait, refusing, undo := m.l.allowAll(rules)
 	return ok, wait, refusing, undo, nil
+}
+
+func (m memoryLimits) Tries(_ context.Context, key string, window time.Duration, _ time.Time) (int, error) {
+	return m.l.tries(key, window), nil
 }
 
 // PostgresLimits is Limits in kit_rate_hits (migration 0004).
@@ -98,6 +105,16 @@ func (p *PostgresLimits) AllowAll(ctx context.Context, rules []limitRule, now ti
 		defer cancel()
 		_, _ = p.pool.Exec(uctx, `DELETE FROM kit_rate_hits WHERE id = ANY($1)`, ids)
 	}, nil
+}
+
+// Tries counts the key's tries in the window.
+func (p *PostgresLimits) Tries(ctx context.Context, key string, window time.Duration, now time.Time) (int, error) {
+	var n int
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM kit_rate_hits WHERE key = $1 AND at > $2`,
+		key, now.Add(-window)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("kit: the rate limits could not be read: %w", err)
+	}
+	return n, nil
 }
 
 // Sweep deletes the tries older than before: no window is longer than an

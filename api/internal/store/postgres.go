@@ -20,6 +20,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/og-inframan/rak/api/internal/plans"
 )
 
 //go:embed migrations/*.sql
@@ -322,13 +324,14 @@ func (p *Postgres) DeleteSession(ctx context.Context, secret string) error {
 // ---- Projects ----
 
 const projectCols = `id::text, user_id::text, name, slug, status, repo_full_name, app_id,
-	builder_app_id, builder_service_id, steps_service_id, live_url, error, created_at, updated_at`
+	builder_app_id, builder_service_id, steps_service_id, applied_shape, live_url, error, created_at, updated_at`
 
 func scanProject(row pgx.Row) (Project, error) {
 	var pr Project
 	var status string
 	err := row.Scan(&pr.ID, &pr.UserID, &pr.Name, &pr.Slug, &status, &pr.RepoFullName, &pr.AppID,
-		&pr.BuilderAppID, &pr.BuilderServiceID, &pr.StepsServiceID, &pr.LiveURL, &pr.Error, &pr.CreatedAt, &pr.UpdatedAt)
+		&pr.BuilderAppID, &pr.BuilderServiceID, &pr.StepsServiceID, &pr.AppliedShape, &pr.LiveURL, &pr.Error,
+		&pr.CreatedAt, &pr.UpdatedAt)
 	pr.Status = ProjectStatus(status)
 	return pr, mapErr(err)
 }
@@ -439,12 +442,15 @@ func (p *Postgres) UpdateProject(ctx context.Context, pr Project) error {
 	if !validProjectStatus(pr.Status) {
 		return fmt.Errorf("store: %q is no project status", pr.Status)
 	}
+	if _, ok := plans.ParseShape(pr.AppliedShape); !ok && pr.AppliedShape != "" {
+		return fmt.Errorf("store: %q is no shape", pr.AppliedShape)
+	}
 	tag, err := p.pool.Exec(ctx, `UPDATE projects SET status = $2, repo_full_name = $3, app_id = $4,
 		builder_app_id = $5, builder_service_id = $6, live_url = $7, error = $8, steps_service_id = $9,
-		updated_at = clock_timestamp()
+		applied_shape = $10, updated_at = clock_timestamp()
 		WHERE id = $1`,
 		pr.ID, string(pr.Status), pr.RepoFullName, pr.AppID, pr.BuilderAppID, pr.BuilderServiceID, pr.LiveURL, pr.Error,
-		pr.StepsServiceID)
+		pr.StepsServiceID, pr.AppliedShape)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -497,11 +503,11 @@ func (p *Postgres) RenameProjectSlug(ctx context.Context, projectID, name string
 
 // ---- Conversations ----
 
-const conversationCols = "id, project_id::text, created_at, ended_at"
+const conversationCols = "id, project_id::text, created_at, ended_at, planner"
 
 func scanConversation(row pgx.Row) (Conversation, error) {
 	var c Conversation
-	err := row.Scan(&c.ID, &c.ProjectID, &c.CreatedAt, &c.EndedAt)
+	err := row.Scan(&c.ID, &c.ProjectID, &c.CreatedAt, &c.EndedAt, &c.Planner)
 	return c, mapErr(err)
 }
 
@@ -558,8 +564,8 @@ func (p *Postgres) ProjectOfConversation(ctx context.Context, conversationID str
 		return Project{}, ErrNotFound
 	}
 	return scanProject(p.pool.QueryRow(ctx, `SELECT p.id::text, p.user_id::text, p.name, p.slug, p.status,
-		p.repo_full_name, p.app_id, p.builder_app_id, p.builder_service_id, p.steps_service_id, p.live_url, p.error,
-		p.created_at, p.updated_at
+		p.repo_full_name, p.app_id, p.builder_app_id, p.builder_service_id, p.steps_service_id, p.applied_shape,
+		p.live_url, p.error, p.created_at, p.updated_at
 		FROM conversations c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`, conversationID))
 }
 

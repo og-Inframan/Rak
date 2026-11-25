@@ -1,7 +1,7 @@
 version: v1
 # RAK, a builder of business apps (docs/plans/rak-platform.md, C5): its web
-# app, its backend, the MCP server its planner calls, the planner itself and
-# its database. Every path below is from the root of RAK's own repository
+# app, its backend, the MCP server its planners call, the planners themselves
+# and its database. Every path below is from the root of RAK's own repository
 # (og-Inframan/rak), which is this folder.
 application: rak   # immutable — managed by Inframan, do not edit
 namespace: rak     # immutable — managed by Inframan, do not edit
@@ -40,6 +40,23 @@ services:
       RAK_PUBLIC_URL: https://rak.inframan.live
       RAK_DEV_LOGIN: "false"
       RAK_MAX_PROJECTS: "5"
+      # Plans and credits (docs/plans/plans-and-credits.md). "true" once
+      # Knative is installed on Prod: until then a plan's apps that would
+      # scale to zero are always on.
+      RAK_KNATIVE_READY: "false"
+      # The accounts that may use /admin, by email, comma-separated.
+      RAK_ADMIN_EMAILS: ""
+      # The most RAK spends on every Free account together, in rupees: a
+      # day, and a calendar month in IST.
+      RAK_FREE_DAY_CAP_RUPEES: "500"
+      RAK_FREE_MONTH_CAP_RUPEES: "10000"
+      # A dollar, a credit (RAK's real cost of it) and an SMS, in paise.
+      RAK_PAISE_PER_DOLLAR: "8800"
+      RAK_PAISE_PER_CREDIT: "1000"
+      RAK_SMS_PAISE: "25"
+      # How often each project's repository is put in its owner's plan's
+      # shape: its builders and its hosting.
+      RAK_PLAN_SYNC_EVERY: "5m"
       # "true" builds a new project's steps after the first in one run of its
       # steps agent, each its own pull request, where Inframan lets one run
       # open several (docs/plans/builder-loop.md); "false", a run each.
@@ -61,16 +78,17 @@ services:
     connections:
       DATABASE_URL: postgres/rak-db
       PLANNER_URL: service/rak/planner
+      PLANNER_LITE_URL: service/rak/planner-lite
     secrets:
       RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
       RAK_SESSION_SECRET: rak-session-secret
 
-  # The MCP server the planner calls through its agent gateway (C3), and each
+  # The MCP server the planners call through their agent gateway (C3), and each
   # project's builders, in this namespace, for their next task
   # (rak_next_task, docs/plans/builder-loop.md): the api's image, built once
   # for both, started as its other binary. It is a
-  # service of its own because the api connects to the planner, and an
+  # service of its own because the api connects to the planners, and an
   # agent's MCP server is a deploy dependency: api ⇄ planner would be a cycle.
   mcp:
     type: web
@@ -113,6 +131,12 @@ services:
       GOMEMLIMIT: 900MiB
       KIT_PUBLIC_URL: https://kit-rak.prod-f498af8b.alpha.inframan.live
       GOOGLE_CLIENT_ID: 106214098701-bchcc0822oqbhin3g8u762vl8d6g4qkl.apps.googleusercontent.com
+      # A sign-in code sent by SMS for an app of a paid plan is charged to
+      # the app's owner in credits: an SMS, a dollar and a credit in paise,
+      # as the api counts them.
+      RAK_SMS_PAISE: "25"
+      RAK_PAISE_PER_DOLLAR: "8800"
+      RAK_PAISE_PER_CREDIT: "1000"
     connections:
       DATABASE_URL: postgres/rak-db
       # The bucket uploads are kept in: the pod is given its name. The kit's
@@ -127,7 +151,8 @@ services:
 
   # RAK's planner: it finds out what a business needs and proposes a spec.
   # It has no public address (only the api talks to it), no tool but RAK's
-  # four, and no way out.
+  # own, and no way out. It plans the projects of a plan with the full
+  # agents; planner-lite, below, the rest.
   planner:
     type: agent
     agent:
@@ -150,7 +175,7 @@ services:
                   get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # Three designs of a home screen are about 10,000 output tokens.
-      budget: {conversation: "$8", day: "$100", month: "$500"}
+      budget: {conversation: "$8", day: "$30", month: "$150"}
       limits:
         # Every message comes from the api's pods, which hold each customer
         # to 60 an hour: the visitor limit is the runtime's highest.
@@ -166,6 +191,38 @@ services:
     # without zero trust, so the api has no sidecar, and a second replica
     # would answer conversation_not_found to half of a conversation's later
     # messages. Two once Prod runs zero trust.
+    scaling: {type: "off", min_replicas: 1}
+
+  # RAK's planner for the plans with the light agents (Free and Go Live):
+  # planner/AGENT-lite.md on the small model at low effort, for one round of
+  # questions, a plan of one step and one design, which RAK's tools hold it
+  # to. Its tools, knowledge, limits and replicas are the planner's.
+  planner-lite:
+    type: agent
+    agent:
+      run: always
+      instructions: planner/AGENT-lite.md
+      model: anthropic/claude-haiku-5-5
+      effort: low
+      tools: [read, grep, glob]
+      knowledge:
+        - path: api/internal/template/files/.rak/skills
+      inframan: none
+      egress: []
+      mcp:
+        - name: rak                    # the planner calls them rak_get_project, …
+          target: service/rak/mcp
+          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
+                  get_build_status, propose_change]
+          secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
+      # A plan of one step and one design are a few thousand output tokens.
+      budget: {conversation: "$0.15", day: "$5", month: "$25"}
+      limits:
+        per_visitor: "100000/1h"
+        concurrency: 16
+        message_chars: 12000
+        messages: 200
+    # One replica, as the planner's.
     scaling: {type: "off", min_replicas: 1}
 
   # RAK's web app (rak/web): React behind nginx, which proxies /api/ to the

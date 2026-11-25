@@ -64,11 +64,16 @@ type Project struct {
 	// change and fix: steps-<slug>, beside builder-<slug> in BuilderAppID
 	// (docs/plans/builder-loop.md). "" for a project made before, whose one
 	// builder does everything.
-	StepsServiceID string    `json:"steps_service_id,omitempty"`
-	LiveURL        string    `json:"live_url,omitempty"`
-	Error          string    `json:"error,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	StepsServiceID string `json:"steps_service_id,omitempty"`
+	// AppliedShape is the plans.Shape (its String) the project's repository
+	// was last rendered or rewritten with: the agents that build it and how
+	// its app runs. "" for a project made before plans, or with no
+	// repository yet (docs/plans/plans-and-credits.md, Plan sync).
+	AppliedShape string    `json:"applied_shape,omitempty"`
+	LiveURL      string    `json:"live_url,omitempty"`
+	Error        string    `json:"error,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // Conversation is one of the planner's conversations about a project. Its ID
@@ -79,6 +84,9 @@ type Conversation struct {
 	ProjectID string     `json:"project_id"`
 	CreatedAt time.Time  `json:"created_at"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
+	// Planner is which planner the conversation is with: PlannerFull, or
+	// PlannerLite for a project on a plan with the light agents.
+	Planner string `json:"planner"`
 }
 
 // MessageRole is who said a message.
@@ -403,6 +411,8 @@ type BuildEvent struct {
 
 // Store is RAK's database. Every method is safe to call from several replicas.
 type Store interface {
+	Billing
+
 	// Users and sessions.
 	UpsertGoogleUser(ctx context.Context, email, name, googleSub string) (User, error)
 	User(ctx context.Context, id string) (User, error)
@@ -416,7 +426,8 @@ type Store interface {
 	Project(ctx context.Context, id string) (Project, error)
 	ProjectsOf(ctx context.Context, userID string) ([]Project, error)
 	// UpdateProject writes Status, RepoFullName, AppID, BuilderAppID,
-	// BuilderServiceID, StepsServiceID, LiveURL and Error.
+	// BuilderServiceID, StepsServiceID, AppliedShape ("" or a plans.Shape's
+	// String), LiveURL and Error.
 	UpdateProject(ctx context.Context, p Project) error
 	// RenameProjectSlug names a project from its plan's title, before
 	// anything is made under its slug: name is written as the project's

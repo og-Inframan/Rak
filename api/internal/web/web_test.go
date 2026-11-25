@@ -21,6 +21,7 @@ import (
 
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/planner"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -60,8 +61,10 @@ func testStore(t *testing.T) *store.Postgres {
 type plainStore struct{ store.Store }
 
 // fakePlanner answers each message with what its answer function says, and
-// keeps what it was sent.
+// keeps what it was sent. Its conversations are named prefix (CONV unless
+// set) and a number.
 type fakePlanner struct {
+	prefix  string
 	mu      sync.Mutex
 	next    int
 	sent    []sentMessage
@@ -78,7 +81,11 @@ func (f *fakePlanner) NewConversation(context.Context) (string, error) {
 		return "", f.newErr
 	}
 	f.next++
-	return fmt.Sprintf("CONV%d", f.next), nil
+	prefix := f.prefix
+	if prefix == "" {
+		prefix = "CONV"
+	}
+	return fmt.Sprintf("%s%d", prefix, f.next), nil
 }
 
 func (f *fakePlanner) Send(ctx context.Context, conv, text string, emit func(planner.Event)) error {
@@ -124,7 +131,12 @@ type rig struct {
 	store   store.Store
 	pg      *store.Postgres
 	planner *fakePlanner
-	srv     *httptest.Server
+	// lite is the light planner, where the rig has one (options.lite).
+	lite *fakePlanner
+	srv  *httptest.Server
+	// plan is the plan each customer is put on as they sign in ("" leaves
+	// them on Free).
+	plan plans.ID
 }
 
 type options struct {
@@ -132,22 +144,35 @@ type options struct {
 	maxProjects     int
 	messagesPerHour int
 	now             func() time.Time
+	// plan is every customer's plan: Free unless set.
+	plan plans.ID
+	// lite gives the rig a light planner (Config.LitePlanner).
+	lite bool
+	// freeDayCapPaise and freeMonthCapPaise are RAK's caps on Free work.
+	freeDayCapPaise   int64
+	freeMonthCapPaise int64
 }
 
 func newRig(t *testing.T, o options) *rig {
 	t.Helper()
 	pg := testStore(t)
-	var st store.Store = pg
+	var st store.Store = newBilledStore(pg)
 	if o.plain {
-		st = plainStore{pg}
+		st = plainStore{st}
 	}
 	pl := &fakePlanner{}
+	cfg := Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
+		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise}
+	var lite *fakePlanner
+	if o.lite {
+		lite = &fakePlanner{prefix: "LITE"}
+		cfg.LitePlanner = lite
+	}
 	au := auth.New(auth.Config{PublicURL: "https://rak.example", DevLogin: true}, st)
-	h := New(Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
-		CardPoll: 10 * time.Millisecond, Now: o.now}, st, pl, au)
+	h := New(cfg, st, pl, au)
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
-	return &rig{t: t, store: st, pg: pg, planner: pl, srv: srv}
+	return &rig{t: t, store: st, pg: pg, planner: pl, lite: lite, srv: srv, plan: o.plan}
 }
 
 // customer is a signed-in browser.
@@ -168,7 +193,24 @@ func (r *rig) customer(email string) *customer {
 		r.t.Fatalf("dev login %d", status)
 	}
 	c.user = out.User
+	if r.plan != "" && r.plan != plans.Free {
+		c.onPlan(r.plan)
+	}
 	return c
+}
+
+// onPlan puts the customer on plan for a year.
+func (c *customer) onPlan(plan plans.ID) {
+	c.rig.t.Helper()
+	now := time.Now()
+	until := now.AddDate(1, 0, 0)
+	var at *time.Time
+	if plan != plans.Free {
+		at = &until
+	}
+	if _, _, err := c.rig.store.SetPlan(context.Background(), c.user.ID, plan, at, now); err != nil {
+		c.rig.t.Fatal(err)
+	}
 }
 
 func (c *customer) request(method, path string, body any, csrf bool) *http.Response {
@@ -264,10 +306,14 @@ func readEvents(t *testing.T, r io.Reader) []event {
 	return out
 }
 
+// names is the events' names, but credits: the tests of what the planner
+// says read the answer's own events, and credits_test.go its charge.
 func names(events []event) string {
 	var n []string
 	for _, e := range events {
-		n = append(n, e.name)
+		if e.name != "credits" {
+			n = append(n, e.name)
+		}
 	}
 	return strings.Join(n, ",")
 }
@@ -291,7 +337,7 @@ func TestHealth(t *testing.T) {
 }
 
 func TestProjectsAreTheirCustomersAlone(t *testing.T) {
-	r := newRig(t, options{maxProjects: 2})
+	r := newRig(t, options{maxProjects: 2, plan: plans.Pro})
 	rosa, eve := r.customer("rosa@example.com"), r.customer("eve@example.com")
 	pr := rosa.project("  Rosa's   Bakery ")
 	if pr.Name != "Rosa's Bakery" || pr.Status != store.ProjectChatting || !strings.HasPrefix(pr.Slug, "rosa-s-bakery-") {
@@ -595,7 +641,7 @@ func TestWhenThePlannerDoesNotAnswer(t *testing.T) {
 }
 
 func TestAMessageMustBeOneTheWebAPITakes(t *testing.T) {
-	r := newRig(t, options{messagesPerHour: 2})
+	r := newRig(t, options{messagesPerHour: 2, plan: plans.Pro})
 	c := r.customer("limit@example.com")
 	pr := c.project("p")
 	if status, code := c.refused("POST", "/api/projects/"+pr.ID+"/messages", map[string]string{"text": "  "}); status != 400 || code != "empty_message" {
@@ -681,7 +727,7 @@ func buildIt(c *customer, projectID, specID string, designID int64) (int, map[st
 func TestBuildIt(t *testing.T) {
 	for _, plain := range []bool{false, true} {
 		t.Run(fmt.Sprintf("plain=%v", plain), func(t *testing.T) {
-			r := newRig(t, options{plain: plain})
+			r := newRig(t, options{plain: plain, plan: plans.Pro})
 			ctx := context.Background()
 			c := r.customer("build@example.com")
 			pr := c.project("p")
@@ -830,7 +876,7 @@ func TestAcceptingAChange(t *testing.T) {
 }
 
 func TestBuildEvents(t *testing.T) {
-	r := newRig(t, options{})
+	r := newRig(t, options{plan: plans.Pro})
 	ctx := context.Background()
 	c := r.customer("events@example.com")
 	pr := c.project("p")

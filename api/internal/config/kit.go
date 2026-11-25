@@ -1,6 +1,10 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/og-inframan/rak/api/internal/plans"
+)
 
 // Kit is RAK Kit's settings (cmd/kit, docs/plans/kit.md). Every one is
 // required but where uploads are kept: the kit is one service every app RAK
@@ -33,6 +37,10 @@ type Kit struct {
 	// MediaDir is a folder uploads are kept in instead (KIT_MEDIA_DIR), for
 	// a kit run on a machine of its own.
 	MediaDir string
+	// Rates are what a code sent by SMS is charged to its app's owner at
+	// (RAK_PAISE_PER_DOLLAR, RAK_PAISE_PER_CREDIT and RAK_SMS_PAISE, as the
+	// api reads them; plans.DefaultRates).
+	Rates plans.Rates
 }
 
 // LoadKit reads the kit's settings, saying each one that is missing or
@@ -48,6 +56,7 @@ func LoadKit(getenv Getenv) (Kit, error) {
 		Fast2SMSKey:        r.required("FAST2SMS_API_KEY", "Fast2SMS's API key, which one-time codes are sent with"),
 		MediaBucket:        getenv("KIT_MEDIA_BUCKET"),
 		MediaDir:           getenv("KIT_MEDIA_DIR"),
+		Rates:              r.rates(),
 	}
 	if k.MediaBucket != "" && k.MediaDir != "" {
 		r.fail("KIT_MEDIA_BUCKET and KIT_MEDIA_DIR are both set: uploads are kept in one place, so set one")

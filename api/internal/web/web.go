@@ -18,6 +18,7 @@ import (
 
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/planner"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -43,8 +44,36 @@ type Config struct {
 	// a pause the old conversation, every design's HTML in it, would be
 	// written to the cache again whole; a short summary costs a fraction.
 	FreshAfter time.Duration
-	Logger     *slog.Logger
-	Now        func() time.Time
+
+	// Plans and credits (docs/plans/plans-and-credits.md).
+	//
+	// LitePlanner is the planner of the plans with the light agents
+	// (PLANNER_LITE_URL); nil sends every project to the full one.
+	LitePlanner planner.Client
+	// Rates turn what RAK spends into credits (plans.DefaultRates when
+	// zero).
+	Rates plans.Rates
+	// KnativeReady says Prod runs Knative, so a plan's scale-to-zero
+	// hosting can be given (RAK_KNATIVE_READY).
+	KnativeReady bool
+	// AdminEmails may use /api/admin (RAK_ADMIN_EMAILS), compared without
+	// case.
+	AdminEmails []string
+	// FreeDayCapPaise and FreeMonthCapPaise are the most RAK spends on Free
+	// accounts in a day and a calendar month (IST), every Free account
+	// together; past either, Free work waits (RAK_FREE_DAY_CAP_RUPEES,
+	// RAK_FREE_MONTH_CAP_RUPEES; 0 is no cap).
+	FreeDayCapPaise   int64
+	FreeMonthCapPaise int64
+	// KitKeySecret is the secret RAK Kit hashes codes with
+	// (kit.TestCodeHash): RAK's session secret, which is the kit's
+	// KIT_KEY_SECRET.
+	KitKeySecret []byte
+	// Payments is the payment gateway; nil, nothing can be bought yet.
+	Payments Payments
+
+	Logger *slog.Logger
+	Now    func() time.Time
 }
 
 // Server is the web API.
@@ -85,10 +114,13 @@ func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Rates == (plans.Rates{}) {
+		cfg.Rates = plans.DefaultRates
+	}
 	s := &Server{cfg: cfg, store: st, planner: pl, auth: au, log: cfg.Logger, mux: http.NewServeMux()}
 	s.limit = newMessageLimit(st, cfg.MessagesPerHour, cfg.Now)
 	s.routes()
-	s.handler = auth.CSRF(s.mux)
+	s.handler = s.withCSRF(s.mux)
 	return s
 }
 
@@ -108,6 +140,8 @@ func (s *Server) routes() {
 	m.Handle("POST /api/projects/{id}/build", user(s.ownProject(s.handleBuild)))
 	m.Handle("POST /api/projects/{id}/changes/{changeId}/accept", user(s.ownProject(s.handleAcceptChange)))
 	m.Handle("GET /api/projects/{id}/builds/{buildId}/events", user(s.ownProject(s.handleBuildEvents)))
+	s.accountRoutes(m)
+	s.billingRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})

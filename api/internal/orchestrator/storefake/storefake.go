@@ -49,6 +49,9 @@ type Store struct {
 	// noticeKeys is the message each notice's key was kept as, by project
 	// and key (notices.go).
 	noticeKeys map[[2]string]int64
+
+	// billing is plans, credits, payments and test numbers (billing.go).
+	billing *billing
 }
 
 type leased struct {
@@ -274,7 +277,7 @@ func (s *Store) UpdateProject(_ context.Context, p store.Project) error {
 		return store.ErrNotFound
 	}
 	have.Status, have.RepoFullName, have.AppID, have.BuilderAppID, have.BuilderServiceID = p.Status, p.RepoFullName, p.AppID, p.BuilderAppID, p.BuilderServiceID
-	have.StepsServiceID = p.StepsServiceID
+	have.StepsServiceID, have.AppliedShape = p.StepsServiceID, p.AppliedShape
 	have.LiveURL, have.Error, have.UpdatedAt = p.LiveURL, p.Error, s.now()
 	return nil
 }
@@ -285,7 +288,7 @@ func (s *Store) AddConversation(_ context.Context, projectID, conversationID str
 	if _, ok := s.projects[projectID]; !ok {
 		return store.Conversation{}, store.ErrNotFound
 	}
-	c := &store.Conversation{ID: conversationID, ProjectID: projectID, CreatedAt: s.now()}
+	c := &store.Conversation{ID: conversationID, ProjectID: projectID, CreatedAt: s.now(), Planner: store.PlannerFull}
 	s.convs[c.ID] = c
 	return *c, nil
 }

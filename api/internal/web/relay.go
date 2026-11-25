@@ -15,6 +15,7 @@ import (
 
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/planner"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -34,7 +35,12 @@ const (
 // handlePostMessage takes a customer's message to the planner and streams the
 // answer as server-sent events: message (the customer's, kept), text and tool
 // as the planner answers, spec, change and card for what it proposed
-// meanwhile, and done (its answer, kept) or error.
+// meanwhile, credits (the balance once the answer is charged) and done (its
+// answer, kept) or error.
+//
+// A message is refused before the planner is asked while RAK's cap on Free
+// work is reached, for a Free account (503 rak_busy), and while the account
+// has no credits left (402 out_of_credits; docs/plans/plans-and-credits.md).
 //
 // A message is one of: text, the customer's words; answers, their answers to
 // a questions card, kept as an answers reply whose words RAK writes; or
@@ -50,6 +56,11 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		Choose  *chooseBody  `json:"choose"`
 	}
 	if !readJSON(w, r, &body) {
+		return
+	}
+	acct, err := s.accountOf(r.Context(), pr.UserID)
+	if err != nil {
+		s.failed(w, "the customer's plan could not be read", err)
 		return
 	}
 	given := 0
@@ -72,7 +83,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		msg = m
 	case body.Choose != nil:
-		m, sp, why, err := s.choiceReply(r.Context(), pr, *body.Choose)
+		m, sp, why, err := s.choiceReply(r.Context(), pr, *body.Choose, acct.Plan.Designs)
 		if s.cardRefused(w, why, err) {
 			return
 		}
@@ -91,6 +102,9 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		msg = store.Message{ProjectID: pr.ID, Role: store.RoleUser, Text: text}
+	}
+	if s.refuseWork(r.Context(), w, acct, plans.MinToChat) {
+		return
 	}
 	ok, wait, err := s.limit.allow(r.Context(), u.ID)
 	if err != nil {
@@ -145,7 +159,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stop := out.keepAlive(s.cfg.Heartbeat)
 	defer stop()
-	s.relay(ctx, out, pr, msg)
+	s.relay(ctx, out, pr, msg, acct.Plan)
 }
 
 // cardRefused answers a reply to a card that is refused, or that could not
@@ -180,22 +194,42 @@ type answer struct {
 	errWords string
 }
 
-// relay sends the message to the project's conversation, and the answer on.
-func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg store.Message) {
+// relay sends the message to the project's conversation, and the answer on,
+// charged to the project's owner as its done arrives. The conversation is
+// with the planner of the owner's plan (plannerOf): one with the other
+// planner (the plan changed since it began) is ended, and a fresh one with
+// this plan's told in short what was said.
+func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg store.Message, plan plans.Plan) {
 	props := s.proposalsNow(ctx, pr.ID)
-	conv, fresh, err := s.conversation(ctx, pr.ID)
+	pl, which := s.plannerOf(plan)
+	conv, fresh, err := s.conversation(ctx, pr.ID, pl, which)
 	if err != nil {
 		s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
 		return
 	}
-	if !fresh && s.plannerQuiet(ctx, pr.ID, msg.ID) {
+	switch {
+	case fresh:
+	case plannerOfConversation(conv) != which:
+		// The plan's planner is not the one the conversation is with: the
+		// other cannot carry it on, so a fresh one is told what was said.
+		s.log.Info("the plan's planner is another; starting a fresh conversation", "project", pr.ID,
+			"conversation", conv.ID, "was", plannerOfConversation(conv), "now", which)
+		if err := s.store.EndConversation(ctx, conv.ID); err != nil {
+			s.log.Warn("a conversation could not be ended", "conversation", conv.ID, "error", err.Error())
+		}
+		if conv, err = s.newConversation(ctx, pr.ID, pl, which); err != nil {
+			s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
+			return
+		}
+		fresh = true
+	case s.plannerQuiet(ctx, pr.ID, msg.ID):
 		// After a pause the old conversation would be cached again whole:
 		// another, told in short what was said, costs a fraction of it.
 		s.log.Info("the planner was quiet; starting a fresh conversation", "project", pr.ID, "conversation", conv.ID)
 		if err := s.store.EndConversation(ctx, conv.ID); err != nil {
 			s.log.Warn("a conversation could not be ended", "conversation", conv.ID, "error", err.Error())
 		}
-		if conv, err = s.newConversation(ctx, pr.ID); err != nil {
+		if conv, err = s.newConversation(ctx, pr.ID, pl, which); err != nil {
 			s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
 			return
 		}
@@ -213,7 +247,7 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 	restarted := false
 	for {
 		a = &answer{}
-		err = s.planner.Send(ctx, conv.ID, prompt, func(e planner.Event) {
+		err = pl.Send(ctx, conv.ID, prompt, func(e planner.Event) {
 			// A card kept since the last event is sent before this one.
 			cards.onEvent(ctx, e.Kind, e.Tool)
 			s.onEvent(ctx, out, pr.ID, a, props, e)
@@ -229,7 +263,7 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 			if err := s.store.EndConversation(ctx, conv.ID); err != nil {
 				s.log.Warn("a conversation could not be ended", "conversation", conv.ID, "error", err.Error())
 			}
-			if conv, err = s.newConversation(ctx, pr.ID); err != nil {
+			if conv, err = s.newConversation(ctx, pr.ID, pl, which); err != nil {
 				s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
 				return
 			}
@@ -251,13 +285,16 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 	cards.send(ctx)
 	switch {
 	case a.done:
+		// The turn is the owner's to pay for whether or not its words are
+		// kept.
+		s.chargeTurn(ctx, out, pr, conv.ID, msg.ID, a.cost)
 		saved, err := s.store.AddMessage(ctx, store.Message{ProjectID: pr.ID, Role: store.RoleAssistant, Text: a.text.String()})
 		if err != nil {
 			s.log.Error("the planner's answer could not be kept", "project", pr.ID, "error", err.Error())
 			out.send("error", map[string]string{"code": "internal", "message": "The planner's answer could not be kept. Ask again in a moment."})
 			return
 		}
-		s.log.Info("the planner answered", "project", pr.ID, "conversation", conv.ID, "cost_micros", a.cost)
+		s.log.Info("the planner answered", "project", pr.ID, "conversation", conv.ID, "planner", which, "cost_micros", a.cost)
 		out.send("done", map[string]any{"message": saved})
 	case a.errCode != "":
 		s.answerFailed(ctx, out, pr.ID, a.errCode, a.errWords, nil)
@@ -361,9 +398,9 @@ func (s *Server) answerFailed(ctx context.Context, out *stream, projectID, code,
 	out.send("error", map[string]string{"code": code, "message": words})
 }
 
-// conversation is the project's current conversation, or a new one; fresh
-// says it is new.
-func (s *Server) conversation(ctx context.Context, projectID string) (store.Conversation, bool, error) {
+// conversation is the project's current conversation, or a new one with pl,
+// which is the planner which; fresh says it is new.
+func (s *Server) conversation(ctx context.Context, projectID string, pl planner.Client, which string) (store.Conversation, bool, error) {
 	c, err := s.store.CurrentConversation(ctx, projectID)
 	if err == nil {
 		return c, false, nil
@@ -371,8 +408,56 @@ func (s *Server) conversation(ctx context.Context, projectID string) (store.Conv
 	if !errors.Is(err, store.ErrNotFound) {
 		return store.Conversation{}, false, err
 	}
-	c, err = s.newConversation(ctx, projectID)
+	c, err = s.newConversation(ctx, projectID, pl, which)
 	return c, true, err
+}
+
+// plannerOf is the planner a plan's projects are planned by, and which it is
+// (store.PlannerFull or store.PlannerLite): the light one for a plan with the
+// light agents, where RAK has one (Config.LitePlanner), else the full one.
+func (s *Server) plannerOf(plan plans.Plan) (planner.Client, string) {
+	if plan.Agents == plans.AgentsLite && s.cfg.LitePlanner != nil {
+		return s.cfg.LitePlanner, store.PlannerLite
+	}
+	return s.planner, store.PlannerFull
+}
+
+// plannerOfConversation is which planner a conversation is with; one from
+// before plans says none, and is the full one's.
+func plannerOfConversation(c store.Conversation) string {
+	if c.Planner == "" {
+		return store.PlannerFull
+	}
+	return c.Planner
+}
+
+// chargeTurn charges the planner's answer to the project's owner, once a
+// conversation and message, at what its done said it cost, and sends the
+// customer the balance it leaves. A turn that cost nothing is not charged;
+// one that cannot be charged now is logged, the answer going on.
+func (s *Server) chargeTurn(ctx context.Context, out *stream, pr store.Project, conversationID string, messageID int64, costMicros int64) {
+	milli := s.cfg.Rates.MilliOfMicros(costMicros)
+	if milli <= 0 {
+		return
+	}
+	now := s.cfg.Now()
+	_, _, err := s.store.Charge(ctx, store.CreditEntry{
+		UserID: pr.UserID, ProjectID: pr.ID, Milli: milli, Ref: store.RefPlannerTurn,
+		RefID: fmt.Sprintf("%s/%d", conversationID, messageID), Note: "Planning chat",
+	}, now)
+	if err != nil {
+		s.log.Error("the planner's turn could not be charged", "project", pr.ID, "conversation", conversationID,
+			"cost_micros", costMicros, "error", err.Error())
+		return
+	}
+	p, err := s.store.CurrentPeriod(ctx, pr.UserID, now)
+	if err != nil {
+		s.log.Warn("the balance could not be read after a charge", "project", pr.ID, "error", err.Error())
+		return
+	}
+	out.send("credits", map[string]any{
+		"balance": plans.CreditsFloat(p.BalanceMilli()), "balance_words": plans.Credits(p.BalanceMilli()),
+	})
 }
 
 // plannerQuiet says the planner has said nothing in the project, before
@@ -394,12 +479,29 @@ func (s *Server) plannerQuiet(ctx context.Context, projectID string, before int6
 	return false
 }
 
-func (s *Server) newConversation(ctx context.Context, projectID string) (store.Conversation, error) {
-	id, err := s.planner.NewConversation(ctx)
+// newConversation is a new conversation of the project's with pl, recorded
+// as with which: the store makes it the full planner's, and one with the
+// light planner is recorded so. A record that cannot be written is logged:
+// the conversation goes on, and the next message finds it the other
+// planner's and starts a fresh one.
+func (s *Server) newConversation(ctx context.Context, projectID string, pl planner.Client, which string) (store.Conversation, error) {
+	id, err := pl.NewConversation(ctx)
 	if err != nil {
 		return store.Conversation{}, err
 	}
-	return s.store.AddConversation(ctx, projectID, id)
+	c, err := s.store.AddConversation(ctx, projectID, id)
+	if err != nil {
+		return store.Conversation{}, err
+	}
+	if plannerOfConversation(c) != which {
+		if err := s.store.SetConversationPlanner(ctx, c.ID, which); err != nil {
+			s.log.Error("which planner a conversation is with could not be recorded", "conversation", c.ID,
+				"planner", which, "error", err.Error())
+			return c, nil
+		}
+	}
+	c.Planner = which
+	return c, nil
 }
 
 // seeded is the message as a new conversation is sent it: after what was said

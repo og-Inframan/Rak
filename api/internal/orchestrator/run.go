@@ -11,8 +11,9 @@ import (
 	"github.com/og-inframan/rak/api/internal/template"
 )
 
-// renderTemplate is the files a project's repository starts with.
-var renderTemplate = template.Render
+// renderTemplate is the files a project's repository starts with, in its
+// owner's plan's shape.
+var renderTemplate = template.RenderShape
 
 // RunFinder is a Platform that finds a run of an agent by a line of its
 // input. A build's run input ends with a line naming the build and the
@@ -70,6 +71,12 @@ func (w *work) runStage(ctx context.Context) error {
 			return err
 		}
 		w.b.CostMicros += run.CostMicros
+		// Charged before anything else is written of it: a charge that
+		// cannot be made now leaves the build at its run, which the next
+		// claim follows to its end again, and charges once.
+		if err := w.chargeRun(ctx, run); err != nil {
+			return err
+		}
 		if run.Status == inframan.RunSucceeded && run.PullRequest != nil && run.PullRequest.Number > 0 {
 			w.b.PRNumber, w.b.PRURL = run.PullRequest.Number, run.PullRequest.URL
 			if err := w.event(ctx, "The builder opened pull request #%d.", w.b.PRNumber); err != nil {
@@ -134,6 +141,14 @@ func (w *work) startRun(ctx context.Context) error {
 			if ok {
 				w.b.RunID = found.ID
 				return w.write(ctx)
+			}
+		}
+		if i == 0 {
+			// A run is started only while its owner has what the plan's
+			// builders need; one started already is followed whatever is
+			// left.
+			if err := w.creditsToRun(ctx); err != nil {
+				return err
 			}
 		}
 		run, err = w.e.infra.RunAgent(ctx, agent, input)

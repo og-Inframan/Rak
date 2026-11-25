@@ -241,6 +241,20 @@ func newLimiter(now func() time.Time) *limiter {
 	return &limiter{now: now, hit: map[string][]time.Time{}}
 }
 
+// tries is how many tries of key are within the window.
+func (l *limiter) tries(key string, window time.Duration) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	n := 0
+	for _, t := range l.hit[key] {
+		if now.Sub(t) < window {
+			n++
+		}
+	}
+	return n
+}
+
 // allow records a try of key and says whether it is within max a window;
 // wait is how long until the oldest try leaves it.
 func (l *limiter) allow(key string, max int, window time.Duration) (ok bool, wait time.Duration) {

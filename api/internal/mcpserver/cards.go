@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -20,25 +21,29 @@ import (
 
 // The limits of the cards' inputs, in characters and items.
 const (
-	MaxIntro          = 300
-	MaxQuestions      = 4
-	MaxQuestionID     = 32
-	MaxQuestionText   = 200
-	MinOptions        = 2
-	MaxOptions        = 6
-	MaxOptionLabel    = 60
-	MaxOptionHint     = 120
-	MinSteps          = 2
-	MaxSteps          = 6
-	MaxStepTitle      = 80
-	MaxStepText       = 600
-	Palettes          = 3
-	MaxPaletteName    = 40
-	MaxMood           = 160
-	MaxFontName       = 40
-	MaxDesignName     = 40
-	MaxIdea           = 300
-	MaxDesignHTML     = 30000
+	MaxIntro        = 300
+	MaxQuestions    = 4
+	MaxQuestionID   = 32
+	MaxQuestionText = 200
+	MinOptions      = 2
+	MaxOptions      = 6
+	MaxOptionLabel  = 60
+	MaxOptionHint   = 120
+	// MinSteps and MaxSteps are a spec's steps where its plan allows
+	// several; a plan of one step takes exactly one (plans.Plan.MaxSteps).
+	MinSteps       = 2
+	MaxSteps       = 6
+	MaxStepTitle   = 80
+	MaxStepText    = 600
+	Palettes       = 3
+	MaxPaletteName = 40
+	MaxMood        = 160
+	MaxFontName    = 40
+	MaxDesignName  = 40
+	MaxIdea        = 300
+	MaxDesignHTML  = 30000
+	// DesignsPerPalette is the most designs any plan shows a palette; the
+	// customer's plan says how many theirs does (plans.Plan.Designs).
 	DesignsPerPalette = 3
 )
 
@@ -162,9 +167,14 @@ func question(raw any, path string) (store.Question, string) {
 	return q, ""
 }
 
-// steps reads propose_spec's steps.
-func steps(args map[string]any) ([]store.Step, string) {
-	items, why := list(args, "steps", "steps", MinSteps, MaxSteps)
+// steps reads propose_spec's steps: MinSteps to MaxSteps of them, or as many
+// as the plan allows where that is fewer (exactly one, on a plan of one).
+func steps(args map[string]any, plan plans.Plan) ([]store.Step, string) {
+	most := min(MaxSteps, plan.MaxSteps)
+	if v, ok := args["steps"].([]any); ok && most < MaxSteps && len(v) > most {
+		return nil, tooManySteps(plan, len(v), false)
+	}
+	items, why := list(args, "steps", "steps", min(MinSteps, most), most)
 	if why != "" {
 		return nil, why
 	}
@@ -190,6 +200,46 @@ func steps(args map[string]any) ([]store.Step, string) {
 	return out, ""
 }
 
+// tooManySteps is the refusal of a spec of n steps on a plan of fewer, in
+// words the planner acts on; proposed says the n are the spec proposed now's.
+func tooManySteps(plan plans.Plan, n int, proposed bool) string {
+	what := fmt.Sprintf("This spec has %d steps", n)
+	if proposed {
+		what = fmt.Sprintf("The spec proposed now has %d steps", n)
+	}
+	if plan.MaxSteps <= 1 {
+		return fmt.Sprintf("%s, and the customer's %s plan builds an app in one step. Send steps with exactly one: "+
+			"the smallest app that solves the customer's problem. What it leaves out can come later, as a change "+
+			"to the live app.", what, plan.Name)
+	}
+	return fmt.Sprintf("%s, and the customer's %s plan builds an app in %d steps at most. Send steps with %d or fewer.",
+		what, plan.Name, plan.MaxSteps, plan.MaxSteps)
+}
+
+// designWords is n designs in words: "one design", "three designs".
+func designWords(n int) string {
+	if n == 1 {
+		return "one design"
+	}
+	return numberWords(n) + " designs"
+}
+
+// numberWords is a small number in words: "two", "three".
+func numberWords(n int) string {
+	if words := []string{"no", "one", "two", "three", "four", "five", "six"}; n >= 0 && n < len(words) {
+		return words[n]
+	}
+	return fmt.Sprint(n)
+}
+
+// ordinalWords is the nth in words: "second", "fourth".
+func ordinalWords(n int) string {
+	if words := []string{"", "first", "second", "third", "fourth", "fifth", "sixth", "seventh"}; n > 0 && n < len(words) {
+		return words[n]
+	}
+	return fmt.Sprintf("%dth", n)
+}
+
 // proposedSpec is the project's newest spec if it is proposed, or why a card
 // that needs one is refused.
 func (s *server) proposedSpec(ctx context.Context, p store.Project) (store.Spec, map[string]any) {
@@ -206,7 +256,7 @@ func (s *server) proposedSpec(ctx context.Context, p store.Project) (store.Spec,
 	return spec, nil
 }
 
-func (s *server) proposePalettes(ctx context.Context, p store.Project, args map[string]any) map[string]any {
+func (s *server) proposePalettes(ctx context.Context, p store.Project, plan plans.Plan, args map[string]any) map[string]any {
 	if _, refused := s.proposedSpec(ctx, p); refused != nil {
 		return refused
 	}
@@ -240,7 +290,7 @@ func (s *server) proposePalettes(ctx context.Context, p store.Project, args map[
 	}
 	return result(map[string]any{
 		"note": "The three palettes are shown to the customer as swatches to tap. End your turn now; their choice comes as " +
-			"their next message, with the palette in full, and then you propose three designs in it.",
+			"their next message, with the palette in full, and then you propose " + designWords(plan.Designs) + " in it.",
 	})
 }
 
@@ -343,7 +393,7 @@ func (s *server) designsSinceChoice(ctx context.Context, projectID string, pal s
 	return n, nil
 }
 
-func (s *server) proposeDesign(ctx context.Context, p store.Project, args map[string]any) map[string]any {
+func (s *server) proposeDesign(ctx context.Context, p store.Project, plan plans.Plan, args map[string]any) map[string]any {
 	spec, refused := s.proposedSpec(ctx, p)
 	if refused != nil {
 		return refused
@@ -360,9 +410,17 @@ func (s *server) proposeDesign(ctx context.Context, p store.Project, args map[st
 		s.log.Error("mcp: propose_design", "err", err)
 		return refusal(unreadable)
 	}
-	if shown >= DesignsPerPalette {
-		return refusal(fmt.Sprintf("The customer has %d designs in the palette %s already, and a fourth is not taken. End your "+
-			"turn: they build with one, or tell you what to change, or choose another palette.", shown, spec.Palette.Name))
+	if most := min(DesignsPerPalette, plan.Designs); shown >= most {
+		why := fmt.Sprintf("The customer has %d designs in the palette %s already, and a %s is not taken", shown, spec.Palette.Name, ordinalWords(shown+1))
+		with := "one"
+		if shown == 1 {
+			why = fmt.Sprintf("The customer has a design in the palette %s already, and a second is not taken", spec.Palette.Name)
+			with = "it"
+		}
+		if most < DesignsPerPalette {
+			why += fmt.Sprintf(": their %s plan shows %s a palette", plan.Name, designWords(most))
+		}
+		return refusal(fmt.Sprintf("%s. End your turn: they build with %s, or tell you what to change, or choose another palette.", why, with))
 	}
 	name, why := field(args, "name", "name", MaxDesignName, true)
 	if why != "" {
@@ -387,11 +445,16 @@ func (s *server) proposeDesign(ctx context.Context, p store.Project, args map[st
 		return refused
 	}
 	shown++
+	most := min(DesignsPerPalette, plan.Designs)
 	note := fmt.Sprintf("Design %d of %d is shown to the customer. Propose the next one now with propose_design: "+
-		"a different idea, in the same palette.", shown, DesignsPerPalette)
-	if shown >= DesignsPerPalette {
-		note = "All three designs are shown to the customer, each with a Build with this design button. End your turn now: " +
-			"the build starts when they choose one."
+		"a different idea, in the same palette.", shown, most)
+	switch {
+	case shown >= most && most == 1:
+		note = fmt.Sprintf("The design is shown to the customer, with a Build with this design button: their %s plan shows "+
+			"one design a palette. End your turn now: the build starts when they choose it.", plan.Name)
+	case shown >= most:
+		note = fmt.Sprintf("All %s designs are shown to the customer, each with a Build with this design button. End your "+
+			"turn now: the build starts when they choose one.", numberWords(most))
 	}
 	return result(map[string]any{"designs_shown": shown, "note": note})
 }

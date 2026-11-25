@@ -675,6 +675,7 @@ func TestTwoEnginesClaimingAtOnce(t *testing.T) {
 	e.real = true
 	ctx := context.Background()
 	u, _ := e.st.UpsertGoogleUser(ctx, "b@example.com", "B", "sub-b")
+	e.wellOff(u.ID)
 	var ids []string
 	ids = append(ids, e.build.ID)
 	for _, name := range []string{"Florist", "Garage", "Tailor"} {

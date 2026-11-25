@@ -457,27 +457,30 @@ func TestTheToolchainScript(t *testing.T) {
 }
 
 // The passages both prompts share, word for word: RAK Kit, what SPEC.md
-// becomes, and how the staff get into the admin page.
+// becomes, and how the staff get into the admin page. In every shape: a
+// shape changes no prompt.
 func TestBothPromptsKeepTheSharedPassagesAlike(t *testing.T) {
-	var m manifest
-	if err := yaml.Unmarshal(rendered(t)["inframan.yaml"], &m); err != nil {
-		t.Fatal(err)
-	}
-	b := m.Applications[BuilderApplication(slug)]
-	passage := func(prompt string) string {
-		start, end := strings.Index(prompt, "## RAK Kit"), strings.Index(prompt, "## Design\n")
-		if start < 0 || end < start {
-			t.Fatalf("a prompt has no passage from RAK Kit to Design")
+	for _, shape := range allShapes {
+		var m manifest
+		if err := yaml.Unmarshal(renderedIn(t, shape)["inframan.yaml"], &m); err != nil {
+			t.Fatal(err)
 		}
-		return prompt[start:end]
-	}
-	first, steps := passage(b.Services[BuilderAgent(slug)].Agent.Prompt), passage(b.Services[StepsAgent(slug)].Agent.Prompt)
-	if first != steps {
-		t.Errorf("the two prompts' passages differ:\n%s\n---\n%s", first, steps)
-	}
-	for _, want := range []string{"## What SPEC.md becomes", "Admin, unless SPEC.md's Admin section says None", "the api's ADMIN_PIN setting", "ADMIN_STAFF"} {
-		if !strings.Contains(first, want) {
-			t.Errorf("the passages do not say %q", want)
+		b := m.Applications[BuilderApplication(slug)]
+		passage := func(prompt string) string {
+			start, end := strings.Index(prompt, "## RAK Kit"), strings.Index(prompt, "## Design\n")
+			if start < 0 || end < start {
+				t.Fatalf("%s: a prompt has no passage from RAK Kit to Design", shape)
+			}
+			return prompt[start:end]
+		}
+		first, steps := passage(b.Services[BuilderAgent(slug)].Agent.Prompt), passage(b.Services[StepsAgent(slug)].Agent.Prompt)
+		if first != steps {
+			t.Errorf("%s: the two prompts' passages differ:\n%s\n---\n%s", shape, first, steps)
+		}
+		for _, want := range []string{"## What SPEC.md becomes", "Admin, unless SPEC.md's Admin section says None", "the api's ADMIN_PIN setting", "ADMIN_STAFF"} {
+			if !strings.Contains(first, want) {
+				t.Errorf("%s: the passages do not say %q", shape, want)
+			}
 		}
 	}
 }

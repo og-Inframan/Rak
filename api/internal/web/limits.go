@@ -2,11 +2,68 @@ package web
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
+
+// refuseWork refuses work the account cannot have now, before it starts
+// (docs/plans/plans-and-credits.md, Credits): on Free, while RAK has spent
+// its cap on Free work (503 rak_busy, writeRAKBusy), and on any plan while
+// the account has less than need milli-credits left (402 out_of_credits).
+// It says whether it refused.
+func (s *Server) refuseWork(ctx context.Context, w http.ResponseWriter, a account, need int64) bool {
+	if a.Plan.ID == plans.Free {
+		busy, until, err := s.freeCapReached(ctx)
+		if err != nil {
+			s.failed(w, "what RAK has spent on Free accounts could not be read", err)
+			return true
+		}
+		if busy {
+			writeRAKBusy(w, until)
+			return true
+		}
+	}
+	if a.Period.BalanceMilli() < need {
+		writeOutOfCredits(w, a)
+		return true
+	}
+	return false
+}
+
+// projectLimit is the most projects the account may have: its plan's, or
+// RAK's own (Config.MaxProjects) where that is fewer. byPlan says the plan's
+// is the one that binds, so a plan of more projects would make room.
+func (s *Server) projectLimit(p plans.Plan) (max int, byPlan bool) {
+	if p.MaxProjects < s.cfg.MaxProjects {
+		return p.MaxProjects, true
+	}
+	return s.cfg.MaxProjects, false
+}
+
+// planLimitWords is the plan_limit sentence of a plan whose projects are
+// all made: how many it has room for, and the plan that has room for more.
+func (s *Server) planLimitWords(p plans.Plan) string {
+	words := fmt.Sprintf("Your %s plan has room for %s.", p.Name, countWords(p.MaxProjects, "project", "projects"))
+	for _, other := range plans.All() {
+		if more := min(other.MaxProjects, s.cfg.MaxProjects); more > p.MaxProjects {
+			return words + fmt.Sprintf(" %s has room for %d: upgrade to make another.", other.Name, more)
+		}
+	}
+	return words
+}
+
+// countWords is n of a thing: "1 project", "5 projects".
+func countWords(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
 
 // customerMessages counts what a customer has sent across replicas: the
 // Postgres store's count of their messages.

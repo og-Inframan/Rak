@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
+import { useAccount } from '../account/AccountContext.jsx';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { creditsLabel } from '../lib/plans.js';
 import ThemeToggle from './ThemeToggle.jsx';
 import Icon from './Icon.jsx';
 
@@ -21,10 +23,36 @@ function initials(user) {
   return ((parts[0]?.[0] ?? '?') + (parts[1]?.[0] ?? '')).toUpperCase();
 }
 
+/**
+ * What the customer has left to spend, always in view: it opens their
+ * account, and changes as the chat's turns are charged.
+ */
+export function CreditsChip() {
+  const { account } = useAccount();
+  const words = account?.period?.balance_words;
+  if (!words) return null;
+  const out = Number(account.period.balance) <= 0;
+  return (
+    <Link
+      to="/account"
+      className={`credits-chip${out ? ' is-out' : ''}`}
+      aria-label={`${creditsLabel(words)} left. Your account`}
+    >
+      <span className="credits-chip-bulb" aria-hidden="true" />
+      <span className="credits-chip-words">{creditsLabel(words)}</span>
+    </Link>
+  );
+}
+
 function AccountMenu({ user, onSignOut }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const box = useRef(null);
+  const { account } = useAccount();
+  const location = useLocation();
+
+  // A page opened from the menu closes it.
+  useEffect(() => setOpen(false), [location.pathname]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -62,6 +90,20 @@ function AccountMenu({ user, onSignOut }) {
             <strong>{user.name || 'Signed in'}</strong>
             <span>{user.email}</span>
           </div>
+          <Link to="/projects" role="menuitem" className="menu-item menu-item-phone">
+            Projects
+          </Link>
+          <Link to="/account" role="menuitem" className="menu-item">
+            Your plan and credits
+          </Link>
+          <Link to="/pricing" role="menuitem" className="menu-item menu-item-phone">
+            Pricing
+          </Link>
+          {account?.admin ? (
+            <Link to="/admin" role="menuitem" className="menu-item">
+              Accounts
+            </Link>
+          ) : null}
           <button
             type="button"
             role="menuitem"
@@ -88,14 +130,18 @@ export function Header() {
         <Link to={auth.status === 'signed_in' ? '/projects' : '/'} className="logo-link" aria-label="RAK home">
           <Logo />
         </Link>
-        <nav className="site-nav" aria-label="Main">
+        <nav className={`site-nav${auth.status === 'signed_in' ? ' is-signed-in' : ''}`} aria-label="Main">
           {auth.status === 'signed_in' ? (
-            <Link to="/projects" className="nav-link">
+            <NavLink to="/projects" end className="nav-link">
               Projects
-            </Link>
+            </NavLink>
           ) : null}
+          <NavLink to="/pricing" className="nav-link">
+            Pricing
+          </NavLink>
         </nav>
         <div className="site-header-end">
+          {auth.status === 'signed_in' ? <CreditsChip /> : null}
           <ThemeToggle />
           {auth.status === 'signed_in' && auth.user ? (
             <AccountMenu user={auth.user} onSignOut={auth.signOut} />
