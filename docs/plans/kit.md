@@ -151,4 +151,63 @@ to use these, and never to build sign-in or uploads of its own.
 
 - Add `https://kit-rak.prod-f498af8b.alpha.inframan.live/v1/auth/google/callback`
   to RAK's Google OAuth client's authorized redirect URIs.
-- The media bucket's setup, as track K3 says.
+- **The media bucket** (track K3). The kit keeps uploads in a Cloud Storage
+  bucket of Prod's own project (og-inframan), which Inframan's Storage app
+  makes, and writes to it as its own Google service account (Workload
+  Identity: the GKE metadata server gives the kit's pod that account's token,
+  so no key exists anywhere). Inframan makes the bucket and the account's
+  name, and cannot grant one to the other: that is a person's, once, in this
+  order.
+  1. **Make the bucket.** In the console, Prod → **Apps** → **Add app** →
+     **Storage**, instance name `rak-media` (or an assistant's
+     `install_addon` with Prod's `infrastructure_id`
+     `f498af8b-46c1-4a34-9c5e-c75546d1f819`, `app_id`
+     `00000000-0000-0000-0000-000000000012`, `instance_name: rak-media`,
+     `tier: basic`). It needs no identity of its own, so it starts at once;
+     wait until the instance reads ready (`get_installed_app`). The bucket is
+     `inframan-st-f498af8b-rak-media`, in asia-south1, uniform access,
+     versioned, private: nothing reads it but the kit, which serves the
+     images itself at `/media/…`. It cannot be declared under `appstore:`
+     (only Postgres and Redis can).
+  2. **Release `kit` once without the bucket.** A service's identity is set
+     up on its row, which its first release makes, and a release that
+     connects to a bucket is refused until the grant is verified. Without
+     `KIT_MEDIA_BUCKET` the kit runs and answers 503 `unavailable` to
+     everything under `/v1/media` and `/media/`.
+  3. **Give `kit` its Google account.** The kit service → **Settings** →
+     **Identity** → **Enable Workload Identity** (`enable_wif` with its
+     `service_id`). Run the script it shows in Cloud Shell on og-inframan: it
+     makes `svc-rak-kit@og-inframan.iam.gserviceaccount.com` and lets
+     `serviceAccount:og-inframan.svc.id.goog[rak/svc-rak-kit]` (the kit's
+     Kubernetes service account) be it, with
+     `roles/iam.workloadIdentityUser`. Then **Verify** (`verify_wif`, then
+     `get_service_wif_info` until `wif_status` is `BOUND`); Inframan releases
+     the application again so the kit's pod runs as the account.
+  4. **Grant it the bucket.** The kit service → **Variables** → add a
+     connection to `storage/rak-media` (`get_storage_access_setup` with the
+     rak-media instance's `installed_app_id` and the kit's `service_id`). It
+     shows two commands; run them in Cloud Shell:
+     ```
+     gcloud storage buckets add-iam-policy-binding "gs://inframan-st-f498af8b-rak-media" \
+       --project="og-inframan" \
+       --member="serviceAccount:svc-rak-kit@og-inframan.iam.gserviceaccount.com" \
+       --role="roles/storage.objectAdmin"
+     gcloud storage buckets add-iam-policy-binding "gs://inframan-st-f498af8b-rak-media" \
+       --project="og-inframan" \
+       --member="serviceAccount:svc-rak-kit@og-inframan.iam.gserviceaccount.com" \
+       --role="roles/storage.legacyBucketReader"
+     ```
+     Then **Verify** (`verify_storage_access`, then `get_storage_access_setup`
+     until `status` is `verified`). These are the account's only grants.
+  5. **Connect it in inframan.yaml** and release. The kit service's
+     `connections:` gains
+     ```yaml
+           KIT_MEDIA_BUCKET: storage/rak-media
+     ```
+     which gives the pod `KIT_MEDIA_BUCKET=inframan-st-f498af8b-rak-media`
+     (the bucket's name; `cmd/kit` then gives the kit
+     `kit.NewGCSBlobs(bucket)` and `kit.NewPostgresMediaStore(pool)`).
+     Decoding a 40-megapixel image takes hundreds of MiB, and the kit lets
+     its decodes take 512 MiB at once (one larger runs alone), so the
+     service's `resources` want `memory_limit: "1Gi"` (its request can stay
+     small, `128Mi`), with `GOMEMLIMIT: 900MiB` in its `env`.

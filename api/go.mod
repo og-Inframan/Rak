@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/inframan-tech/inframan-go v0.0.0-20261125075725-565786ae8148
 	github.com/jackc/pgx/v5 v5.9.2
+	golang.org/x/image v0.45.0
 	golang.org/x/text v0.41.0
 )
 
