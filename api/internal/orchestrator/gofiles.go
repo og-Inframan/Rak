@@ -100,7 +100,8 @@ func productFile(sp store.Spec) string {
 	fmt.Fprintf(&b, "## Users\n\n%s\n\n", users)
 	fmt.Fprintf(&b, "## Product Purpose\n\n%s\n\n", overview)
 	b.WriteString("## Capabilities and Constraints\n\nWhat the app does is SPEC.md's Pages, Data and Admin, built in the steps under its Steps. ")
-	b.WriteString("There are no card payments, emails, texts, user accounts, uploads or outside logins, and nothing SPEC.md puts out of scope.\n\n")
+	b.WriteString("People's accounts (sign-in with Google, or with a code sent to a phone) and photo uploads come through RAK Kit, as the starter app has them (backend/internal/rakkit, frontend/src/rak). ")
+	b.WriteString("There are no card payments, emails or other outside services, and nothing SPEC.md puts out of scope.\n\n")
 	b.WriteString("## Evidence on Hand\n\nSPEC.md's Sample content is the content there is. There are no testimonials, reviews, ratings, customer counts or other claims: never invent them.\n")
 	return b.String()
 }

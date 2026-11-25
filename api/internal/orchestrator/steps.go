@@ -123,20 +123,7 @@ func (w *work) waitForDesign(ctx context.Context) error {
 	}
 	t := w.now()
 	if t.Sub(start) >= w.e.cfg.DesignWait {
-		sentence := fmt.Sprintf("No design was chosen within %s, so RAK stopped waiting. Choosing a design builds the app from where this build got to.", waitWords(w.e.cfg.DesignWait))
-		if err := w.event(ctx, "%s", sentence); err != nil {
-			return err
-		}
-		w.b.Status, w.b.Error, w.b.FinishedAt, w.b.NotBefore = store.BuildCancelled, sentence, &t, nil
-		if err := w.write(ctx); err != nil {
-			return err
-		}
-		if !w.background() {
-			// Build with this design came as it was cancelled: its spec
-			// goes on in a build of its own.
-			return w.requeueCancelled(ctx)
-		}
-		return errDone
+		return w.cancelWait(ctx, t)
 	}
 	next := t.Add(w.e.cfg.HandBack)
 	w.b.Status, w.b.NotBefore = store.BuildQueued, &next
@@ -148,18 +135,32 @@ func (w *work) waitForDesign(ctx context.Context) error {
 	return errDone
 }
 
-// requeueCancelled queues a first build of the spec a cancelled background
-// build was given as it was cancelled, so the customer's Build with this
-// design is not lost.
-func (w *work) requeueCancelled(ctx context.Context) error {
-	_, err := w.e.store.CreateBuild(ctx, store.Build{
-		ProjectID: w.b.ProjectID, Kind: store.BuildInitial, SpecID: w.b.SpecID, Step: 1,
-		Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo,
-	})
-	if err != nil && !errors.Is(err, store.ErrConflict) {
-		return err
+// cancelWait cancels a background build no one built with. It is written
+// with no spec, so the store refuses it (ErrConflict) where Build with this
+// design gave it one meanwhile: then the build goes on with it. The project
+// stays as it is.
+func (w *work) cancelWait(ctx context.Context, t time.Time) error {
+	sentence := fmt.Sprintf("No design was chosen within %s, so RAK stopped getting the app's home ready. Choosing a design builds the app from where this got to.", waitWords(w.e.cfg.DesignWait))
+	cancelled := w.b
+	cancelled.Status, cancelled.Error, cancelled.FinishedAt, cancelled.NotBefore = store.BuildCancelled, sentence, &t, nil
+	err := w.e.store.UpdateBuild(ctx, cancelled)
+	switch {
+	case err == nil:
+		w.b, w.lastWrite = cancelled, w.now()
+		if err := w.event(ctx, "%s", sentence); err != nil {
+			w.e.cfg.Log.Error("orchestrator: say a wait was cancelled", "build", w.b.ID, "err", err)
+		}
+		return errDone
+	case errors.Is(err, store.ErrConflict) && !errors.Is(err, store.ErrLeaseLost):
+		if err := w.refreshSpec(ctx); err != nil {
+			return err
+		}
+		if w.background() {
+			return fmt.Errorf("orchestrator: the store refused to cancel build %s, which has no spec: %w", w.b.ID, err)
+		}
+		return nil // given its spec as it was cancelled: go on to go
 	}
-	return errDone
+	return err
 }
 
 // waitWords is a wait in words: "a day", "6 hours", "90 minutes".
@@ -221,68 +222,40 @@ func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 		Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo}, nil
 }
 
-// finish writes the build, which has ended, and queues next in the same
-// write where there is next work. With none it looks once more for a change
-// accepted as it ended (while it still read as running, so no build was made
-// for it), and queues it.
+// finish writes the build, which has ended, and queues next with it in one
+// write (store.FinishBuildAndQueue), so a crash between the two never loses
+// the work after it. With no next, the store still queues a change accepted
+// as this build ended (while it read as running, so no build was made for
+// it); a build made where none was asked for is said on the project.
 func (w *work) finish(ctx context.Context, next *store.Build) error {
-	if next == nil {
-		if err := w.write(ctx); err != nil {
-			return err
-		}
-		w.queueLateChange(ctx)
-		return nil
+	var want store.Build
+	if next != nil {
+		want = *next
 	}
-	refused, err := w.try(ctx, func() error {
-		_, err := w.e.store.FinishBuildAndQueue(ctx, w.b, *next)
-		switch {
-		case errors.Is(err, store.ErrLeaseLost):
-			return err // another worker holds the build now: it decides
-		case errors.Is(err, store.ErrConflict):
-			// Another build of the project is queued or running already: it
-			// is the next work, and this one still ends.
-			return w.write(ctx)
-		case err == nil:
-			w.lastWrite = w.now()
-		}
-		return err
-	})
-	if err == nil {
-		err = refused
-	}
-	return err
-}
-
-// queueLateChange queues the build of a change accepted while this build
-// ended; best effort: the web API queues a change accepted with no build
-// running.
-func (w *work) queueLateChange(ctx context.Context) {
-	if w.p.Status != store.ProjectLive {
-		return // a first build that failed: there is no app to change
-	}
-	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
-	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			w.e.cfg.Log.Error("orchestrator: look for a change accepted as a build ended", "build", w.b.ID, "err", err)
-		}
-		return
-	}
-	_, err = w.e.store.CreateBuild(ctx, store.Build{ProjectID: w.b.ProjectID, Kind: store.BuildChange, ChangeID: c.ID,
-		Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo})
+	// One try: a write that fails leaves the build as it was, and the next
+	// claim of it ends it again.
+	made, err := w.e.store.FinishBuildAndQueue(ctx, w.b, want)
 	switch {
+	case errors.Is(err, store.ErrLeaseLost):
+		return err // another worker holds the build now: it decides
 	case errors.Is(err, store.ErrConflict):
-		return // a build of the project is queued already
+		// Another build of the project is queued or running already: it is
+		// the next work, and this one still ends.
+		return w.write(ctx)
 	case err != nil:
-		w.e.cfg.Log.Error("orchestrator: queue a change accepted as a build ended", "build", w.b.ID, "change", c.ID, "err", err)
-		return
+		return err
 	}
-	if err := w.updateProject(ctx, func(p *store.Project) {
-		if p.Status == store.ProjectLive {
-			p.Status = store.ProjectChanging
+	w.lastWrite = w.now()
+	if next == nil && made.ID != "" {
+		if err := w.updateProject(ctx, func(p *store.Project) {
+			if p.Status == store.ProjectLive {
+				p.Status = store.ProjectChanging
+			}
+		}); err != nil {
+			w.e.cfg.Log.Error("orchestrator: mark the project changing", "build", w.b.ID, "next", made.ID, "err", err)
 		}
-	}); err != nil {
-		w.e.cfg.Log.Error("orchestrator: mark the project changing", "build", w.b.ID, "err", err)
 	}
+	return nil
 }
 
 // stepFailed is what the project's error says before a failure's sentence

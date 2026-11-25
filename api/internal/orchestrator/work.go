@@ -290,7 +290,17 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 		}
 		t := w.now()
 		w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, sentence, &t
-		return w.write(ctx)
+		if err := w.write(ctx); err != nil {
+			return err
+		}
+		if w.background() {
+			return nil
+		}
+		// Build with this design gave it its spec as it failed: the
+		// customer's build has failed, and the project says so.
+		return w.updateProject(ctx, func(p *store.Project) {
+			p.Status, p.Error = store.ProjectFailed, sentence
+		})
 	}
 	first, err := w.firstBuild(ctx)
 	if err != nil {
@@ -420,10 +430,16 @@ func (w *work) repo(ctx context.Context) error {
 		// repository is as the last release left it.
 		return w.advance(ctx, store.StageApp)
 	}
+	if w.p.RepoFullName == "" && w.b.Kind == store.BuildChange {
+		return fail("The app has no repository to change.")
+	}
+	// What the commit holds is worked out first: a template that cannot be
+	// made makes no repository either.
+	files, message, err := w.repoFiles(ctx)
+	if err != nil {
+		return err
+	}
 	if w.p.RepoFullName == "" {
-		if w.b.Kind == store.BuildChange {
-			return fail("The app has no repository to change.")
-		}
 		if err := w.event(ctx, "Making the app's repository."); err != nil {
 			return err
 		}
@@ -442,10 +458,6 @@ func (w *work) repo(ctx context.Context) error {
 		if err := w.updateProject(ctx, func(p *store.Project) { p.RepoFullName = repo.FullName }); err != nil {
 			return err
 		}
-	}
-	files, message, err := w.repoFiles(ctx)
-	if err != nil {
-		return err
 	}
 	if len(files) == 0 {
 		return w.advance(ctx, store.StageApp)
