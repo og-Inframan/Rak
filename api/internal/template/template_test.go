@@ -80,7 +80,7 @@ func TestEveryFileRenders(t *testing.T) {
 		"frontend/src/theme.css", "frontend/src/lib/api.js", "frontend/src/components/States.jsx", "frontend/src/pages/Home.jsx",
 		"backend/go.mod", "backend/go.sum", "backend/main.go", "backend/app.go", "backend/Dockerfile", "backend/.gitignore",
 		"backend/internal/admin/admin.go", "backend/internal/db/db.go", "backend/internal/httpx/httpx.go",
-		"backend/internal/rakkit/rakkit.go",
+		"backend/internal/rakkit/rakkit.go", "frontend/src/components/AdminGate.jsx", ".rak/platform.md",
 		".rak/skills/frontend-design/SKILL.md", ".rak/skills/frontend-design/LICENSE.txt",
 		".rak/skills/impeccable/SKILL.md", ".rak/skills/impeccable/LICENSE", ".rak/skills/impeccable/NOTICE.md",
 		".rak/skills/impeccable/reference/craft-floor.md", ".rak/skills/impeccable/scripts/impeccable",
@@ -138,9 +138,9 @@ func TestTheSkillsAreVendoredWhole(t *testing.T) {
 	}
 }
 
-// manifest is the rendered inframan.yaml, read as far as these tests need.
-type manifest struct {
-	Version     string `yaml:"version"`
+// section is an application of the rendered inframan.yaml, read as far as
+// these tests need.
+type section struct {
 	Application string `yaml:"application"`
 	Namespace   string `yaml:"namespace"`
 	AppStore    map[string]struct {
@@ -161,35 +161,107 @@ type manifest struct {
 		Agent *struct {
 			Run        string   `yaml:"run"`
 			Model      string   `yaml:"model"`
+			Effort     string   `yaml:"effort"`
 			Repository bool     `yaml:"repository"`
 			Tools      []string `yaml:"tools"`
 			Egress     []string `yaml:"egress"`
-			Prompt     string   `yaml:"prompt"`
+			MCP        []struct {
+				Name           string   `yaml:"name"`
+				Target         string   `yaml:"target"`
+				Tools          []string `yaml:"tools"`
+				Secret         string   `yaml:"secret"`
+				TimeoutSeconds int      `yaml:"timeout_seconds"`
+			} `yaml:"mcp"`
+			Budget struct {
+				Run   string `yaml:"run"`
+				Month string `yaml:"month"`
+			} `yaml:"budget"`
+			TimeoutMinutes int    `yaml:"timeout_minutes"`
+			MaxTurns       int    `yaml:"max_turns"`
+			Prompt         string `yaml:"prompt"`
 		} `yaml:"agent"`
 	} `yaml:"services"`
 }
 
-func TestInframanYAMLDeclaresTheStarterApp(t *testing.T) {
-	var m manifest
-	if err := yaml.Unmarshal(rendered(t)["inframan.yaml"], &m); err != nil {
-		t.Fatal(err)
-	}
-	if m.Version != "v1" || m.Application != slug || m.Namespace != slug {
-		t.Fatalf("the file is %s of %s in %s", m.Version, m.Application, m.Namespace)
-	}
+// manifest is the rendered inframan.yaml: a version and its applications.
+type manifest struct {
+	Version      string              `yaml:"version"`
+	Applications map[string]*section `yaml:"applications"`
+}
+
+func serviceNames(s *section) []string {
 	var names []string
-	for n := range m.Services {
+	for n := range s.Services {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	if !slices.Equal(names, []string{"api", "builder", "web"}) {
-		t.Fatalf("the services are %v", names)
+	return names
+}
+
+// The file is two applications: the app (its api, web and database) under
+// the project's slug, and the builder alone under BuilderApplication of it,
+// so the builder's release waits for nothing of the app's.
+func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
+	raw := rendered(t)["inframan.yaml"]
+	var top map[string]any
+	if err := yaml.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
 	}
-	db, ok := m.AppStore[slug+"-db"]
-	if !ok || db.App != "postgres" || len(m.AppStore) != 1 {
-		t.Fatalf("the appstore is %+v", m.AppStore)
+	var keys []string
+	for k := range top {
+		keys = append(keys, k)
 	}
-	api, web := m.Services["api"], m.Services["web"]
+	sort.Strings(keys)
+	// Inframan reads only version and applications: beside them, a key would
+	// be passed over (ParseManifest), and a top-level application: or
+	// services: is refused.
+	if !slices.Equal(keys, []string{"applications", "version"}) {
+		t.Fatalf("the file's top-level keys are %v", keys)
+	}
+	var m manifest
+	if err := yaml.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	builderApp := BuilderApplication(slug)
+	if builderApp != slug+"-builder" {
+		t.Fatalf("the builder's application is %q", builderApp)
+	}
+	var apps []string
+	for name := range m.Applications {
+		apps = append(apps, name)
+	}
+	sort.Strings(apps)
+	if m.Version != "v1" || !slices.Equal(apps, []string{slug, builderApp}) {
+		t.Fatalf("the file is %s of %v", m.Version, apps)
+	}
+	// Each section's name is its key, as create_application is given it.
+	// The app deploys into a namespace of its own name; the builders into
+	// RAK's, beside the MCP server they call (an agent calls a service's
+	// server in its own namespace alone).
+	for name, s := range m.Applications {
+		if s.Application != name {
+			t.Errorf("the section %s is the application %s", name, s.Application)
+		}
+	}
+	if ns := m.Applications[slug].Namespace; ns != slug {
+		t.Errorf("the app deploys into %s", ns)
+	}
+	if ns := m.Applications[builderApp].Namespace; BuilderNamespace != "rak" || ns != BuilderNamespace {
+		t.Errorf("the builders deploy into %s, not RAK's namespace", ns)
+	}
+	if strings.Count(string(raw), "# immutable — managed by Inframan, do not edit") != 4 {
+		t.Errorf("each section's application and namespace are not marked immutable")
+	}
+
+	app := m.Applications[slug]
+	if names := serviceNames(app); !slices.Equal(names, []string{"api", "web"}) {
+		t.Fatalf("the app's services are %v", names)
+	}
+	db, ok := app.AppStore[slug+"-db"]
+	if !ok || db.App != "postgres" || len(app.AppStore) != 1 {
+		t.Fatalf("the appstore is %+v", app.AppStore)
+	}
+	api, web := app.Services["api"], app.Services["web"]
 	if api.Type != "web" || api.Path != "backend" || api.Port != 8080 || api.AutoDomain || api.Build.Dockerfile != "./Dockerfile" {
 		t.Errorf("api is %+v", api)
 	}
@@ -203,44 +275,243 @@ func TestInframanYAMLDeclaresTheStarterApp(t *testing.T) {
 		t.Errorf("web is %+v", web)
 	}
 
-	b := m.Services["builder"]
-	if b.Type != "agent" || b.Agent == nil || b.Agent.Run != "on_demand" || !b.Agent.Repository || b.Agent.Model != "anthropic/claude-opus-5-5" {
-		t.Fatalf("the builder is %+v", b)
+	builders := m.Applications[builderApp]
+	first, steps := BuilderAgent(slug), StepsAgent(slug)
+	if names := serviceNames(builders); !slices.Equal(names, []string{first, steps}) {
+		t.Fatalf("the builder's application holds %v", names)
 	}
-	for _, host := range []string{"registry.npmjs.org", "proxy.golang.org", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"} {
-		if !slices.Contains(b.Agent.Egress, host) {
-			t.Errorf("the builder cannot reach %s", host)
+	if len(builders.AppStore) != 0 {
+		t.Errorf("the builder's application installs %+v: it waits for nothing", builders.AppStore)
+	}
+	// Step 1 on the first builder, at medium effort; every later step,
+	// change and fix on the steps builder, its model the Prod connection's.
+	for _, a := range []struct {
+		name, model, run, month string
+		timeout, turns          int
+	}{
+		{first, "anthropic/claude-opus-5-5", "$8", "$40", 60, 200},
+		{steps, "anthropic/claude-sonnet-5-5", "$20", "$40", 60, 400},
+	} {
+		b := builders.Services[a.name]
+		if b.Type != "agent" || b.Agent == nil || b.Agent.Run != "on_demand" || !b.Agent.Repository {
+			t.Fatalf("%s is %+v", a.name, b)
+		}
+		ag := b.Agent
+		if ag.Model != a.model || ag.Effort != "medium" {
+			t.Errorf("%s runs %s at %s effort", a.name, ag.Model, ag.Effort)
+		}
+		if ag.Budget.Run != a.run || ag.Budget.Month != a.month || ag.TimeoutMinutes != a.timeout || ag.MaxTurns != a.turns {
+			t.Errorf("%s's limits are %+v, %d minutes, %d turns", a.name, ag.Budget, ag.TimeoutMinutes, ag.MaxTurns)
+		}
+		if want := []string{"read", "grep", "glob", "edit", "write", "bash", "todo"}; !slices.Equal(ag.Tools, want) {
+			t.Errorf("%s's tools are %v", a.name, ag.Tools)
+		}
+		for _, host := range []string{"registry.npmjs.org", "proxy.golang.org", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"} {
+			if !slices.Contains(ag.Egress, host) {
+				t.Errorf("%s cannot reach %s", a.name, host)
+			}
+		}
+		// RAK's MCP server, rak_next_task alone, as RAK's planner calls it:
+		// its token the gateway's to send.
+		if len(ag.MCP) != 1 {
+			t.Fatalf("%s names %d MCP servers", a.name, len(ag.MCP))
+		}
+		mcp := ag.MCP[0]
+		if mcp.Name != "rak" || mcp.Target != "service/rak/mcp" || !slices.Equal(mcp.Tools, []string{"next_task"}) ||
+			mcp.Secret != "rak-mcp-token" || mcp.TimeoutSeconds < 300 || mcp.TimeoutSeconds > 1800 {
+			t.Errorf("%s's MCP server is %+v", a.name, mcp)
+		}
+		// An agent's inline prompt is 16 KiB at most; each keeps 2 KiB of it.
+		if n := len(ag.Prompt); n > 14<<10 {
+			t.Errorf("%s's prompt is %d bytes; it keeps 2 KiB under an agent's 16 KiB", a.name, n)
 		}
 	}
-	prompt := strings.Join(strings.Fields(b.Agent.Prompt), " ")
-	if len(b.Agent.Prompt) > 16<<10 {
-		t.Errorf("the builder's prompt is %d bytes; an agent's is 16 KiB at most", len(b.Agent.Prompt))
-	}
-	for _, want := range []string{
+
+	shared := []string{
 		// The spec's sections, as the planner writes them.
 		"Overview", "Users", "Pages", "Data", "Admin", "Look and feel", "Sample content", "Out of scope", "Steps",
-		"/workspace/SPEC.md", "CHANGES.md", "Never delete, move or rewrite SPEC.md or CHANGES.md",
-		"First build:", "Step:", "Change:", "Fix:", "## What changed", "open_pull_request",
+		"/workspace/SPEC.md", "Never delete, move or rewrite SPEC.md or CHANGES.md", "## What changed", "open_pull_request",
+		"rak_next_task with {\"published\": {\"pr\": <its number>",
 		// The starter, extended.
-		"extend it, and never start over", "Build only the step the input names", "Keep step 1 small and fast",
-		// The design skills, before the first UI edit, and the detector after.
-		".rak/skills/frontend-design/SKILL.md", ".rak/skills/impeccable/SKILL.md", "reference/craft-floor.md",
-		"DESIGN.md, PRODUCT.md and design/home.html", "follows design/home.html",
+		"never start over or replace its structure",
+		// The detector after UI changes.
 		"sh /tmp/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src",
-		// RAK Kit, and no sign-in or uploads of the app's own.
-		"internal/rakkit", "src/rak/", "Never build sign-in or uploads of your own", "never store a password",
+		// RAK Kit, for sign-in and photos.
+		"## RAK Kit", "Google sign-in", "one-time code by SMS", "photo uploads", "internal/rakkit", "src/rak/",
 		"RAK_KIT_URL and RAK_KIT_KEY",
+		// What there is not, what runs at once, and where packages come from.
+		"There is no outside service and no key of the customer's own", ".rak/platform.md", "two replicas",
+		"npm's registry and Go's module proxy",
+		// The admin page: behind a PIN or the staff's sign-in.
+		"`Access:`", "ADMIN_PIN", "ADMIN_STAFF", "`a.Admin.Require`", "RequireOwner", "src/components/AdminGate.jsx",
+		"internal/admin's package doc", "GET /api/admin/check answers 204 to the right one",
 		// The toolchain and the gates.
 		"/tmp/tc.sh", "node-v22.23.5-linux-x64-musl", "go1.26.11.linux-amd64", "/workspace/.toolchain",
 		"`go vet ./...`", "`go test ./...`", "`npm test`", "`npm run build`", "API_URL: service/" + slug + "/api",
+		"Keep every test that passes passing",
+		// The file's two applications: the app's services in its section,
+		// the builders' own section never changed.
+		"two applications under `applications:`", "The app is the `" + slug + "` section",
+		"The builders are the `" + builderApp + "` section: never change it", "Keep the `applications:` structure",
+	}
+	for _, a := range []struct {
+		name  string
+		wants []string
+	}{
+		{first, []string{"You are RAK's first builder", "Build step 1 of 4: …", "Keep step 1 small and fast",
+			// The skills read whole, the notes written for the later steps.
+			".rak/skills/frontend-design/SKILL.md", ".rak/skills/impeccable/SKILL.md", "reference/craft-floor.md",
+			"DESIGN.md, PRODUCT.md and design/home.html", "follows design/home.html", "impeccable context",
+			"Write /workspace/.rak/design-notes.md as part of step 1", "4 KB at most",
+			`titled "Step 1: <what it built>"`, "it answers done"}},
+		{steps, []string{"You are RAK's steps builder", "## Your run: a loop", "This run builds steps 2 to 4",
+			`"Step N: <what it built>"`, `"Change: <what>"`, `"Fix step N: <what>"`,
+			"`step`, `change`, `fix`", "`wait`", "`done`", "Repeat until it answers done",
+			// The notes, in place of the skills.
+			"read .rak/design-notes.md", "DESIGN.md and design/home.html", "Do not read .rak/skills/ whole", "add its line to design-notes.md",
+			"Never reinstall"}},
 	} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("the builder's prompt does not say %q", want)
+		prompt := strings.Join(strings.Fields(builders.Services[a.name].Agent.Prompt), " ")
+		for _, want := range append(append([]string{}, shared...), a.wants...) {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s's prompt does not say %q", a.name, want)
+			}
+		}
+		for _, banned := range []string{"user accounts, uploads", "Uploading photos", "already released",
+			"Keep `version`, `application`, `namespace` and the `builder` service", "This builder is the",
+			"for small businesses", "Never build sign-in or uploads of your own"} {
+			if strings.Contains(prompt, banned) {
+				t.Errorf("%s's prompt still says %q", a.name, banned)
+			}
 		}
 	}
-	for _, banned := range []string{"user accounts, uploads", "Uploading photos"} {
-		if strings.Contains(prompt, banned) {
-			t.Errorf("the builder's prompt still bans what RAK Kit gives: %q", banned)
+	stepsPrompt := strings.Join(strings.Fields(builders.Services[steps].Agent.Prompt), " ")
+	for _, banned := range []string{".rak/skills/frontend-design/SKILL.md", "impeccable context", "Keep step 1 small"} {
+		if strings.Contains(stepsPrompt, banned) {
+			t.Errorf("the steps builder's prompt says %q: it reads the design notes", banned)
+		}
+	}
+	readme := string(rendered(t)["README.md"])
+	if !strings.Contains(readme, "`"+builderApp+"`") {
+		t.Errorf("the README does not name the builder's section")
+	}
+}
+
+// The passages both prompts share, word for word: RAK Kit, what SPEC.md
+// becomes, and how the staff get into the admin page.
+func TestBothPromptsKeepTheSharedPassagesAlike(t *testing.T) {
+	var m manifest
+	if err := yaml.Unmarshal(rendered(t)["inframan.yaml"], &m); err != nil {
+		t.Fatal(err)
+	}
+	b := m.Applications[BuilderApplication(slug)]
+	passage := func(prompt string) string {
+		start, end := strings.Index(prompt, "## RAK Kit"), strings.Index(prompt, "## Design\n")
+		if start < 0 || end < start {
+			t.Fatalf("a prompt has no passage from RAK Kit to Design")
+		}
+		return prompt[start:end]
+	}
+	first, steps := passage(b.Services[BuilderAgent(slug)].Agent.Prompt), passage(b.Services[StepsAgent(slug)].Agent.Prompt)
+	if first != steps {
+		t.Errorf("the two prompts' passages differ:\n%s\n---\n%s", first, steps)
+	}
+	for _, want := range []string{"## What SPEC.md becomes", "Admin, unless SPEC.md's Admin section says None", "the api's ADMIN_PIN setting", "ADMIN_STAFF"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("the passages do not say %q", want)
+		}
+	}
+}
+
+// Each agent's name reads back as the app it builds.
+func TestAgentNamesReadBack(t *testing.T) {
+	for _, app := range []string{slug, "builder-x", "steps-x", "a"} {
+		if got, stepsAgent, ok := AgentOf(BuilderAgent(app)); !ok || stepsAgent || got != app {
+			t.Errorf("%s reads back as %q, %v, %v", BuilderAgent(app), got, stepsAgent, ok)
+		}
+		if got, stepsAgent, ok := AgentOf(StepsAgent(app)); !ok || !stepsAgent || got != app {
+			t.Errorf("%s reads back as %q, %v, %v", StepsAgent(app), got, stepsAgent, ok)
+		}
+	}
+	for _, bad := range []string{"builder", "planner", "builder-", "steps-", "steps-Bad", "api"} {
+		if _, _, ok := AgentOf(bad); ok {
+			t.Errorf("%s reads as a builder", bad)
+		}
+	}
+}
+
+// What the prompt says the starter has, it has, and the starter's own docs
+// say the rest, where the builder reads them as it opens the code.
+func TestThePromptPointsAtWhatTheStarterHas(t *testing.T) {
+	out := rendered(t)
+	has := func(path string) bool {
+		for name := range out {
+			if name == path || strings.HasPrefix(name, strings.TrimSuffix(path, "/")+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	for _, path := range []string{
+		".rak/platform.md", "frontend/src/components/AdminGate.jsx", "frontend/src/rak/", "backend/internal/rakkit/",
+		"backend/internal/admin/",
+	} {
+		if !has(path) {
+			t.Errorf("the prompt names %s, which the starter does not have", path)
+		}
+	}
+	// The package's doc, as one line of words.
+	var doc []string
+	for _, l := range strings.Split(string(out["backend/internal/admin/admin.go"]), "\n") {
+		if strings.HasPrefix(l, "//") {
+			doc = append(doc, strings.TrimPrefix(l, "//"))
+		}
+	}
+	admin := strings.Join(strings.Fields(strings.Join(doc, " ")), " ")
+	for _, want := range []string{
+		"# ADMIN_STAFF", `" (owner)"`, "Indian mobile number", "whatever its case", "is refused at start",
+		"Wrap every admin route in Require", "what only an owner may do in RequireOwner", "# GET /api/admin/check",
+		"answers 204 to the right one", `200 {"access": "sign-in", "owner", "user"}`, `401 (code "signed_out")`,
+		`403 ("not_staff")`, `403 ("not_owner")`, "frontend/src/components/AdminGate.jsx",
+	} {
+		if !strings.Contains(admin, want) {
+			t.Errorf("internal/admin's doc does not say %q", want)
+		}
+	}
+	gate := string(out["frontend/src/components/AdminGate.jsx"])
+	for _, want := range []string{"/admin/check", "setAdminPIN", "GoogleButton", "PhoneSignIn", "signOut", "useAdmin"} {
+		if !strings.Contains(gate, want) {
+			t.Errorf("AdminGate.jsx does not use %s", want)
+		}
+	}
+	if !strings.Contains(string(out["backend/internal/rakkit/doc.go"]), "ADMIN_STAFF") {
+		t.Error("rakkit's doc does not say the staff sign in through internal/admin")
+	}
+}
+
+// .rak/platform.md says what the starter's code does: a number it gives that
+// the code no longer holds would lead the builder wrong.
+func TestThePlatformNotesAgreeWithTheStarter(t *testing.T) {
+	out := rendered(t)
+	notes := strings.Join(strings.Fields(string(out[".rak/platform.md"])), " ")
+	for _, c := range []struct{ fact, file, code string }{
+		{"7352001 is the migrations'", "backend/internal/db/db.go", "lockKey = 7_352_001"},
+		{"The pool is 4 a process", "backend/internal/db/db.go", "const MaxConns = 4"},
+		{"WriteTimeout is 60 seconds", "backend/main.go", "WriteTimeout:      60 * time.Second"},
+		{"nginx closes a proxied response quiet for 60", "frontend/nginx.conf.template", "proxy_read_timeout 60s;"},
+		{"basic-256mb", "inframan.yaml", "instance_type: basic-256mb"},
+		{"lets the browser call only the app itself and RAK Kit", "frontend/nginx.conf.template", "connect-src 'self' " + kitURL + ";"},
+	} {
+		if !strings.Contains(notes, c.fact) {
+			t.Errorf(".rak/platform.md does not say %q", c.fact)
+		}
+		if !strings.Contains(string(out[c.file]), c.code) {
+			t.Errorf(".rak/platform.md says %q, but %s no longer has %q", c.fact, c.file, c.code)
+		}
+	}
+	for _, want := range []string{"advisory lock", "NOTIFY", "X-Accel-Buffering: no", "SetWriteDeadline"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf(".rak/platform.md does not say %q", want)
 		}
 	}
 }
@@ -317,10 +588,16 @@ func TestTheBackendIsGoFormatted(t *testing.T) {
 }
 
 func TestRenderRefuses(t *testing.T) {
-	for _, bad := range []string{"", "Bakery", "-bakery", "bakery-", "ba kery", "bäkery", strings.Repeat("a", 64)} {
+	// A slug of 49 characters or more leaves a version of its first builder
+	// (builder-<slug>-v<revision>, its pods' label) past 63 characters; a
+	// project's slug is 36 at most (store.MaxSlugBase and its suffix).
+	for _, bad := range []string{"", "Bakery", "-bakery", "bakery-", "ba kery", "bäkery", strings.Repeat("a", 64), strings.Repeat("a", 56), strings.Repeat("a", 49)} {
 		if _, err := Render(bad, vars); err == nil {
 			t.Errorf("the slug %q rendered", bad)
 		}
+	}
+	if _, err := Render(strings.Repeat("a", 48), vars); err != nil {
+		t.Errorf("a slug of 48 characters, builder-<slug>-v99999 63: %v", err)
 	}
 	for name, value := range map[string]string{
 		"RAK_KIT_URL": `https://kit" injected: "x`, "RAK_KIT_KEY": "rkp_a\nb", "OTHER": "a$API_URL", "lower": "x", "APP": "x",
@@ -436,5 +713,37 @@ func TestTheStarterAppBuildsAndPasses(t *testing.T) {
 		run(t, back, env, goBin, "vet", "./...")
 		run(t, back, env, goBin, "test", "./...")
 		run(t, back, env, goBin, "build", "-o", filepath.Join(t.TempDir(), "app"), ".")
+
+		// The staff's sign-in, as the builder writes it into the api's env:
+		// the starter's test takes a setting that reads, and refuses one that
+		// does not before it is released.
+		manifest := filepath.Join(dir, "inframan.yaml")
+		raw, err := os.ReadFile(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withStaff := func(staff string) {
+			t.Helper()
+			out := strings.Replace(string(raw), "      RAK_KIT_KEY:", "      ADMIN_STAFF: "+staff+"\n      RAK_KIT_KEY:", 1)
+			if out == string(raw) {
+				t.Fatal("inframan.yaml has no RAK_KIT_KEY to put ADMIN_STAFF beside")
+			}
+			if err := os.WriteFile(manifest, []byte(out), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := []string{"test", "-count=1", "-run", "TestTheAdminSettingsInInframanYAMLAreTaken", "."}
+		withStaff(`"asha.bakes@gmail.com (owner), +91 98765 43210"`)
+		run(t, back, env, goBin, check...)
+		withStaff(`"Asha — asha.bakes@gmail.com (owner)"`)
+		cmd := exec.Command(goBin, check...)
+		cmd.Dir, cmd.Env = back, append(os.Environ(), env...)
+		said, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(said), "ADMIN_STAFF") || !strings.Contains(string(said), "not an email address") {
+			t.Errorf("an ADMIN_STAFF that does not read was taken (%v):\n%s", err, said)
+		}
+		if err := os.WriteFile(manifest, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	})
 }

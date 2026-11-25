@@ -38,8 +38,8 @@ The runner is RAK's own code, not a copy of it. It drives RAK's orchestrator
 (`internal/githubapp`). For each brief it does what RAK's web API does when the
 customer presses **Build it** — a project, the spec proposed and accepted, an
 initial build queued — and the orchestrator takes it from there: the
-repository with the template and `SPEC.md`, the Inframan application on Prod,
-the builder's run, its pull request, the merge, the release, the smoke test,
+repository with the template and `SPEC.md`, the two Inframan applications on
+Prod (the app, and the builder's own), the builder's run, its pull request, the merge, the release, the smoke test,
 and any fix builds a failed release starts.
 
 Two choices, and why:
@@ -82,15 +82,18 @@ GOWORK=off go run . --approve-spend --only bakery,salon  # some
 | `--dry-run` | Check the briefs and stop. |
 | `--approve-spend` | Run for real. Without it (or `--dry-run`) the runner refuses. |
 | `--only a,b` | The briefs to run. |
-| `--parallel N` | How many build at once (1). Each is its own application on Prod. |
+| `--parallel N` | How many build at once (1). Each is its own two applications on Prod. |
 | `--timeout D` | How long one brief may take, fix builds included (3h). |
-| `--keep` | Leave each eval's application running; it is deactivated otherwise. |
+| `--keep` | Leave each eval's applications running; both are deactivated otherwise. |
 | `--out FILE` | The results file (`results/<time>.json`). |
 
-Each eval is a project named `eval <brief> <MMDD-HHMM>`: a repository of that
-slug in RAK's GitHub organization and an application of that name on Prod.
-The repositories stay. A deactivated application keeps its PostgreSQL, which
-is deleted from the console.
+Each eval is a project made as `eval <brief> <MMDD-HHMM>` and named, as RAK
+names every project before its repository is made, from its plan: the
+brief's title, its slug the title's words and five random characters
+(`sunrise-bakery-k3m9q`, the results' `slug`). That slug is a repository in
+RAK's GitHub organization, and on Prod an application of that name and its
+builder's, `<slug>-builder`. The repositories stay. A deactivated
+application keeps its PostgreSQL, which is deleted from the console.
 
 ## Results
 

@@ -157,10 +157,31 @@ planner can act on; none builds anything.
 Stages, in order: `repo` → `app` → `builder` → **`go`** → `run` →
 `pull_request` → `merge` → `release` → `smoke` → `done`.
 
+- **A project is named from its plan.** It is made with the customer's
+  first words as its name ("a website for a jewellery store"), and its slug
+  names everything made for it: the repository, the applications, the RAK
+  Kit key in the template and the address (`web-<slug>…`). So `repo`, while
+  the project has no repository, first renames it from its plan's title
+  (`RenameProjectSlug`): the build's spec, or the background build's newest
+  proposed spec; the name becomes the title, the slug the title's
+  `SlugBase` and a random suffix, as at creation. With no spec, or a title
+  it is named already, nothing changes; once the repository exists the
+  store refuses a rename, so a retry or an older project keeps its name.
 - **The background build** is an `initial` build with `SpecID` "". `repo`
   makes the repository from the template **with the starter app** (below)
-  and no SPEC.md; `app` and `builder` as today: the first release puts the
-  starter app and the database up, which is most of the wait it saves.
+  and no SPEC.md; `app` makes the project's **two** Inframan applications
+  from the two sections of its `inframan.yaml`: the app (`<slug>`: api, web,
+  `<slug>-db`; `Project.AppID`) first, then the builder alone
+  (`<slug>-builder`; `Project.BuilderAppID`), each with RAK's pipeline and
+  GitHub App. `builder` waits for the builder's own application's first
+  release alone, which builds nothing and is out in about a minute; the
+  app's first release (the database installed, the starter's images built,
+  5–6 minutes on Prod) runs meanwhile and nothing waits for it before `run`.
+  The builder writes code while it runs; `release` waits for the app's
+  release of the merge (Inframan queues it behind the starter's), and
+  `smoke` asks the app's web service. A project made before has one
+  application holding both (`BuilderAppID` ""): `app` takes the builder from
+  it, and the build goes as it always did.
 - **`go`** waits for the customer: while the build's `SpecID` is "" it
   hands the build back (`queued`, `NotBefore` now + 5 s) without holding a
   worker, and cancels it after 24 hours (`cancelled`, an event saying so;
@@ -193,9 +214,13 @@ Stages, in order: `repo` → `app` → `builder` → **`go`** → `run` →
 `api/internal/template/files/` (embedded with `//go:embed all:files`, so
 dot-files and `.rak/` are in it) is what a repository starts with:
 
-- `inframan.yaml`: the builder, **and** `api`, `web` and `<app>-db` declared
-  as the builder's prompt describes them, so the first release puts the
-  starter app and the database up. Images: `node:22-alpine` to build,
+- `inframan.yaml`: two applications under `applications:` — the app
+  (`<app>`: `api`, `web` and `<app>-db`, declared as the builder's prompt
+  describes them, so its first release puts the starter app and the database
+  up) and the builder alone (`<app>-builder`, namespace of its own), which
+  the builder never changes. A push releases each only where its section, or
+  a file its services build from, changed: a merge of the builder's releases
+  the app and leaves the builder as it is. Images: `node:22-alpine` to build,
   `nginxinc/nginx-unprivileged:1.30.6-alpine` (pinned by digest) with `apk
   upgrade` from Alpine's index and `USER 101` to serve, `golang:1.26.11-alpine`
   to build the api, distroless to run it — RAK's own images' pattern.
@@ -246,7 +271,10 @@ grep, glob]`, `knowledge: api/internal/template/files/.rak/skills`).
 - **Build progress** names the step ("Step 1 of 4: Browse shops"), and the
   background build before Build is one line ("Getting your app's home
   ready…"), not the progress card. The live card says which steps are live
-  and which is building.
+  and which is building. Its timeline is Making your repository, Getting the
+  builder ready (`app`, `builder`), Writing your app (`go`, `run`), Checking
+  it, Putting it live (`release`: the only wait for the app's hosting) and
+  Testing it live; no "Setting up hosting" before the code is written.
 - nginx: the design endpoint is framed by RAK's own page, so `/api/` sends
   `X-Frame-Options: SAMEORIGIN` and the page's CSP gets `frame-src 'self'`.
 

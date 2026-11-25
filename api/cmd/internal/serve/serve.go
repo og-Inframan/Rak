@@ -95,7 +95,7 @@ func Run(ctx context.Context, addr string, h http.Handler, log *slog.Logger, gra
 	return nil
 }
 
-// MCP runs the MCP server the planner calls, until ctx ends.
+// MCP runs the MCP server the planner and the builders call, until ctx ends.
 func MCP(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	cfg, err := config.LoadMCP(getenv)
 	if err != nil {
@@ -107,7 +107,9 @@ func MCP(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	}
 	defer st.Close()
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpserver.New(st, cfg.MCPToken))
+	// A builder's rak_next_task can wait minutes: one under way as the
+	// server stops is answered wait at once, and asked again elsewhere.
+	mux.Handle("/mcp", mcpserver.NewWith(st, cfg.MCPToken, mcpserver.Options{Done: ctx.Done()}))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))

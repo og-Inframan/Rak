@@ -4,7 +4,7 @@ import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Badge, Button, ButtonLink, Card, ErrorNote } from '../../components/ui.jsx';
 import { displayURL, safeHref } from '../../lib/format.js';
-import { stepOfBuild } from '../../lib/words.js';
+import { buildsChange, stepOfBuild } from '../../lib/words.js';
 
 const STEP_STATE = {
   live: { words: 'Live', icon: 'check' },
@@ -120,7 +120,7 @@ export function LiveCard({ project, changing, steps = null, preview = null }) {
 /** What a change accepted while a build runs waits for, in words. */
 export function changeWaitsFor(build) {
   const n = stepOfBuild(build);
-  if (n > 0 && build?.kind !== 'change') return `It starts once step ${n} is done.`;
+  if (n > 0 && !buildsChange(build)) return `It starts once step ${n} is done.`;
   return 'It starts once the build running now is done.';
 }
 
@@ -195,7 +195,7 @@ export function FailureCard({ project, build }) {
   const reason = build?.error || project.error || 'The build stopped without saying why.';
   const live = Boolean(project.live_url) && project.status !== 'failed';
   let title = 'The build didn’t finish';
-  if (live) title = build?.kind === 'change' ? 'Your change didn’t go live' : 'The last build didn’t finish';
+  if (live) title = buildsChange(build) ? 'Your change didn’t go live' : 'The last build didn’t finish';
   return (
     <Card className="failure-card" aria-labelledby="failure-title">
       <div className="card-head">

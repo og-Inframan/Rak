@@ -198,15 +198,29 @@ type userKey struct{}
 
 // RequireUser serves next only for a signed-in user, whom CurrentUser then
 // gives at once; anyone else is answered 401 {"error", "code":
-// "signed_out"}.
+// "signed_out"}. A POST, PUT, PATCH or DELETE a browser says came from
+// another site is refused first, 403 {"error", "code": "cross_origin"}, as
+// rakkit's own routes refuse it: the session cookie goes with a request from
+// another app under the same domain, so without the check that app's page
+// could act as the person signed in here. A GET is never refused for its
+// site, so it must change nothing.
 func RequireUser(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	signedIn := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u, ok := CurrentUser(r)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "signed_out", "Sign in first.")
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Without a mounted kit no one is signed in, and there is nothing
+		// for another site to act as.
+		if k := mounted.Load(); k != nil {
+			k.cop.Handler(signedIn).ServeHTTP(w, r)
+			return
+		}
+		signedIn.ServeHTTP(w, r)
 	})
 }
 

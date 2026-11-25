@@ -3,7 +3,18 @@ import { getBuildEvents } from '../../api/rak.js';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import { Button, Card, ErrorNote } from '../../components/ui.jsx';
 import { clock, duration } from '../../lib/format.js';
-import { BUILD_STEPS, buildTitle, isActiveBuild, stageLabel, stepOfStage, stepStates } from '../../lib/words.js';
+import {
+  BUILD_STEPS,
+  buildTitle,
+  buildsFix,
+  isActiveBuild,
+  isStepsRun,
+  liveStepsOf,
+  stageLabel,
+  stepOfStage,
+  stepsRunLine,
+  stepStates,
+} from '../../lib/words.js';
 
 export const POLL_MS = 3000;
 const SHOWN_EVENTS = 8;
@@ -22,8 +33,13 @@ const STATE_WORDS = { done: 'done', active: 'in progress', failed: 'failed', upc
  * shops"), its stages in words and the lines it has written. While the build
  * is queued or running it asks for what is new every 3 seconds; once it has
  * ended it asks no more and says so (onFinished).
+ *
+ * A steps run (one run builds the steps after the first, each live as it
+ * goes) is named by the step, change or fix it is at now, and says how many
+ * steps are live; each time one more goes live it says so (onProgress, with
+ * the build as it is now), so the page can show the steps live in turn.
  */
-export default function BuildProgress({ projectId, build: initial, spec = null, onFinished, pollMs = POLL_MS, title }) {
+export default function BuildProgress({ projectId, build: initial, spec = null, onFinished, onProgress, pollMs = POLL_MS, title }) {
   const [build, setBuild] = useState(initial);
   const [events, setEvents] = useState([]);
   const [error, setError] = useState(null);
@@ -32,6 +48,9 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
   const after = useRef(0);
   const finished = useRef(onFinished);
   finished.current = onFinished;
+  const progressed = useRef(onProgress);
+  progressed.current = onProgress;
+  const liveSeen = useRef(liveStepsOf(initial));
 
   // The build is followed by its ID: a parent that renders again with a newer
   // copy of it does not start the polling over.
@@ -47,6 +66,11 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
         if (stopped) return;
         const next = answer.build ?? initial;
         setBuild(next);
+        if (isStepsRun(next) && liveStepsOf(next) > liveSeen.current) {
+          // One more of the run's steps is live.
+          liveSeen.current = liveStepsOf(next);
+          progressed.current?.(next);
+        }
         if (answer.events.length) {
           setEvents((list) => {
             const seen = new Set(list.map((e) => e.id));
@@ -82,11 +106,14 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
   const started = build?.started_at || build?.created_at;
   const elapsed = started ? duration(started, build?.finished_at || Date.now()) : '';
 
+  const later = build?.kind === 'step' || isStepsRun(build);
+  const run = stepsRunLine(build, spec);
   let summary;
   if (build?.status === 'queued') summary = 'Waiting for a builder to pick it up.';
-  else if (active) summary = `Running for ${elapsed || 'under a minute'}.${build?.kind === 'step' ? ' Your app stays live meanwhile.' : ''}`;
+  else if (active) summary = `Running for ${elapsed || 'under a minute'}.${later ? ' Your app stays live meanwhile.' : ''}`;
   else if (build?.status === 'succeeded') summary = elapsed ? `Finished in ${elapsed}.` : 'Finished.';
   else if (build?.status === 'failed') summary = 'It stopped before it finished.';
+  if (summary && run) summary = `${run} ${summary}`;
 
   return (
     <Card className="build-card" aria-labelledby={`build-${build?.id}-title`}>
@@ -100,7 +127,7 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
         {build?.attempt > 1 ? <span className="pill">Try {build.attempt}</span> : null}
       </div>
 
-      {build?.kind === 'fix' && active ? (
+      {buildsFix(build) && active ? (
         <p className="note note-info">The release didn’t pass its checks, so the builder is fixing it.</p>
       ) : null}
 

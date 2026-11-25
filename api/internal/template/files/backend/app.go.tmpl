@@ -20,15 +20,15 @@ type App struct {
 }
 
 // Routes is the API. Every route is under /api; a route of the admin page is
-// wrapped in a.Admin.Require, which checks the PIN the page sends.
+// wrapped in a.Admin.Require (a.Admin.RequireOwner for what only an owner may
+// do), which checks the PIN the page sends or the staff member signed in:
+// internal/admin says how.
 func (a *App) Routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", a.health)
-	// The admin page asks this with the PIN it was given, to know it is
-	// right before it shows anything.
-	mux.Handle("GET /api/admin/check", a.Admin.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})))
+	// The admin page asks this first, to know how it is entered and whether
+	// the visitor is in, before it shows anything.
+	mux.Handle("GET /api/admin/check", a.Admin.Check())
 	// Every other /api path is the API's own 404, never the frontend's page.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusNotFound, "There is nothing at "+r.URL.Path+".")

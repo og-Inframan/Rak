@@ -35,10 +35,15 @@ services:
       INFRAMAN_INSTANCE_ID: 802407c6-4d4e-4d03-8f5f-14eff3c4b2cd
       # Prod, where every customer app runs.
       RAK_INFRASTRUCTURE_ID: f498af8b-46c1-4a34-9c5e-c75546d1f819
-      # web's automatic address on Prod.
-      RAK_PUBLIC_URL: https://web-rak.prod-f498af8b.alpha.inframan.live
+      # RAK's own domain, where web is served (and Google's sign-in comes
+      # back to: /api/auth/google/callback).
+      RAK_PUBLIC_URL: https://rak.inframan.live
       RAK_DEV_LOGIN: "false"
       RAK_MAX_PROJECTS: "5"
+      # "true" builds a new project's steps after the first in one run of its
+      # steps agent, each its own pull request, where Inframan lets one run
+      # open several (docs/plans/builder-loop.md); "false", a run each.
+      RAK_STEPS_IN_ONE_RUN: "false"
       # The GitHub organization customer repositories are made in, RAK's
       # GitHub App (rak-builder) and its installation there, and RAK's Google
       # OAuth client. None is a secret: the app's private key and the
@@ -61,8 +66,10 @@ services:
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
       RAK_SESSION_SECRET: rak-session-secret
 
-  # The MCP server the planner calls through its agent gateway (C3): the
-  # api's image, built once for both, started as its other binary. It is a
+  # The MCP server the planner calls through its agent gateway (C3), and each
+  # project's builders, in this namespace, for their next task
+  # (rak_next_task, docs/plans/builder-loop.md): the api's image, built once
+  # for both, started as its other binary. It is a
   # service of its own because the api connects to the planner, and an
   # agent's MCP server is a deploy dependency: api ⇄ planner would be a cycle.
   mcp:
@@ -167,6 +174,8 @@ services:
     type: web
     path: web
     port: 8080
+    # RAK's domain; its automatic address stays, for links already shared.
+    domain: rak.inframan.live
     auto_domain: true
     scaling: {type: "off", min_replicas: 2}
     resources: {cpu_request: "20m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "128Mi"}

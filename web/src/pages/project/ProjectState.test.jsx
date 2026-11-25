@@ -128,6 +128,40 @@ describe("a project's state", () => {
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1')).toHaveLength(2));
   });
 
+  it('a project named from its plan is shown by its new name once it is read again', async () => {
+    // Made with the customer's first words; RAK names it from the plan's
+    // title before its repository is made (the orchestrator's repo stage).
+    const running = build({ status: 'running', stage: 'repo' });
+    let reads = 0;
+    const { calls } = mockFetch(
+      routes(
+        () => {
+          reads += 1;
+          return reads === 1
+            ? json({
+                project: project({ name: 'a website for a jewellery store', slug: 'a-website-for-a-jewellery-pgo5m', status: 'building' }),
+                spec: spec({ title: 'Snip & Shine', status: 'accepted' }),
+                build: running,
+                builds: [running],
+              })
+            : json({
+                project: project({ name: 'Snip & Shine', slug: 'snip-shine-k3m9q', status: 'live', live_url: LIVE }),
+                spec: spec({ title: 'Snip & Shine', status: 'accepted' }),
+                builds: [build({ status: 'succeeded', stage: 'done' })],
+              });
+        },
+        {
+          'GET /api/projects/p1/builds/b1/events': json({ build: build({ status: 'succeeded', stage: 'done' }), events: [] }),
+        },
+      ),
+    );
+    renderApp('/projects/p1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'a website for a jewellery store' })).toBeInTheDocument();
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1')).toHaveLength(2));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Snip & Shine' })).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('Snip & Shine · RAK'));
+  });
+
   it('a project that is not there says so', async () => {
     mockFetch({
       'GET /api/me': json({ user: USER }),
@@ -190,6 +224,35 @@ describe("a project's state", () => {
     expect(within(state).queryByRole('heading', { name: 'Making your change' })).not.toBeInTheDocument();
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1').length).toBe(2));
     expect(within(state).getByRole('heading', { name: 'Your change is next' })).toBeInTheDocument();
+  });
+
+  it('the steps after the first in one run: each shown live as the run puts it live', async () => {
+    const stepped = spec({ status: 'accepted', steps: STEPS, palette: PALETTES[0] });
+    const first = build({ id: 'b1', step: 1, status: 'succeeded', stage: 'done', created_at: '2026-11-25T08:20:00Z' });
+    const run = (o) =>
+      build({ id: 'b2', kind: 'steps', first_step: 2, step: 2, task: 'step', status: 'running', stage: 'run', created_at: '2026-11-25T08:40:00Z', ...o });
+    let reads = 0;
+    const { calls } = mockFetch(
+      routes(
+        () => {
+          reads += 1;
+          const b = reads === 1 ? run({}) : run({ step: 3, live_through: 2 });
+          return json({ project: project({ status: 'changing', live_url: LIVE }), spec: stepped, build: b, builds: [b, first] });
+        },
+        // The run has put step 2 live by the time its progress is read.
+        { 'GET /api/projects/p1/builds/b2/events': json({ build: run({ step: 3, live_through: 2 }), events: [] }) },
+      ),
+    );
+    renderApp('/projects/p1');
+    const state = await screen.findByRole('complementary', { name: 'Your app' });
+    expect(await within(state).findByText('2 of 3 steps are live. Building step 3: The admin page.')).toBeInTheDocument();
+    const steps = within(state).getAllByRole('listitem').filter((li) => li.classList.contains('live-step'));
+    const words = (li) => `${li.querySelector('.live-step-title').textContent}: ${li.querySelector('.live-step-state').textContent}`;
+    expect(steps.map(words)).toEqual(['Browse shops: Live', 'List your shop: Live', 'The admin page: Building']);
+    expect(within(state).getByRole('heading', { name: 'Step 3 of 3: The admin page' })).toBeInTheDocument();
+    expect(within(state).getByText(/One run builds steps 2 to 3; steps 1 to 2 of 3 are live\./)).toBeInTheDocument();
+    // The project is read again, and the chat looks for the step's notice.
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1').length).toBeGreaterThanOrEqual(2));
   });
 
   it('every step live says so; a step that did not make it is marked', async () => {

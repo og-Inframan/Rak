@@ -1,0 +1,251 @@
+// Package buildtask is what a builder is told to do next, in the one form
+// both sides of the loop use (docs/plans/builder-loop.md): the orchestrator
+// gives a run its first task in the run's input, and RAK's MCP server
+// answers rak_next_task with each later one. Both say a task in the same
+// words, from the same store rows.
+package buildtask
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/og-inframan/rak/api/internal/store"
+)
+
+// Kind is what an answer of rak_next_task asks of the builder.
+type Kind string
+
+const (
+	// KindStep is a step of the spec to build.
+	KindStep Kind = "step"
+	// KindChange is a change the owner accepted meanwhile.
+	KindChange Kind = "change"
+	// KindFix is a fix of a release that failed, its error quoted.
+	KindFix Kind = "fix"
+	// KindWait is RAK still putting the last pull request live: call again.
+	KindWait Kind = "wait"
+	// KindDone is nothing left for the run: end it with its summary.
+	KindDone Kind = "done"
+)
+
+// Answer is rak_next_task's answer: the task and what to do, in a sentence
+// or two the builder acts on (WhatToDo).
+type Answer struct {
+	Task Kind `json:"task"`
+	// Step and Of are a step's number and the spec's steps, for a step and
+	// a fix of one; Title and Description the step's.
+	Step        int    `json:"step,omitempty"`
+	Of          int    `json:"of,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	// Change is the change asked for, for a change and a fix of one.
+	Change string `json:"change,omitempty"`
+	// Error is the failed release's failure, for a fix.
+	Error string `json:"error,omitempty"`
+	// Seconds is how soon to call again, for a wait.
+	Seconds int `json:"seconds,omitempty"`
+	// WhatToDo is the task in words.
+	WhatToDo string `json:"what_to_do"`
+}
+
+// MaxError is the most of a release's failure a fix task quotes.
+const MaxError = 6000
+
+func clean(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s != "" && !strings.HasSuffix(s, ".") && !strings.HasSuffix(s, "!") && !strings.HasSuffix(s, "?") {
+		s += "."
+	}
+	return s
+}
+
+// Step is step n of the spec as a task of a run that goes on to the next
+// one: build it alone, on the steps before it, live already.
+func Step(sp store.Spec, n int) Answer {
+	steps := sp.Steps
+	if n < 1 || n > len(steps) {
+		return Answer{Task: KindStep, Step: n, WhatToDo: "Build the app SPEC.md describes."}
+	}
+	st := steps[n-1]
+	a := Answer{Task: KindStep, Step: n, Of: len(steps), Title: clean(st.Title), Description: strings.TrimSpace(st.Description)}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Build step %d of %d: %s", n, len(steps), sentence(a.Title))
+	if d := clean(a.Description); d != "" {
+		b.WriteString(" " + sentence(d))
+	}
+	switch {
+	case n == 2:
+		b.WriteString(" Step 1 is live: extend what is there.")
+	case n > 2:
+		fmt.Fprintf(&b, " Steps 1 to %d are live: extend what is there.", n-1)
+	}
+	if n < len(steps) {
+		b.WriteString(" Build nothing of the later steps, and nothing that gets in their way.")
+	} else {
+		b.WriteString(" It is the last step: once it is live, the app is everything SPEC.md describes.")
+	}
+	fmt.Fprintf(&b, ` Open its pull request titled "Step %d: …", then call rak_next_task with it.`, n)
+	a.WhatToDo = b.String()
+	return a
+}
+
+// Change is a change the owner asked for, as a task.
+func Change(c store.ChangeRequest) Answer {
+	desc := strings.TrimSpace(c.Description)
+	return Answer{Task: KindChange, Change: desc, WhatToDo: "Make this change the owner asked for, and nothing else: " +
+		sentence(clean(desc)) + " Where it and SPEC.md disagree, it wins. Add tests for what you change. " +
+		`Open its pull request titled "Change: …", then call rak_next_task with it.`}
+}
+
+// Fix is a fix of a release that failed: of step n of the spec (sp nil, or
+// n 0, for a change's), its failure quoted.
+func Fix(sp *store.Spec, n int, change, failure string) Answer {
+	failure = strings.TrimSpace(failure)
+	if r := []rune(failure); len(r) > MaxError {
+		failure = string(r[:MaxError]) + "…"
+	}
+	a := Answer{Task: KindFix, Change: strings.TrimSpace(change), Error: failure}
+	what := "your last change"
+	if sp != nil && n >= 1 && n <= len(sp.Steps) {
+		a.Step, a.Of, a.Title = n, len(sp.Steps), clean(sp.Steps[n-1].Title)
+		what = fmt.Sprintf("step %d of %d, %s,", n, len(sp.Steps), a.Title)
+	}
+	a.WhatToDo = fmt.Sprintf("The release of %s failed: find what made it fail, make the smallest fix, and run the same build or test "+
+		"until it passes. Change nothing else.", what)
+	if a.Step > 0 {
+		a.WhatToDo += fmt.Sprintf(` Open its pull request titled "Fix step %d: …", then call rak_next_task with it.`, a.Step)
+	} else {
+		a.WhatToDo += ` Open its pull request titled "Fix: …", then call rak_next_task with it.`
+	}
+	return a
+}
+
+// Wait is RAK still putting the last pull request live.
+func Wait(why string, seconds int) Answer {
+	return Answer{Task: KindWait, Seconds: seconds, WhatToDo: sentence(why) + " Call rak_next_task again, with {}."}
+}
+
+// Done is nothing left for the run.
+func Done(why string) Answer {
+	return Answer{Task: KindDone, WhatToDo: sentence(why) + " End the run with a short summary: what you did and tested, and anything left undone."}
+}
+
+// Input is the task as a run's input says it: what to do, and the failure
+// a fix mends.
+func (a Answer) Input() string {
+	if a.Task == KindFix && a.Error != "" {
+		return a.WhatToDo + "\n\n" + a.Error
+	}
+	return a.WhatToDo
+}
+
+// OfBuild is a build's current task: a steps build's, or the one task of
+// any other build. spec is the build's spec (nil for a change, or a fix of
+// one), change its change request (or a steps build's change task's).
+func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answer {
+	kind, step := b.Task, b.Step
+	if b.Kind != store.BuildSteps {
+		switch b.Kind {
+		case store.BuildChange:
+			kind = store.TaskChange
+		case store.BuildFix:
+			kind = store.TaskFix
+		default:
+			kind = store.TaskStep
+			if step == 0 {
+				step = 1
+			}
+		}
+	}
+	switch kind {
+	case store.TaskChange:
+		if change == nil {
+			return Answer{Task: KindChange, WhatToDo: "Make the change the run's input asks for."}
+		}
+		return Change(*change)
+	case store.TaskFix:
+		desc := ""
+		if change != nil {
+			desc = change.Description
+		}
+		if change != nil || b.ChangeID != "" {
+			return Fix(nil, 0, desc, b.TaskError)
+		}
+		return Fix(spec, step, "", b.TaskError)
+	case store.TaskStep:
+		if spec == nil {
+			return Answer{Task: KindStep, Step: step, WhatToDo: "Build the step the run's input names."}
+		}
+		return Step(*spec, step)
+	}
+	return Done("The run has nothing left to build")
+}
+
+// Reader is what Next reads of the store.
+type Reader interface {
+	Spec(ctx context.Context, id string) (store.Spec, error)
+	Change(ctx context.Context, id string) (store.ChangeRequest, error)
+}
+
+// Next is rak_next_task's answer for build b as the store has it now, and
+// whether it is ready: false while RAK still puts the run's last pull
+// request live, when the caller waits and asks again. published is the pull
+// request the caller says it has just opened, 0 for none.
+//
+// A steps build answers its current task until the run has published it:
+// the run's pull request found (PRNumber), or the builder's word of it
+// (PublishedSeq, for its task). The orchestrator moves the task on as the
+// one before goes live, or fails to (a fix, first), so its next answer is
+// ready then. Any other build has one task: its own, until the caller
+// publishes it, then done (RAK merges and releases it once the run ends).
+func Next(ctx context.Context, st Reader, b store.Build, published int) (Answer, bool, error) {
+	if b.Status != store.BuildQueued && b.Status != store.BuildRunning {
+		return Done("RAK's build of this run has ended"), true, nil
+	}
+	if b.Kind != store.BuildSteps {
+		if published > 0 {
+			return Done("RAK merges and releases your pull request once this run ends"), true, nil
+		}
+		return of(ctx, st, b)
+	}
+	if b.Task == "" {
+		return Done("Every step is live, and nothing else waits"), true, nil
+	}
+	inFlight := b.PRNumber > 0 || (b.PublishedSeq == b.TaskSeq && b.PublishedPR > b.LastPR) || published > b.LastPR
+	if inFlight {
+		return Answer{}, false, nil
+	}
+	return of(ctx, st, b)
+}
+
+// of is the build's current task, its spec and change read.
+func of(ctx context.Context, st Reader, b store.Build) (Answer, bool, error) {
+	var spec *store.Spec
+	if b.SpecID != "" {
+		sp, err := st.Spec(ctx, b.SpecID)
+		switch {
+		case err == nil:
+			spec = &sp
+		case !errors.Is(err, store.ErrNotFound):
+			return Answer{}, false, err
+		}
+	}
+	var change *store.ChangeRequest
+	if id := b.TaskChangeID; id != "" || b.ChangeID != "" {
+		if id == "" {
+			id = b.ChangeID
+		}
+		c, err := st.Change(ctx, id)
+		switch {
+		case err == nil:
+			change = &c
+		case !errors.Is(err, store.ErrNotFound):
+			return Answer{}, false, err
+		}
+	}
+	return OfBuild(b, spec, change), true, nil
+}

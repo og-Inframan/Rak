@@ -32,7 +32,7 @@ function PastBuild({ projectId, build }) {
   );
 }
 
-function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onBuildFinished, specRef, changeRef }) {
+function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onBuildFinished, onBuildProgress, specRef, changeRef }) {
   const { project, spec, change } = data;
   const build = currentBuild(data);
   const active = isActiveBuild(build);
@@ -65,6 +65,7 @@ function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onB
           build={build}
           spec={spec}
           onFinished={onBuildFinished}
+          onProgress={onBuildProgress}
           title={failed ? 'How far it got' : undefined}
         />
       ) : null}
@@ -189,6 +190,25 @@ export default function ProjectPage() {
     refresh();
     setNoticeNudge((n) => n + 1);
   }, [refresh]);
+
+  // One run builds the steps after the first: each step it puts live shows
+  // on the page at once, and its notice in the chat.
+  const onBuildProgress = useCallback(
+    (build) => {
+      setData((d) =>
+        d && build
+          ? {
+              ...d,
+              build: d.build?.id === build.id ? build : d.build,
+              builds: d.builds.map((b) => (b.id === build.id ? build : b)),
+            }
+          : d,
+      );
+      refresh();
+      setNoticeNudge((n) => n + 1);
+    },
+    [refresh],
+  );
 
   const onSpec = useCallback((spec) => {
     setData((d) =>
@@ -349,6 +369,7 @@ export default function ProjectPage() {
             onBuildStarted={onBuildStarted}
             onChangeWaiting={onChangeWaiting}
             onBuildFinished={onBuildFinished}
+            onBuildProgress={onBuildProgress}
             specRef={specRef}
             changeRef={changeRef}
           />

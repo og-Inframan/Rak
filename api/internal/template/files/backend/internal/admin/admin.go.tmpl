@@ -1,19 +1,91 @@
-// Package admin is the admin page's PIN: the API's admin routes take the
-// header X-Admin-PIN, compared in constant time with ADMIN_PIN, and a visitor
-// with 10 wrong in 15 minutes is answered 429 until they pass.
+// Package admin is who may use the app's admin page and its API routes. It
+// works in one of two ways, chosen by the api's env in inframan.yaml (never
+// both, never in the code or the frontend's build):
+//
+//   - A PIN, ADMIN_PIN: the admin page sends it in the header X-Admin-PIN,
+//     compared in constant time, and a visitor with 10 wrong in 15 minutes is
+//     answered 429 until they pass.
+//   - The staff's sign-in, ADMIN_STAFF: the staff sign in as anyone does,
+//     with Google or a code to their phone (internal/rakkit), and only the
+//     people the setting lists get in. Some of them may be owners, who can do
+//     more.
+//
+// main.go makes the guard from the env, and refuses to start where the
+// settings are wrong, saying what is wrong (both set, or an ADMIN_STAFF that
+// does not read); with neither set, no one gets in:
+//
+//	guard, err := admin.FromSettings(os.Getenv("ADMIN_PIN"), os.Getenv("ADMIN_STAFF"))
+//
+// # ADMIN_STAFF
+//
+// The people who may use the admin page, separated by commas (or one a
+// line): each a Google email address or an Indian mobile number, with
+// " (owner)" after it for an owner. SPEC.md's Staff lines give them; leave
+// the names out:
+//
+//	ADMIN_STAFF: "asha.bakes@gmail.com (owner), +91 98765 43210, ravi@example.com"
+//
+// An email matches the address Google verified for the person, whatever its
+// case. A number is written as RAK Kit takes it (spaces anywhere; +91, 91 or 0
+// before its 10 digits, which start 6 to 9) and matches the phone the person
+// signed in with. A setting that names no one, names someone twice, or holds
+// anything else (a name, a number outside India, "(Owner)") is refused at
+// start. Adding or removing someone is a change of the setting, released.
+// app_test.go checks the setting inframan.yaml gives before it is released.
+//
+// # The routes
+//
+// Wrap every admin route in Require, and what only an owner may do in
+// RequireOwner:
+//
+//	mux.Handle("GET /api/admin/orders", a.Admin.Require(http.HandlerFunc(a.listOrders)))
+//	mux.Handle("DELETE /api/admin/items/{id}", a.Admin.RequireOwner(http.HandlerFunc(a.deleteItem)))
+//
+// With a PIN, RequireOwner is Require: the PIN opens everything. With
+// sign-in, a visitor who is not signed in is answered 401 (code
+// "signed_out"), one signed in but not listed 403 ("not_staff"), and a staff
+// member who is not an owner, at an owner's route, 403 ("not_owner"); a POST,
+// PUT, PATCH or DELETE from another site is refused (403, "cross_origin"),
+// since the session cookie goes with it. Behind either, Current says who is
+// in:
+//
+//	p, _ := admin.Current(r) // p.User is the staff member (none with a PIN), p.Owner
+//
+// Every refusal is {"error": a sentence to show, "code", "access": "pin" or
+// "sign-in"}, and with sign-in "user", who is signed in.
+//
+// # GET /api/admin/check
+//
+// The admin page asks it first (frontend/src/components/AdminGate.jsx does).
+// With a PIN it answers 204 to the right one and the refusals above
+// otherwise ("pin_needed", "wrong_pin", "too_many", "no_pin"). With sign-in
+// it answers 200 {"access": "sign-in", "owner", "user"} to a staff member,
+// and the refusals above otherwise.
+//
+// # Uploads by the staff
+//
+// Mount RAK Kit's ticket behind Require, which works the same either way:
+//
+//	mux.Handle("POST /api/admin/uploads/ticket", a.Admin.Require(rakkit.TicketHandler()))
 package admin
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"app/internal/httpx"
+	"app/internal/rakkit"
 )
 
 const (
@@ -22,15 +94,26 @@ const (
 	// MaxWrong wrong PINs from one visitor within Window answer 429.
 	MaxWrong = 10
 	Window   = 15 * time.Minute
+
+	// AccessPIN and AccessSignIn are how the admin page is entered: the
+	// "access" of every refusal and of the check's answer.
+	AccessPIN    = "pin"
+	AccessSignIn = "sign-in"
 )
 
-// Guard checks the PIN of the admin routes it wraps.
+// Guard checks who may use the admin routes it wraps.
 type Guard struct {
 	// pin is the PIN's hash, nil where ADMIN_PIN is not set: then no PIN is
 	// right.
 	pin []byte
+	// staff is who may sign in; non-nil with sign-in, nil with a PIN.
+	staff []Staff
 	// Now is the clock (time.Now).
 	Now func() time.Time
+	// User is who is signed in (rakkit.CurrentUser).
+	User func(r *http.Request) (rakkit.User, bool)
+
+	cop *http.CrossOriginProtection
 
 	mu    sync.Mutex
 	wrong map[string][]time.Time // each visitor's wrong PINs within Window, oldest first
@@ -38,7 +121,7 @@ type Guard struct {
 
 // New is the guard of pin; "" lets no one in.
 func New(pin string) *Guard {
-	g := &Guard{Now: time.Now, wrong: map[string][]time.Time{}}
+	g := &Guard{Now: time.Now, User: rakkit.CurrentUser, wrong: map[string][]time.Time{}}
 	if pin = strings.TrimSpace(pin); pin != "" {
 		sum := sha256.Sum256([]byte(pin))
 		g.pin = sum[:]
@@ -46,34 +129,297 @@ func New(pin string) *Guard {
 	return g
 }
 
-// Require lets a request with the right PIN through to next. A wrong one is
-// 401, and a visitor with MaxWrong of them within Window is 429, with
-// Retry-After, until the oldest of them is Window old: the right PIN too.
-func (g *Guard) Require(next http.Handler) http.Handler {
+// NewSignIn is the guard that lets the staff in by signing in; an empty list
+// lets no one in.
+func NewSignIn(staff []Staff) *Guard {
+	g := New("")
+	g.staff = append([]Staff{}, staff...)
+	g.cop = http.NewCrossOriginProtection()
+	// The app's own origin, where APP_PUBLIC_URL sets it, as rakkit's routes
+	// trust it.
+	if origin := rakkit.ConfigFromEnv().PublicURL; origin != "" {
+		_ = g.cop.AddTrustedOrigin(origin)
+	}
+	g.cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refuse(w, http.StatusForbidden, AccessSignIn, "cross_origin", "This request came from another site, so it was refused.", nil)
+	}))
+	return g
+}
+
+// FromSettings is the guard of the api's ADMIN_PIN and ADMIN_STAFF settings:
+// sign-in where ADMIN_STAFF is set, else the PIN (none where neither is). It
+// refuses both set, and an ADMIN_STAFF that ParseStaff refuses.
+func FromSettings(pin, staff string) (*Guard, error) {
+	if strings.TrimSpace(staff) == "" {
+		return New(pin), nil
+	}
+	if strings.TrimSpace(pin) != "" {
+		return nil, errors.New("ADMIN_PIN and ADMIN_STAFF are both set: the admin page is behind a PIN or the staff's sign-in, not both; keep one in the api's env in inframan.yaml")
+	}
+	list, err := ParseStaff(staff)
+	if err != nil {
+		return nil, err
+	}
+	return NewSignIn(list), nil
+}
+
+// Access is how the admin page is entered: AccessPIN or AccessSignIn.
+func (g *Guard) Access() string {
+	if g.staff != nil {
+		return AccessSignIn
+	}
+	return AccessPIN
+}
+
+// Person is who passed the guard: with sign-in, the staff member and whether
+// they are an owner; with a PIN, no user, and an owner (the PIN opens
+// everything).
+type Person struct {
+	User  rakkit.User
+	Owner bool
+}
+
+type personKey struct{}
+
+// Current is who passed the guard of r's route; false outside one.
+func Current(r *http.Request) (Person, bool) {
+	p, ok := r.Context().Value(personKey{}).(Person)
+	return p, ok
+}
+
+// Require lets the admin page's PIN, or a signed-in member of the staff,
+// through to next. With a PIN, a wrong one is 401, and a visitor with
+// MaxWrong of them within Window is 429, with Retry-After, until the oldest of
+// them is Window old: the right PIN too.
+func (g *Guard) Require(next http.Handler) http.Handler { return g.guard(next, false) }
+
+// RequireOwner is Require for what only an owner may do. With a PIN it is
+// Require.
+func (g *Guard) RequireOwner(next http.Handler) http.Handler { return g.guard(next, true) }
+
+// Check is GET /api/admin/check: 204 to the right PIN, 200 {"access",
+// "owner", "user"} to a member of the staff, and Require's refusals.
+func (g *Guard) Check() http.Handler {
+	return g.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, _ := Current(r)
+		if g.Access() == AccessPIN {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"access": AccessSignIn, "owner": p.Owner, "user": p.User})
+	}))
+}
+
+func (g *Guard) guard(next http.Handler, ownerOnly bool) http.Handler {
+	if g.staff != nil {
+		return g.cop.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			g.signedIn(w, r, next, ownerOnly)
+		}))
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		visitor := Visitor(r)
-		if wait := g.locked(visitor); wait > 0 {
-			w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
-			httpx.WriteError(w, http.StatusTooManyRequests, "Too many wrong PINs. Try again later.")
-			return
-		}
-		got := r.Header.Get(Header)
-		if g.pin == nil {
-			httpx.WriteError(w, http.StatusUnauthorized, "This app has no admin PIN set.")
-			return
-		}
-		if got == "" {
-			httpx.WriteError(w, http.StatusUnauthorized, "The admin PIN is needed.")
-			return
-		}
-		sum := sha256.Sum256([]byte(strings.TrimSpace(got)))
-		if subtle.ConstantTimeCompare(sum[:], g.pin) != 1 {
-			g.fail(visitor)
-			httpx.WriteError(w, http.StatusUnauthorized, "That PIN is not right.")
-			return
-		}
-		next.ServeHTTP(w, r)
+		g.pinned(w, r, next)
 	})
+}
+
+func (g *Guard) pinned(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	visitor := Visitor(r)
+	if wait := g.locked(visitor); wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+		refuse(w, http.StatusTooManyRequests, AccessPIN, "too_many", "Too many wrong PINs. Try again later.", nil)
+		return
+	}
+	got := r.Header.Get(Header)
+	if g.pin == nil {
+		refuse(w, http.StatusUnauthorized, AccessPIN, "no_pin", "This app has no admin PIN set.", nil)
+		return
+	}
+	if got == "" {
+		refuse(w, http.StatusUnauthorized, AccessPIN, "pin_needed", "The admin PIN is needed.", nil)
+		return
+	}
+	sum := sha256.Sum256([]byte(strings.TrimSpace(got)))
+	if subtle.ConstantTimeCompare(sum[:], g.pin) != 1 {
+		g.fail(visitor)
+		refuse(w, http.StatusUnauthorized, AccessPIN, "wrong_pin", "That PIN is not right.", nil)
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, Person{Owner: true})))
+}
+
+func (g *Guard) signedIn(w http.ResponseWriter, r *http.Request, next http.Handler, ownerOnly bool) {
+	u, ok := g.User(r)
+	if !ok {
+		refuse(w, http.StatusUnauthorized, AccessSignIn, "signed_out", "Sign in to open the admin page.", nil)
+		return
+	}
+	s, ok := g.StaffOf(u)
+	if !ok {
+		refuse(w, http.StatusForbidden, AccessSignIn, "not_staff",
+			"You are signed in as "+nameOf(u)+", who is not on this app's staff. Sign in with the account the owner listed, or ask them to add this one.", &u)
+		return
+	}
+	if ownerOnly && !s.Owner {
+		refuse(w, http.StatusForbidden, AccessSignIn, "not_owner", "Only the owner can do this.", &u)
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), personKey{}, Person{User: u, Owner: s.Owner})))
+}
+
+// StaffOf is the entry of the staff list u matches by email or phone, an
+// owner's where u matches more than one; false with a PIN, and for anyone
+// not listed.
+func (g *Guard) StaffOf(u rakkit.User) (Staff, bool) {
+	email := strings.ToLower(strings.TrimSpace(u.Email))
+	phone := ""
+	if digits, ok := normalizePhone(u.Phone); ok {
+		phone = "+91" + digits
+	}
+	var found Staff
+	ok := false
+	for _, s := range g.staff {
+		if (s.Email != "" && s.Email == email) || (s.Phone != "" && s.Phone == phone) {
+			if !ok || s.Owner {
+				found, ok = s, true
+			}
+		}
+	}
+	return found, ok
+}
+
+// nameOf is how a refusal names the person signed in.
+func nameOf(u rakkit.User) string {
+	switch {
+	case u.Email != "":
+		return u.Email
+	case u.Phone != "":
+		return u.Phone
+	case u.Name != "":
+		return u.Name
+	}
+	return "someone"
+}
+
+// refuse answers {"error", "code", "access"}, and "user" where it is given.
+func refuse(w http.ResponseWriter, status int, access, code, message string, u *rakkit.User) {
+	body := map[string]any{"error": message, "code": code, "access": access}
+	if u != nil {
+		body["user"] = u
+	}
+	httpx.WriteJSON(w, status, body)
+}
+
+// Staff is one entry of ADMIN_STAFF: an email or a phone, and whether they
+// are an owner.
+type Staff struct {
+	Email string // lower case; "" for a phone
+	Phone string // "+91" and its 10 digits; "" for an email
+	Owner bool
+}
+
+// String is the entry as ADMIN_STAFF writes it.
+func (s Staff) String() string {
+	who := s.Email
+	if who == "" {
+		who = s.Phone
+	}
+	if s.Owner {
+		who += " (owner)"
+	}
+	return who
+}
+
+const ownerMark = "(owner)"
+
+var emailRe = regexp.MustCompile(`^[a-z0-9.!#$%&'*+/=?^_{|}~-]+@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
+
+// ParseStaff reads ADMIN_STAFF: entries separated by commas (or one a line),
+// each a Google email address or an Indian mobile number, with " (owner)"
+// after it for an owner. It refuses a setting that names no one, an empty
+// entry, an entry that is neither, and someone named twice, saying which.
+func ParseStaff(setting string) ([]Staff, error) {
+	setting = strings.TrimSpace(setting)
+	if setting == "" {
+		return nil, errors.New("ADMIN_STAFF names no one: list each person's Google email or Indian mobile number, separated by commas")
+	}
+	var list []Staff
+	seen := map[string]string{}
+	for _, line := range strings.Split(setting, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		for _, raw := range strings.Split(line, ",") {
+			entry := strings.TrimSpace(raw)
+			if entry == "" {
+				return nil, fmt.Errorf("ADMIN_STAFF has an empty entry in %q: separate the people with one comma each", strings.TrimSpace(line))
+			}
+			s, err := parseEntry(entry)
+			if err != nil {
+				return nil, err
+			}
+			key := s.Email + s.Phone
+			if first, ok := seen[key]; ok {
+				return nil, fmt.Errorf("ADMIN_STAFF names %s twice (%q and %q): list each person once", key, first, entry)
+			}
+			seen[key] = entry
+			list = append(list, s)
+		}
+	}
+	return list, nil
+}
+
+func parseEntry(entry string) (Staff, error) {
+	var s Staff
+	who := entry
+	if rest, ok := strings.CutSuffix(entry, ownerMark); ok {
+		s.Owner = true
+		who = strings.TrimSpace(rest)
+	}
+	if strings.ContainsAny(who, "()<>") {
+		return Staff{}, fmt.Errorf(`ADMIN_STAFF: %q is not an entry: write an email address or a mobile number alone, with " (owner)" after it for an owner, and no name`, entry)
+	}
+	if strings.Contains(who, "@") {
+		email := strings.ToLower(who)
+		if !emailRe.MatchString(email) {
+			return Staff{}, fmt.Errorf("ADMIN_STAFF: %q is not an email address", entry)
+		}
+		s.Email = email
+		return s, nil
+	}
+	digits, ok := normalizePhone(who)
+	if !ok {
+		return Staff{}, fmt.Errorf("ADMIN_STAFF: %q is neither an email address nor an Indian mobile number (10 digits starting 6 to 9, with or without +91 or a 0 before them, such as +91 98765 43210)", entry)
+	}
+	s.Phone = "+91" + digits
+	return s, nil
+}
+
+// normalizePhone is an Indian mobile number's 10 digits, as RAK Kit reads one:
+// spaces taken off, then a leading +91, or a 91 before 10 digits, or a 0
+// before 10 digits; ok false for anything but 10 digits starting 6 to 9.
+func normalizePhone(raw string) (digits string, ok bool) {
+	s := strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, raw)
+	switch {
+	case strings.HasPrefix(s, "+91"):
+		s = s[3:]
+	case len(s) == 12 && strings.HasPrefix(s, "91"):
+		s = s[2:]
+	case len(s) == 11 && strings.HasPrefix(s, "0"):
+		s = s[1:]
+	}
+	if len(s) != 10 || s[0] < '6' || s[0] > '9' {
+		return "", false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return "", false
+		}
+	}
+	return s, true
 }
 
 // Visitor is who a request comes from: the last address in X-Forwarded-For,

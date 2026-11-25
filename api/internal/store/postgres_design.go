@@ -190,7 +190,9 @@ func (p *Postgres) PrewarmBuild(ctx context.Context, projectID string) (Build, b
 }
 
 // NextAcceptedChange is the project's oldest change accepted and not done
-// that no build has been made for; ErrNotFound when none waits.
+// that no build has been made for, and no steps build holds as its task (one
+// running, or one that failed at it as a change build fails); ErrNotFound
+// when none waits.
 func (p *Postgres) NextAcceptedChange(ctx context.Context, projectID string) (ChangeRequest, error) {
 	if !isID(projectID) {
 		return ChangeRequest{}, ErrNotFound
@@ -202,5 +204,6 @@ func nextAcceptedChange(ctx context.Context, q querier, projectID string) (Chang
 	return scanChange(q.QueryRow(ctx, "SELECT "+changeCols+` FROM changes c
 		WHERE project_id = $1 AND status = 'accepted'
 		  AND NOT EXISTS (SELECT 1 FROM builds b WHERE b.change_id = c.id)
+		  AND NOT EXISTS (SELECT 1 FROM builds b WHERE b.task_change_id = c.id AND b.status IN ('queued', 'running', 'failed'))
 		ORDER BY seq LIMIT 1`, projectID))
 }

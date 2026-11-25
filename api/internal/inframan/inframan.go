@@ -10,8 +10,13 @@ import (
 )
 
 type CreateApplicationInput struct {
-	// Name is the application's and its namespace's name: the project's slug.
+	// Name is the application's name: the section of the repository's
+	// inframan.yaml it is made from (the project's slug, or its builder's).
 	Name string
+	// Namespace is the application's namespace, its section's namespace:
+	// "" for its name. The builder's application is in RAK's own (rak),
+	// beside the MCP server its agents call.
+	Namespace string
 	// Repository is owner/name; the instance's GitHub App must be installed on
 	// its owner.
 	Repository       string
@@ -57,7 +62,12 @@ type PullRequest struct {
 	Number int    `json:"number"`
 	URL    string `json:"url"`
 	Branch string `json:"branch"`
-	State  string `json:"state"`
+	// State is open, merged or closed.
+	State string `json:"state"`
+	Title string `json:"title,omitempty"`
+	// Seq is which of the run's pull requests it is, from 1, where the
+	// platform says.
+	Seq int `json:"seq,omitempty"`
 }
 
 // RunStatus is an agent run's state, as Inframan says it.
@@ -85,14 +95,22 @@ func (s RunStatus) Finished() bool {
 }
 
 type Run struct {
-	ID          string       `json:"id"`
-	Status      RunStatus    `json:"status"`
-	Summary     string       `json:"summary,omitempty"`
-	Error       string       `json:"error,omitempty"`
-	CostMicros  int64        `json:"cost_micros"`
-	PullRequest *PullRequest `json:"pull_request,omitempty"`
-	StartedAt   *time.Time   `json:"started_at,omitempty"`
-	FinishedAt  *time.Time   `json:"finished_at,omitempty"`
+	ID         string    `json:"id"`
+	Status     RunStatus `json:"status"`
+	Summary    string    `json:"summary,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	CostMicros int64     `json:"cost_micros"`
+	// PullRequest is the newest pull request the run opened, and
+	// PullRequests every one of them, newest first, where the platform says
+	// (SeveralPRs).
+	PullRequest  *PullRequest  `json:"pull_request,omitempty"`
+	PullRequests []PullRequest `json:"pull_requests,omitempty"`
+	// SeveralPRs says the platform lists a run's pull requests: one that
+	// opens its next once the one before was merged, so one run can publish
+	// several (docs/plans/builder-loop.md).
+	SeveralPRs bool       `json:"several_prs,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 
 // RunEvent is a line of a run's transcript: what the builder is doing, for

@@ -54,7 +54,7 @@ const designHTML = "<!doctype html><html><head><title>Home</title></head><body><
 func (e *env) proposeWithSteps(steps []store.Step) store.Spec {
 	e.t.Helper()
 	ctx := context.Background()
-	sp, err := e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes, ordered online.", stepsMarkdown, steps)
+	sp, err := e.st.ProposeSpec(ctx, e.project.ID, "Bakery", "Cakes, ordered online.", stepsMarkdown, steps)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestTheGoCommitsFiles(t *testing.T) {
 		}
 	}
 	design := e.gh.file(bakeryRepo, "DESIGN.md")
-	for _, want := range []string{"---\nname: \"Ana's Bakery\"", `  primary: "#9a3412"`, `fontFamily: "\"Young Serif\", system-ui, sans-serif"`,
+	for _, want := range []string{"---\nname: \"Bakery\"", `  primary: "#9a3412"`, `fontFamily: "\"Young Serif\", system-ui, sans-serif"`,
 		"The owner chose the palette **Warm crust**", "And the design **Counter**: The cakes first, as on the counter.",
 		"The home screen follows design/home.html", "Surface mode (Impeccable): **Operate**"} {
 		if !strings.Contains(design, want) {
@@ -301,7 +301,7 @@ func TestABackgroundBuildNoOneBuildsWithIsCancelledAfterADay(t *testing.T) {
 	}
 	e.build = nb
 	e.runAll(e.engine("w1"))
-	if e.gh.created != 1 || e.pf.created != 1 {
+	if e.gh.created != 1 || e.pf.created != e.appsPerProject() {
 		t.Fatalf("repositories made %d, applications %d", e.gh.created, e.pf.created)
 	}
 	bs := e.builds()
@@ -415,7 +415,7 @@ func TestStepsAreBuiltInTurn(t *testing.T) {
 	}
 	// A later step is the builder's work on what is there: no commit of
 	// RAK's.
-	if e.gh.commits != 2 || e.gh.merges != 3 || e.pf.created != 1 {
+	if e.gh.commits != 2 || e.gh.merges != 3 || e.pf.created != e.appsPerProject() {
 		t.Fatalf("commits %d, merges %d, applications %d", e.gh.commits, e.gh.merges, e.pf.created)
 	}
 	if ok, _ := eng.RunOnce(ctx); ok {
@@ -550,7 +550,7 @@ func TestABackgroundBuildThatFailsLeavesTheProjectAlone(t *testing.T) {
 	e.pf.status = ""
 	e.build = e.buildWithDesign()
 	e.runAll(e.engine("w1"))
-	if p := e.project1(); p.Status != store.ProjectLive || e.gh.created != 1 || e.pf.created != 1 {
+	if p := e.project1(); p.Status != store.ProjectLive || e.gh.created != 1 || e.pf.created != e.appsPerProject() {
 		t.Fatalf("project %s; repositories %d, applications %d", p.Status, e.gh.created, e.pf.created)
 	}
 }

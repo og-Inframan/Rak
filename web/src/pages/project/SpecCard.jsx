@@ -2,7 +2,7 @@ import { forwardRef, useId, useState } from 'react';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Badge, Card } from '../../components/ui.jsx';
-import { isActiveBuild, isBackgroundBuild, specSteps, stepOfBuild } from '../../lib/words.js';
+import { buildsChange, isActiveBuild, isBackgroundBuild, specSteps, stepOfBuild } from '../../lib/words.js';
 import { PaletteStrip } from './cards/palette.jsx';
 
 const SPEC_STATUS = {
@@ -40,7 +40,7 @@ export function nextStep(spec, build, seen = {}) {
           detail: `The planner is drawing three designs in ${spec.palette.name || 'your palette'}. They appear in the chat.`,
         };
   }
-  if (spec.status === 'accepted' && isActiveBuild(build) && !isBackgroundBuild(build) && build.kind !== 'change') {
+  if (spec.status === 'accepted' && isActiveBuild(build) && !isBackgroundBuild(build) && !buildsChange(build)) {
     const steps = specSteps(spec);
     const n = stepOfBuild(build);
     return { title: steps.length && n ? `Building step ${n} of ${steps.length}…` : 'Building your app…' };

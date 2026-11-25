@@ -3,10 +3,17 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
 	"app/internal/admin"
@@ -18,12 +25,18 @@ import (
 // is up.
 func testApp(t *testing.T, pin string) http.Handler {
 	t.Helper()
+	return testAppWith(t, admin.New(pin))
+}
+
+// testAppWith is testApp with the admin page behind guard.
+func testAppWith(t *testing.T, guard *admin.Guard) http.Handler {
+	t.Helper()
 	pool, err := db.Open(context.Background(), "postgres://app@127.0.0.1:1/app?connect_timeout=1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	a := &App{Pool: pool, DB: db.NewState(pool), Admin: admin.New(pin), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	a := &App{Pool: pool, DB: db.NewState(pool), Admin: guard, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	mux := a.Routes()
 	rakkit.Mount(mux, pool, rakkit.Config{})
 	return mux
@@ -65,6 +78,169 @@ func TestTheAdminCheckTakesThePIN(t *testing.T) {
 	}
 	if w := get(t, h, "/api/admin/check", map[string]string{admin.Header: "111111"}); w.Code != http.StatusUnauthorized {
 		t.Fatalf("a wrong PIN answered %d", w.Code)
+	}
+}
+
+func TestTheAdminCheckTakesTheStaffsSignIn(t *testing.T) {
+	guard, err := admin.FromSettings("", "asha.bakes@gmail.com (owner), +91 98765 43210")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No one is signed in: there is no session cookie.
+	w := get(t, testAppWith(t, guard), "/api/admin/check", nil)
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusUnauthorized || body["access"] != admin.AccessSignIn {
+		t.Fatalf("signed out, the check answered %d %s", w.Code, w.Body)
+	}
+	guard.User = func(*http.Request) (rakkit.User, bool) {
+		return rakkit.User{ID: "u2", Phone: "+919876543210"}, true
+	}
+	w = get(t, testAppWith(t, guard), "/api/admin/check", nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK || body["owner"] != false {
+		t.Fatalf("a member of the staff answered %d %s", w.Code, w.Body)
+	}
+}
+
+// An ADMIN_STAFF the api cannot read stops it as it starts, saying what is
+// wrong, before it serves anything: a release with one never goes live.
+func TestAStaffSettingThatDoesNotReadStopsTheAppAtStart(t *testing.T) {
+	for _, c := range []struct{ pin, staff, says string }{
+		{"", "Asha — asha.bakes@gmail.com (owner)", "not an email address"},
+		{"", "+1 415 555 0100", "Indian mobile number"},
+		{"246810", "asha.bakes@gmail.com", "both set"},
+	} {
+		t.Setenv("ADMIN_PIN", c.pin)
+		t.Setenv("ADMIN_STAFF", c.staff)
+		t.Setenv("DATABASE_URL", "postgres://app@127.0.0.1:1/app?connect_timeout=1")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // were it to start, it would stop at once
+		err := run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err == nil || !strings.Contains(err.Error(), "ADMIN_STAFF") || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("ADMIN_PIN %q, ADMIN_STAFF %q: run said %v, want it to say %q", c.pin, c.staff, err, c.says)
+		}
+	}
+}
+
+// The admin page's settings in the repository's inframan.yaml are ones the
+// api starts with: a release with an ADMIN_STAFF it refuses would never
+// start.
+func TestTheAdminSettingsInInframanYAMLAreTaken(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "inframan.yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("no ../inframan.yaml")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins, staffs := settingsOf(string(raw), "ADMIN_PIN"), settingsOf(string(raw), "ADMIN_STAFF")
+	if len(pins) > 0 && len(staffs) > 0 {
+		t.Fatal("inframan.yaml sets both ADMIN_PIN and ADMIN_STAFF: keep one")
+	}
+	for _, staff := range staffs {
+		if _, err := admin.FromSettings("", staff); err != nil {
+			t.Errorf("inframan.yaml's ADMIN_STAFF: %v", err)
+		}
+	}
+}
+
+// settingsOf is every value inframan.yaml gives key, as YAML reads a string
+// on one line, quoted or not, or a block (| or >) under it. A line inside
+// another key's block (the builder's prompt) is text, not a setting.
+func settingsOf(file, key string) []string {
+	line := regexp.MustCompile(`^(\s*)` + regexp.QuoteMeta(key) + `:\s*(.*?)\s*$`)
+	opensBlock := regexp.MustCompile(`:\s*[|>][-+0-9]*\s*(#.*)?$`)
+	lines := strings.Split(file, "\n")
+	indentOf := func(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }
+	var out []string
+	block := -1 // the indent of the key whose block the lines are in; -1 outside one
+	for i, l := range lines {
+		if block >= 0 {
+			if strings.TrimSpace(l) == "" || indentOf(l) > block {
+				continue
+			}
+			block = -1
+		}
+		m := line.FindStringSubmatch(l)
+		if m == nil {
+			if !strings.HasPrefix(strings.TrimSpace(l), "#") && opensBlock.MatchString(l) {
+				block = indentOf(l)
+			}
+			continue
+		}
+		indent, v := len(m[1]), m[2]
+		switch {
+		case strings.HasPrefix(v, "|") || strings.HasPrefix(v, ">"):
+			var text []string
+			for _, next := range lines[i+1:] {
+				if strings.TrimSpace(next) != "" && indentOf(next) <= indent {
+					break
+				}
+				text = append(text, strings.TrimSpace(next))
+			}
+			sep := "\n"
+			if v[0] == '>' {
+				sep = " "
+			}
+			v = strings.Join(text, sep)
+			block = indent
+		case strings.HasPrefix(v, `"`):
+			// To its closing quote: a comment may follow.
+			if q, err := strconv.QuotedPrefix(v); err == nil {
+				v, _ = strconv.Unquote(q)
+			}
+		case strings.HasPrefix(v, "'"):
+			// '' is a quote; the first ' alone closes it.
+			var b strings.Builder
+			for rest := v[1:]; rest != "" && (rest[0] != '\'' || strings.HasPrefix(rest, "''")); {
+				if strings.HasPrefix(rest, "''") {
+					rest = rest[1:]
+				}
+				b.WriteByte(rest[0])
+				rest = rest[1:]
+			}
+			v = b.String()
+		default:
+			if i := strings.Index(v, " #"); i >= 0 {
+				v = strings.TrimSpace(v[:i])
+			}
+		}
+		if strings.TrimSpace(v) != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func TestSettingsOfReadsWhatYAMLWouldGive(t *testing.T) {
+	file := `services:
+  api:
+    env:
+      ADMIN_STAFF: "asha@gmail.com (owner), +91 98765 43210"   # the staff
+  other:
+    env:
+      ADMIN_STAFF: 'ravi@example.com, it''s@example.com' # quoted
+      ADMIN_PIN: 246810 # a PIN
+  third:
+    env:
+      ADMIN_STAFF: |
+        asha@gmail.com (owner)
+        +91 98765 43210
+      NEXT: "x"
+  builder:
+    agent:
+      prompt: |
+        A prompt that shows the settings, which are text here:
+        ADMIN_PIN: 123456
+        ADMIN_STAFF: "the owner"
+      budget: {run: "$1"}
+`
+	got := settingsOf(file, "ADMIN_STAFF")
+	want := []string{"asha@gmail.com (owner), +91 98765 43210", "ravi@example.com, it's@example.com", "asha@gmail.com (owner)\n+91 98765 43210"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("ADMIN_STAFF read as %q", got)
+	}
+	if got := settingsOf(file, "ADMIN_PIN"); len(got) != 1 || got[0] != "246810" {
+		t.Errorf("ADMIN_PIN read as %q", got)
 	}
 }
 
