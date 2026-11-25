@@ -56,8 +56,9 @@
 //
 // # The signed-in user in the app's own routes
 //
-// RequireUser answers 401 for a visitor who is not signed in; CurrentUser
-// says who it is:
+// RequireUser answers 401 for a visitor who is not signed in, and 403
+// ("cross_origin") for a POST, PUT, PATCH or DELETE a browser says came from
+// another site (see Cross-site requests); CurrentUser says who it is:
 //
 //	mux.Handle("POST /api/orders", rakkit.RequireUser(http.HandlerFunc(createOrder)))
 //
@@ -110,9 +111,13 @@
 //
 // # Cross-site requests
 //
-// Its POST routes refuse a request a browser says came from another site
-// (net/http's CrossOriginProtection): the frontend's own calls, which are
-// relative paths under /api, always pass. The session cookie is HttpOnly,
-// Secure and SameSite=Lax, so the frontend never sees it; fetch sends it on
-// its own for same-origin calls.
+// Its POST routes, and every route behind RequireUser but its GETs, refuse a
+// request a browser says came from another site (net/http's
+// CrossOriginProtection, trusting APP_PUBLIC_URL where it is set), another
+// app under the same domain included: the frontend's own calls, which are
+// relative paths under /api, always pass. A route that changes something
+// for a person is therefore a POST, PUT, PATCH or DELETE behind RequireUser,
+// never a GET. The session cookie is HttpOnly, Secure and SameSite=Lax, so
+// the frontend never sees it; fetch sends it on its own for same-origin
+// calls.
 package rakkit
