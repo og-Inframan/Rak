@@ -71,6 +71,7 @@ export RAK_INFRASTRUCTURE_ID=f498af8b-46c1-4a34-9c5e-c75546d1f819   # Prod
 export INFRAMAN_TOKEN=$(inframan auth get-token)   # or leave it unset to sign in as the service account
 export RAK_GITHUB_ORG=… RAK_GITHUB_APP_ID=… RAK_GITHUB_INSTALLATION_ID=…
 export RAK_GITHUB_APP_PRIVATE_KEY_FILE=path/to/rak-app.pem
+export RAK_SESSION_SECRET=…   # rak-session-secret: each eval's app's RAK Kit key is made from it
 
 GOWORK=off go run . --approve-spend                      # all fifteen, one at a time
 GOWORK=off go run . --approve-spend --only bakery,salon  # some
