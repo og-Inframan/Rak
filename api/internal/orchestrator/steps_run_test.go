@@ -427,6 +427,29 @@ func TestTheRunIsNeverGivenATaskBeforeTheLastIsLive(t *testing.T) {
 	}
 }
 
+// A pull request the run opened before it built its task (a commit after
+// its last was merged) is not taken for the task's until the builder says it
+// published it: the task's work goes into it, and it is merged once, built.
+func TestAPullRequestIsTheTasksOnceTheBuilderSaysSo(t *testing.T) {
+	e := stepsEnv(t, bakerySteps, true, true)
+	e.pf.stepsScripts = []stepsRun{{strayAt: 2, work: 4}}
+	e.runAll(e.engine("w1"))
+	if got := e.kinds(); got != "initial:1:succeeded steps:2:succeeded" {
+		t.Fatalf("the builds ran as %s", got)
+	}
+	runs := e.stepsRuns()
+	if len(runs) != 1 || taskWords(runs[0]) != "step:2 step:3" || len(runs[0].prs) != 2 {
+		t.Fatalf("the steps run: tasks %s, %d pull requests", taskWords(runs[0]), len(runs[0].prs))
+	}
+	if e.gh.merges != 3 {
+		t.Fatalf("%d merges", e.gh.merges)
+	}
+	steps := e.builds()[1]
+	if !hasLine(e.messages(steps.ID), "The builder opened pull request #3: step 3 of 3, See the orders.") {
+		t.Fatalf("events:\n%s", strings.Join(e.messages(steps.ID), "\n"))
+	}
+}
+
 // A steps build resumes after a crash at any of its writes: on another
 // replica, once the lease has run out, it goes on from where it was, each
 // step merged and told once.

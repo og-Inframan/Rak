@@ -253,8 +253,14 @@ func (w *work) runSteps(ctx context.Context) error {
 	}
 }
 
-// watchRun follows the run until it opens the pull request of its task, or
-// ends; pr is nil where it ended with none left.
+// watchRun follows the run until it has published its task's pull request,
+// or ends; pr is nil where it ended with none left.
+//
+// A pull request of the run's is its task's once the builder has said so
+// (rak_next_task's published, for the task it is at), or once the run has
+// ended: a pull request it left open while it was given its next task (a
+// commit after its last was merged opens a new one) is not taken for the
+// next task's before the builder has built it.
 func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullRequest, error) {
 	failed := 0
 	for {
@@ -273,7 +279,13 @@ func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullReques
 				return inframan.Run{}, nil, err
 			}
 			if pr := newPullRequest(run, w.b.LastPR); pr != nil {
-				return run, pr, nil
+				said, err := w.publishedTask(ctx)
+				if err != nil {
+					return inframan.Run{}, nil, err
+				}
+				if said || run.Status.Finished() {
+					return run, pr, nil
+				}
 			}
 			if run.Status.Finished() {
 				return run, nil, nil
@@ -283,6 +295,17 @@ func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullReques
 			return inframan.Run{}, nil, err
 		}
 	}
+}
+
+// publishedTask says the builder has said it published the build's task:
+// what RAK's MCP server keeps (store.PublishTask), read again.
+func (w *work) publishedTask(ctx context.Context) (bool, error) {
+	got, err := w.e.store.Build(ctx, w.b.ID)
+	if err != nil {
+		return false, err
+	}
+	w.b.PublishedPR, w.b.PublishedSeq = got.PublishedPR, got.PublishedSeq
+	return w.b.PublishedSeq == w.b.TaskSeq && w.b.PublishedPR > w.b.LastPR, nil
 }
 
 // newPullRequest is the run's oldest pull request after last, the last one

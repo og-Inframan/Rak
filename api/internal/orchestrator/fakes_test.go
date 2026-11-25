@@ -261,6 +261,12 @@ type stepsRun struct {
 	end       inframan.RunStatus
 	cost      int64
 	files     int
+	// strayAt opens a pull request as the run takes its strayAt-th task
+	// (from 1), before it builds it, and says nothing of it: a commit after
+	// its last pull request was merged. The task's work then goes into it,
+	// as Inframan adds a commit to the run's pull request while it is open.
+	strayAt int
+	open    *inframan.PullRequest
 
 	// What the run has done: the tasks it was given, in order, and the
 	// pull requests it opened.
@@ -610,9 +616,19 @@ func (f *fakePlatform) stepLocked(r *fakeRun) {
 		if sr.working > 0 {
 			return
 		}
-		pr := f.gh.openPR(f.repoOfLocked(r.service), sr.files)
-		pr.Seq = len(sr.prs) + 1
-		sr.prs = append(sr.prs, pr)
+		var pr inframan.PullRequest
+		if open := sr.open; open != nil {
+			// The run's pull request is still open: the work goes into it.
+			sr.open = nil
+			if got, err := f.gh.prLocked(f.repoOfLocked(r.service), open.Number); err == nil && got.State == "open" {
+				pr = *open
+			}
+		}
+		if pr.Number == 0 {
+			pr = f.gh.openPR(f.repoOfLocked(r.service), sr.files)
+			pr.Seq = len(sr.prs) + 1
+			sr.prs = append(sr.prs, pr)
+		}
 		sr.published = pr.Number
 		// RAK's MCP server keeps the builder's word; a write of it that
 		// fails loses nothing the run's pull requests do not say.
@@ -640,6 +656,12 @@ func (f *fakePlatform) stepLocked(r *fakeRun) {
 	sr.tasks = append(sr.tasks, a)
 	if f.onTask != nil {
 		f.onTask(len(sr.tasks), a)
+	}
+	if sr.strayAt == len(sr.tasks) {
+		pr := f.gh.openPR(f.repoOfLocked(r.service), sr.files)
+		pr.Seq = len(sr.prs) + 1
+		sr.prs = append(sr.prs, pr)
+		sr.open = &pr
 	}
 	sr.seq = b.TaskSeq
 	sr.working = sr.work
