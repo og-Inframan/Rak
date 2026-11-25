@@ -114,9 +114,10 @@ func TestTheKitMigratesAndServes(t *testing.T) {
 	if err := conn.QueryRow(ctx, "SELECT count(*) FROM kit_migrations").Scan(&n); err != nil || n == 0 {
 		t.Fatalf("migrations recorded: %d %v", n, err)
 	}
-	// OTP and media are wired at integration: until then, 503.
-	if status := post(t, base+"/v1/otp/send", "", `{"phone":"9876543210"}`); status != http.StatusServiceUnavailable {
-		t.Fatalf("OTP before integration: %d", status)
+	// One-time codes are wired: a send with no key is the key's refusal
+	// (401), not 503.
+	if status := post(t, base+"/v1/otp/send", "", `{"phone":"9876543210"}`); status != http.StatusUnauthorized {
+		t.Fatalf("OTP with no key: %d", status)
 	}
 	// The directory reads RAK's projects, which the api migrates: until it
 	// has, an app cannot be read (503); then an app RAK has no project for

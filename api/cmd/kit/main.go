@@ -50,8 +50,8 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		Apps:  kit.NewPostgresApps(pool),
 		Quota: kit.NewPostgresQuota(pool),
 		Auth:  kit.NewPostgresAuthStore(pool),
-		OTP:   nil, // wired at integration
-		SMS:   nil, // wired at integration
+		OTP:   kit.NewPostgresOTPStore(pool),
+		SMS:   kit.NewFast2SMS(cfg.Fast2SMSKey),
 		Media: nil, // wired at integration
 		Blobs: nil, // wired at integration
 		Log:   log,

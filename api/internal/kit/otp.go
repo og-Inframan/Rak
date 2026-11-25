@@ -116,7 +116,7 @@ func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed, wait, refusing, undo := s.limiter.allowAll(rules)
 	if !allowed {
-		writeRetryAfter(w, "too_many", rules[refusing].why+" Another can be sent in "+inWords(wait)+".", wait)
+		writeRetryAfter(w, "too_many", rules[refusing].why+" Another can be sent in "+waitWords(wait)+".", wait)
 		return
 	}
 
@@ -135,7 +135,7 @@ func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 		until := nextUTCDay(now).Sub(now)
 		writeRetryAfter(w, "quota_reached", fmt.Sprintf(
 			"This app has sent the %d one-time codes it may send in a day. More can be sent from midnight UTC (5:30 AM in India), in %s.",
-			s.cfg.Quotas.OTPs, inWords(until)), until)
+			s.cfg.Quotas.OTPs, waitWords(until)), until)
 		return
 	}
 
@@ -344,9 +344,9 @@ func ceilSeconds(d time.Duration) int {
 	return secs
 }
 
-// inWords is a wait as a person reads it, rounded up: "30 seconds",
+// waitWords is a wait as a person reads it, rounded up: "30 seconds",
 // "58 minutes", "3 hours and 5 minutes".
-func inWords(d time.Duration) string {
+func waitWords(d time.Duration) string {
 	secs := ceilSeconds(d)
 	if secs < 60 {
 		return plural(secs, "second")
