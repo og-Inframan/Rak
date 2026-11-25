@@ -1,0 +1,154 @@
+# RAK Kit: sign-in, one-time codes and uploads for every app RAK builds
+
+The customer of 2026-11-25 asked that apps built by RAK have Google sign-in,
+phone sign-in with a one-time code (Fast2SMS, whose key is on Prod as the
+infrastructure secret `THELAWALA_FAST2SMS_API_KEY`), and image uploads. No
+payments for now.
+
+None of these can be built into each app alone: Google sign-in needs an OAuth
+client per app, SMS needs a provider key, uploads need somewhere to keep the
+files. So RAK runs them once, as **RAK Kit**, a service of RAK's own
+application with a public address, and every app uses it.
+
+## The service
+
+- **`kit`**, a service of RAK's application on Prod: `api/cmd/kit`, the api's
+  image (`/app/kit`), `auto_domain: true`, so it is
+  `https://kit-rak.prod-f498af8b.alpha.inframan.live` (`KIT_PUBLIC_URL`).
+- **Its database** is RAK's (`DATABASE_URL: postgres/rak-db`), in tables of
+  its own (`kit_*`), migrated by the kit at start from
+  `api/internal/kit/migrations/` (idempotent SQL, applied in name order,
+  recorded in `kit_migrations`).
+- **Its settings:**
+  - `KIT_PUBLIC_URL`;
+  - `KIT_KEY_SECRET`: the secret `rak-session-secret`, which app keys are made
+    from;
+  - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: RAK's OAuth client, the
+    secret `rak-google-client-secret`;
+  - `FAST2SMS_API_KEY`: the secret `THELAWALA_FAST2SMS_API_KEY`;
+  - the media bucket (track K3 says how).
+- **One replica**: the rate limits are in memory (`limiter`).
+
+## An app's key
+
+`kit.AppKey(secret, slug)` is `rkp_<slug>_<mac>`. RAK's orchestrator renders
+it into the app's `inframan.yaml`, in the api service's env:
+`RAK_KIT_URL: https://kit-…` and `RAK_KIT_KEY: rkp_…`.
+
+The key is **publishable**, not a secret: Inframan offers RAK no way to put a
+secret on an app (`create_infra_secret` and `update_env_group_vars` are a
+person's). It names the app and is held to its quotas, and nothing it opens is
+worth more than that:
+- a sign-in's code goes only to the app's own origin, and is exchanged with
+  PKCE;
+- an upload needs a ticket the app's backend asks for.
+
+The app's origins are its project's live address (`projects.live_url` in RAK's
+database), `https` alone (`App.Allows`).
+
+## Quotas, per app and UTC day
+
+One-time codes 100, sign-ins 2,000, upload bytes 200 MiB (`DefaultQuotas`).
+They are counted in `kit_usage` (app, kind, day, count), which billing will
+read. A call over its quota is 429 `quota_reached`, with a sentence saying
+which allowance, and when it starts again.
+
+## The API
+
+Errors are `{"error": "<a sentence>", "code": "<a word>"}`. A call with no
+key, or the wrong one, is 401 `bad_key`.
+
+### Google sign-in (K1): OAuth's authorization code with PKCE, RAK in the middle
+
+1. **`GET /v1/auth/google/start`**, with query `key`, `return_to` (a URL on
+   one of the app's origins), `state` (the app's, 8–200 characters) and
+   `code_challenge` (S256, 43 characters).
+   - The kit keeps them under a state of its own for 10 minutes.
+   - It counts a sign-in against the quota.
+   - It sends the browser to Google: scopes `openid email profile`, its own
+     PKCE, a nonce, and the redirect `KIT_PUBLIC_URL/v1/auth/google/callback`.
+   - A `return_to` off the app's origins is a 400 page that says so, never a
+     redirect.
+2. **`GET /v1/auth/google/callback`** is Google's return.
+   - The kit exchanges Google's code and verifies the ID token. Reuse
+     `api/internal/auth`'s OIDC code, exporting what the kit needs.
+   - It makes a one-time code: 32 random bytes, kept hashed for 60 seconds,
+     bound to the app and the challenge.
+   - It sends the browser to `return_to?code=<code>&state=<app state>`.
+   - A person who cancels at Google is sent to
+     `return_to?error=access_denied&state=…`.
+3. **`POST /v1/auth/google/exchange`** (bearer key), `{"code", "code_verifier"}`:
+   - answers `{"provider": "google", "sub", "email", "email_verified", "name", "picture"}`;
+   - the code works once, for that app, with the verifier of its challenge;
+   - anything else is 400 `bad_code`.
+
+The app keeps its own users and sessions. Google's consent screen names RAK's
+client.
+
+### One-time codes by SMS (K2): Fast2SMS
+
+- **`POST /v1/otp/send`** (bearer key), `{"phone"}`.
+  - The phone is an Indian mobile number: 10 digits starting 6–9, a leading
+    `+91`, `91` or `0` and spaces taken off. Any other is 400 `bad_phone`.
+  - The kit makes a 6-digit code (`crypto/rand`), keeps it hashed with the
+    app and the phone for 5 minutes, and sends it through Fast2SMS's OTP route.
+  - Limits: one send a phone every 30 seconds, 5 a phone an hour, 20 a
+    caller's address an hour. A send over a limit is 429 `too_many`, with
+    `retry_after`.
+  - It counts against the quota.
+  - Answers `{"sent": true, "expires_in": 300, "resend_after": 30}`.
+  - Fast2SMS refusing, or not answering, is 502 `sms_failed`, with a sentence
+    and nothing of the key.
+- **`POST /v1/otp/verify`** (bearer key), `{"phone", "code"}`.
+  - Answers `{"verified": true, "phone": "+91XXXXXXXXXX"}`, and the code is
+    used up.
+  - A wrong code is `{"verified": false, "attempts_left": n}` (200), at most 5
+    tries a code.
+  - An expired or used code is `{"verified": false, "expired": true}`.
+
+### Image uploads (K3)
+
+1. **`POST /v1/media/tickets`** (bearer key, from the app's backend).
+   - Answers `{"ticket", "upload_url": "KIT_PUBLIC_URL/v1/media?ticket=…", "expires_at", "max_bytes": 10485760}`.
+   - A ticket is good for one upload within 10 minutes. It is signed (HMAC
+     with `KIT_KEY_SECRET`) and names the app.
+2. **`POST /v1/media?ticket=…`**, from the browser: multipart, field `file`.
+   - CORS: the app's origins, `POST` and `OPTIONS`.
+   - The kit reads the image itself, whatever the browser called it: JPEG,
+     PNG, WebP, or GIF (its first frame). At most 10 MiB and 40 megapixels.
+   - It writes it again, which drops what the file carried (EXIF and location
+     among it): JPEG at quality 82, PNG where it has transparency, its longest
+     side at most 2,000 pixels.
+   - It keeps it as `apps/<slug>/<random>.<ext>` and counts the bytes against
+     the quota.
+   - Answers `{"url": "KIT_PUBLIC_URL/media/<slug>/<random>.<ext>", "width", "height", "bytes", "content_type"}`.
+3. **`GET /media/{slug}/{file}`** is the image:
+   - public, `Cache-Control: public, max-age=31536000, immutable`, its content
+     type, `X-Content-Type-Options: nosniff`;
+   - 404 for one there isn't.
+
+## In each app (track D, beside the template's starter app, track B)
+
+The starter app's backend has `internal/rakkit` (Go module `app`):
+- a client of the three APIs;
+- the routes the frontend calls:
+  - `GET /api/auth/google/start` and `GET /api/auth/google/callback`;
+  - `POST /api/auth/otp/send` and `POST /api/auth/otp/verify`;
+  - `GET /api/auth/me` and `POST /api/auth/logout`;
+  - `POST /api/uploads/ticket`;
+- the app's own users and sessions (tables `users`, `sessions`; an HttpOnly,
+  Secure, SameSite=Lax cookie);
+- `rakkit.CurrentUser(r)` for the app's own routes.
+
+Its frontend has `src/rak/`: a "Continue with Google" button, a phone sign-in
+form (number, then code), an image upload field (it asks for a ticket, then
+posts the file to the kit), and `useUser()`.
+
+The starter's `main.go` mounts it: `rakkit.Mount(mux, pool, rakkit.ConfigFromEnv())`. The builder's prompt says
+to use these, and never to build sign-in or uploads of its own.
+
+## What a person does once
+
+- Add `https://kit-rak.prod-f498af8b.alpha.inframan.live/v1/auth/google/callback`
+  to RAK's Google OAuth client's authorized redirect URIs.
+- The media bucket's setup, as track K3 says.
