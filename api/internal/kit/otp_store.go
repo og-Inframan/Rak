@@ -20,6 +20,7 @@ type MemoryOTPStore struct {
 type memoryOTPKey struct{ slug, phone string }
 
 type memoryOTP struct {
+	id       string
 	hash     []byte
 	expires  time.Time
 	attempts int
@@ -39,7 +40,7 @@ func (m *MemoryOTPStore) Put(_ context.Context, code OTPCode) error {
 		}
 	}
 	m.codes[memoryOTPKey{code.Slug, code.Phone}] = &memoryOTP{
-		hash: append([]byte(nil), code.Hash...), expires: code.Expires,
+		id: code.ID, hash: append([]byte(nil), code.Hash...), expires: code.Expires,
 	}
 	return nil
 }
@@ -71,6 +72,16 @@ func (m *MemoryOTPStore) Hash(slug, phone string) []byte {
 	return nil
 }
 
+// ID is the ID of the code the store keeps for the app's phone, "" for none.
+func (m *MemoryOTPStore) ID(slug, phone string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.codes[memoryOTPKey{slug, phone}]; ok {
+		return c.id
+	}
+	return ""
+}
+
 // NewPostgresOTPStore is OTPStore on Postgres: a row an app and phone in
 // kit_otp_codes (migrations/0002_otp.sql).
 func NewPostgresOTPStore(pool *pgxpool.Pool) OTPStore {
@@ -89,16 +100,24 @@ func (p *postgresOTPStore) Put(ctx context.Context, code OTPCode) error {
 			DELETE FROM kit_otp_codes
 			WHERE expires_at <= $5 AND NOT (app = $1 AND phone = $2)
 		)
-		INSERT INTO kit_otp_codes (app, phone, code_hash, expires_at, attempts, sent_at)
-		VALUES ($1, $2, $3, $4, 0, $5)
+		INSERT INTO kit_otp_codes (app, phone, code_hash, expires_at, attempts, sent_at, id)
+		VALUES ($1, $2, $3, $4, 0, $5, $6)
 		ON CONFLICT (app, phone) DO UPDATE
 		SET code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at,
-		    attempts = 0, sent_at = EXCLUDED.sent_at`,
-		code.Slug, code.Phone, code.Hash, code.Expires, code.Sent)
+		    attempts = 0, sent_at = EXCLUDED.sent_at, id = EXCLUDED.id`,
+		code.Slug, code.Phone, code.Hash, code.Expires, code.Sent, nullUUID(code.ID))
 	if err != nil {
 		return fmt.Errorf("kit: a one-time code could not be kept: %w", err)
 	}
 	return nil
+}
+
+// nullUUID is an ID as its uuid column takes it: NULL for none.
+func nullUUID(id string) any {
+	if id == "" {
+		return nil
+	}
+	return id
 }
 
 // Try holds the code's row while it judges the try, so two tries at once

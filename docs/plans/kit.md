@@ -19,6 +19,11 @@ application with a public address, and every app uses it.
   its own (`kit_*`), migrated by the kit at start from
   `api/internal/kit/migrations/` (idempotent SQL, applied in name order,
   recorded in `kit_migrations`).
+- **RAK's store** too, for plans and credits: the kit opens it as the mcp
+  server does (`serve.OpenStore`), which migrates RAK's own tables as well, on
+  a pool of its own of two connections (`store.Postgres` is made from a URL
+  alone). Through it the kit reads each app's owner's plan and credits, and
+  charges the codes it texts (below).
 - **Its settings:**
   - `KIT_PUBLIC_URL`;
   - `KIT_KEY_SECRET`: the secret `rak-session-secret`, which app keys are made
@@ -26,7 +31,10 @@ application with a public address, and every app uses it.
   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: RAK's OAuth client, the
     secret `rak-google-client-secret`;
   - `FAST2SMS_API_KEY`: the secret `THELAWALA_FAST2SMS_API_KEY`;
-  - the media bucket (track K3 says how).
+  - the media bucket (track K3 says how);
+  - `RAK_SMS_PAISE`, `RAK_PAISE_PER_DOLLAR` and `RAK_PAISE_PER_CREDIT`, as
+    the api reads them, each `plans.DefaultRates`' where unset (25 paise an
+    SMS, ₹88 to the dollar, ₹10 a credit): what a code texted is charged.
 - **Two replicas**: the rate limits (`Limits`, `kit_rate_hits`), the quotas,
   sign-ins, codes and uploads are all kept in Postgres, which both count in
   together.
@@ -47,6 +55,39 @@ worth more than that:
 
 The app's origins are its project's live address (`projects.live_url` in RAK's
 database), `https` alone (`App.Allows`).
+
+## Plans and test numbers
+
+An app is on its project's owner's plan
+(`docs/plans/plans-and-credits.md`). The directory (`AppDirectory`) gives each
+app its project, its owner and the owner's plan: the project is read each
+time, so an app that has just gone live is served from its address at once,
+and the plan, read through RAK's billing (`store.Billing.Account`), is kept a
+minute, or until a paid plan ends where that is sooner. A plan that cannot be
+read holds back only what the plan decides: the app still signs people in
+with Google, takes uploads and signs in its test numbers, and a code to any
+other number is 503 `unavailable` until the plan is read, never texted, or
+refused, by mistake.
+
+The plan says what is done with a phone code (`Plan.PhoneCodes`):
+- **A test number** is one the owner added to the app on RAK
+  (`project_test_numbers`, in RAK's database, read by the app's slug and the
+  number's 10 digits, as `NormalizePhone` gives them), with a fixed code. On
+  any plan it is texted nothing and charged nothing, and counts against no
+  limit and no quota; its code is the one the owner set, kept hashed
+  (`TestCodeHash` under the kit's key secret, the slug, the 10 digits and the
+  code), and a try is hashed the same way and compared in constant time.
+- **On a plan without phone codes** (Free), any other number is texted
+  nothing.
+- **On a paid plan**, a code is texted as below, and charged to the owner:
+  one SMS (`RAK_SMS_PAISE`, in credits at `RAK_PAISE_PER_CREDIT`: 25
+  milli-credits by default), `store.RefSMS`, its `RefID` the code's own ID (a
+  UUID, the `id` of its `kit_otp_codes` row, which each send replaces), noted
+  "Sign-in code by SMS". It is charged once Fast2SMS says it is sent; a send
+  Fast2SMS refused or did not answer is charged nothing. A charge that could
+  not be kept is logged with the code's ID, and the person still has their
+  code. While the owner's balance is at or below zero nothing is texted; the
+  code that spends their last credit may take it below, by the one SMS.
 
 ## Quotas, per app and UTC day
 
@@ -94,6 +135,15 @@ client.
   it.
   - The phone is an Indian mobile number: 10 digits starting 6–9, a leading
     `+91`, `91` or `0` and spaces taken off. Any other is 400 `bad_phone`.
+  - To one of the app's test numbers, on any plan: nothing is texted, and the
+    answer is a sent code's (below).
+  - To any other number, on a plan without phone codes: 403
+    `phone_codes_not_on_plan`, "Phone codes are not on this app's plan. Sign
+    in with Google." The app shows the sentence.
+  - On a paid plan whose owner has no credits left: 403
+    `owner_out_of_credits`, "Sign-in codes are paused until this app's owner
+    has credits again."
+  - Neither refusal counts against a limit or the quota.
   - The kit makes a 6-digit code (`crypto/rand`), keeps it hashed with the
     app and the phone for 5 minutes, and sends it through Fast2SMS's OTP route.
   - Limits: one send a phone every 30 seconds and 5 a phone an hour,
@@ -112,6 +162,12 @@ client.
   - A wrong code is `{"verified": false, "attempts_left": n}` (200), at most 5
     tries a code.
   - An expired or used code is `{"verified": false, "expired": true}`.
+  - A test number's try is compared with the code its owner set, which no
+    send replaces and the right try does not use up. Its wrong tries are held
+    to the kit's limits instead: five in 15 minutes, each answered with the
+    `attempts_left` before the number locks; then every try, the right code
+    among them, is 429 `too_many` with `retry_after`, until the first of the
+    five is 15 minutes old.
 
 ### Image uploads (K3)
 

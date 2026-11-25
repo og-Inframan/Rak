@@ -223,8 +223,9 @@ func TestACodeIsSentThenVerifiedOnPostgres(t *testing.T) {
 }
 
 // testOTPPool is a pool on a database of the test's own on the server
-// RAK_TEST_DATABASE_URL names, with migrations/0002_otp.sql applied (twice:
-// it is idempotent); dropped afterwards. Without it the test is skipped.
+// RAK_TEST_DATABASE_URL names, with the codes' migrations applied
+// (0002_otp.sql, then 0005_otp_id.sql, each twice: they are idempotent);
+// dropped afterwards. Without it the test is skipped.
 func testOTPPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	base := os.Getenv("RAK_TEST_DATABASE_URL")
@@ -254,13 +255,15 @@ func testOTPPool(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	migration, err := os.ReadFile("migrations/0002_otp.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if _, err := pool.Exec(ctx, string(migration)); err != nil {
-			t.Fatalf("migrations/0002_otp.sql, applied %d times: %v", i+1, err)
+	for _, name := range []string{"migrations/0002_otp.sql", "migrations/0005_otp_id.sql"} {
+		migration, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 2; i++ {
+			if _, err := pool.Exec(ctx, string(migration)); err != nil {
+				t.Fatalf("%s, applied %d times: %v", name, i+1, err)
+			}
 		}
 	}
 	return pool

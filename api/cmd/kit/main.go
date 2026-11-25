@@ -2,14 +2,21 @@
 // by SMS and image uploads for every app RAK builds, at one public address.
 // It is a service of RAK's application, from the api's image (/app/kit), and
 // keeps its tables (kit_*) in RAK's database, migrating them as it starts.
+// It reads each app's plan, and charges a paid plan's codes, through RAK's
+// own store (docs/plans/plans-and-credits.md, Kit), which it opens as the
+// mcp server does, migrating RAK's tables too.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +25,7 @@ import (
 	"github.com/og-inframan/rak/api/cmd/internal/serve"
 	"github.com/og-inframan/rak/api/internal/config"
 	"github.com/og-inframan/rak/api/internal/kit"
+	"github.com/og-inframan/rak/api/internal/plans"
 )
 
 // sweepEvery is how often the kit deletes what has expired.
@@ -31,8 +39,9 @@ func main() {
 }
 
 func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
-	cfg, err := config.LoadKit(getenv)
-	if err != nil {
+	cfg, cfgErr := config.LoadKit(getenv)
+	rates, ratesErr := ratesFrom(getenv)
+	if err := errors.Join(cfgErr, ratesErr); err != nil {
 		return &serve.SettingsError{Err: err}
 	}
 	pool, err := openPool(ctx, cfg.DatabaseURL, log)
@@ -40,6 +49,16 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		return err
 	}
 	defer pool.Close()
+	// RAK's own store, for its billing: each app's plan is its owner's, and
+	// a paid plan's codes are charged to them. It is opened as the mcp
+	// server opens it, on a pool of its own (store.Postgres is made from a
+	// URL alone), kept small: the kit asks it for a plan a minute an owner,
+	// and a charge a code.
+	st, err := serve.OpenStore(ctx, withPoolMax(cfg.DatabaseURL, billingConns), log)
+	if err != nil {
+		return fmt.Errorf("RAK's store could not be opened: %w", err)
+	}
+	defer st.Close()
 	// Uploads are kept where the settings say, and answer 503 until then.
 	var (
 		media kit.MediaStore
@@ -59,9 +78,12 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		GoogleClientID:     cfg.GoogleClientID,
 		GoogleClientSecret: cfg.GoogleClientSecret,
 		Fast2SMSKey:        cfg.Fast2SMSKey,
+		Rates:              rates,
 	}, kit.Deps{
-		Apps:  kit.NewPostgresApps(pool),
-		Quota: kit.NewPostgresQuota(pool),
+		Apps:        kit.NewPostgresApps(pool, st, nil),
+		Billing:     st,
+		TestNumbers: kit.NewPostgresTestNumbers(pool),
+		Quota:       kit.NewPostgresQuota(pool),
 		// Every replica counts the rate limits together.
 		Limits: kit.NewPostgresLimits(pool),
 		Auth:   kit.NewPostgresAuthStore(pool),
@@ -73,6 +95,54 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	})
 	go k.SweepEvery(ctx, sweepEvery)
 	return serve.Run(ctx, fmt.Sprintf(":%d", cfg.Port), k.Handler(), log, 15*time.Second)
+}
+
+// billingConns is the most connections RAK's store keeps open for the kit's
+// billing.
+const billingConns = 2
+
+// ratesFrom reads what a code texted costs in credits: RAK_SMS_PAISE,
+// RAK_PAISE_PER_DOLLAR and RAK_PAISE_PER_CREDIT, as the api reads them, each
+// plans.DefaultRates' where it is not set.
+func ratesFrom(getenv config.Getenv) (plans.Rates, error) {
+	rates := plans.DefaultRates
+	var problems []error
+	for _, r := range []struct {
+		name string
+		to   *int64
+	}{
+		{"RAK_SMS_PAISE", &rates.SMSPaise},
+		{"RAK_PAISE_PER_DOLLAR", &rates.PaisePerDollar},
+		{"RAK_PAISE_PER_CREDIT", &rates.PaisePerCredit},
+	} {
+		v := strings.TrimSpace(getenv(r.name))
+		if v == "" {
+			continue
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			problems = append(problems, fmt.Errorf("%s is %q: it must be a whole number of paise, 1 or more", r.name, v))
+			continue
+		}
+		*r.to = n
+	}
+	return rates, errors.Join(problems...)
+}
+
+// withPoolMax is a database URL whose pool keeps n connections at most,
+// unless it names its own most already. A URL (postgres://…) takes it as a
+// parameter, a list of keywords (host=… dbname=…) as one more.
+func withPoolMax(dbURL string, n int) string {
+	if strings.Contains(dbURL, "pool_max_conns") {
+		return dbURL
+	}
+	if u, err := url.Parse(dbURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		q := u.Query()
+		q.Set("pool_max_conns", strconv.Itoa(n))
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
+	return strings.TrimSpace(dbURL) + " pool_max_conns=" + strconv.Itoa(n)
 }
 
 // openPool connects to the database and migrates the kit's tables, trying
