@@ -10,11 +10,12 @@ import { OFFLINE, post, sentenceOf } from './http.js';
 //     onUploaded={({ url }) => setDish({ ...dish, photo: url })} />
 //
 // Only a signed-in person gets a ticket from /api/uploads/ticket. For uploads
-// behind the admin PIN instead, point ticketUrl at the app's own route that
-// serves rakkit.TicketHandler, and send the PIN in ticketHeaders:
+// by the staff on the admin page, point ticketUrl at the app's own route that
+// serves rakkit.TicketHandler behind a.Admin.Require, and where the admin
+// page has a PIN, send it in ticketHeaders:
 //
 //   <ImageUpload ticketUrl="/api/admin/uploads/ticket"
-//     ticketHeaders={{ 'X-Admin-PIN': pin }} onUploaded={…} />
+//     ticketHeaders={{ 'X-Admin-PIN': getAdminPIN() }} onUploaded={…} />
 //
 // The kit takes JPEG, PNG, WebP and GIF of up to 10 MB, and keeps them at most
 // 2,000 pixels on their longest side, with what the file carried (its

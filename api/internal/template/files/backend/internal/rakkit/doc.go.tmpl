@@ -56,8 +56,9 @@
 //
 // # The signed-in user in the app's own routes
 //
-// RequireUser answers 401 for a visitor who is not signed in; CurrentUser
-// says who it is:
+// RequireUser answers 401 for a visitor who is not signed in, and 403
+// ("cross_origin") for a POST, PUT, PATCH or DELETE a browser says came from
+// another site (see Cross-site requests); CurrentUser says who it is:
 //
 //	mux.Handle("POST /api/orders", rakkit.RequireUser(http.HandlerFunc(createOrder)))
 //
@@ -77,7 +78,19 @@
 // that user, and the other way round, and a Google sign-in whose verified
 // email is already a user's is that user.
 //
-// Admin pages that use the admin PIN are not users: the PIN is the app's own.
+// # The staff
+//
+// The admin page is internal/admin's, behind a PIN (no user) or behind the
+// staff's sign-in: this package's sign-in, held to the people the api's
+// ADMIN_STAFF setting lists, Google emails and Indian mobile numbers
+// separated by commas, " (owner)" after an owner's:
+//
+//	ADMIN_STAFF: "asha.bakes@gmail.com (owner), +91 98765 43210"
+//
+// Wrap the staff's routes in a.Admin.Require, and what only an owner may do
+// in a.Admin.RequireOwner, never in RequireUser (which lets anyone signed in
+// through). GET /api/admin/check answers whether the person signed in is on
+// the staff, and an owner; internal/admin's doc says the rest.
 //
 // # Uploads
 //
@@ -90,17 +103,21 @@
 //	cfg.CanUpload = func(r *http.Request, u rakkit.User) bool { return isStaff(r.Context(), u.ID) }
 //	rakkit.Mount(mux, pool, cfg)
 //
-// For uploads by the admin PIN, with no user, mount TicketHandler on a route
-// of the app's own behind its PIN check, and point ImageUpload's ticketUrl at
-// it (sending the PIN in its ticketHeaders):
+// For uploads by the staff, mount TicketHandler behind the admin guard, which
+// passes the PIN or the staff's sign-in alike, and point ImageUpload's
+// ticketUrl at it (sending the PIN in its ticketHeaders where there is one):
 //
-//	mux.Handle("POST /api/admin/uploads/ticket", requireAdminPIN(rakkit.TicketHandler()))
+//	mux.Handle("POST /api/admin/uploads/ticket", a.Admin.Require(rakkit.TicketHandler()))
 //
 // # Cross-site requests
 //
-// Its POST routes refuse a request a browser says came from another site
-// (net/http's CrossOriginProtection): the frontend's own calls, which are
-// relative paths under /api, always pass. The session cookie is HttpOnly,
-// Secure and SameSite=Lax, so the frontend never sees it; fetch sends it on
-// its own for same-origin calls.
+// Its POST routes, and every route behind RequireUser but its GETs, refuse a
+// request a browser says came from another site (net/http's
+// CrossOriginProtection, trusting APP_PUBLIC_URL where it is set), another
+// app under the same domain included: the frontend's own calls, which are
+// relative paths under /api, always pass. A route that changes something
+// for a person is therefore a POST, PUT, PATCH or DELETE behind RequireUser,
+// never a GET. The session cookie is HttpOnly, Secure and SameSite=Lax, so
+// the frontend never sees it; fetch sends it on its own for same-origin
+// calls.
 package rakkit

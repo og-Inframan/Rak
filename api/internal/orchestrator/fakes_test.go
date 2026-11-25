@@ -19,6 +19,7 @@ import (
 
 	sdk "github.com/inframan-tech/inframan-go"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
@@ -155,6 +156,11 @@ func (g *fakeGitHub) openPR(repo string, files int) inframan.PullRequest {
 	return inframan.PullRequest{Number: n, URL: fmt.Sprintf("https://github.com/%s/pull/%d", repo, n), Branch: "inframan/agent-builder", State: "open"}
 }
 
+// prLocked is a pull request, the GitHub fake's lock taken.
+func (g *fakeGitHub) prLocked(repo string, number int) (githubapp.PullRequest, error) {
+	return g.PullRequest(context.Background(), repo, number)
+}
+
 func (g *fakeGitHub) PullRequest(_ context.Context, repo string, number int) (githubapp.PullRequest, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -236,6 +242,41 @@ type fakeRun struct {
 	looks              int
 	pr                 *inframan.PullRequest
 	stopped            bool
+	// steps is a steps build's run, which works through its tasks as the
+	// builder does: asks rak_next_task's answer (buildtask.Next), builds,
+	// opens a pull request a task, asks again.
+	steps *stepsRun
+}
+
+// stepsRun is how a steps build's run goes: each task takes work looks to
+// build; after stopAfter pull requests (0 for never) the run ends as end
+// (a time-out, a budget) whatever is left; cost is what it costs.
+type stepsRun struct {
+	work      int
+	stopAfter int
+	// endAtTask ends the run as end when it is given its endAtTask-th task
+	// (from 1), before it builds it: a run that runs out of time or budget
+	// as it waits for RAK. 0 for never.
+	endAtTask int
+	end       inframan.RunStatus
+	cost      int64
+	files     int
+	// strayAt opens a pull request as the run takes its strayAt-th task
+	// (from 1), before it builds it, and says nothing of it: a commit after
+	// its last pull request was merged. The task's work then goes into it,
+	// as Inframan adds a commit to the run's pull request while it is open.
+	strayAt int
+	open    *inframan.PullRequest
+
+	// What the run has done: the tasks it was given, in order, and the
+	// pull requests it opened.
+	tasks     []buildtask.Answer
+	prs       []inframan.PullRequest
+	working   int
+	seq       int
+	published int
+	ended     bool
+	status    inframan.RunStatus
 }
 
 // fakePlatform is Inframan as RAK uses it, in memory, driven by how often
@@ -250,6 +291,19 @@ type fakePlatform struct {
 	// createErr is what CreateApplication answers.
 	createErr  error
 	lastCreate inframan.CreateApplicationInput
+	// made is every application CreateApplication made, in order.
+	made []inframan.CreateApplicationInput
+	// oneApp is a repository whose inframan.yaml is from before the builder
+	// had an application of its own: one application, the project's slug,
+	// holding the builder beside api and web. A builder's application is
+	// refused, as Inframan refuses a name the file has no section of.
+	oneApp bool
+	// firstRelease is the status of the app's first release, revision 1
+	// (succeeded unless set): the starter app's, which nothing waits for.
+	firstRelease string
+	// calls is what was asked of the platform, in order: "Releases <app>",
+	// "RunAgent <service>".
+	calls []string
 
 	// readyAfter is how many looks at an agent find it not released yet;
 	// status, when set, is what an agent always reads.
@@ -273,11 +327,48 @@ type fakePlatform struct {
 	// onAgent is called (unlocked) as an agent is looked at, with how many
 	// times it has been.
 	onAgent func(looks int)
+	// allAgentLooks is how many times any agent has been looked at.
+	allAgentLooks int
+
+	// st is the store, which a steps run reads its tasks from as RAK's MCP
+	// server answers them.
+	st *storefake.Store
+	// oldBuilder is a repository whose builder's application holds the
+	// builder alone, as builder (the template before a steps agent).
+	oldBuilder bool
+	// severalPRs is a platform that lists a run's pull requests, and lets
+	// one run open several.
+	severalPRs bool
+	// stepsRun is how a steps build's run goes (one task's work two looks
+	// unless set); stepsScripts, while it has any, how the next ones go,
+	// each taken in turn.
+	stepsRun     stepsRun
+	stepsScripts []stepsRun
+	// onTask is called (with the platform's lock held: it may use the store,
+	// not the platform) as a steps run takes a task, with how many it has
+	// taken.
+	onTask func(n int, a buildtask.Answer)
+	// stopped is every run stopped, in order.
+	stopped []string
 }
 
 type fakeApp struct {
 	app  inframan.Application
 	repo string
+	// builderOnly is the builder's own application: the builder alone, which
+	// no merge releases.
+	builderOnly bool
+}
+
+// builderServiceOf is the builder's service ID in the fake, whichever
+// application holds it: svc-<slug>-builder.
+func builderServiceOf(appName string) string {
+	return "svc-" + strings.TrimSuffix(appName, "-builder") + "-builder"
+}
+
+// stepsServiceOf is the steps agent's service ID in the fake: svc-<slug>-steps.
+func stepsServiceOf(appName string) string {
+	return "svc-" + strings.TrimSuffix(appName, "-builder") + "-steps"
 }
 
 func newFakePlatform(gh *fakeGitHub) *fakePlatform {
@@ -298,11 +389,27 @@ func (f *fakePlatform) CreateApplication(_ context.Context, in inframan.CreateAp
 			return a.app, nil
 		}
 	}
+	builderOnly := strings.HasSuffix(in.Name, "-builder")
+	if builderOnly && f.oneApp {
+		return inframan.Application{}, &sdk.Error{Status: 400, Message: fmt.Sprintf("inframan.yaml does not declare an application %q", in.Name)}
+	}
 	f.created++
+	f.made = append(f.made, in)
 	id := "app-" + in.Name
-	f.apps[id] = &fakeApp{repo: in.Repository, app: inframan.Application{ID: id, Name: in.Name, Namespace: in.Name, Status: "active",
-		Services: []inframan.Service{{ID: "svc-" + in.Name + "-builder", Name: "builder", Type: "agent"}}}}
-	return f.apps[id].app, nil
+	var services []inframan.Service
+	slug := strings.TrimSuffix(in.Name, "-builder")
+	switch {
+	case builderOnly && !f.oldBuilder:
+		services = []inframan.Service{
+			{ID: builderServiceOf(in.Name), Name: "builder-" + slug, Type: "agent"},
+			{ID: stepsServiceOf(in.Name), Name: "steps-" + slug, Type: "agent"},
+		}
+	case builderOnly || f.oneApp:
+		services = []inframan.Service{{ID: builderServiceOf(in.Name), Name: "builder", Type: "agent"}}
+	}
+	f.apps[id] = &fakeApp{repo: in.Repository, builderOnly: builderOnly, app: inframan.Application{ID: id, Name: in.Name, Namespace: in.Name, Status: "active",
+		Services: services}}
+	return f.appViewLocked(f.apps[id]), nil
 }
 
 func (f *fakePlatform) Application(_ context.Context, appID string) (inframan.Application, error) {
@@ -312,16 +419,24 @@ func (f *fakePlatform) Application(_ context.Context, appID string) (inframan.Ap
 	if !ok {
 		return inframan.Application{}, &sdk.Error{Status: 404, Message: "application not found"}
 	}
+	return f.appViewLocked(a), nil
+}
+
+// appViewLocked is the application as Inframan reads it: the app's api
+// and web beside what it was made with (the builder of a builder's
+// application, or of one from before), web with its address once a release
+// of a merge served.
+func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 	app := a.app
 	app.Services = append([]inframan.Service{}, a.app.Services...)
-	// The web service is the builder's, and has its address once a release
-	// of it served.
-	if f.servedLocked(a) {
-		app.Services = append(app.Services,
-			inframan.Service{ID: "svc-" + app.Name + "-api", Name: "api", Type: "web"},
-			inframan.Service{ID: "svc-" + app.Name + "-web", Name: "web", Type: "web", AutoDomainHost: f.hostOf(app.Name)})
+	if !a.builderOnly {
+		web := inframan.Service{ID: "svc-" + app.Name + "-web", Name: "web", Type: "web"}
+		if f.servedLocked(a) {
+			web.AutoDomainHost = f.hostOf(app.Name)
+		}
+		app.Services = append(app.Services, inframan.Service{ID: "svc-" + app.Name + "-api", Name: "api", Type: "web"}, web)
 	}
-	return app, nil
+	return app
 }
 
 func (f *fakePlatform) hostOf(name string) string {
@@ -332,6 +447,9 @@ func (f *fakePlatform) hostOf(name string) string {
 }
 
 func (f *fakePlatform) servedLocked(a *fakeApp) bool {
+	if a.builderOnly {
+		return false
+	}
 	for i, sha := range f.gh.mergedSHAs(a.repo) {
 		if f.releaseStatusLocked(i, sha, false) == "succeeded" {
 			return true
@@ -343,18 +461,35 @@ func (f *fakePlatform) servedLocked(a *fakeApp) bool {
 func (f *fakePlatform) Agent(_ context.Context, serviceID string) (inframan.Agent, error) {
 	f.mu.Lock()
 	if hook := f.onAgent; hook != nil {
-		looks := f.agentLooks[serviceID] + 1
+		// Every look at any of the builder's agents counts, as when one
+		// builder built every step.
+		looks := f.allAgentLooks + 1
 		f.mu.Unlock()
 		hook(looks)
 		f.mu.Lock()
 	}
 	defer f.mu.Unlock()
 	f.agentLooks[serviceID]++
+	f.allAgentLooks++
 	if f.status != "" {
 		return inframan.Agent{ServiceID: serviceID, Status: f.status, StatusDetail: f.statusWhy}, nil
 	}
 	if f.agentLooks[serviceID] <= f.readyAfter {
 		return inframan.Agent{ServiceID: serviceID, Status: "not_released", StatusDetail: "No release of it has served yet."}, nil
+	}
+	// An agent is released with its application: one in the app's own
+	// application waits for the app's first release (its database, its
+	// images); the builder's own application's first release builds
+	// nothing, and is out once it is looked at.
+	for _, a := range f.apps {
+		if a.builderOnly {
+			continue
+		}
+		for _, svc := range a.app.Services {
+			if svc.ID == serviceID && f.firstRelease != "" && f.firstRelease != "succeeded" {
+				return inframan.Agent{ServiceID: serviceID, Status: "not_released", StatusDetail: "No release of it has served yet."}, nil
+			}
+		}
 	}
 	return inframan.Agent{ServiceID: serviceID, Status: "ready"}, nil
 }
@@ -367,12 +502,29 @@ func (f *fakePlatform) RunAgent(_ context.Context, serviceID, input string) (inf
 		f.runAgentErr = f.runAgentErr[1:]
 		return inframan.Run{}, err
 	}
+	f.calls = append(f.calls, "RunAgent "+serviceID)
 	script := success
 	if len(f.scripts) > 0 {
 		script = f.scripts[0]
 		f.scripts = f.scripts[1:]
 	}
 	r := &fakeRun{id: fmt.Sprintf("run-%d", len(f.runs)+1), service: serviceID, input: input, script: script}
+	if strings.HasPrefix(input, "This run builds ") {
+		sr := f.stepsRun
+		if len(f.stepsScripts) > 0 {
+			sr, f.stepsScripts = f.stepsScripts[0], f.stepsScripts[1:]
+		}
+		if sr.work == 0 {
+			sr.work = 2
+		}
+		if sr.end == "" {
+			sr.end = inframan.RunTimedOut
+		}
+		if sr.files == 0 {
+			sr.files = 6
+		}
+		r.steps = &sr
+	}
 	f.runs = append(f.runs, r)
 	if f.loseOne {
 		f.loseOne = false
@@ -391,7 +543,10 @@ func (f *fakePlatform) runLocked(id string) (*fakeRun, error) {
 }
 
 func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
-	out := inframan.Run{ID: r.id, Status: inframan.RunRunning}
+	if r.steps != nil {
+		return f.stepsViewLocked(r)
+	}
+	out := inframan.Run{ID: r.id, Status: inframan.RunRunning, SeveralPRs: f.severalPRs}
 	if r.looks <= r.script.polls && !r.stopped {
 		return out
 	}
@@ -425,7 +580,120 @@ func (f *fakePlatform) AgentRun(_ context.Context, runID string) (inframan.Run, 
 		return inframan.Run{}, err
 	}
 	r.looks++
+	if r.steps != nil {
+		f.stepLocked(r)
+	}
 	return f.viewLocked(r), nil
+}
+
+// repoOfLocked is the repository of an agent's service.
+func (f *fakePlatform) repoOfLocked(service string) string {
+	for _, a := range f.apps {
+		for _, s := range a.app.Services {
+			if s.ID == service {
+				return a.repo
+			}
+		}
+	}
+	return ""
+}
+
+// stepLocked moves a steps run on by a look, as the builder would: asking
+// for its next task until the answer is ready, then building it, then
+// opening its pull request and telling RAK.
+func (f *fakePlatform) stepLocked(r *fakeRun) {
+	sr := r.steps
+	if sr.ended || r.stopped {
+		return
+	}
+	ctx := context.Background()
+	b, err := f.st.BuildOfRun(ctx, r.id)
+	if err != nil {
+		return // not recorded yet
+	}
+	if sr.working > 0 {
+		sr.working--
+		if sr.working > 0 {
+			return
+		}
+		var pr inframan.PullRequest
+		if open := sr.open; open != nil {
+			// The run's pull request is still open: the work goes into it.
+			sr.open = nil
+			if got, err := f.gh.prLocked(f.repoOfLocked(r.service), open.Number); err == nil && got.State == "open" {
+				pr = *open
+			}
+		}
+		if pr.Number == 0 {
+			pr = f.gh.openPR(f.repoOfLocked(r.service), sr.files)
+			pr.Seq = len(sr.prs) + 1
+			sr.prs = append(sr.prs, pr)
+		}
+		sr.published = pr.Number
+		// RAK's MCP server keeps the builder's word; a write of it that
+		// fails loses nothing the run's pull requests do not say.
+		_ = f.st.PublishTask(ctx, b.ID, sr.seq, pr.Number)
+		if sr.stopAfter > 0 && len(sr.prs) >= sr.stopAfter {
+			sr.ended, sr.status = true, sr.end
+		}
+		return
+	}
+	// The first task is the run's input; it is asked for all the same, as
+	// the builder may.
+	a, ready, err := buildtask.Next(ctx, f.st, b, sr.published)
+	if err != nil || !ready {
+		return
+	}
+	sr.published = 0
+	if a.Task == buildtask.KindDone {
+		sr.ended, sr.status = true, inframan.RunSucceeded
+		return
+	}
+	if sr.endAtTask > 0 && len(sr.tasks)+1 >= sr.endAtTask {
+		sr.ended, sr.status = true, sr.end
+		return
+	}
+	sr.tasks = append(sr.tasks, a)
+	if f.onTask != nil {
+		f.onTask(len(sr.tasks), a)
+	}
+	if sr.strayAt == len(sr.tasks) {
+		pr := f.gh.openPR(f.repoOfLocked(r.service), sr.files)
+		pr.Seq = len(sr.prs) + 1
+		sr.prs = append(sr.prs, pr)
+		sr.open = &pr
+	}
+	sr.seq = b.TaskSeq
+	sr.working = sr.work
+}
+
+// stepsViewLocked is a steps run as get_agent_run reads it.
+func (f *fakePlatform) stepsViewLocked(r *fakeRun) inframan.Run {
+	sr := r.steps
+	out := inframan.Run{ID: r.id, Status: inframan.RunRunning, SeveralPRs: true}
+	switch {
+	case r.stopped:
+		out.Status = inframan.RunCancelled
+	case sr.ended:
+		out.Status, out.CostMicros = sr.status, sr.cost
+	}
+	for i := len(sr.prs) - 1; i >= 0; i-- {
+		pr := sr.prs[i]
+		if got, err := f.gh.prLocked(f.repoOfLocked(r.service), pr.Number); err == nil {
+			switch {
+			case got.Merged:
+				pr.State = "merged"
+			case got.State != "open":
+				pr.State = "closed"
+			}
+		}
+		out.PullRequests = append(out.PullRequests, pr)
+	}
+	if len(out.PullRequests) > 0 {
+		newest := out.PullRequests[0]
+		out.PullRequest = &newest
+	}
+	return out
 }
 
 func (f *fakePlatform) RunEvents(_ context.Context, runID string, offset int) ([]inframan.RunEvent, int, error) {
@@ -452,6 +720,7 @@ func (f *fakePlatform) StopRun(_ context.Context, runID string) error {
 	r, err := f.runLocked(runID)
 	if err == nil {
 		r.stopped = true
+		f.stopped = append(f.stopped, runID)
 	}
 	return err
 }
@@ -492,20 +761,58 @@ func (f *fakePlatform) releaseStatusLocked(i int, sha string, look bool) string 
 func (f *fakePlatform) Releases(_ context.Context, appID string) ([]inframan.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls = append(f.calls, "Releases "+appID)
 	a, ok := f.apps[appID]
 	if !ok {
 		return nil, &sdk.Error{Status: 404, Message: "application not found"}
+	}
+	if a.builderOnly {
+		// Its first release; no merge changes its section, so none releases it.
+		return []inframan.Release{{Revision: 1, Status: "succeeded"}}, nil
 	}
 	out := []inframan.Release{}
 	shas := f.gh.mergedSHAs(a.repo)
 	for i := len(shas) - 1; i >= 0; i-- {
 		out = append(out, inframan.Release{Revision: i + 2, Commit: shas[i][:7], Status: f.releaseStatusLocked(i, shas[i], true)})
 	}
-	out = append(out, inframan.Release{Revision: 1, Status: "succeeded"})
+	first := f.firstRelease
+	if first == "" {
+		first = "succeeded"
+	}
+	out = append(out, inframan.Release{Revision: 1, Status: first})
 	return out, nil
 }
 
+// callsWith is what was asked of the platform that begins with prefix.
+func (f *fakePlatform) callsWith(prefix string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// callsBefore is what was asked of the platform before the first call that
+// begins with prefix (all of it, where none does).
+func (f *fakePlatform) callsBefore(prefix string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			return append([]string{}, f.calls[:i]...)
+		}
+	}
+	return append([]string{}, f.calls...)
+}
+
 func (f *fakePlatform) ReleaseFailure(_ context.Context, appID string, revision int) (string, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, "ReleaseFailure "+appID)
+	f.mu.Unlock()
 	return fmt.Sprintf("Release %d (Push (main, abc1234)) failed.\n\nService web: step \"Build image\" (build) failed.\nsrc/App.jsx: Unexpected token (12:4)\nnpm ERR! build failed\n", revision), nil
 }
 
@@ -536,15 +843,19 @@ type env struct {
 	spec    store.Spec
 	build   store.Build
 	real    bool
+	// stepsInOneRun is Config.StepsInOneRun.
+	stepsInOneRun bool
 }
 
 const specMarkdown = "# Ana's Bakery\n\nCustomers order cakes online; Ana sees the orders.\n"
 
+// newEnv is a project, "Bakery", with an accepted spec of the same title
+// (so it keeps its slug, bakery: nameFromPlan) and its first build queued.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := newBareEnv(t)
 	ctx := context.Background()
-	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes, ordered online.", specMarkdown, nil)
+	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, "Bakery", "Cakes, ordered online.", specMarkdown, nil)
 	e.spec, _ = e.st.AcceptSpec(ctx, e.spec.ID)
 	var err error
 	e.build, err = e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: e.spec.ID})
@@ -562,6 +873,7 @@ func newBareEnv(t *testing.T) *env {
 	e.st = storefake.New(e.clock.Now)
 	e.gh = newFakeGitHub()
 	e.pf = newFakePlatform(e.gh)
+	e.pf.st = e.st
 	e.smoke = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/":
@@ -587,6 +899,7 @@ const (
 
 func (e *env) config(worker string) Config {
 	cfg := Config{
+		StepsInOneRun:    e.stepsInOneRun,
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",
 		KitURL: testKitURL, KitKeySecret: []byte(testKitSecret),
@@ -601,6 +914,33 @@ func (e *env) config(worker string) Config {
 		cfg.Now, cfg.Sleep, cfg.Poll = nil, nil, time.Millisecond
 	}
 	return cfg
+}
+
+// appsPerProject is how many applications a project has: the app's and the
+// builder's, or one holding both for a repository from before.
+func (e *env) appsPerProject() int {
+	if e.pf.oneApp {
+		return 1
+	}
+	return 2
+}
+
+// builderAppID is the project's builder application, once made: "" for a
+// repository from before, whose one application holds the builder.
+func (e *env) builderAppID() string {
+	if e.pf.oneApp {
+		return ""
+	}
+	return "app-bakery-builder"
+}
+
+// stepsServiceID is the project's steps agent, once made: "" for a
+// repository from before, whose one builder builds every step.
+func (e *env) stepsServiceID() string {
+	if e.pf.oneApp || e.pf.oldBuilder {
+		return ""
+	}
+	return "svc-bakery-steps"
 }
 
 func (e *env) engine(worker string) *Engine {

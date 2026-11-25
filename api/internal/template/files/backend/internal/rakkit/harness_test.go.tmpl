@@ -275,6 +275,9 @@ type testApp struct {
 	clock *testClock
 	// browser follows redirects and keeps cookies.
 	browser *http.Client
+
+	mu     sync.Mutex
+	orders int // the requests /api/orders served
 }
 
 type testClock struct {
@@ -344,6 +347,17 @@ func newTestApp(t *testing.T, opts ...func(*Config)) *testApp {
 		}
 		writeJSON(w, http.StatusOK, u)
 	})))
+	// A route that acts for the person, by each method.
+	orders := RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, _ := CurrentUser(r)
+		a.mu.Lock()
+		a.orders++
+		a.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]string{"method": r.Method, "id": u.ID})
+	}))
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
+		mux.Handle(method+" /api/orders", orders)
+	}
 	mux.HandleFunc("GET /api/greeting", func(w http.ResponseWriter, r *http.Request) {
 		if u, ok := CurrentUser(r); ok {
 			_, _ = io.WriteString(w, "hello "+u.ID)

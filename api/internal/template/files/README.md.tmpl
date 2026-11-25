@@ -9,8 +9,9 @@ for, and Inframan runs it.
   `/api/` on to the backend. `npm ci`, then `npm test` and `npm run build`.
 - `backend/`: the API, Go with Postgres. `go vet ./...`, `go test ./...` and
   `go build ./...`.
-- `inframan.yaml`: how Inframan runs the app: the `web` and `api` services,
-  the `__APP__-db` database, and the builder.
+- `inframan.yaml`: how Inframan runs the app: in its `__APP__` section the
+  `web` and `api` services and the `__APP__-db` database; in its
+  `__APP__-builder` section the builders.
 
 ## About this repository
 
@@ -22,8 +23,14 @@ for, and Inframan runs it.
   writes it.
 - `.rak/skills/` are the design skills the builder follows: Anthropic's
   frontend-design and Impeccable, each under its own licence.
-- `inframan.yaml` is how Inframan runs the app. Its `builder` service is
-  RAK's builder agent: leave it as it is.
+  `.rak/design-notes.md`, which the first step writes, is what of them the
+  later steps follow.
+- `.rak/platform.md` is what the app runs on, and what its code must allow
+  for (more than one api at once, the database's connections). RAK writes it.
+- `inframan.yaml` is how Inframan runs the app, as two applications: the app
+  itself (`__APP__`), and RAK's builder agents alone (`__APP__-builder`: one
+  for the first step, one for every step after it), which are released on
+  their own: leave that section as it is.
 
 Every change arrives as a pull request from the builder. RAK merges it, and
 each merge to `main` releases the app.

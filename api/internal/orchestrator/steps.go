@@ -179,7 +179,9 @@ func waitWords(d time.Duration) string {
 // nextBuild is the work after this build, queued as it ends: the oldest
 // change request accepted and not built, else the spec's step after the last
 // one that went live; nil when there is none, or when the last step built
-// failed for good (the steps stop there).
+// failed for good (the steps stop there). The steps after the first are one
+// steps build where they are built in one run (stepsInOneRun), each a step
+// build of its own otherwise.
 func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
@@ -202,6 +204,12 @@ func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 		if b.SpecID == "" || b.ChangeID != "" || stepOf(b) == 0 || b.Status == store.BuildCancelled {
 			continue
 		}
+		if b.Kind == store.BuildSteps && b.Status == store.BuildFailed && b.TaskChangeID != "" {
+			// It failed at a change (or its fix), which stops no step, as a
+			// change build's failure does not: the steps it put live are
+			// live, and the next goes on.
+			b.Status = store.BuildSucceeded
+		}
 		last = &b
 	}
 	if last == nil || last.Status != store.BuildSucceeded {
@@ -214,34 +222,43 @@ func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := stepOf(*last)
+	n := liveStep(*last)
 	if n >= len(stepsOf(sp)) {
 		return nil, nil
+	}
+	if w.stepsInOneRun(ctx) {
+		return &store.Build{ProjectID: w.b.ProjectID, Kind: store.BuildSteps, SpecID: sp.ID, Step: n + 1, FirstStep: n + 1,
+			Task: store.TaskStep, TaskSeq: 1, Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo}, nil
 	}
 	return &store.Build{ProjectID: w.b.ProjectID, Kind: store.BuildStep, SpecID: sp.ID, Step: n + 1,
 		Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo}, nil
 }
 
 // finish writes the build, which has ended, and queues next with it in one
-// write (store.FinishBuildAndQueue), so a crash between the two never loses
-// the work after it. With no next, the store still queues a change accepted
+// write (store.FinishBuildAndNotify), so a crash between the two never loses
+// the work after it; the customer is told of both in the same write, in
+// notice (notices.go). With no next, the store still queues a change accepted
 // as this build ended (while it read as running, so no build was made for
 // it); a build made where none was asked for is said on the project.
-func (w *work) finish(ctx context.Context, next *store.Build) error {
+func (w *work) finish(ctx context.Context, next *store.Build, notice *noticeDraft) error {
 	var want store.Build
 	if next != nil {
 		want = *next
 	}
 	// One try: a write that fails leaves the build as it was, and the next
 	// claim of it ends it again.
-	made, err := w.e.store.FinishBuildAndQueue(ctx, w.b, want)
+	made, err := w.e.store.FinishBuildAndNotify(ctx, w.b, want, notice.noticeFunc())
 	switch {
 	case errors.Is(err, store.ErrLeaseLost):
 		return err // another worker holds the build now: it decides
 	case errors.Is(err, store.ErrConflict):
 		// Another build of the project is queued or running already: it is
-		// the next work, and this one still ends.
-		return w.write(ctx)
+		// the next work, and this one still ends, told with nothing after it.
+		if err := w.write(ctx); err != nil {
+			return err
+		}
+		w.notify(ctx, notice)
+		return nil
 	case err != nil:
 		return err
 	}
@@ -262,6 +279,9 @@ func (w *work) finish(ctx context.Context, next *store.Build) error {
 // when the build that failed for good built a step of a spec with steps:
 // "Step 2 of 4, List your shop, did not go live:"; "" otherwise.
 func (w *work) stepFailed(ctx context.Context) (string, error) {
+	if w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "" {
+		return "Your change did not go live:", nil
+	}
 	sp, err := w.buildSpec(ctx)
 	if err != nil || sp == nil {
 		var f failure

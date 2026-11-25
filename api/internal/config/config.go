@@ -57,6 +57,11 @@ type Config struct {
 	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS,
 	// 5).
 	MaxProjects int
+	// StepsInOneRun builds a new project's steps after the first in one run
+	// of its steps agent (RAK_STEPS_IN_ONE_RUN, false;
+	// docs/plans/builder-loop.md), once the platform lets a run publish
+	// several pull requests.
+	StepsInOneRun bool
 
 	Inframan Inframan
 	GitHub   GitHub
@@ -130,6 +135,9 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		PublicURL:   r.url("RAK_PUBLIC_URL", true, true),
 		DevLogin:    r.boolean("RAK_DEV_LOGIN"),
 		MaxProjects: r.positive("RAK_MAX_PROJECTS", 5),
+		// What the orchestrator does, not whether it can: a value that cannot
+		// be read stops the process, as RAK_DEV_LOGIN's does.
+		StepsInOneRun: r.boolean("RAK_STEPS_IN_ONE_RUN"),
 	}
 	if c.KitPublicURL = r.url("KIT_PUBLIC_URL", false, true); c.KitPublicURL == "" {
 		c.KitPublicURL = DefaultKitPublicURL

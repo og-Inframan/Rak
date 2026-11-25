@@ -1,0 +1,115 @@
+package buildtask
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/og-inframan/rak/api/internal/store"
+)
+
+var spec = store.Spec{ID: "s1", Steps: []store.Step{
+	{Title: "Browse cakes", Description: "The home page."},
+	{Title: "Order a cake.", Description: "A form"},
+	{Title: "See the orders", Description: ""},
+}}
+
+type reader struct{ change store.ChangeRequest }
+
+func (r reader) Spec(_ context.Context, id string) (store.Spec, error) {
+	if id != spec.ID {
+		return store.Spec{}, store.ErrNotFound
+	}
+	return spec, nil
+}
+
+func (r reader) Change(_ context.Context, id string) (store.ChangeRequest, error) {
+	if id != r.change.ID {
+		return store.ChangeRequest{}, store.ErrNotFound
+	}
+	return r.change, nil
+}
+
+// A step is said as the run's task: what it builds, that the steps before it
+// are live, and the pull request's title.
+func TestAStepsWords(t *testing.T) {
+	a := Step(spec, 2)
+	if a.Task != KindStep || a.Step != 2 || a.Of != 3 || a.Title != "Order a cake." ||
+		a.WhatToDo != `Build step 2 of 3: Order a cake. A form. Step 1 is live: extend what is there. Build nothing of the later steps, and nothing that gets in their way. Open its pull request titled "Step 2: …", then call rak_next_task with it.` {
+		t.Fatalf("step 2: %+v", a)
+	}
+	if last := Step(spec, 3); !strings.Contains(last.WhatToDo, "Steps 1 to 2 are live") || !strings.Contains(last.WhatToDo, "It is the last step") ||
+		strings.Contains(last.WhatToDo, "later steps") {
+		t.Fatalf("the last step: %q", last.WhatToDo)
+	}
+	if out := Step(spec, 9); out.WhatToDo != "Build the app SPEC.md describes." {
+		t.Fatalf("a step the spec lacks: %+v", out)
+	}
+}
+
+// A fix quotes its failure, cut at MaxError, and names the step it mends;
+// a change's names none.
+func TestAFixsWords(t *testing.T) {
+	long := strings.Repeat("e", MaxError+50)
+	a := Fix(&spec, 2, "", long)
+	if a.Task != KindFix || a.Step != 2 || len([]rune(a.Error)) != MaxError+1 || !strings.HasSuffix(a.Error, "…") ||
+		!strings.Contains(a.WhatToDo, `"Fix step 2: …"`) {
+		t.Fatalf("a fix of step 2: %+v", a)
+	}
+	if !strings.HasPrefix(a.Input(), a.WhatToDo+"\n\n") {
+		t.Fatalf("a fix's input quotes the failure after the task: %q", a.Input()[:80])
+	}
+	c := Fix(nil, 0, "Show prices.", "boom")
+	if c.Step != 0 || c.Change != "Show prices." || !strings.Contains(c.WhatToDo, `"Fix: …"`) {
+		t.Fatalf("a fix of a change: %+v", c)
+	}
+}
+
+// Next: a steps build's task until its run has published it (RAK's word of
+// its pull request, the builder's, or the caller's), then not ready until
+// RAK moves the task on; done once it has none, or has ended. Any other
+// build's task is its one task, then done once published.
+func TestNext(t *testing.T) {
+	ctx := context.Background()
+	st := reader{change: store.ChangeRequest{ID: "c1", Description: "Show prices in rupees."}}
+	steps := store.Build{Kind: store.BuildSteps, SpecID: "s1", Step: 2, FirstStep: 2, Task: store.TaskStep, TaskSeq: 1, Status: store.BuildRunning}
+	for _, c := range []struct {
+		name      string
+		b         store.Build
+		published int
+		ready     bool
+		task      Kind
+	}{
+		{"its first task", steps, 0, true, KindStep},
+		{"published by the caller", steps, 12, false, ""},
+		{"its pull request found", with(steps, func(b *store.Build) { b.PRNumber = 12 }), 0, false, ""},
+		{"published before, for this task", with(steps, func(b *store.Build) { b.PublishedPR, b.PublishedSeq = 12, 1 }), 0, false, ""},
+		{"published before, for another task", with(steps, func(b *store.Build) { b.PublishedPR, b.PublishedSeq, b.TaskSeq, b.LastPR = 12, 1, 2, 12 }), 0, true, KindStep},
+		{"an earlier task's pull request", with(steps, func(b *store.Build) { b.LastPR = 12 }), 12, true, KindStep},
+		{"a change", with(steps, func(b *store.Build) { b.Task, b.TaskChangeID = store.TaskChange, "c1" }), 0, true, KindChange},
+		{"a fix", with(steps, func(b *store.Build) { b.Task, b.TaskError = store.TaskFix, "boom" }), 0, true, KindFix},
+		{"nothing left", with(steps, func(b *store.Build) { b.Task = "" }), 0, true, KindDone},
+		{"ended", with(steps, func(b *store.Build) { b.Status = store.BuildFailed }), 0, true, KindDone},
+		{"a step's own run", store.Build{Kind: store.BuildStep, SpecID: "s1", Step: 3, Status: store.BuildRunning}, 0, true, KindStep},
+		{"a step's own run, published", store.Build{Kind: store.BuildStep, SpecID: "s1", Step: 3, Status: store.BuildRunning}, 4, true, KindDone},
+		{"a change build", store.Build{Kind: store.BuildChange, ChangeID: "c1", Status: store.BuildRunning}, 0, true, KindChange},
+		{"a fix of a change", store.Build{Kind: store.BuildFix, ChangeID: "c1", TaskError: "boom", Status: store.BuildRunning}, 0, true, KindFix},
+		{"step 1's", store.Build{Kind: store.BuildInitial, SpecID: "s1", Status: store.BuildRunning}, 0, true, KindStep},
+	} {
+		a, ready, err := Next(ctx, st, c.b, c.published)
+		if err != nil || ready != c.ready || (ready && a.Task != c.task) {
+			t.Errorf("%s: %+v, ready %v, %v", c.name, a, ready, err)
+		}
+	}
+	if a, _, _ := Next(ctx, st, with(steps, func(b *store.Build) { b.Task, b.TaskChangeID = store.TaskChange, "c1" }), 0); a.Change != "Show prices in rupees." {
+		t.Errorf("the change task: %+v", a)
+	}
+	if a, _, _ := Next(ctx, st, store.Build{Kind: store.BuildInitial, SpecID: "s1", Status: store.BuildRunning}, 0); a.Step != 1 {
+		t.Errorf("step 1's task: %+v", a)
+	}
+}
+
+func with(b store.Build, change func(*store.Build)) store.Build {
+	change(&b)
+	return b
+}

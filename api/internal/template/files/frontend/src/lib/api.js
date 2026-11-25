@@ -40,8 +40,10 @@ export function clearAdminPIN() {
 }
 
 // api calls the API at path (under /api: '/orders' is /api/orders). body is
-// sent as JSON; admin sends the admin PIN as X-Admin-PIN. It resolves to the
-// answer's JSON (null for none), and rejects with an ApiError.
+// sent as JSON; admin sends the admin PIN as X-Admin-PIN (where the staff
+// sign in instead, their session cookie goes with every call, and admin
+// changes nothing). It resolves to the answer's JSON (null for none), and
+// rejects with an ApiError, whose body is the answer's JSON.
 export async function api(path, { method = 'GET', body, admin = false, signal, headers = {} } = {}) {
   if (!path.startsWith('/')) {
     throw new Error(`api: ${path} must start with /`);

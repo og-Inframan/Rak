@@ -1,0 +1,248 @@
+# The builder loop: step 1 on one agent, every later step in one run of another
+
+Measured on Prod on 2026-11-25: the builder (Opus, effort high) built step 1
+of a 4-step salon app in 50 turns, 22 minutes and $3.12 (78k output tokens,
+$1.56; 4.37M tokens of context re-read, $0.88; 136k written to the cache,
+$0.68). Every step was a fresh run: a new pod, a clone, the spec, the skills
+and the code read again, the packages installed again. Four steps, about $12.
+
+What the user decided ("option B"):
+
+1. **Step 1** is its own run on the first builder, Opus at effort medium.
+2. **Every later step** is built by **one run** of a second agent, Sonnet at
+   effort medium. It builds a step, publishes it as its own pull request,
+   asks RAK what to do next, and goes on until RAK says done. RAK merges and
+   releases each pull request as it appears.
+3. Between tasks the builder asks RAK through a tool, **`rak_next_task`**,
+   served by RAK's own MCP server: the next step, a change the customer asked
+   for meanwhile, a fix of a release that failed, or done.
+4. Step 1 writes **`.rak/design-notes.md`** (a few KB): the palette tokens,
+   type and spacing, the components and patterns it set up, the craft rules
+   it applied from frontend-design and Impeccable. Later runs read the notes,
+   DESIGN.md and design/home.html instead of the skills, open a skill's
+   reference only when a task needs it, and still run Impeccable's detector
+   after UI changes.
+5. A change asked for once the app is done is a run of the second agent.
+6. A fix runs on the second agent, but a fix of step 1 while it is the only
+   step built runs on the first.
+
+## The two agents, in RAK's namespace
+
+A new project's `inframan.yaml` (the template, `api/internal/template`) has
+two sections: the app (`<slug>`: api, web, its Postgres) and the builders
+(`<slug>-builder`), now with `namespace: rak`. Inframan lets an agent call a
+`service/<application>/<service>` MCP target only in its own namespace
+(`agentops.MCPAddressProblem`, the release's `refuseAgentMCP`); RAK's `mcp`
+web service is in `rak`, so the builders' application deploys there.
+Applications share a namespace on purpose; a deletion keeps a namespace
+another application holds (`NamespaceReclaimableActivity`).
+
+Service names are one application's in a namespace (`SERVICE_NAME_TAKEN`),
+so each project's agents carry its slug:
+
+| agent | does | model | effort | budget a run | timeout | turns |
+|---|---|---|---|---|---|---|
+| `builder-<slug>` | step 1, a fix of it | `anthropic/claude-opus-5-5` | medium | $8 | 60 min | 200 |
+| `steps-<slug>` | every later step, change and fix | `anthropic/claude-sonnet-5-5` | medium | $20 | 60 min | 400 |
+
+Each has a month's budget of $40, today's egress list, and one MCP server:
+`rak`, target `service/rak/mcp`, tool `next_task` alone (the model sees
+`rak_next_task`), secret `rak-mcp-token`, `timeout_seconds: 600`. The models
+are named through Prod's model connection, `anthropic` (Anthropic, by
+workload identity federation; read with `get_agent_connections`), which
+prices both.
+
+The plan asked for a steps run of 150 minutes; Inframan's longest run is 60
+(`agentops.MaxTimeoutMinutes`), so a run that ends with steps left is followed
+by another (below).
+
+Lengths: a slug is at most 36 characters (`store.MaxSlugBase` and its
+suffix). An agent's versions are `<agent>-v<revision>`, its pods' label and
+its container's name, at most 63 characters; `steps-<36>-v99999` is 49.
+`template.Render` refuses a slug whose agents' versions would pass 63, and
+one whose builder application (`<slug>-builder`) would pass a DNS label.
+
+## `rak_next_task`
+
+Served by `api/internal/mcpserver` (`next_task.go`) to a builder alone, its
+answer the store's (`api/internal/buildtask`), so the orchestrator's first
+task in a run's input and the server's later ones are said in the same words.
+
+**Who may call it.** The gateway names the caller in `X-Inframan-Agent`
+(`<application>/<service>`, from the pod's identity) and its run in
+`X-Inframan-Run`. `rak_next_task` is served only where the agent is
+`<slug>-builder/builder-<slug>` or `<slug>-builder/steps-<slug>`
+(`template.AgentOf`); the planner, and any other agent, is refused it, and a
+builder is refused the planner's tools. `tools/list` lists a builder its one
+tool. The build is the run's: `store.BuildOfRun` finds the build whose
+`run_id` is the run (the orchestrator keeps `run_agent`'s answer on the
+build), waiting up to 30 s for a run whose first call comes before its ID is
+kept; a run of another project's build, or of none, is refused.
+
+**Input.**
+
+```json
+{"published": {"pr": 12, "summary": "The booking page, tested."}}
+```
+
+`published` is the pull request the builder has just opened for its task;
+`{}` (or nothing) asks for the task without publishing, as a first call or
+after a `wait`. The server keeps it on the build (`PublishTask`: the pull
+request, for the build's task by its number, `task_seq`), as the builder's
+word of it; the orchestrator also reads the run's pull requests on Inframan.
+
+**Answer.** Each carries `what_to_do`, the task in a sentence or two, and the
+pull request title it asks for.
+
+```json
+{"task": "step", "step": 3, "of": 4, "title": "Book a cut", "description": "…",
+ "what_to_do": "Build step 3 of 4: Book a cut. … Open its pull request titled \"Step 3: …\", then call rak_next_task with it."}
+{"task": "change", "change": "Show prices in rupees.", "what_to_do": "Make this change … \"Change: …\" …"}
+{"task": "fix", "step": 2, "of": 4, "title": "…", "error": "<the release's failure, 6000 characters at most>",
+ "what_to_do": "The release of step 2 of 4, …, failed: find what made it fail … \"Fix step 2: …\" …"}
+{"task": "wait", "what_to_do": "Pull request #12 is merged and its release is running. Call rak_next_task again, with {}."}
+{"task": "done", "what_to_do": "Every step is live, and nothing else waits. End the run with a short summary: …"}
+```
+
+A fix of a change has no step (`"Fix: …"`). A run of a build of one task (a
+step's own run, step 1's, a change's, a fix's) is answered its task, and
+`done` once it has published.
+
+**Order.** The orchestrator moves a steps build's task on as the task before
+it goes live (`taskLive`), or fails to:
+
+1. a **fix** of the task whose release failed comes first: the release's
+   failure becomes the run's next task at once (`stepsReleaseFailed`), at
+   most `Fixes` (2) in a row;
+2. then a **change** the customer accepted meanwhile (`NextAcceptedChange`,
+   the oldest first);
+3. then the **next step** not live;
+4. then **done**.
+
+**Pacing: it waits, bounded.** Once the builder has published its task's
+pull request, `rak_next_task` does not answer the next task until RAK has put
+that one live: checked, merged, released and the app found answering. It
+waits up to 4 minutes a call (polling the build every 2 s), then answers
+`wait`, and the builder calls again; the builders' `timeout_seconds` is 600.
+So the run is never more than its one published task ahead of what is live.
+Why it waits rather than answering at once:
+
+- **Inframan opens a run's next pull request only after the one before was
+  merged**; called while it is open, `open_pull_request` adds a commit to
+  it. A builder given its next task at once could publish it into the pull
+  request RAK is releasing.
+- **A failed release is fixed on what failed**: the fix is the next task, on
+  a workspace holding nothing built after it, and no step is built on a
+  release that did not go live.
+- **It costs little**: a release is minutes against a step's twenty, and a
+  wait is a turn or two of a conversation already cached. The run's
+  workspace, packages and reading are kept, which is where the saving is.
+
+A server that stops answers a waiting call `wait` at once, and the builder
+asks another replica.
+
+## The build: kind `steps`
+
+`store.Build` gains (migration 0005, every column defaulted, so the rows of
+before read as they did):
+
+- `kind` `steps`: steps `first_step` to the last, in one run of the steps
+  agent. `step` is the step it is at (the lowest not live, the last once all
+  are), `live_through` the last it put live, `tasks_live` how many of its
+  tasks went live.
+- `task` (`step`, `change`, `fix`, or none once nothing is left),
+  `task_change_id` (the change a change task makes, or a fix of one mends),
+  `task_error` (the failure a fix task mends), `task_seq` (the task's
+  number in the build; a new run given the task again gets a new one).
+- `last_pr`, the last of the run's pull requests handled to its end, and
+  `run_fixes`, the fixes in a row of the task it is at.
+- `published_pr`, `published_seq`: what the builder said it published,
+  written by the MCP server alone.
+- `projects.steps_service_id`, the steps agent; "" for a project from
+  before.
+
+**Following the run** (`orchestrator/steps_run.go`). The build passes
+through the stages after the run once a task: at `run` it watches the run
+until it opens a pull request after `last_pr` (the run's `pull_requests`,
+oldest new first; `pull_request` where the platform lists none), then
+`pull_request`, `merge`, `release` (the app's release of the merge commit)
+and `smoke`; there `taskLive` records the task live, tells the customer, and
+gives the run its next task in one write, and the build is back at `run`.
+Each pull request is tied to its task: it is the run's oldest after
+`last_pr`, and the builder has said it published it for the task the build
+is at (`published_seq` is `task_seq`), or the run has ended. A pull request
+the run left open as it was given its next task is not merged as that task's
+before the task is built into it. The project reads `changing`
+while the run has a task, `live` once it has none.
+
+**Notices.** Each task gone live is its own notice, kept as it happens, once
+by its key (`task:<build>:<seq>`), through `taskLiveNotice` in
+`orchestrator/notices.go` — the point where "step N went live": "Step 2 of 4,
+…, is live: <url>. Now building step 3 of 4: …." ("Now making your change:
+…"; "All 4 steps are live: <url>." at the last). A fix being made is the
+same work going on and tells nothing. A steps build that fails for good
+tells it as any build does ("Step 3 of 4, …, did not go live: …. Your app
+stays live with the steps before it: <url>."). Its end tells only what is
+queued that no task's notice said.
+
+**Failures and ends.**
+
+- A release that fails **while the run goes on** is its next task, a fix;
+  its fixes spent, the build fails for good, its run is stopped, and the
+  steps stop there.
+- A release that fails **after the run ended** queues a fix build on the
+  steps agent, as for any build; so does a run that ended with a fix it had
+  not published.
+- A run that ends **with steps left** (its time, its budget) ends the build
+  as far as it went, and a new steps build goes on from the next step not
+  live, in a new run (a change it was making first, as a change build).
+- A run that ends with **nothing live** is run once more, then fails.
+- A change the build **failed at** is its, as a failed change build holds its
+  change: it is not made again, and the steps after it go on.
+
+**Which agent.** `work.agentService`: the first builder for the first build
+and a fix of step 1; the steps agent for everything else; a project from
+before has one builder for everything.
+
+## The switch, and the platform
+
+`RAK_STEPS_IN_ONE_RUN` (the api's environment; off unless `true`):
+
+- **Off** (the default): every later step is a build of kind `step`, its own
+  run on the steps agent, with medium effort and the design notes, asked its
+  one task in the run's input; its `rak_next_task` answers that task, then
+  `done`.
+- **On**: the steps after the first are one `steps` build, where the
+  platform lets a run publish several pull requests.
+
+**Detection.** A platform that does lists a run's pull requests: its
+`get_agent_run` answer has `pull_requests` (`[]` for none) beside
+`pull_request`; one from before has no such key (`inframan.Run.SeveralPRs`).
+The orchestrator reads it of the build that ends as the next is planned
+(any run this process has read that listed them counts), and plans a `steps`
+build only where it says so. With the switch on and a platform from before,
+each later step is its own run, as with the switch off.
+
+To turn it on: change `RAK_STEPS_IN_ONE_RUN: "false"` to `"true"` in the env
+of the `api` service in RAK's `inframan.yaml`, and merge it: the push releases
+RAK. It reaches the next build of a later step planned once the new api runs;
+a project whose next step is queued already builds it as it was queued.
+
+## Projects made before
+
+A project made before (one application holding `builder`, or a builder's
+application holding `builder` alone) has no steps agent
+(`steps_service_id` ""). It is built exactly as before, a fresh run of its
+one builder each step, whatever the switch; a build of it running as RAK is
+released goes on as it was. Its builder declares no MCP server, and its
+step and fix builds' tasks are what they were.
+
+## What RAK says of it
+
+`get_project` and `get_build_status` (MCP) say a steps build's step as the
+task its run is at and how many are live ("step 3 of 4: Book a cut (one run
+builds steps 2 to 4, and steps 1 to 2 are live)", "a change the customer
+accepted, before …", "fixing the release of …"), with `live_steps`. The web
+API returns the build's fields; the web's progress names the step, change or
+fix the run is at, says how many steps are live, and shows each step live as
+the run puts it live.

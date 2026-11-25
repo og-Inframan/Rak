@@ -220,6 +220,23 @@ img {
   }
 }
 
+/* The admin page's door (components/AdminGate.jsx). */
+.admin-gate {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 28rem;
+  margin: var(--space-6) auto;
+}
+
+.admin-gate__title {
+  font-size: var(--text-xl);
+  margin: 0;
+}
+
+.admin-gate p {
+  margin: 0;
+}
+
 /* The page shown until the app is built (pages/Home.jsx). */
 .coming {
   display: grid;

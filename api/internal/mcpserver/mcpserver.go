@@ -1,6 +1,10 @@
-// Package mcpserver is the MCP server RAK's planner agent calls through the
-// agent gateway (docs/plans/rak-platform.md, C3): it knows the project by the
-// conversation the gateway names in X-Inframan-Conversation.
+// Package mcpserver is the MCP server RAK's agents call through the agent
+// gateway (docs/plans/rak-platform.md, C3). The planner's tools know the
+// project by the conversation the gateway names in X-Inframan-Conversation;
+// the builders' one tool, next_task (rak_next_task to them;
+// docs/plans/builder-loop.md), knows the build by the run the gateway names
+// in X-Inframan-Run, and is served only to an agent the gateway names
+// (X-Inframan-Agent) as one of a project's builders.
 //
 // It is the Streamable HTTP transport, as little of it as serves: one POST a
 // request, one JSON-RPC message in it, one JSON object back, and nothing kept
@@ -24,14 +28,24 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
 )
 
 // ConversationHeader is where the agent gateway names the planner's
 // conversation whose call it carries.
 const ConversationHeader = "X-Inframan-Conversation"
+
+// AgentHeader and RunHeader are where the gateway names the agent that
+// calls, as <application>/<service>, and its run: taken from the pod's
+// identity, never from what the agent sent.
+const (
+	AgentHeader = "X-Inframan-Agent"
+	RunHeader   = "X-Inframan-Run"
+)
 
 // The protocol's revisions.
 const (
@@ -75,15 +89,91 @@ const NotOurs = "This conversation is not one of RAK's."
 var serverInfo = map[string]string{"name": "rak", "version": "1"}
 
 // New is the server's handler, mounted at /mcp. token is the bearer token the
-// gateway adds (the planner's mcp secret); "" accepts any caller (tests).
+// gateway adds (the agents' mcp secret); "" accepts any caller (tests).
 func New(st store.Store, token string) http.Handler {
-	return &server{store: st, token: token, log: slog.Default()}
+	return NewWith(st, token, Options{})
+}
+
+// Options are how long rak_next_task waits for RAK to put the run's last
+// pull request live before it answers wait, and the clock it waits by.
+type Options struct {
+	// TaskWait is the longest one call waits (4 minutes: under the five a
+	// model's prompt cache keeps the run's conversation, and the builders'
+	// timeout_seconds of 600), TaskPoll how often it looks again (2 s).
+	TaskWait time.Duration
+	TaskPoll time.Duration
+	// RunWait is how long a call waits for the orchestrator to record the
+	// run it names (30 s): a run begins before RunAgent's answer is kept.
+	RunWait time.Duration
+	// Done, closed as the server stops, ends every wait at once with wait:
+	// the builder asks again, of a replica that is not stopping.
+	Done  <-chan struct{}
+	Now   func() time.Time
+	Sleep func(ctx context.Context, d time.Duration) error
+}
+
+// NewWith is New with its options.
+func NewWith(st store.Store, token string, o Options) http.Handler {
+	if o.TaskWait <= 0 {
+		o.TaskWait = 4 * time.Minute
+	}
+	if o.TaskPoll <= 0 {
+		o.TaskPoll = 2 * time.Second
+	}
+	if o.RunWait <= 0 {
+		o.RunWait = 30 * time.Second
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.Sleep == nil {
+		done := o.Done
+		o.Sleep = func(ctx context.Context, d time.Duration) error {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-done:
+				return errStopping
+			case <-t.C:
+				return nil
+			}
+		}
+	}
+	return &server{store: st, token: token, log: slog.Default(), opts: o}
 }
 
 type server struct {
 	store store.Store
 	token string
 	log   *slog.Logger
+	opts  Options
+}
+
+// caller is who calls, as the gateway names them.
+type caller struct {
+	conversation, agent, run string
+}
+
+func callerOf(r *http.Request) caller {
+	return caller{conversation: r.Header.Get(ConversationHeader), agent: r.Header.Get(AgentHeader), run: r.Header.Get(RunHeader)}
+}
+
+// builder is the slug of the app whose builder calls: one of the agents of
+// its builder application (<slug>-builder/builder-<slug> or
+// <slug>-builder/steps-<slug>); ok is false for any other caller, the
+// planner among them.
+func (c caller) builder() (slug string, ok bool) {
+	app, service, found := strings.Cut(c.agent, "/")
+	if !found {
+		return "", false
+	}
+	slug, _, ok = template.AgentOf(service)
+	if !ok || app != template.BuilderApplication(slug) {
+		return "", false
+	}
+	return slug, true
 }
 
 type rpcRequest struct {
@@ -181,7 +271,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	case "tools/list":
-		result := map[string]any{"tools": tools}
+		listed := tools
+		if _, ok := callerOf(r).builder(); ok {
+			listed = builderTools
+		}
+		result := map[string]any{"tools": listed}
 		if stateless {
 			result["ttlMs"], result["cacheScope"] = 0, "private"
 		}
@@ -193,7 +287,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusOK, req.ID, codeInvalidParams, "Unknown tool: "+cleanName(p.Name))
 			return
 		}
-		result := s.call(r.Context(), r.Header.Get(ConversationHeader), tool, p.Arguments)
+		result := s.call(r.Context(), callerOf(r), tool, p.Arguments)
 		writeResult(w, req.ID, stateless, result)
 		return
 	}
@@ -329,7 +423,9 @@ var tools = []tool{
 		Name: "get_build_status",
 		Description: "Reads the project's newest build: its status (queued, running, succeeded, failed or cancelled, or " +
 			"none), the stage it is at, the step it builds (step 2 of 4: List your shop), its last ten progress " +
-			"lines, the app's live address and any error, in words the customer can read.",
+			"lines, the app's live address and any error, in words the customer can read. Where one run builds " +
+			"the steps after the first, each going live as it goes, step says the one it is at and how many are " +
+			"live, and live_steps counts them.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -390,13 +486,45 @@ const proposeDesignSchema = `{"type":"object","properties":{
 "html":{"type":"string","minLength":1,"maxLength":30000,"description":"The home screen as one HTML document, from <!doctype html> to </html>."}},
 "required":["name","idea","html"],"additionalProperties":false}`
 
+// builderTools are the builders' tools: next_task alone.
+var builderTools = []tool{
+	{
+		Name: "next_task",
+		Description: "Tells RAK what you just published and answers your next task: call it once each task's pull request " +
+			"is open, with published (its number and a line of what it did). It answers task: step (a step of SPEC.md to " +
+			"build), change (a change the owner asked for), fix (a release failed: its error is quoted), wait (RAK is still " +
+			"putting your last pull request live: call it again with {}), or done (end the run with your summary), and " +
+			"what_to_do, the task in words. It can take a few minutes: RAK puts the last task live before it gives the next.",
+		InputSchema: json.RawMessage(nextTaskSchema),
+	},
+}
+
+const nextTaskSchema = `{"type":"object","properties":{
+"published":{"type":"object","description":"The pull request you just opened for your task, if you opened one.","properties":{
+"pr":{"type":"integer","minimum":1,"description":"Its number."},
+"summary":{"type":"string","maxLength":600,"description":"What it did, in a line."}},
+"required":["pr"],"additionalProperties":false}},
+"additionalProperties":false}`
+
 func toolNamed(name string) (tool, bool) {
-	for _, t := range tools {
-		if t.Name == name {
-			return t, true
+	for _, list := range [][]tool{tools, builderTools} {
+		for _, t := range list {
+			if t.Name == name {
+				return t, true
+			}
 		}
 	}
 	return tool{}, false
+}
+
+// isBuilderTool says a tool is the builders'.
+func isBuilderTool(t tool) bool {
+	for _, b := range builderTools {
+		if b.Name == t.Name {
+			return true
+		}
+	}
+	return false
 }
 
 // result is a tool call's answer: its JSON as text, or a sentence as an error.
@@ -421,7 +549,29 @@ func refusal(sentence string) map[string]any {
 
 const unreadable = "RAK could not read the project just now. Try again in a moment."
 
-func (s *server) call(ctx context.Context, conversation string, t tool, raw json.RawMessage) map[string]any {
+// The refusals of a tool called by the wrong agent.
+const (
+	NotTheBuilders = "rak_next_task is a builder's tool: RAK's builders of an app call it, and no one else."
+	NotThePlanners = "This tool is the planner's: a builder has rak_next_task alone."
+)
+
+func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage) map[string]any {
+	slug, builder := c.builder()
+	switch {
+	case isBuilderTool(t) && !builder:
+		return refusal(NotTheBuilders)
+	case isBuilderTool(t):
+		args := map[string]any{}
+		if len(bytes.TrimSpace(raw)) > 0 && string(bytes.TrimSpace(raw)) != "null" {
+			if json.Unmarshal(raw, &args) != nil {
+				return refusal("The tool's arguments are not a JSON object.")
+			}
+		}
+		return s.nextTask(ctx, c, slug, args)
+	case builder:
+		return refusal(NotThePlanners)
+	}
+	conversation := c.conversation
 	if conversation == "" {
 		return refusal(NotOurs)
 	}
@@ -524,8 +674,20 @@ type buildView struct {
 	Status string `json:"status"`
 	Stage  string `json:"stage"`
 	Step   string `json:"step,omitempty"`
-	PRURL  string `json:"pr_url"`
-	Error  string `json:"error"`
+	// LiveSteps is how many of the spec's steps are live, for a build of
+	// several in one run (kind steps).
+	LiveSteps int    `json:"live_steps,omitempty"`
+	PRURL     string `json:"pr_url"`
+	Error     string `json:"error"`
+}
+
+// liveSteps is how many steps a steps build has put live, with the steps
+// before its first.
+func liveSteps(b store.Build) int {
+	if b.Kind != store.BuildSteps {
+		return 0
+	}
+	return max(b.LiveThrough, b.FirstStep-1)
 }
 
 type changeView struct {
@@ -595,7 +757,7 @@ func (s *server) getProject(ctx context.Context, p store.Project) map[string]any
 			return refusal(unreadable)
 		}
 		out["build"] = buildView{Kind: string(b.Kind), Status: string(b.Status), Stage: string(b.Stage), Step: step,
-			PRURL: b.PRURL, Error: b.Error}
+			LiveSteps: liveSteps(b), PRURL: b.PRURL, Error: b.Error}
 	}
 	ch, err := s.store.LatestChange(ctx, p.ID)
 	switch {
@@ -629,7 +791,49 @@ func (s *server) stepWords(ctx context.Context, b store.Build) (string, error) {
 	if b.Step <= len(spec.Steps) {
 		words += ": " + spec.Steps[b.Step-1].Title
 	}
-	return words, nil
+	if b.Kind != store.BuildSteps {
+		return words, nil
+	}
+	return stepsRunWords(b, spec, words), nil
+}
+
+// stepsRunWords is what a steps build is doing, words its step: one run
+// builds its steps, each live as it goes, so it says the task it is at and
+// how many steps are live.
+func stepsRunWords(b store.Build, spec store.Spec, words string) string {
+	total, live := spec.StepCount(), liveSteps(b)
+	span := fmt.Sprintf("steps %d to %d", b.FirstStep, total)
+	if b.FirstStep >= total {
+		span = fmt.Sprintf("step %d", total)
+	}
+	liveWords := fmt.Sprintf("steps 1 to %d are live", live)
+	switch {
+	case live >= total:
+		liveWords = fmt.Sprintf("all %d steps are live", total)
+	case live == 1:
+		liveWords = "step 1 is live"
+	}
+	run := fmt.Sprintf("one run builds %s, and %s", span, liveWords)
+	ended := b.Status != store.BuildQueued && b.Status != store.BuildRunning
+	changing := b.Task == store.TaskChange || (b.Task == store.TaskFix && b.TaskChangeID != "")
+	switch {
+	case ended && b.Status == store.BuildSucceeded, !ended && b.Task == "":
+		if live >= total {
+			return fmt.Sprintf("all %d steps are live; the run has ended or is ending", total)
+		}
+		return fmt.Sprintf("%s; the run has ended, and the next goes on from step %d", liveWords, live+1)
+	case ended && changing:
+		return fmt.Sprintf("a change the customer accepted, which did not go live (%s)", run)
+	case ended:
+		return fmt.Sprintf("%s, which did not go live (%s)", words, run)
+	case changing && live >= total:
+		return fmt.Sprintf("a change the customer accepted (%s)", run)
+	case changing:
+		return fmt.Sprintf("a change the customer accepted, before %s (%s)", words, run)
+	case b.Task == store.TaskFix:
+		return fmt.Sprintf("fixing the release of %s (%s)", words, run)
+	}
+	return fmt.Sprintf("%s (%s)", words, run)
 }
 
 type eventView struct {
@@ -663,6 +867,10 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 		return refusal(unreadable)
 	}
 	out["status"], out["stage"], out["events"], out["step"] = string(b.Status), string(b.Stage), views, step
+	if b.Kind == store.BuildSteps {
+		// The steps it has put live, with the steps before its first.
+		out["live_steps"] = liveSteps(b)
+	}
 	if b.Error != "" {
 		out["error"] = b.Error
 	}

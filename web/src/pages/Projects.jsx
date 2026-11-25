@@ -166,7 +166,7 @@ export default function Projects() {
           </span>
           <h2>No projects yet</h2>
           <p className="muted">
-            Start one and tell the planner what your business needs. It asks what it must know, then writes a plan for you to
+            Start one and tell the planner what you need. It asks what it must know, then writes a plan for you to
             approve.
           </p>
           <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>

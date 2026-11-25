@@ -23,13 +23,18 @@ export function humanize(word) {
 /**
  * The build's steps as a customer reads them. Each step covers one or more of
  * the orchestrator's stages (store.BuildStage, in order).
+ *
+ * The app's hosting (its database, its images) is set up in the background
+ * from the start, while the builder writes: the builder is released on its
+ * own, in about a minute, so the wait before writing is the builder's alone.
+ * The hosting is waited for only at the end, in "Putting it live".
  */
 export const BUILD_STEPS = [
   { key: 'repository', label: 'Making your repository', stages: ['repo'] },
-  { key: 'hosting', label: 'Setting up hosting', stages: ['app', 'builder'] },
+  { key: 'builder', label: 'Getting the builder ready', stages: ['app', 'builder'] },
   { key: 'writing', label: 'Writing your app', stages: ['go', 'run'] },
   { key: 'checking', label: 'Checking it', stages: ['pull_request', 'merge'] },
-  { key: 'publishing', label: 'Publishing', stages: ['release'] },
+  { key: 'live', label: 'Putting it live', stages: ['release'] },
   { key: 'testing', label: 'Testing it live', stages: ['smoke'] },
 ];
 
@@ -100,20 +105,72 @@ export function stepLabel(build, spec) {
   return `Step ${n} of ${steps.length}${title ? `: ${title}` : ''}`;
 }
 
+/**
+ * A build of the steps after the first in one run (kind steps): its run
+ * builds them task by task, each live as it goes. `task` is what it is at:
+ * a step (`step`), a change the owner accepted meanwhile (`change`, with
+ * `task_change_id`), or a fix of a release that failed (`fix`); none once
+ * nothing is left.
+ */
+export function isStepsRun(build) {
+  return Boolean(build) && build.kind === 'steps';
+}
+
+/** Whether a build makes a change: a change build, a fix of one, or a steps run at one. */
+export function buildsChange(build) {
+  if (!build) return false;
+  if (build.kind === 'change' || (build.kind === 'fix' && build.change_id)) return true;
+  return isStepsRun(build) && (build.task === 'change' || (build.task === 'fix' && Boolean(build.task_change_id)));
+}
+
+/** Whether a build fixes a release that failed: a fix build, or a steps run at a fix. */
+export function buildsFix(build) {
+  return Boolean(build) && (build.kind === 'fix' || (isStepsRun(build) && build.task === 'fix'));
+}
+
+/** How many of the plan's steps a steps run has put live, with those before its first. */
+export function liveStepsOf(build) {
+  if (!isStepsRun(build)) return 0;
+  return Math.max(Number(build.live_through) || 0, (Number(build.first_step) || 0) - 1);
+}
+
+/**
+ * A steps run in words: "One run builds steps 2 to 4; step 1 of 4 is live."
+ * "" for any other build, or a plan with no steps.
+ */
+export function stepsRunLine(build, spec) {
+  const steps = specSteps(spec);
+  if (!isStepsRun(build) || !steps.length) return '';
+  const total = steps.length;
+  const first = Number(build.first_step) || stepOfBuild(build);
+  const span = first >= total ? `step ${total}` : `steps ${first} to ${total}`;
+  const live = liveStepsOf(build);
+  let liveWords = `steps 1 to ${live} of ${total} are live`;
+  if (live >= total) liveWords = `all ${total} steps are live`;
+  else if (live === 1) liveWords = `step 1 of ${total} is live`;
+  return `One run builds ${span}; ${liveWords}.`;
+}
+
 /** A build's kind (store.BuildKind) as the title of its progress. */
 export function buildTitle(build, spec) {
   const step = stepLabel(build, spec);
+  const fixing = (s) => `Fixing ${s.charAt(0).toLowerCase()}${s.slice(1)}`;
   switch (build?.kind) {
     case 'change':
       return 'Making your change';
     case 'fix':
-      return step ? `Fixing ${step.charAt(0).toLowerCase()}${step.slice(1)}` : 'Fixing your app';
+      return step ? fixing(step) : 'Fixing your app';
+    case 'steps':
+      // The step, change or fix its run is at now.
+      if (buildsChange(build)) return build.task === 'fix' ? 'Fixing your change' : 'Making your change';
+      if (build.task === 'fix') return step ? fixing(step) : 'Fixing your app';
+      return step || 'Building your app';
     default:
       return step || 'Building your app';
   }
 }
 
-const BUILDS_A_STEP = new Set(['initial', 'step', 'fix']);
+const BUILDS_A_STEP = new Set(['initial', 'step', 'fix', 'steps']);
 
 /**
  * Where each of the spec's steps is: live (a build of it, or of a later one,
@@ -125,12 +182,16 @@ const BUILDS_A_STEP = new Set(['initial', 'step', 'fix']);
 export function stepsProgress(spec, builds = [], active = null) {
   const steps = specSteps(spec);
   if (!steps.length) return null;
-  const ofSteps = (b) => b && BUILDS_A_STEP.has(b.kind) && stepOfBuild(b) > 0 && !isBackgroundBuild(b);
+  // A build of a step, or a steps run at one (not at a change).
+  const ofSteps = (b) => b && BUILDS_A_STEP.has(b.kind) && stepOfBuild(b) > 0 && !isBackgroundBuild(b) && !buildsChange(b);
   let live = 0;
-  for (const b of builds) {
-    if (b.status === 'succeeded' && ofSteps(b)) live = Math.max(live, stepOfBuild(b));
+  for (const b of [...builds, active]) {
+    if (!b) continue;
+    // A steps run's steps are live as it puts each live, whatever it is at now.
+    if (isStepsRun(b)) live = Math.max(live, liveStepsOf(b));
+    else if (b.status === 'succeeded' && ofSteps(b)) live = Math.max(live, stepOfBuild(b));
   }
-  const building = isActiveBuild(active) && ofSteps(active) ? stepOfBuild(active) : 0;
+  const building = isActiveBuild(active) && ofSteps(active) && (!isStepsRun(active) || active.task) ? stepOfBuild(active) : 0;
   let failed = 0;
   if (!isActiveBuild(active)) {
     const newest = [...builds].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];

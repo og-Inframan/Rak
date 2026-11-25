@@ -29,6 +29,12 @@ func main() {
 }
 
 func run(ctx context.Context, log *slog.Logger) error {
+	// Who may use the admin page: its PIN, or the staff who sign in. Wrong
+	// settings stop the app here, saying what is wrong.
+	guard, err := admin.FromSettings(os.Getenv("ADMIN_PIN"), os.Getenv("ADMIN_STAFF"))
+	if err != nil {
+		return err
+	}
 	pool, err := db.Open(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
@@ -38,7 +44,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 	// answers: the api serves meanwhile, and /api/health says how it stands.
 	state := db.MigrateInBackground(ctx, pool, log)
 
-	app := &App{Pool: pool, DB: state, Admin: admin.New(os.Getenv("ADMIN_PIN")), Log: log}
+	app := &App{Pool: pool, DB: state, Admin: guard, Log: log}
 	mux := app.Routes()
 	// Sign-in (with Google, or a code sent to a phone) and image uploads,
 	// through RAK Kit: its routes are under /api/auth and /api/uploads.

@@ -50,15 +50,15 @@ function Preview() {
 
 export default function Landing() {
   useEffect(() => {
-    document.title = 'RAK — the app your business needs';
+    document.title = 'RAK — the app you need, built for you';
   }, []);
 
   return (
     <Page className="landing">
       <section className="hero" aria-labelledby="hero-title">
         <div className="hero-copy">
-          <p className="eyebrow">Apps for small businesses</p>
-          <h1 id="hero-title">The app your business needs, built for you.</h1>
+          <p className="eyebrow">Apps for your business, club or idea</p>
+          <h1 id="hero-title">The app you need, built for you.</h1>
           <p className="lede">
             Describe it in a conversation. RAK writes the plan, builds a real app with its own database, and puts it live at its
             own address.

@@ -12,6 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// MaxConns is the most connections one api process holds.
+const MaxConns = 4
+
 // Open is the pool of the database at url (DATABASE_URL, which Inframan sets
 // from the app's connection to its Postgres). It connects as it is used, so
 // a database still starting does not stop the app from starting.
@@ -20,7 +23,9 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("DATABASE_URL is not a connection string Postgres takes: %w", err)
 	}
-	cfg.MaxConns = 10
+	// The database takes 20 connections in all, shared by every api process
+	// (two or more at once: .rak/platform.md).
+	cfg.MaxConns = MaxConns
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	return pgxpool.NewWithConfig(ctx, cfg)
 }

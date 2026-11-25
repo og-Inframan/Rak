@@ -38,6 +38,24 @@ func TestTheMemoryStoreKeepsTheStoresRules(t *testing.T) {
 		t.Errorf("slugs are %q and %q", p1.Slug, p2.Slug)
 	}
 
+	// A project is named from its plan while it has no repository, its slug
+	// as Postgres makes one; kept once its repository is made.
+	named, err := st.RenameProjectSlug(ctx, p2.ID, "Snip & Shine")
+	if err != nil || named.Name != "Snip & Shine" || !store.SlugHasBase(named.Slug, "snip-shine") {
+		t.Errorf("named %+v, %v", named, err)
+	}
+	if again, _ := st.RenameProjectSlug(ctx, p2.ID, "Snip  & Shine"); again.Slug != named.Slug {
+		t.Errorf("named again %q, was %q", again.Slug, named.Slug)
+	}
+	named.RepoFullName = "rak-apps/" + named.Slug
+	_ = st.UpdateProject(ctx, named)
+	if _, err := st.RenameProjectSlug(ctx, p2.ID, "Glam"); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("a project with its repository renamed: %v", err)
+	}
+	if _, err := st.RenameProjectSlug(ctx, "nope", "Glam"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("no project: %v", err)
+	}
+
 	// Specs: a later proposal supersedes; only the newest is accepted, once.
 	s1, _ := st.ProposeSpec(ctx, p1.ID, "One", "s", "m", nil)
 	if p, _ := st.Project(ctx, p1.ID); p.Status != store.ProjectSpecProposed {

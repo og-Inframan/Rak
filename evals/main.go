@@ -106,7 +106,7 @@ func run(ctx context.Context, o options, stdout io.Writer) error {
 		return nil
 	}
 	if !o.approve {
-		return fmt.Errorf("a run builds %d apps on Inframan and GitHub and costs about $%.0f (each run of a builder may spend up to $15): "+
+		return fmt.Errorf("a run builds %d apps on Inframan and GitHub and costs about $%.0f (a run of a builder may spend up to $8 on step 1 and $20 on the steps after it): "+
 			"pass --approve-spend once a person has approved it, or --dry-run to check the briefs alone",
 			len(briefs), costPerBrief*float64(len(briefs)))
 	}
@@ -198,10 +198,15 @@ func evaluate(ctx context.Context, o options, briefs []Brief, st *memStore, eng 
 			defer logFile.Close()
 			r := &runner{st: st, user: user, runID: runID, poll: o.poll, timeout: o.timeout, now: time.Now, log: logFile}
 			results[i] = r.one(ctx, b)
-			if results[i].AppID != "" && !o.keep {
+			// Both of the eval's applications, the app's and the builder's,
+			// are stopped.
+			for _, appID := range []string{results[i].AppID, results[i].BuilderAppID} {
+				if appID == "" || o.keep {
+					continue
+				}
 				stopCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
-				if err := platform.Deactivate(stopCtx, results[i].AppID); err != nil {
-					fmt.Fprintf(logFile, "deactivating %s: %v\n", results[i].AppID, err)
+				if err := platform.Deactivate(stopCtx, appID); err != nil {
+					fmt.Fprintf(logFile, "deactivating %s: %v\n", appID, err)
 				}
 				cancel()
 			}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answersOf, fromSaved, orderTurns, readCards } from './transcript.js';
+import { answersOf, fromSaved, mergeNotices, newestID, orderTurns, readCards } from './transcript.js';
 import { choiceReply, designCard, message, palettesCard, questionsCard } from '../../test/helpers.jsx';
 
 const items = (messages) => messages.map((m) => fromSaved(m, 'assistant'));
@@ -69,5 +69,44 @@ describe('what the cards can do', () => {
       { question_id: 'who', choices: [], other: 'Tourists' },
       { question_id: 'what', choices: [], other: '' },
     ]);
+  });
+});
+
+describe("RAK's notices in the transcript", () => {
+  const notice = (id) => message(id, { kind: 'notice', text: `Notice ${id}`, data: { event: 'live' } });
+
+  it('are no planner words: a card before a notice still goes under the words', () => {
+    const saved = items([
+      message(1, { role: 'user', text: 'Make it blue' }),
+      questionsCard(2),
+      notice(3),
+      message(4, { text: 'A question first.' }),
+    ]);
+    expect(ids(orderTurns(saved))).toEqual([1, 3, 4, 2]);
+    // A turn of a notice alone keeps it.
+    expect(ids(orderTurns(items([message(1, { role: 'user', text: 'Hi' }), notice(2)])))).toEqual([1, 2]);
+  });
+
+  it('go where a reload would put them, once each', () => {
+    const shown = orderTurns(
+      items([message(10, { role: 'user', text: 'Go on' }), questionsCard(11), questionsCard(13), message(14, { text: 'Two questions.' })]),
+    );
+    expect(ids(shown)).toEqual([10, 14, 11, 13]);
+    // Kept as the planner answered, and after it.
+    const merged = mergeNotices(shown, [notice(15), notice(12), notice(12), message(16, { text: 'not a notice' })]);
+    expect(ids(merged)).toEqual([10, 12, 14, 11, 13, 15]);
+    const reloaded = orderTurns(items([10, 11, 12, 13, 14, 15].map((id) => [...shown, ...merged].find((x) => x.id === id))));
+    expect(ids(reloaded)).toEqual(ids(merged));
+    // Shown already: the same list.
+    expect(mergeNotices(merged, [notice(12), notice(15)])).toBe(merged);
+    // Before the customer's message being sent, which is kept after it.
+    const sending = [...merged, { key: 'local-1', role: 'user', kind: 'text', text: 'And red?', pending: true }];
+    expect(mergeNotices(sending, [notice(16)]).map((x) => x.id ?? 'sending')).toEqual([10, 12, 14, 11, 13, 15, 16, 'sending']);
+    expect(mergeNotices(null, [notice(1)])).toBe(null);
+  });
+
+  it('are read after the newest message the page has', () => {
+    expect(newestID([message(3), message(9), message(4)])).toBe(9);
+    expect(newestID([])).toBe(0);
   });
 });

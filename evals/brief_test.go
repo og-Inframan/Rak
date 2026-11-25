@@ -77,6 +77,25 @@ func TestThePlannerAndTheBuilderAgreeOnTheSpec(t *testing.T) {
 	}
 }
 
+// The staff can sign in to the admin page by Google or a phone code, in place
+// of a PIN.
+func TestABriefWhoseStaffSignInIsTaken(t *testing.T) {
+	good, err := os.ReadFile(filepath.Join("briefs", "bakery", "SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, staff := range []string{
+		"Staff: Asha — asha.bakes@gmail.com (owner)",
+		"Staff: Ravi — +91 98765 43210",
+		"Staff:\n- Asha — asha.bakes@gmail.com (owner)\n- Ravi — +91 98765 43210",
+	} {
+		spec := strings.Replace(string(good), "PIN: 284619", "Access: Sign-in\n"+staff, 1)
+		if _, p := ParseBrief("bakery", spec); len(p) > 0 {
+			t.Errorf("a brief whose staff sign in (%q) was refused: %v", staff, p)
+		}
+	}
+}
+
 func TestABriefThatIsNoSpecIsRefused(t *testing.T) {
 	_, problems := ParseBrief("Bad Name", "Bakery\n\n## Overview\nToo short.\n\n## Pages\n### Home\nno lines\n")
 	got := strings.Join(problems, "\n")
@@ -112,6 +131,9 @@ func TestABriefThatIsNoSpecIsRefused(t *testing.T) {
 		},
 		"two Overviews":  func(s string) string { return s + "\n## Overview\nAgain.\n" },
 		"unknown header": func(s string) string { return strings.Replace(s, "## Look and feel", "## Style", 1) },
+		"sign-in with no one": func(s string) string {
+			return strings.Replace(s, "PIN: 284619", "Access: Sign-in\nStaff: the owner", 1)
+		},
 	} {
 		if _, p := ParseBrief("bakery", mutate(string(good))); len(p) == 0 {
 			t.Errorf("a brief with %s was taken", name)

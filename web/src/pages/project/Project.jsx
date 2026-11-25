@@ -32,7 +32,7 @@ function PastBuild({ projectId, build }) {
   );
 }
 
-function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onBuildFinished, specRef, changeRef }) {
+function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onBuildFinished, onBuildProgress, specRef, changeRef }) {
   const { project, spec, change } = data;
   const build = currentBuild(data);
   const active = isActiveBuild(build);
@@ -58,6 +58,7 @@ function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onB
           build={build}
           spec={spec}
           onFinished={onBuildFinished}
+          onProgress={onBuildProgress}
           title={failed ? 'How far it got' : undefined}
         />
       ) : null}
@@ -176,6 +177,32 @@ export default function ProjectPage() {
 
   const refresh = useCallback(() => load({ quiet: true }), [load]);
 
+  // A build that ended is told in the chat by RAK: the chat looks for it.
+  const [noticeNudge, setNoticeNudge] = useState(0);
+  const onBuildFinished = useCallback(() => {
+    refresh();
+    setNoticeNudge((n) => n + 1);
+  }, [refresh]);
+
+  // One run builds the steps after the first: each step it puts live shows
+  // on the page at once, and its notice in the chat.
+  const onBuildProgress = useCallback(
+    (build) => {
+      setData((d) =>
+        d && build
+          ? {
+              ...d,
+              build: d.build?.id === build.id ? build : d.build,
+              builds: d.builds.map((b) => (b.id === build.id ? build : b)),
+            }
+          : d,
+      );
+      refresh();
+      setNoticeNudge((n) => n + 1);
+    },
+    [refresh],
+  );
+
   const onSpec = useCallback((spec) => {
     setData((d) =>
       d
@@ -288,6 +315,8 @@ export default function ProjectPage() {
   const { project } = data;
   const status = projectStatus(project.status);
   const live = safeHref(project.live_url);
+  const building = currentBuild(data);
+  const watchNotices = isActiveBuild(building) && !isBackgroundBuild(building);
 
   return (
     <Page wide className="project-page">
@@ -321,6 +350,8 @@ export default function ProjectPage() {
           onBackgroundBuild={onBuildStarted}
           onBuildStarted={onBuildStarted}
           onCards={onCards}
+          watchNotices={watchNotices}
+          noticeNudge={noticeNudge}
         />
         <aside className="project-state" id="project-state" aria-label="Your app">
           {refreshError ? <ErrorNote error={refreshError} title="This may be out of date." onRetry={refresh} compact /> : null}
@@ -330,7 +361,8 @@ export default function ProjectPage() {
             onShow={onShow}
             onBuildStarted={onBuildStarted}
             onChangeWaiting={onChangeWaiting}
-            onBuildFinished={refresh}
+            onBuildFinished={onBuildFinished}
+            onBuildProgress={onBuildProgress}
             specRef={specRef}
             changeRef={changeRef}
           />

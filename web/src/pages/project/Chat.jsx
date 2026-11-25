@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { buildWithDesign, choosePalette, getMessages, sendAnswers, sendMessage } from '../../api/rak.js';
+import { buildWithDesign, choosePalette, getMessages, getMessagesAfter, sendAnswers, sendMessage } from '../../api/rak.js';
 import { isAbort } from '../../api/client.js';
 import Icon from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
@@ -9,9 +9,18 @@ import { DesignCard, DesignRow, DesignViewer } from './cards/DesignCards.jsx';
 import PalettesCard from './cards/PalettesCard.jsx';
 import QuestionsCard from './cards/QuestionsCard.jsx';
 import { AnswersReply, ChoiceReply } from './cards/Replies.jsx';
-import { fromSaved, isCard, nextKey, orderTurns, readCards } from './transcript.js';
+import Notice from './Notice.jsx';
+import { fromSaved, isCard, isNotice, mergeNotices, newestID, nextKey, orderTurns, readCards } from './transcript.js';
 
 export const MESSAGE_MAX = 4000;
+
+/**
+ * How often the page looks for RAK's notices while a build runs, and how
+ * soon it looks once more after one ends (a notice of a failure can be kept
+ * a moment after the build reads as ended).
+ */
+export const NOTICE_POLL_MS = 10000;
+export const NOTICE_AGAIN_MS = 3000;
 
 const SUGGESTIONS = [
   'I run a bakery and want customers to order cakes online for collection.',
@@ -151,6 +160,12 @@ function ChatSkeleton() {
  *
  * The customer answers a card in the card: the answers, a palette or a design
  * are sent from there, an answer streaming in as a message's does.
+ *
+ * RAK's own notices (a step live, what is built next, a build that did not
+ * make it) are written as a build moves on, not in an answer: while
+ * `watchNotices` (a build runs) the chat looks for new ones every
+ * NOTICE_POLL_MS, and each time `noticeNudge` changes (a build ended) at
+ * once and NOTICE_AGAIN_MS later, and puts them in their place in time.
  */
 export default function Chat({
   projectId,
@@ -163,6 +178,8 @@ export default function Chat({
   onBackgroundBuild,
   onBuildStarted,
   onCards,
+  watchNotices = false,
+  noticeNudge = 0,
 }) {
   const [items, setItems] = useState(null);
   const [loadError, setLoadError] = useState(null);
@@ -189,17 +206,67 @@ export default function Chat({
     setDraftState(draftRef.current);
   }, []);
 
+  // The newest message read: the notices kept since are those after it.
+  const noticesAfter = useRef(null);
+
   const load = useCallback(async () => {
     setLoadError(null);
+    noticesAfter.current = null;
     try {
       const messages = await getMessages(projectId);
       setItems(orderTurns(messages.map((m) => fromSaved(m, 'assistant'))));
+      noticesAfter.current = newestID(messages);
       setDraft(null);
       stick.current = true;
     } catch (err) {
       setLoadError(err);
     }
   }, [projectId, setDraft]);
+
+  /** Reads the notices kept since the last read, and shows each once, in its place. */
+  const readNotices = useCallback(async () => {
+    if (noticesAfter.current == null) return; // the transcript is not read yet: it has them
+    const found = [];
+    try {
+      for (let page = 0; page < 5; page++) {
+        const { messages, more } = await getMessagesAfter(projectId, noticesAfter.current, { kind: 'notice' });
+        if (noticesAfter.current == null) return; // read again meanwhile
+        found.push(...messages);
+        noticesAfter.current = Math.max(noticesAfter.current, newestID(messages));
+        if (!more || !messages.length) break;
+      }
+    } catch {
+      // Looked for again at the next look.
+    }
+    const notices = found.filter(isNotice);
+    if (!notices.length) return;
+    setItems((list) => mergeNotices(list, notices));
+    setAnnounce(notices[notices.length - 1].text ?? '');
+  }, [projectId]);
+
+  // While a build runs, a look every so often.
+  useEffect(() => {
+    if (!watchNotices) return undefined;
+    let timer = null;
+    let stopped = false;
+    const tick = async () => {
+      await readNotices();
+      if (!stopped) timer = setTimeout(tick, NOTICE_POLL_MS);
+    };
+    timer = setTimeout(tick, NOTICE_POLL_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [watchNotices, readNotices]);
+
+  // A build ended: a look now, and once more a moment later.
+  useEffect(() => {
+    if (!noticeNudge) return undefined;
+    readNotices();
+    const timer = setTimeout(readNotices, NOTICE_AGAIN_MS);
+    return () => clearTimeout(timer);
+  }, [noticeNudge, readNotices]);
 
   useEffect(() => {
     setItems(null);
@@ -466,6 +533,7 @@ export default function Chat({
 
   const renderItem = (item) => {
     if (item.designs) return renderDesigns(item);
+    if (isNotice(item)) return <Notice key={item.key} item={item} />;
     if (isCard(item)) return renderCard(item);
     if (item.role === 'user') return <UserItem key={item.key} item={item} cards={cardData} />;
     if (item.role === 'tool') return <Step key={item.key} step={{ type: 'tool', summary: item.text }} />;
