@@ -299,9 +299,10 @@ export default function Chat({
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  // The newest is kept in view; an empty conversation's intro is read from its top.
   useLayoutEffect(() => {
     const el = logRef.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    if (el && stick.current && (items?.length || draft)) el.scrollTop = el.scrollHeight;
   }, [items, draft]);
 
   // The box grows with what is typed, up to a limit, then scrolls.

@@ -5067,6 +5067,10 @@ span.project-card-live {
   animation: tick var(--t-3) var(--ease);
 }
 
+.chip-mark .icon {
+  stroke-width: 2.8;
+}
+
 @keyframes tick {
   from {
     transform: scale(0.5);
