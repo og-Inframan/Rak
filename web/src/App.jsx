@@ -1,9 +1,13 @@
 import { Component, Suspense, lazy } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { AccountProvider } from './account/AccountContext.jsx';
 import { AuthProvider, RequireAuth, useAuth } from './auth/AuthContext.jsx';
 import { Header, Page } from './components/Layout.jsx';
 import { Button, ErrorNote, Skeleton } from './components/ui.jsx';
+import Account from './pages/Account.jsx';
+import Admin from './pages/Admin.jsx';
 import Landing from './pages/Landing.jsx';
+import Pricing from './pages/Pricing.jsx';
 import Projects from './pages/Projects.jsx';
 import SignIn from './pages/SignIn.jsx';
 
@@ -116,6 +120,23 @@ function Shell() {
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/signin" element={auth.status === 'loading' ? <PageLoading /> : <SignIn />} />
+              <Route path="/pricing" element={<Pricing />} />
+              <Route
+                path="/account"
+                element={
+                  <RequireAuth fallback={<PageLoading />}>
+                    <Account />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <RequireAuth fallback={<PageLoading />}>
+                    <Admin />
+                  </RequireAuth>
+                }
+              />
               <Route
                 path="/projects"
                 element={
@@ -147,7 +168,9 @@ function Shell() {
 export default function App() {
   return (
     <AuthProvider>
-      <Shell />
+      <AccountProvider>
+        <Shell />
+      </AccountProvider>
     </AuthProvider>
   );
 }

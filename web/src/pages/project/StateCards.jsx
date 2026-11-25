@@ -1,4 +1,6 @@
 import { forwardRef, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { usePlan } from '../../account/AccountContext.jsx';
 import { acceptChange } from '../../api/rak.js';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
@@ -190,12 +192,25 @@ export const ChangeCard = forwardRef(function ChangeCard(
   );
 });
 
+/**
+ * A build the orchestrator stopped for credits reads "out_of_credits: <its
+ * sentence>": the sentence, and that it is credits.
+ */
+export function creditsFailure(reason) {
+  const m = /^out_of_credits:\s*(.*)$/s.exec(String(reason || '').trim());
+  return m ? m[1] || 'There weren’t enough credits left to build.' : null;
+}
+
 /** What went wrong, in the backend's own words. */
 export function FailureCard({ project, build }) {
-  const reason = build?.error || project.error || 'The build stopped without saying why.';
+  const plan = usePlan();
+  const said = build?.error || project.error || 'The build stopped without saying why.';
+  const credits = creditsFailure(said);
+  const reason = credits ?? said;
   const live = Boolean(project.live_url) && project.status !== 'failed';
   let title = 'The build didn’t finish';
-  if (live) title = buildsChange(build) ? 'Your change didn’t go live' : 'The last build didn’t finish';
+  if (credits) title = 'The build needs more credits';
+  else if (live) title = buildsChange(build) ? 'Your change didn’t go live' : 'The last build didn’t finish';
   return (
     <Card className="failure-card" aria-labelledby="failure-title">
       <div className="card-head">
@@ -208,8 +223,15 @@ export function FailureCard({ project, build }) {
         {title}
       </h2>
       <blockquote className="failure-reason">{reason}</blockquote>
+      {credits && plan?.id !== 'pro' ? (
+        <Link to="/account" className="btn btn-primary btn-md failure-upgrade">
+          <span>Go Pro</span>
+        </Link>
+      ) : null}
       <p className="muted small">
-        {live
+        {credits
+          ? 'Nothing more is built for now. Once you have credits again, tell the planner, and it can start the build again.'
+          : live
           ? 'Your app is still live as it was before. Tell the planner what happened, and it can propose another change.'
           : 'Tell the planner what you’d like to do next. It can write a new plan, and you can build again.'}
       </p>

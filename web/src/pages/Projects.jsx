@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useAccount } from '../account/AccountContext.jsx';
 import { createProject, listProjects } from '../api/rak.js';
 import { Page } from '../components/Layout.jsx';
 import Dialog from '../components/Dialog.jsx';
@@ -7,6 +8,7 @@ import Icon from '../components/Icon.jsx';
 import IdeaCard from '../components/IdeaCard.jsx';
 import { Badge, Button, ErrorNote, Skeleton } from '../components/ui.jsx';
 import { displayURL, safeHref, timeAgo } from '../lib/format.js';
+import { projectLimit } from '../lib/plans.js';
 import { projectStatus } from '../lib/words.js';
 
 const NAME_MAX = 80;
@@ -54,6 +56,7 @@ export function startingWords(start, example) {
 
 function NewProjectDialog({ open, onClose, initialStart = null }) {
   const navigate = useNavigate();
+  const { reload: reloadAccount } = useAccount();
   const inputId = useId();
   const startName = useId();
   const input = useRef(null);
@@ -81,6 +84,7 @@ function NewProjectDialog({ open, onClose, initialStart = null }) {
     setError(null);
     try {
       const project = await createProject(trimmed);
+      reloadAccount();
       const draft = startingWords(start, example);
       navigate(`/projects/${encodeURIComponent(project.id)}`, draft ? { state: { draft } } : undefined);
     } catch (err) {
@@ -220,12 +224,24 @@ function ProjectsSkeleton() {
   );
 }
 
+/** New project, held while the plan's apps are all made, saying why. */
+function NewProjectButton({ limit, onClick, variant = 'primary', children = 'New project', describedBy }) {
+  return (
+    <Button variant={variant} icon={variant === 'primary' ? 'plus' : undefined} onClick={onClick} disabled={Boolean(limit)} aria-describedby={limit ? describedBy : undefined}>
+      {children}
+    </Button>
+  );
+}
+
 export default function Projects() {
   const [params, setParams] = useSearchParams();
+  const { account } = useAccount();
+  const limit = projectLimit(account);
+  const limitId = useId();
   const [projects, setProjects] = useState(null);
   const [error, setError] = useState(null);
   // Opened from the landing's "Start from what you have": the box opens on it.
-  const [creating, setCreating] = useState(() => params.get('start') === 'have');
+  const [creating, setCreating] = useState(() => params.get('start') === 'have' && !limit);
   const [initialStart, setInitialStart] = useState(() => (params.get('start') === 'have' ? 'have' : null));
 
   useEffect(() => {
@@ -233,6 +249,7 @@ export default function Projects() {
   }, [params, setParams]);
 
   const startNew = (from = null) => {
+    if (limit) return;
     setInitialStart(from);
     setCreating(true);
   };
@@ -258,9 +275,14 @@ export default function Projects() {
           <h1>Projects</h1>
           <p className="muted">Each project is one app: its conversation, its plan and the app itself.</p>
         </div>
-        <Button variant="primary" icon="plus" onClick={() => startNew()}>
-          New project
-        </Button>
+        <div className="page-head-action">
+          <NewProjectButton limit={limit} describedBy={limitId} onClick={() => startNew()} />
+          {limit ? (
+            <p id={limitId} className="limit-note">
+              {limit.words} {limit.upgrade ? <Link to="/account">{limit.upgrade}</Link> : null}
+            </p>
+          ) : null}
+        </div>
       </div>
 
       {error ? (
@@ -278,12 +300,10 @@ export default function Projects() {
             approve.
           </p>
           <div className="empty-actions">
-            <Button variant="primary" icon="plus" onClick={() => startNew()}>
-              New project
-            </Button>
-            <Button variant="ghost" onClick={() => startNew('have')}>
+            <NewProjectButton limit={limit} describedBy={limitId} onClick={() => startNew()} />
+            <NewProjectButton limit={limit} describedBy={limitId} variant="ghost" onClick={() => startNew('have')}>
               Not sure? Start from what you have
-            </Button>
+            </NewProjectButton>
           </div>
         </div>
       ) : (

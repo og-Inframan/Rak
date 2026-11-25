@@ -1,0 +1,165 @@
+// Plans and credits in words (docs/plans/plans-and-credits.md). The numbers are
+// the api's (GET /api/plans, GET /api/account); this only says them.
+
+/**
+ * Where "Write to us" goes while RAK takes no payments yet, and for Done for
+ * you's questions. Change it here; nothing else names it.
+ */
+export const RAK_EMAIL = 'hello@inframan.cloud';
+
+/** A mailto link to RAK, with a subject. */
+export function writeToUs(subject = 'RAK plans') {
+  return `mailto:${RAK_EMAIL}?subject=${encodeURIComponent(subject)}`;
+}
+
+const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+
+/** A small whole number as a word ("five"); larger ones as digits. */
+export function numberWord(n) {
+  return Number.isInteger(n) && n >= 0 && n < NUMBERS.length ? NUMBERS[n] : String(n);
+}
+
+function capital(s) {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+/** "a month", "a year", "for 3 months". */
+export function periodWords(months) {
+  if (months === 1) return 'a month';
+  if (months === 12) return 'a year';
+  return `for ${months} months`;
+}
+
+/** A product's price as the pricing page says it: "₹499 + GST a month", "₹4,999 + GST, once". */
+export function priceWords(product) {
+  if (!product) return '';
+  const price = product.price_words || rupees(product.price_paise);
+  if (product.one_time) return `${price} + GST, once`;
+  return `${price} + GST ${periodWords(product.months)}`;
+}
+
+/** Paise as rupees with Indian grouping: "₹1,760", "₹2,076.80". */
+export function rupees(paise) {
+  const n = Number(paise) || 0;
+  const whole = Math.trunc(n / 100);
+  const rest = Math.abs(n % 100);
+  const grouped = whole.toLocaleString('en-IN');
+  return rest ? `₹${grouped}.${String(rest).padStart(2, '0')}` : `₹${grouped}`;
+}
+
+/** A plan's monthly credits: "8 credits a month". */
+export function monthlyCredits(plan) {
+  const n = Number(plan?.monthly_credits) || 0;
+  return `${n} credit${n === 1 ? '' : 's'} a month`;
+}
+
+/**
+ * What a plan gives, one line each, keyed so a card can leave out what the
+ * plan before it gives already. Only what the plan's numbers say.
+ */
+export function planFeatures(plan) {
+  if (!plan) return [];
+  const out = [];
+  out.push(
+    plan.agents === 'full'
+      ? { key: 'ai-full', text: 'The best AI, to plan and build it' }
+      : { key: 'ai-lite', text: 'A first working version, made with lighter AI' },
+  );
+  const designs = Number(plan.designs) || 1;
+  if (designs > 1) out.push({ key: `designs-${designs}`, text: `${capital(numberWord(designs))} designs to pick from` });
+  const steps = Number(plan.max_steps) || 1;
+  if (steps > 1) out.push({ key: `steps-${steps}`, text: `An app built step by step, in up to ${numberWord(steps)} steps` });
+  const apps = Number(plan.max_projects) || 1;
+  out.push({ key: `apps-${apps}`, text: apps === 1 ? 'One app' : `Up to ${numberWord(apps)} apps` });
+  out.push(
+    plan.hosting === 'scale_to_zero'
+      ? { key: 'sleeps', text: 'Sleeps when nobody visits, and wakes on the next visit' }
+      : { key: 'always-on', text: 'Always on' },
+  );
+  out.push({ key: 'google', text: 'Google sign-in for your customers' });
+  out.push(
+    plan.phone_codes
+      ? { key: 'sms', text: 'Phone sign-in codes by SMS' }
+      : { key: 'test-numbers', text: 'Phone sign-in with test numbers you set' },
+  );
+  return out;
+}
+
+/**
+ * A plan's card: every line for the first plan; for each after it, the lines
+ * the plan before it doesn't give, under "Everything in Free, and:".
+ * @returns {{ before: string | null, lines: string[] }}
+ */
+export function planLines(plan, previous = null) {
+  const lines = planFeatures(plan);
+  if (!previous) return { before: null, lines: lines.map((l) => l.text) };
+  const had = new Set(planFeatures(previous).map((l) => l.key));
+  return { before: `Everything in ${previous.name}, and:`, lines: lines.filter((l) => !had.has(l.key)).map((l) => l.text) };
+}
+
+/** A date as RAK says it, in India's time: "2 January", with the year when it isn't this year's. */
+export function dayWords(value, now = new Date()) {
+  const d = value instanceof Date ? value : new Date(value);
+  if (!value || Number.isNaN(d.getTime())) return '';
+  const opts = { day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' };
+  const year = (x) => new Intl.DateTimeFormat('en-IN', { year: 'numeric', timeZone: 'Asia/Kolkata' }).format(x);
+  if (year(d) !== year(now)) opts.year = 'numeric';
+  return new Intl.DateTimeFormat('en-IN', opts).format(d);
+}
+
+/** A number of credits as one decimal, rounded down, as RAK shows a balance: "6.4". */
+export function creditsWords(credits) {
+  const n = Number(credits);
+  if (!Number.isFinite(n)) return '0.0';
+  const whole = Math.floor(n * 10) / 10;
+  if (whole === 0 && n < 0) return '-0.1';
+  return whole.toFixed(1);
+}
+
+/**
+ * What one entry spent, in words: "0.4 credits", "under 0.1 credits"; an entry
+ * that gave credits (an admin's) reads "5.0 credits given".
+ */
+export function chargeWords(credits) {
+  const n = Number(credits) || 0;
+  if (n < 0) {
+    const given = Math.abs(n);
+    return `${given < 0.1 ? 'under 0.1' : given.toFixed(1)} credits given`;
+  }
+  if (n === 0) return 'nothing';
+  if (n < 0.1) return 'under 0.1 credits';
+  const one = (Math.round(n * 10) / 10).toFixed(1);
+  return `${one} credit${one === '1.0' ? '' : 's'}`;
+}
+
+/** "6.4 credits", "1.0 credit". */
+export function creditsLabel(words) {
+  return `${words} credit${words === '1.0' ? '' : 's'}`;
+}
+
+/** A plan's name by its id, from a list of plans; the id in words otherwise. */
+export function planName(id, plans = []) {
+  const found = plans.find((p) => p.id === id);
+  if (found) return found.name;
+  if (id === 'go_live') return 'Go Live';
+  if (id === 'pro') return 'Pro';
+  if (id === 'free') return 'Free';
+  return id ? capital(String(id).replace(/_/g, ' ')) : '';
+}
+
+/**
+ * Why New project can't be pressed, or null when it can: the plan's limit of
+ * apps is reached (a plan lowered keeps the projects already made, and makes
+ * no more). `upgrade` is what Pro would give, for a plan below it.
+ * @returns {{ words: string, upgrade: string | null } | null}
+ */
+export function projectLimit(account) {
+  const count = Number(account?.projects?.count);
+  const max = Number(account?.projects?.max);
+  if (!Number.isFinite(count) || !Number.isFinite(max) || max <= 0 || count < max) return null;
+  const name = account?.plan?.name || 'Your plan';
+  const room = max === 1 ? 'one app' : `${numberWord(max)} apps`;
+  const upgrade = account?.plan?.id === 'pro' ? null : 'Go Pro for up to five.';
+  if (count > max) return { words: `${name} has room for ${room}, and you have ${numberWord(count)} from before.`, upgrade };
+  return { words: `${name} has room for ${room}, and you have ${max === 1 ? 'it' : 'them'}.`, upgrade };
+}

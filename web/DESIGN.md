@@ -263,7 +263,12 @@ Soft, friendly corners, rounder as things get bigger: 10px for small controls, 1
 - **Error:** brick words under the field; the field keeps its shape.
 
 ### Navigation
-- **Style:** a 64px header with the lit RAK mark, Projects, the theme toggle and the person's initials; transparent over the landing's garland, solid on the night elsewhere. On a phone it keeps the same pieces, closer together.
+- **Style:** a 64px header with the lit RAK mark, Projects and Pricing, the credits left (a small lit bulb and "6.4 credits", which opens the account; its bulb is off at none), the theme toggle and the person's initials; transparent over the landing's garland, solid on the night elsewhere. On a phone, signed in, it keeps the mark, the credits, the toggle and the initials, and Projects and Pricing move into the initials' menu.
+
+### Plans and credits
+- **Plan cards:** stalls side by side (one column on a phone, two from 640px, four from 1100px): the plan's name in Bodoni, its price large with "+ GST a month" small beside it, its credits a month in an Ember pill, then only what it gives, each after the first under "Everything in Free, and:". The customer's own plan is the chosen one: Ember border and a pool beneath, and a "Your plan" badge.
+- **Credits bar:** what is left, lit amber on the wire-coloured track, with the number in Bodoni beside "credits left".
+- **Locked features:** said where they would be, in chalk-2 with an amber link: under Free's one design, on the plan card's one step.
 
 ### The Idea Card (signature)
 A problem in the person's place wired to the app that solves it: a hollow ring by the problem (chalk-2, 13px), a lit bulb by the app (chalk, 15px, 700), and a wire between them. On the landing a light runs down the wire and the bulb comes on as the card arrives; the one the planner would start with turns Ember, lifts 5px with a pool under it and wears an "I'd start here" tag.

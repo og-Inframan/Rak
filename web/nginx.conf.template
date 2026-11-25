@@ -25,8 +25,17 @@ map $upstream_http_x_frame_options $rak_frame_options {
     default "";
 }
 
+# Razorpay's checkout (docs/plans/plans-and-credits.md, Web) runs in the page:
+# checkout.js from checkout.razorpay.com, which may add Razorpay's own script
+# from cdn.razorpay.com; its payment window, a frame of api.razorpay.com; the
+# calls it makes to api.razorpay.com and its logs at lumberjack*.razorpay.com;
+# and the bank and app icons it shows from cdn.razorpay.com. Its window's own
+# page has its own policy. It also sets a style on the elements it adds and a
+# <style> for its window's size on a phone, which style-src 'self' refuses:
+# 'unsafe-inline' is allowed for styles alone (never scripts), so the window
+# is laid out as Razorpay draws it.
 map $upstream_http_content_security_policy $rak_csp {
-    ''      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+    ''      "default-src 'self'; script-src 'self' https://checkout.razorpay.com https://cdn.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.razorpay.com; font-src 'self'; connect-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://lumberjack.razorpay.com https://lumberjack-cx.razorpay.com https://lumberjack-metrics.razorpay.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
     default "";
 }
 

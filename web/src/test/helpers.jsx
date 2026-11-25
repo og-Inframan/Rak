@@ -222,3 +222,64 @@ export const STEPS = [
   { title: 'List your shop', description: 'A form for a shopkeeper to add their shop.' },
   { title: 'The admin page', description: 'Approve shops before they show.' },
 ];
+
+// --- Plans and credits (docs/plans/plans-and-credits.md, Web API) --------------
+
+export const FREE = {
+  id: 'free',
+  name: 'Free',
+  monthly_credits: 8,
+  max_projects: 1,
+  agents: 'lite',
+  hosting: 'scale_to_zero',
+  designs: 1,
+  max_steps: 1,
+  phone_codes: false,
+  test_numbers: 10,
+};
+export const GO_LIVE = { ...FREE, id: 'go_live', name: 'Go Live', monthly_credits: 30, hosting: 'always_on', phone_codes: true };
+export const PRO = {
+  ...GO_LIVE,
+  id: 'pro',
+  name: 'Pro',
+  monthly_credits: 100,
+  max_projects: 5,
+  agents: 'full',
+  designs: 3,
+  max_steps: 6,
+};
+
+export const PRODUCTS = [
+  { id: 'go_live_month', name: 'Go Live, one month', plan: 'go_live', months: 1, one_time: false, price_paise: 49900, gst_paise: 8982, total_paise: 58882, price_words: '₹499' },
+  { id: 'go_live_year', name: 'Go Live, one year', plan: 'go_live', months: 12, one_time: false, price_paise: 499900, gst_paise: 89982, total_paise: 589882, price_words: '₹4,999' },
+  { id: 'pro_month', name: 'Pro, one month', plan: 'pro', months: 1, one_time: false, price_paise: 176000, gst_paise: 31680, total_paise: 207680, price_words: '₹1,760' },
+  { id: 'done_for_you', name: 'Done for you', plan: 'pro', months: 1, one_time: true, price_paise: 499900, gst_paise: 89982, total_paise: 589882, price_words: '₹4,999' },
+];
+
+/** GET /api/plans's answer. */
+export function plansBody(overrides = {}) {
+  return { plans: [FREE, GO_LIVE, PRO], products: PRODUCTS, gst_percent: 18, payments_ready: false, ...overrides };
+}
+
+/** GET /api/account's answer: Free, 6.4 of 8 credits left. */
+export function accountBody(overrides = {}) {
+  return {
+    plan: FREE,
+    plan_until: null,
+    shape: 'lite/scale_to_zero',
+    period: {
+      starts_at: '2026-11-20T00:00:00Z',
+      ends_at: '2026-12-20T00:00:00Z',
+      granted: 8,
+      spent: 1.6,
+      balance: 6.4,
+      balance_words: '6.4',
+    },
+    recent: [],
+    projects: { count: 0, max: 1 },
+    payments: [],
+    payments_ready: false,
+    admin: false,
+    ...overrides,
+  };
+}

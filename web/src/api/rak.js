@@ -117,7 +117,7 @@ export async function getBuildEvents(projectId, buildId, after = 0) {
 
 // --- The chat ----------------------------------------------------------------
 
-const EVENTS = new Set(['message', 'text', 'tool', 'spec', 'change', 'card', 'build', 'done', 'error']);
+const EVENTS = new Set(['message', 'text', 'tool', 'spec', 'change', 'card', 'build', 'credits', 'done', 'error']);
 
 function nameOf(event, payload) {
   if (event.type !== 'message') return event.type;
@@ -133,8 +133,9 @@ function nameOf(event, payload) {
  * Events: message {message} the customer's message, saved; text {delta};
  * tool {tool, summary}; spec {spec}; change {change}; card {message} a card
  * the planner made, saved (a design without its HTML); build {build} the
- * background build a palette choice started; done {message} the planner's,
- * saved; error {code, message}.
+ * background build a palette choice started; credits {balance,
+ * balance_words} the customer's credits once the turn is charged, which may
+ * come after done; done {message} the planner's, saved; error {code, message}.
  *
  * Resolves with {outcome: 'done' | 'error' | 'cut'}: 'cut' is a stream that
  * ended, or dropped, before it said done or error. A refusal before the stream
@@ -143,9 +144,18 @@ function nameOf(event, payload) {
  *
  * @param {string} projectId
  * @param {object} body
- * @param {{ onMessage?, onText?, onTool?, onSpec?, onChange?, onCard?, onBuild?, onDone?, onError? }} on
+ * @param {{ onMessage?, onText?, onTool?, onSpec?, onChange?, onCard?, onBuild?, onCredits?, onDone?, onError? }} on
  * @param {{ signal?: AbortSignal }} [opts]
  */
+/** A credits event's {balance, balance_words}, or null for one that says neither. */
+function creditsOf(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const balance = Number(payload.balance);
+  const words = typeof payload.balance_words === 'string' ? payload.balance_words : '';
+  if (!Number.isFinite(balance) && !words) return null;
+  return { balance: Number.isFinite(balance) ? balance : Number(words), balance_words: words || (Math.floor(balance * 10) / 10).toFixed(1) };
+}
+
 async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
   const res = await send(`/api/projects/${p(projectId)}/messages`, {
     method: 'POST',
@@ -163,7 +173,6 @@ async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
 
   let outcome = null;
   const dispatch = (event) => {
-    if (outcome) return;
     let payload = null;
     if (event.data) {
       try {
@@ -173,6 +182,13 @@ async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
       }
     }
     const name = nameOf(event, payload);
+    // The turn is charged as its answer is done: what is left may follow done.
+    if (name === 'credits') {
+      const credits = creditsOf(payload);
+      if (credits) on.onCredits?.(credits);
+      return;
+    }
+    if (outcome) return;
     switch (name) {
       case 'message':
         if (payload?.message) on.onMessage?.(payload.message);
@@ -248,4 +264,90 @@ export function sendAnswers(projectId, messageId, answers, on, opts) {
  */
 export function choosePalette(projectId, messageId, index, on, opts) {
   return streamAnswer(projectId, { choose: { message_id: messageId, index } }, on, opts);
+}
+
+// --- Plans and credits (docs/plans/plans-and-credits.md, Web API) -------------
+
+/**
+ * Every plan and what is for sale, for the pricing page: public.
+ * @returns {Promise<{plans: object[], products: object[], gst_percent: number, payments_ready: boolean}>}
+ */
+export async function getPlans() {
+  const body = await request('/api/plans');
+  return {
+    plans: Array.isArray(body?.plans) ? body.plans : [],
+    products: Array.isArray(body?.products) ? body.products : [],
+    gst_percent: Number(body?.gst_percent) || 0,
+    payments_ready: Boolean(body?.payments_ready),
+  };
+}
+
+/** The signed-in customer's plan, credits and newest charges (GET /api/account). */
+export async function getAccount() {
+  return request('/api/account');
+}
+
+/**
+ * Makes the payment gateway's order for a product.
+ * @returns {Promise<{order_id: string, key_id: string, amount_paise: number, currency: string, name: string, description: string, prefill: object}>}
+ */
+export async function startCheckout(product) {
+  return request('/api/billing/checkout', { method: 'POST', body: { product } });
+}
+
+/**
+ * Hands RAK what the gateway's checkout returned, to be checked; answers the
+ * account as it is once paid.
+ */
+export async function verifyPayment({ orderID, paymentID, signature }) {
+  const body = await request('/api/billing/verify', {
+    method: 'POST',
+    body: { order_id: orderID, payment_id: paymentID, signature },
+  });
+  return body?.account ?? null;
+}
+
+// --- Test phone numbers ---------------------------------------------------------
+
+/** @returns {Promise<{numbers: Array<{phone: string, created_at: string}>, max: number, phone_codes: boolean}>} */
+export async function listTestNumbers(projectId) {
+  const body = await request(`/api/projects/${p(projectId)}/test-numbers`);
+  return {
+    numbers: Array.isArray(body?.numbers) ? body.numbers : [],
+    max: Number(body?.max) || 0,
+    phone_codes: Boolean(body?.phone_codes),
+  };
+}
+
+/**
+ * Adds a test number. Without a code RAK picks one; either way the answer's
+ * code is shown this once.
+ * @returns {Promise<{phone: string, code: string, created_at: string}>}
+ */
+export async function addTestNumber(projectId, phone, code) {
+  const body = { phone };
+  if (code) body.code = code;
+  return request(`/api/projects/${p(projectId)}/test-numbers`, { method: 'POST', body });
+}
+
+export async function removeTestNumber(projectId, phone) {
+  await request(`/api/projects/${p(projectId)}/test-numbers/${p(phone)}`, { method: 'DELETE' });
+}
+
+// --- Admin ----------------------------------------------------------------------
+
+/** Every account, for an admin; any one else is answered 404. */
+export async function getAdminAccounts() {
+  const body = await request('/api/admin/accounts');
+  return Array.isArray(body?.accounts) ? body.accounts : [];
+}
+
+/** Gives an account a plan for `days` days (0 for Free). */
+export async function giveAdminPlan(userId, plan, days) {
+  return request(`/api/admin/accounts/${p(userId)}/plan`, { method: 'POST', body: { plan, days } });
+}
+
+/** Gives (positive) or takes (negative) credits, with a note the customer reads. */
+export async function giveAdminCredits(userId, credits, note) {
+  return request(`/api/admin/accounts/${p(userId)}/credits`, { method: 'POST', body: { credits, note } });
 }
