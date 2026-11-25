@@ -201,7 +201,7 @@ func (s *memStore) UpdateProject(_ context.Context, p store.Project) error {
 	if !ok {
 		return store.ErrNotFound
 	}
-	old.Status, old.RepoFullName, old.AppID, old.BuilderServiceID = p.Status, p.RepoFullName, p.AppID, p.BuilderServiceID
+	old.Status, old.RepoFullName, old.AppID, old.BuilderAppID, old.BuilderServiceID = p.Status, p.RepoFullName, p.AppID, p.BuilderAppID, p.BuilderServiceID
 	old.LiveURL, old.Error, old.UpdatedAt = p.LiveURL, p.Error, s.now()
 	s.projects[p.ID] = old
 	return nil

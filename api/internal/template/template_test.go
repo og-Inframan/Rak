@@ -138,9 +138,9 @@ func TestTheSkillsAreVendoredWhole(t *testing.T) {
 	}
 }
 
-// manifest is the rendered inframan.yaml, read as far as these tests need.
-type manifest struct {
-	Version     string `yaml:"version"`
+// section is an application of the rendered inframan.yaml, read as far as
+// these tests need.
+type section struct {
 	Application string `yaml:"application"`
 	Namespace   string `yaml:"namespace"`
 	AppStore    map[string]struct {
@@ -169,27 +169,77 @@ type manifest struct {
 	} `yaml:"services"`
 }
 
-func TestInframanYAMLDeclaresTheStarterApp(t *testing.T) {
-	var m manifest
-	if err := yaml.Unmarshal(rendered(t)["inframan.yaml"], &m); err != nil {
-		t.Fatal(err)
-	}
-	if m.Version != "v1" || m.Application != slug || m.Namespace != slug {
-		t.Fatalf("the file is %s of %s in %s", m.Version, m.Application, m.Namespace)
-	}
+// manifest is the rendered inframan.yaml: a version and its applications.
+type manifest struct {
+	Version      string              `yaml:"version"`
+	Applications map[string]*section `yaml:"applications"`
+}
+
+func serviceNames(s *section) []string {
 	var names []string
-	for n := range m.Services {
+	for n := range s.Services {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	if !slices.Equal(names, []string{"api", "builder", "web"}) {
-		t.Fatalf("the services are %v", names)
+	return names
+}
+
+// The file is two applications: the app (its api, web and database) under
+// the project's slug, and the builder alone under BuilderApplication of it,
+// so the builder's release waits for nothing of the app's.
+func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
+	raw := rendered(t)["inframan.yaml"]
+	var top map[string]any
+	if err := yaml.Unmarshal(raw, &top); err != nil {
+		t.Fatal(err)
 	}
-	db, ok := m.AppStore[slug+"-db"]
-	if !ok || db.App != "postgres" || len(m.AppStore) != 1 {
-		t.Fatalf("the appstore is %+v", m.AppStore)
+	var keys []string
+	for k := range top {
+		keys = append(keys, k)
 	}
-	api, web := m.Services["api"], m.Services["web"]
+	sort.Strings(keys)
+	// Inframan reads only version and applications: beside them, a key would
+	// be passed over (ParseManifest), and a top-level application: or
+	// services: is refused.
+	if !slices.Equal(keys, []string{"applications", "version"}) {
+		t.Fatalf("the file's top-level keys are %v", keys)
+	}
+	var m manifest
+	if err := yaml.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	builderApp := BuilderApplication(slug)
+	if builderApp != slug+"-builder" {
+		t.Fatalf("the builder's application is %q", builderApp)
+	}
+	var apps []string
+	for name := range m.Applications {
+		apps = append(apps, name)
+	}
+	sort.Strings(apps)
+	if m.Version != "v1" || !slices.Equal(apps, []string{slug, builderApp}) {
+		t.Fatalf("the file is %s of %v", m.Version, apps)
+	}
+	// Each section's name and namespace are its key: create_application is
+	// given the key, and its namespace defaults to it.
+	for name, s := range m.Applications {
+		if s.Application != name || s.Namespace != name {
+			t.Errorf("the section %s is %s in %s", name, s.Application, s.Namespace)
+		}
+	}
+	if strings.Count(string(raw), "# immutable — managed by Inframan, do not edit") != 4 {
+		t.Errorf("each section's application and namespace are not marked immutable")
+	}
+
+	app := m.Applications[slug]
+	if names := serviceNames(app); !slices.Equal(names, []string{"api", "web"}) {
+		t.Fatalf("the app's services are %v", names)
+	}
+	db, ok := app.AppStore[slug+"-db"]
+	if !ok || db.App != "postgres" || len(app.AppStore) != 1 {
+		t.Fatalf("the appstore is %+v", app.AppStore)
+	}
+	api, web := app.Services["api"], app.Services["web"]
 	if api.Type != "web" || api.Path != "backend" || api.Port != 8080 || api.AutoDomain || api.Build.Dockerfile != "./Dockerfile" {
 		t.Errorf("api is %+v", api)
 	}
@@ -203,7 +253,14 @@ func TestInframanYAMLDeclaresTheStarterApp(t *testing.T) {
 		t.Errorf("web is %+v", web)
 	}
 
-	b := m.Services["builder"]
+	builder := m.Applications[builderApp]
+	if names := serviceNames(builder); !slices.Equal(names, []string{"builder"}) {
+		t.Fatalf("the builder's application holds %v", names)
+	}
+	if len(builder.AppStore) != 0 {
+		t.Errorf("the builder's application installs %+v: it waits for nothing", builder.AppStore)
+	}
+	b := builder.Services["builder"]
 	if b.Type != "agent" || b.Agent == nil || b.Agent.Run != "on_demand" || !b.Agent.Repository || b.Agent.Model != "anthropic/claude-opus-5-5" {
 		t.Fatalf("the builder is %+v", b)
 	}
@@ -233,15 +290,25 @@ func TestInframanYAMLDeclaresTheStarterApp(t *testing.T) {
 		// The toolchain and the gates.
 		"/tmp/tc.sh", "node-v22.23.5-linux-x64-musl", "go1.26.11.linux-amd64", "/workspace/.toolchain",
 		"`go vet ./...`", "`go test ./...`", "`npm test`", "`npm run build`", "API_URL: service/" + slug + "/api",
+		// The file's two applications: the app's services in its section,
+		// the builder's own section never changed.
+		"two Inframan applications under `applications:`", "The app is the `" + slug + "` section",
+		"This builder is the `" + builderApp + "` section, alone: never change that section",
+		"Keep the `applications:` structure",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the builder's prompt does not say %q", want)
 		}
 	}
-	for _, banned := range []string{"user accounts, uploads", "Uploading photos"} {
+	for _, banned := range []string{"user accounts, uploads", "Uploading photos", "already released",
+		"Keep `version`, `application`, `namespace` and the `builder` service"} {
 		if strings.Contains(prompt, banned) {
-			t.Errorf("the builder's prompt still bans what RAK Kit gives: %q", banned)
+			t.Errorf("the builder's prompt still says %q", banned)
 		}
+	}
+	readme := string(rendered(t)["README.md"])
+	if !strings.Contains(readme, "`"+builderApp+"`") {
+		t.Errorf("the README does not name the builder's section")
 	}
 }
 
@@ -317,10 +384,15 @@ func TestTheBackendIsGoFormatted(t *testing.T) {
 }
 
 func TestRenderRefuses(t *testing.T) {
-	for _, bad := range []string{"", "Bakery", "-bakery", "bakery-", "ba kery", "bäkery", strings.Repeat("a", 64)} {
+	// A slug of 56 characters or more leaves its builder's application
+	// (slug-builder) past a DNS label's 63.
+	for _, bad := range []string{"", "Bakery", "-bakery", "bakery-", "ba kery", "bäkery", strings.Repeat("a", 64), strings.Repeat("a", 56)} {
 		if _, err := Render(bad, vars); err == nil {
 			t.Errorf("the slug %q rendered", bad)
 		}
+	}
+	if _, err := Render(strings.Repeat("a", 55), vars); err != nil {
+		t.Errorf("a slug of 55 characters, its builder's application 63: %v", err)
 	}
 	for name, value := range map[string]string{
 		"RAK_KIT_URL": `https://kit" injected: "x`, "RAK_KIT_KEY": "rkp_a\nb", "OTHER": "a$API_URL", "lower": "x", "APP": "x",

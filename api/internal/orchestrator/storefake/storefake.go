@@ -212,7 +212,7 @@ func (s *Store) UpdateProject(_ context.Context, p store.Project) error {
 	if !ok {
 		return store.ErrNotFound
 	}
-	have.Status, have.RepoFullName, have.AppID, have.BuilderServiceID = p.Status, p.RepoFullName, p.AppID, p.BuilderServiceID
+	have.Status, have.RepoFullName, have.AppID, have.BuilderAppID, have.BuilderServiceID = p.Status, p.RepoFullName, p.AppID, p.BuilderAppID, p.BuilderServiceID
 	have.LiveURL, have.Error, have.UpdatedAt = p.LiveURL, p.Error, s.now()
 	return nil
 }

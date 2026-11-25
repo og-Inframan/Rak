@@ -26,6 +26,9 @@ type Result struct {
 	Slug    string `json:"slug,omitempty"`
 	Repo    string `json:"repo,omitempty"`
 	AppID   string `json:"app_id,omitempty"`
+	// BuilderAppID is the builder's own application; "" where the app's holds
+	// it (a project made before builders had their own).
+	BuilderAppID string `json:"builder_app_id,omitempty"`
 	// PROpened is whether any build's run opened a pull request, and PRURL
 	// the last one.
 	PROpened bool   `json:"pr_opened"`
@@ -165,7 +168,7 @@ func (r *runner) summarize(ctx context.Context, projectID string, res *Result) {
 	if err != nil {
 		return
 	}
-	res.Status, res.Repo, res.AppID, res.LiveURL = string(p.Status), p.RepoFullName, p.AppID, p.LiveURL
+	res.Status, res.Repo, res.AppID, res.BuilderAppID, res.LiveURL = string(p.Status), p.RepoFullName, p.AppID, p.BuilderAppID, p.LiveURL
 	if p.Error != "" && res.Error == "" {
 		res.Error = p.Error
 	}

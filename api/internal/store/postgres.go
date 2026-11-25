@@ -322,13 +322,13 @@ func (p *Postgres) DeleteSession(ctx context.Context, secret string) error {
 // ---- Projects ----
 
 const projectCols = `id::text, user_id::text, name, slug, status, repo_full_name, app_id,
-	builder_service_id, live_url, error, created_at, updated_at`
+	builder_app_id, builder_service_id, live_url, error, created_at, updated_at`
 
 func scanProject(row pgx.Row) (Project, error) {
 	var pr Project
 	var status string
 	err := row.Scan(&pr.ID, &pr.UserID, &pr.Name, &pr.Slug, &status, &pr.RepoFullName, &pr.AppID,
-		&pr.BuilderServiceID, &pr.LiveURL, &pr.Error, &pr.CreatedAt, &pr.UpdatedAt)
+		&pr.BuilderAppID, &pr.BuilderServiceID, &pr.LiveURL, &pr.Error, &pr.CreatedAt, &pr.UpdatedAt)
 	pr.Status = ProjectStatus(status)
 	return pr, mapErr(err)
 }
@@ -440,8 +440,9 @@ func (p *Postgres) UpdateProject(ctx context.Context, pr Project) error {
 		return fmt.Errorf("store: %q is no project status", pr.Status)
 	}
 	tag, err := p.pool.Exec(ctx, `UPDATE projects SET status = $2, repo_full_name = $3, app_id = $4,
-		builder_service_id = $5, live_url = $6, error = $7, updated_at = clock_timestamp() WHERE id = $1`,
-		pr.ID, string(pr.Status), pr.RepoFullName, pr.AppID, pr.BuilderServiceID, pr.LiveURL, pr.Error)
+		builder_app_id = $5, builder_service_id = $6, live_url = $7, error = $8, updated_at = clock_timestamp()
+		WHERE id = $1`,
+		pr.ID, string(pr.Status), pr.RepoFullName, pr.AppID, pr.BuilderAppID, pr.BuilderServiceID, pr.LiveURL, pr.Error)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -514,7 +515,7 @@ func (p *Postgres) ProjectOfConversation(ctx context.Context, conversationID str
 		return Project{}, ErrNotFound
 	}
 	return scanProject(p.pool.QueryRow(ctx, `SELECT p.id::text, p.user_id::text, p.name, p.slug, p.status,
-		p.repo_full_name, p.app_id, p.builder_service_id, p.live_url, p.error, p.created_at, p.updated_at
+		p.repo_full_name, p.app_id, p.builder_app_id, p.builder_service_id, p.live_url, p.error, p.created_at, p.updated_at
 		FROM conversations c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`, conversationID))
 }
 

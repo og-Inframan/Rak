@@ -18,20 +18,21 @@ import (
 )
 
 // checkLive is what a build that succeeded leaves: the project live at its
-// web service's address, one application, one run of each attempt, one merge.
+// web service's address, its applications (the app's and the builder's), one
+// run of each attempt, one merge.
 func (e *env) checkLive(b store.Build, runs, merges int) {
 	e.t.Helper()
 	p, _ := e.st.Project(context.Background(), e.project.ID)
 	if p.Status != store.ProjectLive || p.LiveURL != "https://web-bakery.prod-1234abcd.inframan.live" || p.Error != "" {
 		e.t.Fatalf("project = %+v", p)
 	}
-	if p.RepoFullName != "rak-apps/bakery" || p.AppID != "app-bakery" || p.BuilderServiceID != "svc-bakery-builder" {
+	if p.RepoFullName != "rak-apps/bakery" || p.AppID != "app-bakery" || p.BuilderAppID != e.builderAppID() || p.BuilderServiceID != "svc-bakery-builder" {
 		e.t.Fatalf("project = %+v", p)
 	}
 	if b.Status != store.BuildSucceeded || b.Stage != store.StageDone || b.FinishedAt == nil || b.Error != "" {
 		e.t.Fatalf("build = %+v", b)
 	}
-	if e.pf.created != 1 || e.gh.created != 1 {
+	if e.pf.created != e.appsPerProject() || e.gh.created != 1 {
 		e.t.Fatalf("applications made %d, repositories made %d", e.pf.created, e.gh.created)
 	}
 	if len(e.pf.runs) != runs || e.gh.merges != merges {
@@ -80,9 +81,14 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 	if in := e.pf.inputs()[0]; in != fmt.Sprintf("Build the app SPEC.md describes.\n\n(RAK build %s, run 1.)", b.ID) {
 		t.Fatalf("input = %q", in)
 	}
-	if c := e.pf.lastCreate; c != (inframan.CreateApplicationInput{Name: "bakery", Repository: "rak-apps/bakery", Branch: "main",
-		InfrastructureID: "infra-prod", PipelineID: "pl-rak", GitHubAppID: "3"}) {
-		t.Fatalf("CreateApplication was asked %+v", c)
+	// Two applications of the repository's two sections, the app's first,
+	// each linked to the pipeline and the GitHub App.
+	app := inframan.CreateApplicationInput{Name: "bakery", Repository: "rak-apps/bakery", Branch: "main",
+		InfrastructureID: "infra-prod", PipelineID: "pl-rak", GitHubAppID: "3"}
+	builderApp := app
+	builderApp.Name = "bakery-builder"
+	if made := e.pf.made; len(made) != 2 || made[0] != app || made[1] != builderApp {
+		t.Fatalf("CreateApplication made %+v", made)
 	}
 	if e.asked.Load() != "web-bakery.prod-1234abcd.inframan.live" {
 		t.Fatalf("the smoke stage asked %v", e.asked.Load())
@@ -92,6 +98,7 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 		"repo: Making the app's repository.",
 		"repo: Wrote the app's template and its starter app to rak-apps/bakery.",
 		"app: Making the app on Inframan.",
+		"app: Making the app's builder on Inframan.",
 		"builder: Waiting for the builder to be ready.",
 		"builder: The builder is ready.",
 		"go: Wrote SPEC.md to rak-apps/bakery.",
@@ -655,7 +662,7 @@ func TestAFirstBuildAgainWritesOnlyTheSpec(t *testing.T) {
 	if last := e.gh.committed[len(e.gh.committed)-1]; strings.Join(last, " ") != "PRODUCT.md SPEC.md" {
 		t.Fatalf("the second first build wrote %v", last)
 	}
-	if e.pf.created != 1 || e.gh.created != 1 {
+	if e.pf.created != e.appsPerProject() || e.gh.created != 1 {
 		t.Fatalf("apps %d, repos %d", e.pf.created, e.gh.created)
 	}
 }
@@ -708,7 +715,7 @@ func TestTwoEnginesClaimingAtOnce(t *testing.T) {
 			t.Fatalf("build %s = %+v", id, b)
 		}
 	}
-	if len(e.pf.runs) != 4 || e.pf.created != 4 || e.gh.merges != 4 || e.gh.created != 4 {
+	if len(e.pf.runs) != 4 || e.pf.created != 4*e.appsPerProject() || e.gh.merges != 4 || e.gh.created != 4 {
 		t.Fatalf("runs %d, apps %d, merges %d, repos %d", len(e.pf.runs), e.pf.created, e.gh.merges, e.gh.created)
 	}
 	seen := map[string]bool{}

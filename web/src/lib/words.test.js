@@ -33,6 +33,18 @@ describe("a build's step in words", () => {
   it('counts the go stage as writing the app', () => {
     expect(BUILD_STEPS[stepOfStage('go')].label).toBe('Writing your app');
   });
+
+  it('waits for the builder before writing, and for the hosting only as it goes live', () => {
+    // The app and builder stages make the two applications and wait for
+    // the builder's own release: no hosting is waited for before writing.
+    expect(BUILD_STEPS[stepOfStage('app')].label).toBe('Getting the builder ready');
+    expect(BUILD_STEPS[stepOfStage('builder')].label).toBe('Getting the builder ready');
+    const writing = stepOfStage('run');
+    expect(BUILD_STEPS.slice(0, writing).some((s) => /hosting/i.test(s.label))).toBe(false);
+    // The app's release, its hosting's first, is the end's.
+    expect(BUILD_STEPS[stepOfStage('release')].label).toBe('Putting it live');
+    expect(stepOfStage('release')).toBeGreaterThan(writing);
+  });
 });
 
 describe("the plan's steps, live and not", () => {

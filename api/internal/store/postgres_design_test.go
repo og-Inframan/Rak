@@ -38,7 +38,7 @@ func TestTheMigrationReadsRowsFromBefore(t *testing.T) {
 		args []any
 	}{
 		{"INSERT INTO users (id, email, google_sub) VALUES ($1, 'old@example.com', 'old')", []any{user}},
-		{"INSERT INTO projects (id, user_id, name, slug, status) VALUES ($1, $2, 'Old', 'old-app', 'live')", []any{project, user}},
+		{"INSERT INTO projects (id, user_id, name, slug, status, app_id, builder_service_id) VALUES ($1, $2, 'Old', 'old-app', 'live', 'app-old', 'svc-old-builder')", []any{project, user}},
 		{"INSERT INTO messages (project_id, user_id, role, text) VALUES ($1, $2, 'user', 'I sell bread'), ($1, $2, 'assistant', 'Noted.')", []any{project, user}},
 		{"INSERT INTO specs (id, project_id, version, title, summary, markdown, status) VALUES ($1, $2, 1, 'T', 'S', '# M', 'accepted')", []any{spec, project}},
 		{"INSERT INTO changes (id, project_id, seq, description, status) VALUES ($1, $2, 1, 'a red button', 'done')", []any{change, project}},
@@ -54,6 +54,11 @@ func TestTheMigrationReadsRowsFromBefore(t *testing.T) {
 
 	st := must(OpenPostgres(ctx, url))
 	defer st.Close()
+	// A project from before has one application holding its builder: no
+	// builder application of its own.
+	if p := must(st.Project(ctx, project)); p.AppID != "app-old" || p.BuilderAppID != "" || p.BuilderServiceID != "svc-old-builder" {
+		t.Fatalf("a project from before %+v", p)
+	}
 	msgs := must(st.Messages(ctx, project, 0))
 	if len(msgs) != 2 || msgs[0].Kind != KindText || msgs[0].Data != nil || msgs[0].Text != "I sell bread" || msgs[1].Kind != KindText {
 		t.Fatalf("messages from before %+v", msgs)

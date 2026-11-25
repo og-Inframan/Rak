@@ -23,13 +23,18 @@ export function humanize(word) {
 /**
  * The build's steps as a customer reads them. Each step covers one or more of
  * the orchestrator's stages (store.BuildStage, in order).
+ *
+ * The app's hosting (its database, its images) is set up in the background
+ * from the start, while the builder writes: the builder is released on its
+ * own, in about a minute, so the wait before writing is the builder's alone.
+ * The hosting is waited for only at the end, in "Putting it live".
  */
 export const BUILD_STEPS = [
   { key: 'repository', label: 'Making your repository', stages: ['repo'] },
-  { key: 'hosting', label: 'Setting up hosting', stages: ['app', 'builder'] },
+  { key: 'builder', label: 'Getting the builder ready', stages: ['app', 'builder'] },
   { key: 'writing', label: 'Writing your app', stages: ['go', 'run'] },
   { key: 'checking', label: 'Checking it', stages: ['pull_request', 'merge'] },
-  { key: 'publishing', label: 'Publishing', stages: ['release'] },
+  { key: 'live', label: 'Putting it live', stages: ['release'] },
   { key: 'testing', label: 'Testing it live', stages: ['smoke'] },
 ];
 

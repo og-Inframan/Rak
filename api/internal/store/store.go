@@ -49,9 +49,16 @@ type Project struct {
 	Status ProjectStatus `json:"status"`
 	// RepoFullName is owner/name of the project's repository, once made.
 	RepoFullName string `json:"repo_full_name,omitempty"`
-	// AppID is the project's Inframan application, once made.
+	// AppID is the project's Inframan application, once made: the app
+	// itself (its api, web and database), whose releases put it live.
 	AppID string `json:"app_id,omitempty"`
-	// BuilderServiceID is the builder agent's service in that application.
+	// BuilderAppID is the builder agent's own application, once made: the
+	// section <slug>-builder of the repository's inframan.yaml, released
+	// without waiting for the app's. "" for a project made before, whose one
+	// application, AppID, holds the builder too.
+	BuilderAppID string `json:"builder_app_id,omitempty"`
+	// BuilderServiceID is the builder agent's service, in BuilderAppID (in
+	// AppID where that is "").
 	BuilderServiceID string    `json:"builder_service_id,omitempty"`
 	LiveURL          string    `json:"live_url,omitempty"`
 	Error            string    `json:"error,omitempty"`
@@ -294,13 +301,13 @@ type BuildStage string
 
 const (
 	StageRepo        BuildStage = "repo"         // make the repository with the template and SPEC.md
-	StageApp         BuildStage = "app"          // make the Inframan application
-	StageBuilder     BuildStage = "builder"      // wait for the builder agent's first release (and the starter app's)
+	StageApp         BuildStage = "app"          // make the Inframan applications: the app's, then the builder's
+	StageBuilder     BuildStage = "builder"      // wait for the builder's first release (its own application's: the app's is not waited for)
 	StageGo          BuildStage = "go"           // wait for Build with this design; commit the spec, the design and the plan
 	StageRun         BuildStage = "run"          // run the builder; wait for its pull request
 	StagePullRequest BuildStage = "pull_request" // check the pull request
 	StageMerge       BuildStage = "merge"        // merge it
-	StageRelease     BuildStage = "release"      // wait for the merge's release
+	StageRelease     BuildStage = "release"      // wait for the app's release of the merge
 	StageSmoke       BuildStage = "smoke"        // ask the live app for / and /api/health
 	StageDone        BuildStage = "done"
 )
@@ -358,8 +365,8 @@ type Store interface {
 	CreateProject(ctx context.Context, userID, name string) (Project, error)
 	Project(ctx context.Context, id string) (Project, error)
 	ProjectsOf(ctx context.Context, userID string) ([]Project, error)
-	// UpdateProject writes Status, RepoFullName, AppID, BuilderServiceID,
-	// LiveURL and Error.
+	// UpdateProject writes Status, RepoFullName, AppID, BuilderAppID,
+	// BuilderServiceID, LiveURL and Error.
 	UpdateProject(ctx context.Context, p Project) error
 
 	// Conversations.

@@ -301,7 +301,7 @@ func TestABackgroundBuildNoOneBuildsWithIsCancelledAfterADay(t *testing.T) {
 	}
 	e.build = nb
 	e.runAll(e.engine("w1"))
-	if e.gh.created != 1 || e.pf.created != 1 {
+	if e.gh.created != 1 || e.pf.created != e.appsPerProject() {
 		t.Fatalf("repositories made %d, applications %d", e.gh.created, e.pf.created)
 	}
 	bs := e.builds()
@@ -415,7 +415,7 @@ func TestStepsAreBuiltInTurn(t *testing.T) {
 	}
 	// A later step is the builder's work on what is there: no commit of
 	// RAK's.
-	if e.gh.commits != 2 || e.gh.merges != 3 || e.pf.created != 1 {
+	if e.gh.commits != 2 || e.gh.merges != 3 || e.pf.created != e.appsPerProject() {
 		t.Fatalf("commits %d, merges %d, applications %d", e.gh.commits, e.gh.merges, e.pf.created)
 	}
 	if ok, _ := eng.RunOnce(ctx); ok {
@@ -550,7 +550,7 @@ func TestABackgroundBuildThatFailsLeavesTheProjectAlone(t *testing.T) {
 	e.pf.status = ""
 	e.build = e.buildWithDesign()
 	e.runAll(e.engine("w1"))
-	if p := e.project1(); p.Status != store.ProjectLive || e.gh.created != 1 || e.pf.created != 1 {
+	if p := e.project1(); p.Status != store.ProjectLive || e.gh.created != 1 || e.pf.created != e.appsPerProject() {
 		t.Fatalf("project %s; repositories %d, applications %d", p.Status, e.gh.created, e.pf.created)
 	}
 }

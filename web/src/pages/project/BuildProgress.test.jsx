@@ -58,7 +58,7 @@ describe('the build timeline', () => {
     // The log, and the newest line under the step it belongs to.
     expect(screen.getAllByText('Made the application')).toHaveLength(2);
     expect(screen.getByText('Made rosies-bakery')).toBeInTheDocument();
-    expect(step('Setting up hosting')).toHaveClass('is-active');
+    expect(step('Getting the builder ready')).toHaveClass('is-active');
     expect(step('Making your repository')).toHaveClass('is-done');
     expect(step('Writing your app')).toHaveClass('is-upcoming');
 
@@ -78,10 +78,10 @@ describe('the build timeline', () => {
     expect(onFinished.mock.calls[0][0].status).toBe('succeeded');
     for (const name of [
       'Making your repository',
-      'Setting up hosting',
+      'Getting the builder ready',
       'Writing your app',
       'Checking it',
-      'Publishing',
+      'Putting it live',
       'Testing it live',
     ]) {
       expect(step(name)).toHaveClass('is-done');
@@ -104,7 +104,7 @@ describe('the build timeline', () => {
     const onFinished = vi.fn();
     render(<BuildProgress projectId="p1" build={build({ status: 'running', stage: 'release' })} onFinished={onFinished} />);
     await settle();
-    expect(step('Publishing')).toHaveClass('is-failed');
+    expect(step('Putting it live')).toHaveClass('is-failed');
     expect(step('Checking it')).toHaveClass('is-done');
     expect(step('Testing it live')).toHaveClass('is-upcoming');
     expect(onFinished).toHaveBeenCalledTimes(1);
@@ -155,7 +155,7 @@ describe('the build timeline', () => {
     render(<BuildProgress projectId="p1" build={waiting} spec={spec({ status: 'accepted', steps: STEPS })} />);
     await settle();
     expect(step('Making your repository')).toHaveClass('is-done');
-    expect(step('Setting up hosting')).toHaveClass('is-done');
+    expect(step('Getting the builder ready')).toHaveClass('is-done');
     expect(step('Writing your app')).toHaveClass('is-active');
   });
 });

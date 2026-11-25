@@ -11,6 +11,13 @@
 // again finds what it made: a repository already there is RAK's own, an
 // application already made is returned by name, a run is found by the line
 // its input ends with, a merge by the pull request it merged.
+//
+// A project has two Inframan applications, from the two sections of its
+// repository's inframan.yaml: the app (Project.AppID), whose releases put it
+// live, and the builder agent alone (Project.BuilderAppID), released without
+// waiting for the app's, so the builder writes code while the app's first
+// release installs the database and builds the images. A project made before
+// has one application holding both, and is built as it was.
 package orchestrator
 
 import (
@@ -36,10 +43,10 @@ type Config struct {
 	Worker string
 	// Poll is how often a waiting stage looks again (10 s).
 	Poll time.Duration
-	// PipelineID is the infrastructure's pipeline a project's application is
-	// linked to, and GitHubAppID the instance's record of the GitHub App on
-	// RAK's organization (get_github_app_status's id). Each empty is looked
-	// up by the platform.
+	// PipelineID is the infrastructure's pipeline a project's applications
+	// (the app's and the builder's) are linked to, and GitHubAppID the
+	// instance's record of the GitHub App on RAK's organization
+	// (get_github_app_status's id). Each empty is looked up by the platform.
 	PipelineID  string
 	GitHubAppID string
 	// KitURL is RAK Kit's address (config.DefaultKitPublicURL where empty),

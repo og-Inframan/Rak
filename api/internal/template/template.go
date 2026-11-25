@@ -1,9 +1,11 @@
 // Package template is the files RAK commits to a new project's repository
 // (docs/plans/design-flow.md, "Template, starter app and skills"):
-// inframan.yaml with the builder agent and the starter app it extends (api,
-// web and the app's database), the starter app itself (frontend/ and
-// backend/), the design skills the builder follows (.rak/skills/), a README
-// and the .gitignore files. Their content is files/.
+// inframan.yaml, two Inframan applications in one file (the app, __APP__:
+// the starter app's api and web and its database; and the builder agent
+// alone, BuilderApplication(__APP__), released without waiting for the app),
+// the starter app itself (frontend/ and backend/), the design skills the
+// builder follows (.rak/skills/), a README and the .gitignore files. Their
+// content is files/.
 //
 // A file named *.tmpl is a template: its placeholders are filled and the
 // suffix taken off. __APP__ is the project's slug, and __NAME__ is the
@@ -31,6 +33,17 @@ var files embed.FS
 // "RAK_KIT_URL": "https://kit-…"} fills __RAK_KIT_URL__.
 type Vars map[string]string
 
+// BuilderSuffix is what the builder's application's name adds to the app's:
+// inframan.yaml declares the app as the section __APP__ and RAK's builder
+// agent, alone, as the section __APP__-builder, so the builder is released
+// on its own (a minute: nothing to build) while the app's first release
+// installs its database and builds its images.
+const BuilderSuffix = "-builder"
+
+// BuilderApplication is the name of the builder's application, and of its
+// section of inframan.yaml, for the app's slug.
+func BuilderApplication(app string) string { return app + BuilderSuffix }
+
 // The variables every template file may name besides __APP__.
 const (
 	VarKitURL = "RAK_KIT_URL" // RAK Kit's public address, an https origin
@@ -55,6 +68,10 @@ func Render(app string, vars Vars) (map[string][]byte, error) {
 func render(fsys fs.FS, root, app string, vars Vars) (map[string][]byte, error) {
 	if !slugRe.MatchString(app) {
 		return nil, fmt.Errorf("template: %q is not an app's slug (lower-case letters, digits and hyphens)", app)
+	}
+	if b := BuilderApplication(app); !slugRe.MatchString(b) {
+		// The builder's application, and its namespace, is a DNS label too.
+		return nil, fmt.Errorf("template: %q is too long an app's slug: its builder's application %q is over 63 characters", app, b)
 	}
 	fill := []string{"__APP__", app}
 	known := map[string]bool{"__APP__": true}

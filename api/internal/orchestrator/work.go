@@ -579,24 +579,27 @@ func (w *work) changesSoFar(ctx context.Context) ([]store.ChangeRequest, error) 
 	return out, nil
 }
 
+// app makes the project's two Inframan applications, from the two sections
+// of the repository's inframan.yaml: the app itself (the slug: its api, web
+// and database), whose first release installs the database and builds the
+// starter app's images, and then the builder's (template.BuilderApplication
+// of the slug: the builder agent alone), whose first release builds nothing
+// and is out in about a minute. Nothing waits for the app's first release:
+// the builder stage waits for the builder alone, and the builder writes code
+// while the app's release runs. CreateApplication returns an application of
+// the name already made from the repository, so a stage begun again makes
+// neither twice.
+//
+// A project made before builders had applications of their own has one,
+// AppID, whose services hold the builder too: its builder is taken from
+// there, and no builder application is made (BuilderAppID stays "").
 func (w *work) app(ctx context.Context) error {
-	var services []inframan.Service
+	var services []inframan.Service // the app's, as made
 	if w.p.AppID == "" {
 		if err := w.event(ctx, "Making the app on Inframan."); err != nil {
 			return err
 		}
-		var app inframan.Application
-		refused, err := w.try(ctx, func() error {
-			var err error
-			app, err = w.e.infra.CreateApplication(ctx, inframan.CreateApplicationInput{
-				Name: w.p.Slug, Repository: w.p.RepoFullName, Branch: w.e.cfg.Branch, InfrastructureID: w.e.cfg.InfrastructureID,
-				PipelineID: w.e.cfg.PipelineID, GitHubAppID: w.e.cfg.GitHubAppID,
-			})
-			return err
-		})
-		if refused != nil {
-			return fail("Inframan could not make the app: %s.", cause(refused))
-		}
+		app, err := w.makeApplication(ctx, w.p.Slug, "the app")
 		if err != nil {
 			return err
 		}
@@ -606,27 +609,40 @@ func (w *work) app(ctx context.Context) error {
 		services = app.Services
 	}
 	if w.p.BuilderServiceID == "" {
-		if services == nil {
-			var app inframan.Application
-			refused, err := w.try(ctx, func() error {
-				var err error
-				app, err = w.e.infra.Application(ctx, w.p.AppID)
-				return err
-			})
-			if refused != nil {
-				return fail("Inframan could not read the app: %s.", cause(refused))
+		if w.p.BuilderAppID == "" {
+			if services == nil {
+				app, err := w.application(ctx, w.p.AppID)
+				if err != nil {
+					return err
+				}
+				services = app.Services
 			}
+			if builder := builderService(services); builder != "" {
+				// The app holds its builder: a project from before.
+				if err := w.updateProject(ctx, func(p *store.Project) { p.BuilderServiceID = builder }); err != nil {
+					return err
+				}
+				return w.advance(ctx, store.StageBuilder)
+			}
+			if err := w.event(ctx, "Making the app's builder on Inframan."); err != nil {
+				return err
+			}
+			app, err := w.makeApplication(ctx, template.BuilderApplication(w.p.Slug), "the app's builder")
+			if err != nil {
+				return err
+			}
+			if err := w.updateProject(ctx, func(p *store.Project) { p.BuilderAppID = app.ID }); err != nil {
+				return err
+			}
+			services = app.Services
+		} else {
+			app, err := w.application(ctx, w.p.BuilderAppID)
 			if err != nil {
 				return err
 			}
 			services = app.Services
 		}
-		builder := ""
-		for _, s := range services {
-			if s.Name == "builder" && s.Type == "agent" {
-				builder = s.ID
-			}
-		}
+		builder := builderService(services)
 		if builder == "" {
 			return fail("The app's inframan.yaml declares no builder agent, so nothing can build it.")
 		}
@@ -635,6 +651,48 @@ func (w *work) app(ctx context.Context) error {
 		}
 	}
 	return w.advance(ctx, store.StageBuilder)
+}
+
+// makeApplication makes the application of name, the section of the
+// repository's inframan.yaml it is made from; what names it in a failure.
+func (w *work) makeApplication(ctx context.Context, name, what string) (inframan.Application, error) {
+	var app inframan.Application
+	refused, err := w.try(ctx, func() error {
+		var err error
+		app, err = w.e.infra.CreateApplication(ctx, inframan.CreateApplicationInput{
+			Name: name, Repository: w.p.RepoFullName, Branch: w.e.cfg.Branch, InfrastructureID: w.e.cfg.InfrastructureID,
+			PipelineID: w.e.cfg.PipelineID, GitHubAppID: w.e.cfg.GitHubAppID,
+		})
+		return err
+	})
+	if refused != nil {
+		return inframan.Application{}, fail("Inframan could not make %s: %s.", what, cause(refused))
+	}
+	return app, err
+}
+
+// application reads one of the project's applications.
+func (w *work) application(ctx context.Context, appID string) (inframan.Application, error) {
+	var app inframan.Application
+	refused, err := w.try(ctx, func() error {
+		var err error
+		app, err = w.e.infra.Application(ctx, appID)
+		return err
+	})
+	if refused != nil {
+		return inframan.Application{}, fail("Inframan could not read the app: %s.", cause(refused))
+	}
+	return app, err
+}
+
+// builderService is the builder agent's service among services, or "".
+func builderService(services []inframan.Service) string {
+	for _, s := range services {
+		if s.Name == "builder" && s.Type == "agent" {
+			return s.ID
+		}
+	}
+	return ""
 }
 
 func (w *work) builder(ctx context.Context) error {

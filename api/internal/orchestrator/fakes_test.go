@@ -250,6 +250,19 @@ type fakePlatform struct {
 	// createErr is what CreateApplication answers.
 	createErr  error
 	lastCreate inframan.CreateApplicationInput
+	// made is every application CreateApplication made, in order.
+	made []inframan.CreateApplicationInput
+	// oneApp is a repository whose inframan.yaml is from before the builder
+	// had an application of its own: one application, the project's slug,
+	// holding the builder beside api and web. A builder's application is
+	// refused, as Inframan refuses a name the file has no section of.
+	oneApp bool
+	// firstRelease is the status of the app's first release, revision 1
+	// (succeeded unless set): the starter app's, which nothing waits for.
+	firstRelease string
+	// calls is what was asked of the platform, in order: "Releases <app>",
+	// "RunAgent <service>".
+	calls []string
 
 	// readyAfter is how many looks at an agent find it not released yet;
 	// status, when set, is what an agent always reads.
@@ -278,6 +291,15 @@ type fakePlatform struct {
 type fakeApp struct {
 	app  inframan.Application
 	repo string
+	// builderOnly is the builder's own application: the builder alone, which
+	// no merge releases.
+	builderOnly bool
+}
+
+// builderServiceOf is the builder's service ID in the fake, whichever
+// application holds it: svc-<slug>-builder.
+func builderServiceOf(appName string) string {
+	return "svc-" + strings.TrimSuffix(appName, "-builder") + "-builder"
 }
 
 func newFakePlatform(gh *fakeGitHub) *fakePlatform {
@@ -298,11 +320,20 @@ func (f *fakePlatform) CreateApplication(_ context.Context, in inframan.CreateAp
 			return a.app, nil
 		}
 	}
+	builderOnly := strings.HasSuffix(in.Name, "-builder")
+	if builderOnly && f.oneApp {
+		return inframan.Application{}, &sdk.Error{Status: 400, Message: fmt.Sprintf("inframan.yaml does not declare an application %q", in.Name)}
+	}
 	f.created++
+	f.made = append(f.made, in)
 	id := "app-" + in.Name
-	f.apps[id] = &fakeApp{repo: in.Repository, app: inframan.Application{ID: id, Name: in.Name, Namespace: in.Name, Status: "active",
-		Services: []inframan.Service{{ID: "svc-" + in.Name + "-builder", Name: "builder", Type: "agent"}}}}
-	return f.apps[id].app, nil
+	var services []inframan.Service
+	if builderOnly || f.oneApp {
+		services = []inframan.Service{{ID: builderServiceOf(in.Name), Name: "builder", Type: "agent"}}
+	}
+	f.apps[id] = &fakeApp{repo: in.Repository, builderOnly: builderOnly, app: inframan.Application{ID: id, Name: in.Name, Namespace: in.Name, Status: "active",
+		Services: services}}
+	return f.appViewLocked(f.apps[id]), nil
 }
 
 func (f *fakePlatform) Application(_ context.Context, appID string) (inframan.Application, error) {
@@ -312,16 +343,24 @@ func (f *fakePlatform) Application(_ context.Context, appID string) (inframan.Ap
 	if !ok {
 		return inframan.Application{}, &sdk.Error{Status: 404, Message: "application not found"}
 	}
+	return f.appViewLocked(a), nil
+}
+
+// appViewLocked is the application as Inframan reads it: the app's api
+// and web beside what it was made with (the builder of a builder's
+// application, or of one from before), web with its address once a release
+// of a merge served.
+func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 	app := a.app
 	app.Services = append([]inframan.Service{}, a.app.Services...)
-	// The web service is the builder's, and has its address once a release
-	// of it served.
-	if f.servedLocked(a) {
-		app.Services = append(app.Services,
-			inframan.Service{ID: "svc-" + app.Name + "-api", Name: "api", Type: "web"},
-			inframan.Service{ID: "svc-" + app.Name + "-web", Name: "web", Type: "web", AutoDomainHost: f.hostOf(app.Name)})
+	if !a.builderOnly {
+		web := inframan.Service{ID: "svc-" + app.Name + "-web", Name: "web", Type: "web"}
+		if f.servedLocked(a) {
+			web.AutoDomainHost = f.hostOf(app.Name)
+		}
+		app.Services = append(app.Services, inframan.Service{ID: "svc-" + app.Name + "-api", Name: "api", Type: "web"}, web)
 	}
-	return app, nil
+	return app
 }
 
 func (f *fakePlatform) hostOf(name string) string {
@@ -332,6 +371,9 @@ func (f *fakePlatform) hostOf(name string) string {
 }
 
 func (f *fakePlatform) servedLocked(a *fakeApp) bool {
+	if a.builderOnly {
+		return false
+	}
 	for i, sha := range f.gh.mergedSHAs(a.repo) {
 		if f.releaseStatusLocked(i, sha, false) == "succeeded" {
 			return true
@@ -356,6 +398,20 @@ func (f *fakePlatform) Agent(_ context.Context, serviceID string) (inframan.Agen
 	if f.agentLooks[serviceID] <= f.readyAfter {
 		return inframan.Agent{ServiceID: serviceID, Status: "not_released", StatusDetail: "No release of it has served yet."}, nil
 	}
+	// An agent is released with its application: one in the app's own
+	// application waits for the app's first release (its database, its
+	// images); the builder's own application's first release builds
+	// nothing, and is out once it is looked at.
+	for _, a := range f.apps {
+		if a.builderOnly {
+			continue
+		}
+		for _, svc := range a.app.Services {
+			if svc.ID == serviceID && f.firstRelease != "" && f.firstRelease != "succeeded" {
+				return inframan.Agent{ServiceID: serviceID, Status: "not_released", StatusDetail: "No release of it has served yet."}, nil
+			}
+		}
+	}
 	return inframan.Agent{ServiceID: serviceID, Status: "ready"}, nil
 }
 
@@ -367,6 +423,7 @@ func (f *fakePlatform) RunAgent(_ context.Context, serviceID, input string) (inf
 		f.runAgentErr = f.runAgentErr[1:]
 		return inframan.Run{}, err
 	}
+	f.calls = append(f.calls, "RunAgent "+serviceID)
 	script := success
 	if len(f.scripts) > 0 {
 		script = f.scripts[0]
@@ -492,20 +549,58 @@ func (f *fakePlatform) releaseStatusLocked(i int, sha string, look bool) string 
 func (f *fakePlatform) Releases(_ context.Context, appID string) ([]inframan.Release, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls = append(f.calls, "Releases "+appID)
 	a, ok := f.apps[appID]
 	if !ok {
 		return nil, &sdk.Error{Status: 404, Message: "application not found"}
+	}
+	if a.builderOnly {
+		// Its first release; no merge changes its section, so none releases it.
+		return []inframan.Release{{Revision: 1, Status: "succeeded"}}, nil
 	}
 	out := []inframan.Release{}
 	shas := f.gh.mergedSHAs(a.repo)
 	for i := len(shas) - 1; i >= 0; i-- {
 		out = append(out, inframan.Release{Revision: i + 2, Commit: shas[i][:7], Status: f.releaseStatusLocked(i, shas[i], true)})
 	}
-	out = append(out, inframan.Release{Revision: 1, Status: "succeeded"})
+	first := f.firstRelease
+	if first == "" {
+		first = "succeeded"
+	}
+	out = append(out, inframan.Release{Revision: 1, Status: first})
 	return out, nil
 }
 
+// callsWith is what was asked of the platform that begins with prefix.
+func (f *fakePlatform) callsWith(prefix string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// callsBefore is what was asked of the platform before the first call that
+// begins with prefix (all of it, where none does).
+func (f *fakePlatform) callsBefore(prefix string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			return append([]string{}, f.calls[:i]...)
+		}
+	}
+	return append([]string{}, f.calls...)
+}
+
 func (f *fakePlatform) ReleaseFailure(_ context.Context, appID string, revision int) (string, error) {
+	f.mu.Lock()
+	f.calls = append(f.calls, "ReleaseFailure "+appID)
+	f.mu.Unlock()
 	return fmt.Sprintf("Release %d (Push (main, abc1234)) failed.\n\nService web: step \"Build image\" (build) failed.\nsrc/App.jsx: Unexpected token (12:4)\nnpm ERR! build failed\n", revision), nil
 }
 
@@ -601,6 +696,24 @@ func (e *env) config(worker string) Config {
 		cfg.Now, cfg.Sleep, cfg.Poll = nil, nil, time.Millisecond
 	}
 	return cfg
+}
+
+// appsPerProject is how many applications a project has: the app's and the
+// builder's, or one holding both for a repository from before.
+func (e *env) appsPerProject() int {
+	if e.pf.oneApp {
+		return 1
+	}
+	return 2
+}
+
+// builderAppID is the project's builder application, once made: "" for a
+// repository from before, whose one application holds the builder.
+func (e *env) builderAppID() string {
+	if e.pf.oneApp {
+		return ""
+	}
+	return "app-bakery-builder"
 }
 
 func (e *env) engine(worker string) *Engine {

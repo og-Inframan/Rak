@@ -263,15 +263,18 @@ func TestProjects(t *testing.T) {
 	}
 
 	pr := mine[0]
-	pr.Status, pr.RepoFullName, pr.AppID, pr.BuilderServiceID, pr.LiveURL, pr.Error =
-		ProjectLive, "rak-apps/"+pr.Slug, "app-1", "svc-1", "https://web.example", "none"
+	if pr.BuilderAppID != "" {
+		t.Fatalf("a new project's builder application is %q", pr.BuilderAppID)
+	}
+	pr.Status, pr.RepoFullName, pr.AppID, pr.BuilderAppID, pr.BuilderServiceID, pr.LiveURL, pr.Error =
+		ProjectLive, "rak-apps/"+pr.Slug, "app-1", "app-1-builder", "svc-1", "https://web.example", "none"
 	pr.Name, pr.Slug = "renamed", "renamed" // not written
 	if err := st.UpdateProject(ctx, pr); err != nil {
 		t.Fatal(err)
 	}
 	got := must(st.Project(ctx, pr.ID))
 	if got.Status != ProjectLive || got.RepoFullName != "rak-apps/"+got.Slug || got.AppID != "app-1" ||
-		got.BuilderServiceID != "svc-1" || got.LiveURL != "https://web.example" || got.Error != "none" ||
+		got.BuilderAppID != "app-1-builder" || got.BuilderServiceID != "svc-1" || got.LiveURL != "https://web.example" || got.Error != "none" ||
 		got.Name != "Rosa's Bakery" || got.Slug == "renamed" || !got.UpdatedAt.After(got.CreatedAt) {
 		t.Fatalf("updated %+v", got)
 	}

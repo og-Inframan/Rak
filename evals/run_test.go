@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -39,7 +41,7 @@ func (f *fakeOrchestrator) Run(ctx context.Context) error {
 		}
 		p, _ := f.st.Project(ctx, b.ProjectID)
 		brief := strings.Split(p.Slug, "-")[1]
-		p.RepoFullName, p.AppID = "rak-apps/"+p.Slug, "app-"+p.Slug
+		p.RepoFullName, p.AppID, p.BuilderAppID = "rak-apps/"+p.Slug, "app-"+p.Slug, "app-"+p.Slug+"-builder"
 		for _, stage := range []store.BuildStage{store.StageRepo, store.StageApp, store.StageBuilder, store.StageRun, store.StagePullRequest, store.StageMerge, store.StageRelease} {
 			b.Stage = stage
 			_ = f.st.AddBuildEvent(ctx, b.ID, stage, "at "+string(stage))
@@ -111,8 +113,14 @@ func TestARunRecordsWhatEachBriefCameTo(t *testing.T) {
 	if salon.Brief != "salon" || salon.Status != "live" || salon.Builds != 2 || salon.FixBuilds != 1 || salon.CostUSD != 5.84 {
 		t.Errorf("salon, whose first release failed and whose fix went live, came to %+v", salon)
 	}
-	if len(stopper.apps) != 2 {
-		t.Errorf("deactivated %v; both evals' applications", stopper.apps)
+	sort.Strings(stopper.apps)
+	want := []string{"app-" + bakery.Slug, "app-" + bakery.Slug + "-builder", "app-" + salon.Slug, "app-" + salon.Slug + "-builder"}
+	sort.Strings(want)
+	if !slices.Equal(stopper.apps, want) {
+		t.Errorf("deactivated %v; both evals' applications, the app's and the builder's of each: %v", stopper.apps, want)
+	}
+	if bakery.BuilderAppID != "app-"+bakery.Slug+"-builder" {
+		t.Errorf("bakery's builder application is %q", bakery.BuilderAppID)
 	}
 	logged, err := os.ReadFile(filepath.Join(strings.TrimSuffix(out, ".json"), "salon.log"))
 	if err != nil || !strings.Contains(string(logged), "fix") || !strings.Contains(string(logged), "release") {
