@@ -1,63 +1,242 @@
-// Package rakkit is the app's side of RAK Kit, the service RAK runs for every
-// app it builds: sign-in with Google, sign-in with a one-time code sent to a
-// phone, and image uploads.
-//
-// This is the package's outline: Mount registers its routes, which answer
-// 501 until the kit's client is in.
 package rakkit
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"app/internal/httpx"
 )
 
-// Config is where RAK Kit is and the app's key there, which inframan.yaml
-// gives the api as RAK_KIT_URL and RAK_KIT_KEY.
+// Config is rakkit's settings. ConfigFromEnv reads them from the
+// environment RAK writes; the rest are optional.
 type Config struct {
+	// URL is RAK Kit's address, https and no trailing slash
+	// (RAK_KIT_URL).
 	URL string
+	// Key is the app's key at RAK Kit (RAK_KIT_KEY). It names the app; it is
+	// sent to the kit as a bearer token and never logged.
 	Key string
+	// PublicURL is the app's own origin, https://host with no path
+	// (APP_PUBLIC_URL). Empty, it is read from each request's
+	// X-Forwarded-Proto and X-Forwarded-Host, which the frontend's nginx
+	// passes on.
+	PublicURL string
+
+	// CanUpload, where set, says whether a signed-in user may have an upload
+	// ticket from POST /api/uploads/ticket; one it refuses is answered 403.
+	// Unset, every signed-in user may.
+	CanUpload func(r *http.Request, u User) bool
+	// Logger is where rakkit logs (slog.Default where nil).
+	Logger *slog.Logger
+	// HTTPClient calls the kit (one with a 10-second timeout where nil).
+	HTTPClient *http.Client
+	// Now is the clock (time.Now where nil).
+	Now func() time.Time
 }
 
-// ConfigFromEnv is Config from RAK_KIT_URL and RAK_KIT_KEY.
+// ConfigFromEnv is the Config of RAK_KIT_URL, RAK_KIT_KEY and
+// APP_PUBLIC_URL.
 func ConfigFromEnv() Config {
 	return Config{
-		URL: strings.TrimSuffix(strings.TrimSpace(os.Getenv("RAK_KIT_URL")), "/"),
-		Key: strings.TrimSpace(os.Getenv("RAK_KIT_KEY")),
+		URL:       strings.TrimRight(strings.TrimSpace(os.Getenv("RAK_KIT_URL")), "/"),
+		Key:       strings.TrimSpace(os.Getenv("RAK_KIT_KEY")),
+		PublicURL: originOf(os.Getenv("APP_PUBLIC_URL")),
 	}
 }
 
-// User is a person signed in to the app.
+// LogValue keeps the key out of a log that prints the Config.
+func (c Config) LogValue() slog.Value {
+	key := ""
+	if c.Key != "" {
+		key = "(set)"
+	}
+	return slog.GroupValue(slog.String("kit_url", c.URL), slog.String("key", key),
+		slog.String("public_url", c.PublicURL))
+}
+
+// User is a person signed in to the app. ID is users.id, a uuid; the rest is
+// "" where the way they signed in gave none.
 type User struct {
-	ID, Name, Email, Phone, Picture string
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Email   string `json:"email"`
+	Phone   string `json:"phone"`
+	Picture string `json:"picture"`
 }
 
-// Mount registers the sign-in and upload routes on mux, keeping the app's
-// users and sessions in pool.
+// kit is a mounted rakkit: the app's database and the kit's client.
+type kit struct {
+	cfg    Config
+	pool   *pgxpool.Pool
+	log    *slog.Logger
+	client *client
+	now    func() time.Time
+	cop    *http.CrossOriginProtection
+	sends  *limiter
+
+	schemaMu sync.Mutex
+	schemaOK bool
+}
+
+// mounted is the kit Mount made, which CurrentUser, RequireUser and
+// TicketHandler use.
+var mounted atomic.Pointer[kit]
+
+// Mount serves rakkit's routes on mux, keeping users and sessions in pool's
+// database. It returns at once: it makes its tables in the background, again
+// and again until the database answers, and at the first sign-in at the
+// latest, so the app serves while its database starts. Call it once, on the
+// mux every route is on.
 func Mount(mux *http.ServeMux, pool *pgxpool.Pool, cfg Config) {
-	_, _ = pool, cfg
-	notYet := func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteError(w, http.StatusNotImplemented, "Sign-in and uploads are not in this app yet.")
+	k := newKit(pool, cfg)
+	k.routes(mux)
+	mounted.Store(k)
+	go k.makeTables()
+}
+
+// makeTables makes rakkit's tables, trying again (1 s, 2 s, … every 30 s, for
+// about ten minutes) while the database does not answer.
+func (k *kit) makeTables() {
+	wait := time.Second
+	for try := 1; ; try++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := k.ensureSchema(ctx)
+		cancel()
+		if err == nil {
+			return
+		}
+		if try == 1 {
+			k.log.Warn("rakkit: the users and sessions tables are not made yet; trying again until the database answers", "error", err)
+		}
+		if try == 25 {
+			k.log.Warn("rakkit: the users and sessions tables are still not made; the first sign-in will make them", "error", err)
+			return
+		}
+		time.Sleep(wait)
+		wait = min(wait*2, 30*time.Second)
 	}
-	for _, route := range []string{
-		"GET /api/auth/google/start", "GET /api/auth/google/callback",
-		"POST /api/auth/otp/send", "POST /api/auth/otp/verify",
-		"POST /api/auth/logout", "POST /api/uploads/ticket",
-	} {
-		mux.HandleFunc(route, notYet)
+}
+
+// Migrate creates rakkit's tables (users and sessions) where they are not
+// there. Mount does it too, in the background; an app whose own tables refer
+// to users(id) calls Migrate first in its own migrations, so users is there
+// before them.
+func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	return migrate(ctx, pool)
+}
+
+func newKit(pool *pgxpool.Pool, cfg Config) *kit {
+	cfg.URL = strings.TrimRight(strings.TrimSpace(cfg.URL), "/")
+	cfg.Key = strings.TrimSpace(cfg.Key)
+	cfg.PublicURL = originOf(cfg.PublicURL)
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
 	}
-	mux.HandleFunc("GET /api/auth/me", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteError(w, http.StatusUnauthorized, "Not signed in.")
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.HTTPClient == nil {
+		cfg.HTTPClient = &http.Client{Timeout: kitTimeout}
+	}
+	k := &kit{
+		cfg:    cfg,
+		pool:   pool,
+		log:    cfg.Logger,
+		client: &client{base: cfg.URL, key: cfg.Key, hc: cfg.HTTPClient},
+		now:    cfg.Now,
+		cop:    http.NewCrossOriginProtection(),
+		sends:  newLimiter(cfg.Now, visitorSendsAnHour, time.Hour),
+	}
+	if cfg.PublicURL != "" {
+		_ = k.cop.AddTrustedOrigin(cfg.PublicURL)
+	}
+	k.cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusForbidden, "cross_origin", "This request came from another site, so it was refused.")
+	}))
+	return k
+}
+
+func (k *kit) routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/auth/google/start", k.googleStart)
+	mux.HandleFunc("GET /api/auth/google/callback", k.googleCallback)
+	mux.Handle("POST /api/auth/otp/send", k.cop.Handler(http.HandlerFunc(k.otpSend)))
+	mux.Handle("POST /api/auth/otp/verify", k.cop.Handler(http.HandlerFunc(k.otpVerify)))
+	mux.HandleFunc("GET /api/auth/me", k.me)
+	mux.Handle("POST /api/auth/logout", k.cop.Handler(http.HandlerFunc(k.logout)))
+	mux.Handle("POST /api/uploads/ticket", k.cop.Handler(http.HandlerFunc(k.uploadTicket)))
+}
+
+// configured is whether the kit's address and the app's key are set.
+func (k *kit) configured() bool { return k.cfg.URL != "" && k.cfg.Key != "" }
+
+// CurrentUser is the user r's session cookie names, and false for a visitor
+// who is not signed in (or whose session has ended).
+func CurrentUser(r *http.Request) (User, bool) {
+	if u, ok := r.Context().Value(userKey{}).(User); ok {
+		return u, true
+	}
+	k := mounted.Load()
+	if k == nil {
+		return User{}, false
+	}
+	u, ok, err := k.sessionUser(r)
+	if err != nil {
+		k.log.Warn("rakkit: could not read the session", "error", err)
+		return User{}, false
+	}
+	return u, ok
+}
+
+type userKey struct{}
+
+// RequireUser serves next only for a signed-in user, whom CurrentUser then
+// gives at once; anyone else is answered 401 {"error", "code":
+// "signed_out"}.
+func RequireUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u, ok := CurrentUser(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "signed_out", "Sign in first.")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey{}, u)))
 	})
 }
 
-// CurrentUser is the person the request is signed in as, ok false where it
-// is not signed in.
-func CurrentUser(r *http.Request) (User, bool) {
-	_ = r
-	return User{}, false
+// RequireUserFunc is RequireUser for a handler function.
+func RequireUserFunc(next http.HandlerFunc) http.Handler { return RequireUser(next) }
+
+// TicketHandler answers RAK Kit's upload ticket to anyone it is served to,
+// signed in or not: mount it only behind a check of the app's own (the admin
+// PIN, say). POST /api/uploads/ticket is the same for signed-in users.
+func TicketHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		k := mounted.Load()
+		if k == nil {
+			writeError(w, http.StatusServiceUnavailable, "not_mounted", "Uploads are not set up: rakkit.Mount was not called.")
+			return
+		}
+		k.cop.Handler(http.HandlerFunc(k.answerTicket)).ServeHTTP(w, r)
+	})
+}
+
+// originOf is s's scheme://host, lower-cased, or "" where s is no http(s)
+// URL with a host.
+func originOf(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return strings.ToLower(u.Scheme + "://" + u.Host)
 }

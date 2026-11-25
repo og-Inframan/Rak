@@ -163,7 +163,8 @@ to use these, and never to build sign-in or uploads of its own.
   so no key exists anywhere). Inframan makes the bucket and the account's
   name, and cannot grant one to the other: that is a person's, once, in this
   order.
-  1. **Make the bucket.** In the console, Prod → **Apps** → **Add app** →
+  1. **Make the bucket** (done on 2026-11-25: instance `rak-media`,
+     `installed_app_id` `46163456-1944-4d54-aa68-742af70cae50`). In the console, Prod → **Apps** → **Add app** →
      **Storage**, instance name `rak-media` (or an assistant's
      `install_addon` with Prod's `infrastructure_id`
      `f498af8b-46c1-4a34-9c5e-c75546d1f819`, `app_id`
@@ -216,3 +217,43 @@ to use these, and never to build sign-in or uploads of its own.
      its decodes take 512 MiB at once (one larger runs alone), so the
      service's `resources` want `memory_limit: "1Gi"` (its request can stay
      small, `128Mi`), with `GOMEMLIMIT: 900MiB` in its `env`.
+
+## How each app uses it (track D, as built)
+
+**Backend**: `backend/internal/rakkit` (files `*.go.tmpl`, like the
+starter's), standard library and pgx alone. `rakkit.Mount(mux, pool,
+rakkit.ConfigFromEnv())` returns at once and makes `users` (id uuid, name,
+email, phone, picture, google_sub, created_at; email, phone and google_sub
+unique where set) and `sessions` (token_hash, user_id, expires_at) in the
+background. An app table that belongs to a person has
+`user_id uuid REFERENCES users (id)`, and its migrations call
+`rakkit.Migrate(ctx, pool)` first.
+
+- `Config{URL, Key, PublicURL}` from `RAK_KIT_URL`, `RAK_KIT_KEY` and the
+  optional `APP_PUBLIC_URL`; without it the app's origin is the request's
+  `X-Forwarded-Proto` and `X-Forwarded-Host`, which the starter's nginx sets.
+  Optional: `CanUpload`, `Logger`, `HTTPClient`, `Now`.
+- `rakkit.CurrentUser(r) (User, bool)`, `rakkit.RequireUser(h)` (401
+  `signed_out`), `rakkit.RequireUserFunc(f)`, `rakkit.TicketHandler()` (a
+  ticket for whoever reaches it: behind the admin PIN, say).
+- The session is `__Host-rak_session` (HttpOnly, Secure, SameSite=Lax, 30
+  days), kept by the token's SHA-256. A sign-in by one way while signed in by
+  the other adds it to the same user; a Google sign-in links a user by email
+  only where Google verified it.
+- A Google sign-in that did not finish comes back to `next` with
+  `?signin_error=cancelled|expired|failed|unavailable`; the kit's
+  `error_description` for a `server_error` travels in a one-minute
+  `__Host-rak_signin_error` cookie, never the URL.
+- The kit's refusals pass on with their status, sentence, code and
+  `retry_after`; a key it refuses is a 502 with its code, logged without the
+  key. A send names the visitor (`visitor`, the address the app read),
+  which the kit holds to 20 an hour; the app holds each visitor to 10 an hour
+  too.
+- Its POST routes refuse a request from another site (`CrossOriginProtection`).
+
+**Frontend**: `frontend/src/rak`: `GoogleButton` (`next`, `label`, `theme`),
+`PhoneSignIn` (`onSignedIn`), `ImageUpload` (`onUploaded({url, width,
+height})`, `value`, `label`, `ticketUrl`, `ticketHeaders`), and `useUser()`
+(`{user, loading, error, signedIn, refresh, signOut}`), styled from
+theme.css's tokens. Their tests need vitest, jsdom and
+@testing-library/react, which the starter has.
