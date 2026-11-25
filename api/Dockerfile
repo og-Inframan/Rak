@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # RAK's backend: one image, /app/api by default and /app/mcp beside it. The
-# build's context is rak/api.
+# build's context is api/.
 #
 # The runtime is Alpine with a user of its own, not distroless: Inframan starts
 # a service's start_command as /bin/sh -c "<command>" (the mcp service's is
