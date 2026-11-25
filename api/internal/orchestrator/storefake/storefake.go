@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -271,10 +272,39 @@ func (s *Store) ProjectOfConversation(_ context.Context, conversationID string) 
 func (s *Store) AddMessage(_ context.Context, m store.Message) (store.Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.fail("AddMessage"); err != nil {
+		return store.Message{}, err
+	}
+	if m.Kind == "" {
+		m.Kind = store.KindText
+	}
+	if m.Kind == store.KindDesign {
+		var d store.DesignCard
+		if err := json.Unmarshal(m.Data, &d); err != nil {
+			return store.Message{}, fmt.Errorf("storefake: a design card's data: %w", err)
+		}
+		d.HasHTML = d.HTML != ""
+		m.Data, _ = json.Marshal(d)
+	}
 	s.seq++
 	m.ID, m.CreatedAt = s.seq, s.now()
 	s.messages = append(s.messages, m)
-	return m, nil
+	return withoutHTML(m), nil
+}
+
+// withoutHTML is the message as every read but DesignHTML gives it: a
+// design's HTML left out.
+func withoutHTML(m store.Message) store.Message {
+	if m.Kind != store.KindDesign {
+		return m
+	}
+	var d store.DesignCard
+	if json.Unmarshal(m.Data, &d) != nil {
+		return m
+	}
+	d.HTML = ""
+	m.Data, _ = json.Marshal(d)
+	return m
 }
 
 func (s *Store) Messages(_ context.Context, projectID string, limit int) ([]store.Message, error) {
@@ -283,7 +313,7 @@ func (s *Store) Messages(_ context.Context, projectID string, limit int) ([]stor
 	var out []store.Message
 	for _, m := range s.messages {
 		if m.ProjectID == projectID {
-			out = append(out, m)
+			out = append(out, withoutHTML(m))
 		}
 	}
 	if limit > 0 && len(out) > limit {
@@ -292,7 +322,40 @@ func (s *Store) Messages(_ context.Context, projectID string, limit int) ([]stor
 	return out, nil
 }
 
-func (s *Store) ProposeSpec(_ context.Context, projectID, title, summary, markdown string) (store.Spec, error) {
+func (s *Store) message(projectID string, id int64) (store.Message, bool) {
+	for _, m := range s.messages {
+		if m.ID == id && m.ProjectID == projectID {
+			return m, true
+		}
+	}
+	return store.Message{}, false
+}
+
+func (s *Store) MessageByID(_ context.Context, projectID string, id int64) (store.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.message(projectID, id)
+	if !ok {
+		return store.Message{}, store.ErrNotFound
+	}
+	return withoutHTML(m), nil
+}
+
+func (s *Store) DesignHTML(_ context.Context, projectID string, messageID int64) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.message(projectID, messageID)
+	if !ok || m.Kind != store.KindDesign {
+		return "", store.ErrNotFound
+	}
+	var d store.DesignCard
+	if err := json.Unmarshal(m.Data, &d); err != nil {
+		return "", err
+	}
+	return d.HTML, nil
+}
+
+func (s *Store) ProposeSpec(_ context.Context, projectID, title, summary, markdown string, steps []store.Step) (store.Spec, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.fail("ProposeSpec"); err != nil {
@@ -315,7 +378,7 @@ func (s *Store) ProposeSpec(_ context.Context, projectID, title, summary, markdo
 		}
 	}
 	sp := &store.Spec{ID: newID(), ProjectID: projectID, Version: version, Title: title, Summary: summary,
-		Markdown: markdown, Status: store.SpecProposed, CreatedAt: s.now()}
+		Markdown: markdown, Steps: append([]store.Step(nil), steps...), Status: store.SpecProposed, CreatedAt: s.now()}
 	s.specs[sp.ID] = sp
 	if p.Status == store.ProjectChatting || p.Status == store.ProjectFailed {
 		p.Status = store.ProjectSpecProposed
@@ -345,7 +408,81 @@ func (s *Store) LatestSpec(_ context.Context, projectID string) (store.Spec, err
 	if latest == nil {
 		return store.Spec{}, store.ErrNotFound
 	}
-	return *latest, nil
+	out := *latest
+	if out.Design != nil {
+		d := *out.Design
+		d.HTML = ""
+		out.Design = &d
+	}
+	return out, nil
+}
+
+// latestSpec is the project's newest spec, under the lock.
+func (s *Store) latestSpec(projectID string) *store.Spec {
+	var latest *store.Spec
+	for _, sp := range s.specs {
+		if sp.ProjectID == projectID && (latest == nil || sp.Version > latest.Version) {
+			latest = sp
+		}
+	}
+	return latest
+}
+
+func (s *Store) ChooseSpecPalette(_ context.Context, specID string, p store.Palette) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("ChooseSpecPalette"); err != nil {
+		return store.Spec{}, err
+	}
+	sp, ok := s.specs[specID]
+	if !ok {
+		return store.Spec{}, store.ErrNotFound
+	}
+	if sp.Status != store.SpecProposed || s.latestSpec(sp.ProjectID) != sp {
+		return store.Spec{}, store.ErrConflict
+	}
+	chosen := p
+	sp.Palette = &chosen
+	return *sp, nil
+}
+
+func (s *Store) QueueDesignBuild(_ context.Context, specID string, d store.ChosenDesign) (store.Spec, store.Build, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("QueueDesignBuild"); err != nil {
+		return store.Spec{}, store.Build{}, err
+	}
+	sp, ok := s.specs[specID]
+	if !ok {
+		return store.Spec{}, store.Build{}, store.ErrNotFound
+	}
+	if sp.Status != store.SpecProposed || s.latestSpec(sp.ProjectID) != sp {
+		return store.Spec{}, store.Build{}, store.ErrConflict
+	}
+	var bg *leased
+	for _, l := range s.builds {
+		if l.b.ProjectID != sp.ProjectID || !active(l.b) {
+			continue
+		}
+		if l.b.Kind != store.BuildInitial || l.b.SpecID != "" {
+			return store.Spec{}, store.Build{}, store.ErrConflict
+		}
+		bg = l
+	}
+	chosen := d
+	sp.Design, sp.Status = &chosen, store.SpecAccepted
+	if p, ok := s.projects[sp.ProjectID]; ok {
+		p.Status, p.Error = store.ProjectBuilding, ""
+	}
+	if bg != nil {
+		bg.b.SpecID, bg.b.UpdatedAt = sp.ID, s.now()
+		return *sp, bg.b, nil
+	}
+	s.order++
+	b := store.Build{ID: newID(), ProjectID: sp.ProjectID, Kind: store.BuildInitial, SpecID: sp.ID, Step: 1,
+		Attempt: 1, Status: store.BuildQueued, CreatedAt: s.now().Add(time.Duration(s.order)), UpdatedAt: s.now()}
+	s.builds[b.ID] = &leased{b: b, order: s.order}
+	return *sp, b, nil
 }
 
 func (s *Store) AcceptSpec(_ context.Context, id string) (store.Spec, error) {
@@ -436,6 +573,55 @@ func (s *Store) MarkChangeDone(_ context.Context, id string) error {
 	return nil
 }
 
+func (s *Store) NextAcceptedChange(_ context.Context, projectID string) (store.ChangeRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var next *store.ChangeRequest
+	for _, c := range s.changes {
+		if c.ProjectID != projectID || c.Status != store.ChangeAccepted {
+			continue
+		}
+		built := false
+		for _, l := range s.builds {
+			built = built || l.b.ChangeID == c.ID
+		}
+		if !built && (next == nil || c.CreatedAt.Before(next.CreatedAt)) {
+			next = c
+		}
+	}
+	if next == nil {
+		return store.ChangeRequest{}, store.ErrNotFound
+	}
+	return *next, nil
+}
+
+// PrewarmBuild queues the project's background build, where it has no
+// build active and no repository yet.
+func (s *Store) PrewarmBuild(_ context.Context, projectID string) (store.Build, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("PrewarmBuild"); err != nil {
+		return store.Build{}, false, err
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.Build{}, false, store.ErrNotFound
+	}
+	for _, l := range s.builds {
+		if l.b.ProjectID == projectID && active(l.b) {
+			return l.b, false, nil
+		}
+	}
+	if p.RepoFullName != "" {
+		return store.Build{}, false, nil
+	}
+	s.order++
+	b := store.Build{ID: newID(), ProjectID: projectID, Kind: store.BuildInitial, Step: 1, Attempt: 1,
+		Status: store.BuildQueued, CreatedAt: s.now().Add(time.Duration(s.order)), UpdatedAt: s.now()}
+	s.builds[b.ID] = &leased{b: b, order: s.order}
+	return b, true, nil
+}
+
 func active(b store.Build) bool {
 	return b.Status == store.BuildQueued || b.Status == store.BuildRunning
 }
@@ -476,7 +662,7 @@ func (s *Store) FinishBuildAndQueue(_ context.Context, finished store.Build, nex
 	if err := s.fail("FinishBuildAndQueue"); err != nil {
 		return store.Build{}, err
 	}
-	if finished.Status != store.BuildSucceeded && finished.Status != store.BuildFailed {
+	if finished.Status != store.BuildSucceeded && finished.Status != store.BuildFailed && finished.Status != store.BuildCancelled {
 		return store.Build{}, fmt.Errorf("storefake: build %s has not ended (%s)", finished.ID, finished.Status)
 	}
 	l, ok := s.builds[finished.ID]
@@ -562,6 +748,9 @@ func (s *Store) ClaimBuild(_ context.Context, worker string, lease time.Duration
 		if !active(l.b) || now.Before(l.until) {
 			continue
 		}
+		if l.b.Status == store.BuildQueued && l.b.NotBefore != nil && now.Before(*l.b.NotBefore) {
+			continue
+		}
 		if pick == nil || l.order < pick.order {
 			pick = l
 		}
@@ -604,7 +793,11 @@ func (s *Store) UpdateBuild(_ context.Context, b store.Build) error {
 	b.ProjectID, b.Kind, b.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
 	b.UpdatedAt = s.now()
 	l.b = b
-	if l.lease > 0 {
+	switch {
+	case b.Status == store.BuildQueued || !active(b):
+		// Handed back (a wait), or ended: no one holds it.
+		l.worker, l.until = "", time.Time{}
+	case l.lease > 0:
 		l.until = s.now().Add(l.lease)
 	}
 	return nil

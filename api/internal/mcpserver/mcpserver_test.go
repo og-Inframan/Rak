@@ -346,7 +346,7 @@ func TestGetProject(t *testing.T) {
 	if proj["name"] != "Ana's Bakery" || proj["status"] != "chatting" || res["spec"] != nil || res["build"] != nil || res["change"] != nil {
 		t.Fatalf("a new project: %v", res)
 	}
-	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Orders", "Cakes", "# Spec")
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Orders", "Cakes", "# Spec", nil)
 	_, _ = f.st.AcceptSpec(ctx, sp.ID)
 	b, _ := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: store.BuildInitial, SpecID: sp.ID, Stage: store.StageRun, PRURL: "https://github.com/x/y/pull/1"})
 	_, _ = f.st.ProposeChange(ctx, f.project.ID, "Add a gallery")

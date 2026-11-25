@@ -37,11 +37,11 @@ func TestTheMemoryStoreKeepsTheStoresRules(t *testing.T) {
 	}
 
 	// Specs: a later proposal supersedes; only the newest is accepted, once.
-	s1, _ := st.ProposeSpec(ctx, p1.ID, "One", "s", "m")
+	s1, _ := st.ProposeSpec(ctx, p1.ID, "One", "s", "m", nil)
 	if p, _ := st.Project(ctx, p1.ID); p.Status != store.ProjectSpecProposed {
 		t.Errorf("a project with a spec proposed is %s", p.Status)
 	}
-	s2, _ := st.ProposeSpec(ctx, p1.ID, "Two", "s", "m")
+	s2, _ := st.ProposeSpec(ctx, p1.ID, "Two", "s", "m", nil)
 	if s2.Version != 2 {
 		t.Errorf("the second spec is version %d", s2.Version)
 	}

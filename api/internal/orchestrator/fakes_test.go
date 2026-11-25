@@ -542,7 +542,7 @@ func newEnv(t *testing.T) *env {
 	ctx := context.Background()
 	u, _ := e.st.UpsertGoogleUser(ctx, "ana@bakery.example", "Ana", "sub-ana")
 	e.project, _ = e.st.CreateProject(ctx, u.ID, "Bakery")
-	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes, ordered online.", specMarkdown)
+	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes, ordered online.", specMarkdown, nil)
 	e.spec, _ = e.st.AcceptSpec(ctx, e.spec.ID)
 	var err error
 	e.build, err = e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: e.spec.ID})

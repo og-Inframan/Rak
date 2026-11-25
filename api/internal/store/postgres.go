@@ -622,7 +622,8 @@ func lockProject(ctx context.Context, tx pgx.Tx, projectID string) (ProjectStatu
 // ProposeSpec keeps the planner's spec as the project's newest, supersedes
 // the one proposed before it, and moves a chatting (or failed) project to
 // spec_proposed.
-func (p *Postgres) ProposeSpec(ctx context.Context, projectID, title, summary, markdown string) (Spec, error) {
+func (p *Postgres) ProposeSpec(ctx context.Context, projectID, title, summary, markdown string, steps []Step) (Spec, error) {
+	_ = steps // TODO(track A): kept in specs.steps
 	if !isID(projectID) {
 		return Spec{}, ErrNotFound
 	}

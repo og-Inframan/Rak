@@ -543,7 +543,7 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[stri
 	case store.ProjectLive, store.ProjectChanging:
 		return refusal("The app is live, so its spec is not proposed again: propose what to change with propose_change.")
 	}
-	spec, err := s.store.ProposeSpec(ctx, p.ID, title, summary, markdown)
+	spec, err := s.store.ProposeSpec(ctx, p.ID, title, summary, markdown, nil)
 	if errors.Is(err, store.ErrConflict) {
 		return refusal("The spec could not be proposed while the project is " + string(p.Status) + ".")
 	}

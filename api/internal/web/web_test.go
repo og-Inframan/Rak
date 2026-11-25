@@ -315,7 +315,7 @@ func TestProjectsAreTheirCustomersAlone(t *testing.T) {
 
 	// Every route of a project answers 404 to another customer, as for no
 	// project.
-	spec, _ := r.store.ProposeSpec(context.Background(), pr.ID, "t", "s", "m")
+	spec, _ := r.store.ProposeSpec(context.Background(), pr.ID, "t", "s", "m", nil)
 	b, _ := r.store.CreateBuild(context.Background(), store.Build{ProjectID: pr.ID, Kind: store.BuildInitial})
 	for _, route := range []struct {
 		method, path string
@@ -381,7 +381,7 @@ func TestAChatIsRelayedAndKept(t *testing.T) {
 		emit(planner.Event{Kind: "text", Delta: "Let me write "})
 		emit(planner.Event{Kind: "tool", Tool: "rak_propose_spec", Summary: "Called rak_propose_spec"})
 		// The MCP server keeps the planner's proposal while it answers.
-		if _, err := r.store.ProposeSpec(ctx, pr.ID, "Bakery orders", "Take orders", "# Bakery"); err != nil {
+		if _, err := r.store.ProposeSpec(ctx, pr.ID, "Bakery orders", "Take orders", "# Bakery", nil); err != nil {
 			t.Error(err)
 		}
 		time.Sleep(50 * time.Millisecond) // a keep-alive or two
@@ -639,8 +639,8 @@ func TestBuildIt(t *testing.T) {
 			ctx := context.Background()
 			c := r.customer("build@example.com")
 			pr := c.project("p")
-			old, _ := r.store.ProposeSpec(ctx, pr.ID, "Old", "s", "m")
-			spec, _ := r.store.ProposeSpec(ctx, pr.ID, "Bakery", "s", "m")
+			old, _ := r.store.ProposeSpec(ctx, pr.ID, "Old", "s", "m", nil)
+			spec, _ := r.store.ProposeSpec(ctx, pr.ID, "Bakery", "s", "m", nil)
 
 			if status, out := buildIt(c, pr.ID, old.ID); status != 409 || out["code"] != "spec_not_current" {
 				t.Fatalf("a superseded spec: %d %v", status, out)
@@ -662,7 +662,7 @@ func TestBuildIt(t *testing.T) {
 			if status, out := buildIt(c, pr.ID, spec.ID); status != 409 || out["code"] != "build_running" {
 				t.Fatalf("Build it again: %d %v", status, out)
 			}
-			newer, _ := r.store.ProposeSpec(ctx, pr.ID, "Newer", "s", "m")
+			newer, _ := r.store.ProposeSpec(ctx, pr.ID, "Newer", "s", "m", nil)
 			if status, out := buildIt(c, pr.ID, newer.ID); status != 409 || out["code"] != "build_running" {
 				t.Fatalf("Build it while one runs: %d %v", status, out)
 			}
@@ -692,7 +692,7 @@ func TestBuildIt(t *testing.T) {
 			}
 
 			// Another project's spec, and none.
-			otherSpec, _ := r.store.ProposeSpec(ctx, c.project("other").ID, "x", "s", "m")
+			otherSpec, _ := r.store.ProposeSpec(ctx, c.project("other").ID, "x", "s", "m", nil)
 			if status, out := buildIt(c, pr.ID, otherSpec.ID); status != 404 || out["code"] != "spec_not_found" {
 				t.Fatalf("another project's spec: %d %v", status, out)
 			}

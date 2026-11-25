@@ -625,7 +625,7 @@ func TestAFirstBuildAgainWritesOnlySPECmd(t *testing.T) {
 	e.gh.repos["rak-apps/bakery"].files["inframan.yaml"] = []byte("application: bakery\nservices:\n  builder: {}\n  web: {}\n")
 	e.gh.mu.Unlock()
 	ctx := context.Background()
-	sp, _ := e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes.", "# Ana's Bakery, again\n")
+	sp, _ := e.st.ProposeSpec(ctx, e.project.ID, "Ana's Bakery", "Cakes.", "# Ana's Bakery, again\n", nil)
 	sp, _ = e.st.AcceptSpec(ctx, sp.ID)
 	b, err := e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: sp.ID})
 	if err != nil {
@@ -654,7 +654,7 @@ func TestTwoEnginesClaimingAtOnce(t *testing.T) {
 	ids = append(ids, e.build.ID)
 	for _, name := range []string{"Florist", "Garage", "Tailor"} {
 		p, _ := e.st.CreateProject(ctx, u.ID, name)
-		sp, _ := e.st.ProposeSpec(ctx, p.ID, name, "s", "# "+name)
+		sp, _ := e.st.ProposeSpec(ctx, p.ID, name, "s", "# "+name, nil)
 		_, _ = e.st.AcceptSpec(ctx, sp.ID)
 		b, err := e.st.CreateBuild(ctx, store.Build{ProjectID: p.ID, Kind: store.BuildInitial, SpecID: sp.ID})
 		if err != nil {
