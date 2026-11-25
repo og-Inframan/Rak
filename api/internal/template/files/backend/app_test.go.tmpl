@@ -101,6 +101,26 @@ func TestTheAdminCheckTakesTheStaffsSignIn(t *testing.T) {
 	}
 }
 
+// An ADMIN_STAFF the api cannot read stops it as it starts, saying what is
+// wrong, before it serves anything: a release with one never goes live.
+func TestAStaffSettingThatDoesNotReadStopsTheAppAtStart(t *testing.T) {
+	for _, c := range []struct{ pin, staff, says string }{
+		{"", "Asha — asha.bakes@gmail.com (owner)", "not an email address"},
+		{"", "+1 415 555 0100", "Indian mobile number"},
+		{"246810", "asha.bakes@gmail.com", "both set"},
+	} {
+		t.Setenv("ADMIN_PIN", c.pin)
+		t.Setenv("ADMIN_STAFF", c.staff)
+		t.Setenv("DATABASE_URL", "postgres://app@127.0.0.1:1/app?connect_timeout=1")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // were it to start, it would stop at once
+		err := run(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err == nil || !strings.Contains(err.Error(), "ADMIN_STAFF") || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("ADMIN_PIN %q, ADMIN_STAFF %q: run said %v, want it to say %q", c.pin, c.staff, err, c.says)
+		}
+	}
+}
+
 // The admin page's settings in the repository's inframan.yaml are ones the
 // api starts with: a release with an ADMIN_STAFF it refuses would never
 // start.
@@ -124,31 +144,45 @@ func TestTheAdminSettingsInInframanYAMLAreTaken(t *testing.T) {
 }
 
 // settingsOf is every value inframan.yaml gives key, as YAML reads a string
-// on one line, quoted or not, or a block (| or >) under it.
+// on one line, quoted or not, or a block (| or >) under it. A line inside
+// another key's block (the builder's prompt) is text, not a setting.
 func settingsOf(file, key string) []string {
-	line := regexp.MustCompile(`^(\s*)` + key + `:\s*(.*?)\s*$`)
+	line := regexp.MustCompile(`^(\s*)` + regexp.QuoteMeta(key) + `:\s*(.*?)\s*$`)
+	opensBlock := regexp.MustCompile(`:\s*[|>][-+0-9]*\s*(#.*)?$`)
 	lines := strings.Split(file, "\n")
+	indentOf := func(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }
 	var out []string
+	block := -1 // the indent of the key whose block the lines are in; -1 outside one
 	for i, l := range lines {
+		if block >= 0 {
+			if strings.TrimSpace(l) == "" || indentOf(l) > block {
+				continue
+			}
+			block = -1
+		}
 		m := line.FindStringSubmatch(l)
 		if m == nil {
+			if !strings.HasPrefix(strings.TrimSpace(l), "#") && opensBlock.MatchString(l) {
+				block = indentOf(l)
+			}
 			continue
 		}
 		indent, v := len(m[1]), m[2]
 		switch {
 		case strings.HasPrefix(v, "|") || strings.HasPrefix(v, ">"):
-			var block []string
+			var text []string
 			for _, next := range lines[i+1:] {
-				if strings.TrimSpace(next) != "" && len(next)-len(strings.TrimLeft(next, " ")) <= indent {
+				if strings.TrimSpace(next) != "" && indentOf(next) <= indent {
 					break
 				}
-				block = append(block, strings.TrimSpace(next))
+				text = append(text, strings.TrimSpace(next))
 			}
 			sep := "\n"
 			if v[0] == '>' {
 				sep = " "
 			}
-			v = strings.Join(block, sep)
+			v = strings.Join(text, sep)
+			block = indent
 		case strings.HasPrefix(v, `"`):
 			// To its closing quote: a comment may follow.
 			if q, err := strconv.QuotedPrefix(v); err == nil {
@@ -192,6 +226,13 @@ func TestSettingsOfReadsWhatYAMLWouldGive(t *testing.T) {
         asha@gmail.com (owner)
         +91 98765 43210
       NEXT: "x"
+  builder:
+    agent:
+      prompt: |
+        A prompt that shows the settings, which are text here:
+        ADMIN_PIN: 123456
+        ADMIN_STAFF: "the owner"
+      budget: {run: "$1"}
 `
 	got := settingsOf(file, "ADMIN_STAFF")
 	want := []string{"asha@gmail.com (owner), +91 98765 43210", "ravi@example.com, it's@example.com", "asha@gmail.com (owner)\n+91 98765 43210"}

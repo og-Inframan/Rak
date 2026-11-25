@@ -11,15 +11,17 @@
 //     more.
 //
 // main.go makes the guard from the env, and refuses to start where the
-// settings are wrong, saying what is wrong:
+// settings are wrong, saying what is wrong (both set, or an ADMIN_STAFF that
+// does not read); with neither set, no one gets in:
 //
 //	guard, err := admin.FromSettings(os.Getenv("ADMIN_PIN"), os.Getenv("ADMIN_STAFF"))
 //
 // # ADMIN_STAFF
 //
-// The people who may use the admin page, separated by commas: each a Google
-// email address or an Indian mobile number, with " (owner)" after it for an
-// owner. SPEC.md's Staff lines give them (leave the names out):
+// The people who may use the admin page, separated by commas (or one a
+// line): each a Google email address or an Indian mobile number, with
+// " (owner)" after it for an owner. SPEC.md's Staff lines give them; leave
+// the names out:
 //
 //	ADMIN_STAFF: "asha.bakes@gmail.com (owner), +91 98765 43210, ravi@example.com"
 //
@@ -27,7 +29,9 @@
 // case. A number is written as RAK Kit takes it (spaces anywhere; +91, 91 or 0
 // before its 10 digits, which start 6 to 9) and matches the phone the person
 // signed in with. A setting that names no one, names someone twice, or holds
-// anything else is refused at start.
+// anything else (a name, a number outside India, "(Owner)") is refused at
+// start. Adding or removing someone is a change of the setting, released.
+// app_test.go checks the setting inframan.yaml gives before it is released.
 //
 // # The routes
 //
@@ -131,6 +135,11 @@ func NewSignIn(staff []Staff) *Guard {
 	g := New("")
 	g.staff = append([]Staff{}, staff...)
 	g.cop = http.NewCrossOriginProtection()
+	// The app's own origin, where APP_PUBLIC_URL sets it, as rakkit's routes
+	// trust it.
+	if origin := rakkit.ConfigFromEnv().PublicURL; origin != "" {
+		_ = g.cop.AddTrustedOrigin(origin)
+	}
 	g.cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, AccessSignIn, "cross_origin", "This request came from another site, so it was refused.", nil)
 	}))
