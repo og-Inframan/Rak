@@ -30,8 +30,9 @@ type Config struct {
 	GoogleClientID, GoogleClientSecret string
 	// GoogleIssuer is Google's (auth.GoogleIssuer) but in tests.
 	GoogleIssuer string
-	// HTTPClient is what the kit calls Google (and Fast2SMS) with; one with a
-	// 15-second time-out where nil.
+	// HTTPClient is what the kit calls Google with (an outside service of
+	// another track's may use it too); one with a 15-second time-out where
+	// nil.
 	HTTPClient *http.Client
 	// Fast2SMSKey is Fast2SMS's API key.
 	Fast2SMSKey string
