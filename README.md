@@ -1,6 +1,6 @@
 # RAK
 
-A small business tells RAK what it needs, in a chat. RAK's planner writes
+Someone tells RAK the app they want, in a chat. RAK's planner writes
 what to build, the customer presses **Build it**, and an Opus 5.5 builder
 agent on Inframan writes the app — a React frontend, a Go API and a Postgres
 database — into a repository of its own. RAK merges the builder's pull

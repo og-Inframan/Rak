@@ -153,6 +153,104 @@ func TestRequireUserAndCurrentUser(t *testing.T) {
 	}
 }
 
+// RequireUser refuses a write a browser says came from another site, as
+// rakkit's own routes do: the session cookie goes with a request from another
+// app under the same domain ("same-site"), which must not act as the person.
+// The app's own writes pass, APP_PUBLIC_URL is trusted, and a GET is not
+// asked where it came from.
+func TestRequireUserRefusesAWriteFromAnotherSite(t *testing.T) {
+	const public = "https://shop.example"
+	a := newTestApp(t, func(c *Config) { c.PublicURL = public })
+	u := a.signInByPhone(a.browser, "9876543210")
+	send := func(b *http.Client, method string, headers ...string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(method, a.srv.URL+"/api/orders", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		for i := 0; i+1 < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		resp, err := b.Do(req)
+		if err != nil {
+			t.Fatalf("%s /api/orders: %v", method, err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		return resp
+	}
+	passed := 0
+	for _, c := range []struct {
+		name    string
+		method  string
+		headers []string
+		status  int
+	}{
+		{"the app's own POST", http.MethodPost, []string{"Sec-Fetch-Site", "same-origin"}, 200},
+		{"the app's own DELETE", http.MethodDelete, []string{"Sec-Fetch-Site", "same-origin"}, 200},
+		{"a POST from APP_PUBLIC_URL, from an older browser", http.MethodPost, []string{"Origin", public}, 200},
+		{"a request no browser made", http.MethodPost, nil, 200},
+		{"a POST from another site", http.MethodPost, []string{"Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example"}, 403},
+		{"a POST from another app under the domain", http.MethodPost, []string{"Sec-Fetch-Site", "same-site", "Origin", "https://other-app.shop.example"}, 403},
+		{"a PUT from another site", http.MethodPut, []string{"Sec-Fetch-Site", "cross-site"}, 403},
+		{"a PATCH from another site", http.MethodPatch, []string{"Sec-Fetch-Site", "cross-site"}, 403},
+		{"a DELETE from another site", http.MethodDelete, []string{"Sec-Fetch-Site", "cross-site"}, 403},
+		{"a POST from another site, from an older browser", http.MethodPost, []string{"Origin", "https://evil.example"}, 403},
+		{"a GET from another site", http.MethodGet, []string{"Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example"}, 200},
+	} {
+		resp := send(a.browser, c.method, c.headers...)
+		if resp.StatusCode != c.status {
+			t.Errorf("%s: answered %d, want %d: %s", c.name, resp.StatusCode, c.status, readBody(t, resp))
+			continue
+		}
+		got := decode(t, resp)
+		if c.status == 200 {
+			passed++
+			if got["method"] != c.method || got["id"] != u.ID {
+				t.Errorf("%s: the route saw %v", c.name, got)
+			}
+		} else if got["code"] != "cross_origin" || got["error"] == "" {
+			t.Errorf("%s: answered %v", c.name, got)
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.orders != passed {
+		t.Errorf("the route served %d requests, %d were let through", a.orders, passed)
+	}
+	// Someone signed out is answered as before.
+	resp := send(a.newBrowser(), http.MethodPost, "Sec-Fetch-Site", "same-origin")
+	wantStatus(t, resp, http.StatusUnauthorized)
+	if got := decode(t, resp); got["code"] != "signed_out" {
+		t.Errorf("signed out: answered %v", got)
+	}
+}
+
+// The same with no database: a write from another site is refused before
+// anyone is looked for, and a GET goes on to the sign-in check.
+func TestRequireUserRefusesAWriteFromAnotherSiteWithNoDatabase(t *testing.T) {
+	before := mounted.Load()
+	mounted.Store(newKit(nil, Config{Logger: quiet}))
+	t.Cleanup(func() { mounted.Store(before) })
+	h := RequireUser(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("%s %s was served", r.Method, r.URL.Path)
+	}))
+	for _, c := range []struct {
+		method, site, code string
+		status             int
+	}{
+		{http.MethodPost, "cross-site", "cross_origin", 403},
+		{http.MethodPut, "same-site", "cross_origin", 403},
+		{http.MethodPost, "same-origin", "signed_out", 401},
+		{http.MethodGet, "cross-site", "signed_out", 401},
+	} {
+		r := httptest.NewRequest(c.method, "/api/orders", nil)
+		r.Header.Set("Sec-Fetch-Site", c.site)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != c.status || !strings.Contains(w.Body.String(), `"code":"`+c.code+`"`) {
+			t.Errorf("%s with Sec-Fetch-Site %s: answered %d %s, want %d %s", c.method, c.site, w.Code, w.Body, c.status, c.code)
+		}
+	}
+}
+
 func TestMigrateIsIdempotentAndBringsAnOlderTableOn(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

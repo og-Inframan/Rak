@@ -80,7 +80,7 @@ func TestEveryFileRenders(t *testing.T) {
 		"frontend/src/theme.css", "frontend/src/lib/api.js", "frontend/src/components/States.jsx", "frontend/src/pages/Home.jsx",
 		"backend/go.mod", "backend/go.sum", "backend/main.go", "backend/app.go", "backend/Dockerfile", "backend/.gitignore",
 		"backend/internal/admin/admin.go", "backend/internal/db/db.go", "backend/internal/httpx/httpx.go",
-		"backend/internal/rakkit/rakkit.go",
+		"backend/internal/rakkit/rakkit.go", "frontend/src/components/AdminGate.jsx", ".rak/platform.md",
 		".rak/skills/frontend-design/SKILL.md", ".rak/skills/frontend-design/LICENSE.txt",
 		".rak/skills/impeccable/SKILL.md", ".rak/skills/impeccable/LICENSE", ".rak/skills/impeccable/NOTICE.md",
 		".rak/skills/impeccable/reference/craft-floor.md", ".rak/skills/impeccable/scripts/impeccable",
@@ -336,11 +336,15 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		"never start over or replace its structure",
 		// The detector after UI changes.
 		"sh /tmp/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src",
-		// RAK Kit, and no sign-in or uploads of the app's own.
-		"internal/rakkit", "src/rak/", "Never build sign-in or uploads of your own", "never store a password",
+		// RAK Kit, for sign-in and photos.
+		"## RAK Kit", "Google sign-in", "one-time code by SMS", "photo uploads", "internal/rakkit", "src/rak/",
 		"RAK_KIT_URL and RAK_KIT_KEY",
-		// Admin, by its PIN.
-		"Admin, unless SPEC.md says none", "a.Admin.Require",
+		// What there is not, what runs at once, and where packages come from.
+		"There is no outside service and no key of the customer's own", ".rak/platform.md", "two replicas",
+		"npm's registry and Go's module proxy",
+		// The admin page: behind a PIN or the staff's sign-in.
+		"`Access:`", "ADMIN_PIN", "ADMIN_STAFF", "`a.Admin.Require`", "RequireOwner", "src/components/AdminGate.jsx",
+		"internal/admin's package doc", "GET /api/admin/check answers 204 to the right one",
 		// The toolchain and the gates.
 		"/tmp/tc.sh", "node-v22.23.5-linux-x64-musl", "go1.26.11.linux-amd64", "/workspace/.toolchain",
 		"`go vet ./...`", "`go test ./...`", "`npm test`", "`npm run build`", "API_URL: service/" + slug + "/api",
@@ -374,7 +378,8 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 			}
 		}
 		for _, banned := range []string{"user accounts, uploads", "Uploading photos", "already released",
-			"Keep `version`, `application`, `namespace` and the `builder` service", "This builder is the"} {
+			"Keep `version`, `application`, `namespace` and the `builder` service", "This builder is the",
+			"for small businesses", "Never build sign-in or uploads of your own"} {
 			if strings.Contains(prompt, banned) {
 				t.Errorf("%s's prompt still says %q", a.name, banned)
 			}
@@ -392,8 +397,8 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 	}
 }
 
-// The passages another change rewrites, word for word in both prompts: RAK
-// Kit, what SPEC.md becomes, and the admin's PIN.
+// The passages both prompts share, word for word: RAK Kit, what SPEC.md
+// becomes, and how the staff get into the admin page.
 func TestBothPromptsKeepTheSharedPassagesAlike(t *testing.T) {
 	var m manifest
 	if err := yaml.Unmarshal(rendered(t)["inframan.yaml"], &m); err != nil {
@@ -401,7 +406,7 @@ func TestBothPromptsKeepTheSharedPassagesAlike(t *testing.T) {
 	}
 	b := m.Applications[BuilderApplication(slug)]
 	passage := func(prompt string) string {
-		start, end := strings.Index(prompt, "## Accounts and photos: RAK Kit"), strings.Index(prompt, "## Design\n")
+		start, end := strings.Index(prompt, "## RAK Kit"), strings.Index(prompt, "## Design\n")
 		if start < 0 || end < start {
 			t.Fatalf("a prompt has no passage from RAK Kit to Design")
 		}
@@ -411,7 +416,7 @@ func TestBothPromptsKeepTheSharedPassagesAlike(t *testing.T) {
 	if first != steps {
 		t.Errorf("the two prompts' passages differ:\n%s\n---\n%s", first, steps)
 	}
-	for _, want := range []string{"## What SPEC.md becomes", "Admin, unless SPEC.md says none:", "the api's ADMIN_PIN setting"} {
+	for _, want := range []string{"## What SPEC.md becomes", "Admin, unless SPEC.md's Admin section says None", "the api's ADMIN_PIN setting", "ADMIN_STAFF"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("the passages do not say %q", want)
 		}
@@ -431,6 +436,82 @@ func TestAgentNamesReadBack(t *testing.T) {
 	for _, bad := range []string{"builder", "planner", "builder-", "steps-", "steps-Bad", "api"} {
 		if _, _, ok := AgentOf(bad); ok {
 			t.Errorf("%s reads as a builder", bad)
+		}
+	}
+}
+
+// What the prompt says the starter has, it has, and the starter's own docs
+// say the rest, where the builder reads them as it opens the code.
+func TestThePromptPointsAtWhatTheStarterHas(t *testing.T) {
+	out := rendered(t)
+	has := func(path string) bool {
+		for name := range out {
+			if name == path || strings.HasPrefix(name, strings.TrimSuffix(path, "/")+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	for _, path := range []string{
+		".rak/platform.md", "frontend/src/components/AdminGate.jsx", "frontend/src/rak/", "backend/internal/rakkit/",
+		"backend/internal/admin/",
+	} {
+		if !has(path) {
+			t.Errorf("the prompt names %s, which the starter does not have", path)
+		}
+	}
+	// The package's doc, as one line of words.
+	var doc []string
+	for _, l := range strings.Split(string(out["backend/internal/admin/admin.go"]), "\n") {
+		if strings.HasPrefix(l, "//") {
+			doc = append(doc, strings.TrimPrefix(l, "//"))
+		}
+	}
+	admin := strings.Join(strings.Fields(strings.Join(doc, " ")), " ")
+	for _, want := range []string{
+		"# ADMIN_STAFF", `" (owner)"`, "Indian mobile number", "whatever its case", "is refused at start",
+		"Wrap every admin route in Require", "what only an owner may do in RequireOwner", "# GET /api/admin/check",
+		"answers 204 to the right one", `200 {"access": "sign-in", "owner", "user"}`, `401 (code "signed_out")`,
+		`403 ("not_staff")`, `403 ("not_owner")`, "frontend/src/components/AdminGate.jsx",
+	} {
+		if !strings.Contains(admin, want) {
+			t.Errorf("internal/admin's doc does not say %q", want)
+		}
+	}
+	gate := string(out["frontend/src/components/AdminGate.jsx"])
+	for _, want := range []string{"/admin/check", "setAdminPIN", "GoogleButton", "PhoneSignIn", "signOut", "useAdmin"} {
+		if !strings.Contains(gate, want) {
+			t.Errorf("AdminGate.jsx does not use %s", want)
+		}
+	}
+	if !strings.Contains(string(out["backend/internal/rakkit/doc.go"]), "ADMIN_STAFF") {
+		t.Error("rakkit's doc does not say the staff sign in through internal/admin")
+	}
+}
+
+// .rak/platform.md says what the starter's code does: a number it gives that
+// the code no longer holds would lead the builder wrong.
+func TestThePlatformNotesAgreeWithTheStarter(t *testing.T) {
+	out := rendered(t)
+	notes := strings.Join(strings.Fields(string(out[".rak/platform.md"])), " ")
+	for _, c := range []struct{ fact, file, code string }{
+		{"7352001 is the migrations'", "backend/internal/db/db.go", "lockKey = 7_352_001"},
+		{"The pool is 4 a process", "backend/internal/db/db.go", "const MaxConns = 4"},
+		{"WriteTimeout is 60 seconds", "backend/main.go", "WriteTimeout:      60 * time.Second"},
+		{"nginx closes a proxied response quiet for 60", "frontend/nginx.conf.template", "proxy_read_timeout 60s;"},
+		{"basic-256mb", "inframan.yaml", "instance_type: basic-256mb"},
+		{"lets the browser call only the app itself and RAK Kit", "frontend/nginx.conf.template", "connect-src 'self' " + kitURL + ";"},
+	} {
+		if !strings.Contains(notes, c.fact) {
+			t.Errorf(".rak/platform.md does not say %q", c.fact)
+		}
+		if !strings.Contains(string(out[c.file]), c.code) {
+			t.Errorf(".rak/platform.md says %q, but %s no longer has %q", c.fact, c.file, c.code)
+		}
+	}
+	for _, want := range []string{"advisory lock", "NOTIFY", "X-Accel-Buffering: no", "SetWriteDeadline"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf(".rak/platform.md does not say %q", want)
 		}
 	}
 }
@@ -632,5 +713,37 @@ func TestTheStarterAppBuildsAndPasses(t *testing.T) {
 		run(t, back, env, goBin, "vet", "./...")
 		run(t, back, env, goBin, "test", "./...")
 		run(t, back, env, goBin, "build", "-o", filepath.Join(t.TempDir(), "app"), ".")
+
+		// The staff's sign-in, as the builder writes it into the api's env:
+		// the starter's test takes a setting that reads, and refuses one that
+		// does not before it is released.
+		manifest := filepath.Join(dir, "inframan.yaml")
+		raw, err := os.ReadFile(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		withStaff := func(staff string) {
+			t.Helper()
+			out := strings.Replace(string(raw), "      RAK_KIT_KEY:", "      ADMIN_STAFF: "+staff+"\n      RAK_KIT_KEY:", 1)
+			if out == string(raw) {
+				t.Fatal("inframan.yaml has no RAK_KIT_KEY to put ADMIN_STAFF beside")
+			}
+			if err := os.WriteFile(manifest, []byte(out), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := []string{"test", "-count=1", "-run", "TestTheAdminSettingsInInframanYAMLAreTaken", "."}
+		withStaff(`"asha.bakes@gmail.com (owner), +91 98765 43210"`)
+		run(t, back, env, goBin, check...)
+		withStaff(`"Asha — asha.bakes@gmail.com (owner)"`)
+		cmd := exec.Command(goBin, check...)
+		cmd.Dir, cmd.Env = back, append(os.Environ(), env...)
+		said, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(said), "ADMIN_STAFF") || !strings.Contains(string(said), "not an email address") {
+			t.Errorf("an ADMIN_STAFF that does not read was taken (%v):\n%s", err, said)
+		}
+		if err := os.WriteFile(manifest, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	})
 }
