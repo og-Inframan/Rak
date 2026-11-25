@@ -555,6 +555,47 @@ describe('design cards', () => {
     expect(within(earlier).getByRole('button', { name: 'Phone' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('View larger moves between the designs drawn together, without closing, at the width chosen', async () => {
+    mockFetch(routes({ messages: drawn, body: proposed() }));
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    await within(await screen.findByRole('log')).findByText('Two designs in Bakehouse.');
+    await user.click(within(designNamed('Shops first')).getByRole('button', { name: 'View larger' }));
+
+    let dialog = screen.getByRole('dialog', { name: 'Shops first' });
+    expect(within(dialog).getByText('Design 2 of 2')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Computer' }));
+
+    // Next goes round to the first, in the same dialog, still at a computer's width.
+    const next = within(dialog).getByRole('button', { name: 'Next design' });
+    await user.click(next);
+    dialog = screen.getByRole('dialog', { name: 'Map first' });
+    expect(dialog).toHaveAccessibleDescription('The shops on a map of the town.');
+    expect(within(dialog).getByText('Design 1 of 2')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Computer' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog).getByTitle("Map first, at a computer's width")).toHaveAttribute('src', '/api/projects/p1/designs/8');
+    expect(within(dialog).getByRole('button', { name: 'Build with this design' })).toBeEnabled();
+    expect(next).toHaveFocus();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Previous design' }));
+    expect(screen.getByRole('dialog', { name: 'Shops first' })).toBeInTheDocument();
+
+    // The arrow keys do the same.
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('dialog', { name: 'Map first' })).toBeInTheDocument();
+    await user.keyboard('{ArrowLeft}');
+    expect(screen.getByRole('dialog', { name: 'Shops first' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // A design drawn on its own has nothing to move to.
+    await user.click(within(designNamed('Search first')).getByRole('button', { name: 'View larger' }));
+    const alone = screen.getByRole('dialog', { name: 'Search first' });
+    expect(within(alone).queryByRole('button', { name: 'Next design' })).not.toBeInTheDocument();
+    expect(within(alone).queryByText(/Design \d of/)).not.toBeInTheDocument();
+  });
+
   it('Build with this design sends the plan and the design, and the build names its step', async () => {
     const started = build({ step: 1, status: 'running', stage: 'go' });
     let built = false;

@@ -277,6 +277,23 @@ func TestChoosingAPalette(t *testing.T) {
 	if status, code := c.refused("POST", "/api/projects/"+pr.ID+"/messages", choose(pc.ID, 0)); status != 409 || code != "not_current" {
 		t.Fatalf("palettes of an older spec: %d %s", status, code)
 	}
+
+	// A newer spec that kept the look: the newest palettes are still its, so
+	// the customer may change their mind among them; older ones are not.
+	time.Sleep(5 * time.Millisecond)
+	kept, _ := r.store.ProposeSpec(ctx, pr.ID, "Bakery 3", "s", "m", twoSteps)
+	if _, err := r.store.ChooseSpecPalette(ctx, kept.ID, sunrise); err != nil {
+		t.Fatal(err)
+	}
+	if status, code := c.refused("POST", "/api/projects/"+pr.ID+"/messages", choose(early.ID, 0)); status != 409 || code != "not_current" {
+		t.Fatalf("palettes older than the newest: %d %s", status, code)
+	}
+	if events := c.send(pr.ID, choose(pc.ID, 1)); names(events) != "message,text,done" {
+		t.Fatalf("a choice of the kept look's palettes: %s", names(events))
+	}
+	if got, _ := r.store.Spec(ctx, kept.ID); got.Palette == nil || *got.Palette != harbour {
+		t.Fatalf("the kept spec's palette %+v", got.Palette)
+	}
 }
 
 func TestAChoiceOfAProjectWithAHomeStartsNoBuild(t *testing.T) {

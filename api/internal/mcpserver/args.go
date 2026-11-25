@@ -50,6 +50,14 @@ func flag(m map[string]any, key, path string) (bool, string) {
 	return b, ""
 }
 
+// flagOr is the boolean at key of m, or otherwise when it is absent, or why it is refused.
+func flagOr(m map[string]any, key, path string, otherwise bool) (bool, string) {
+	if v, ok := m[key]; !ok || v == nil {
+		return otherwise, ""
+	}
+	return flag(m, key, path)
+}
+
 // list is an array at key of m of min to max items, or why it is refused.
 func list(m map[string]any, key, path string, min, max int) ([]any, string) {
 	v, ok := m[key]

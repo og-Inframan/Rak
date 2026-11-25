@@ -61,18 +61,31 @@ function DesktopView({ src, title }) {
 
 /**
  * A design, larger: at a phone's width, or a computer's. Build with this
- * design is here too, where it can be built.
+ * design is here too, where it can be built. With `designs`, the ones drawn
+ * beside it, Previous and Next move through them without closing it, at the
+ * width chosen; `onMove` is told the design to show.
  */
-export function DesignViewer({ projectId, item, open, onClose, canBuild, busy, error, onBuild }) {
+export function DesignViewer({ projectId, item, designs = [], onMove, open, onClose, canBuild, busy, error, onBuild }) {
   const [width, setWidth] = useState('phone');
   const groupId = useId();
   useEffect(() => {
     if (open) setWidth('phone');
-  }, [open, item?.id]);
+  }, [open]);
   if (!item) return null;
   const card = item.data ?? {};
   const name = card.name || 'Design';
   const src = designURL(projectId, item.id);
+  const at = designs.findIndex((d) => d.id === item.id);
+  const nav =
+    at >= 0 && designs.length > 1 && onMove
+      ? {
+          position: `Design ${at + 1} of ${designs.length}`,
+          previous: 'Previous design',
+          next: 'Next design',
+          onPrevious: () => onMove(designs[(at - 1 + designs.length) % designs.length]),
+          onNext: () => onMove(designs[(at + 1) % designs.length]),
+        }
+      : undefined;
 
   return (
     <Dialog
@@ -82,6 +95,7 @@ export function DesignViewer({ projectId, item, open, onClose, canBuild, busy, e
       className="dialog-wide"
       title={name}
       description={card.idea}
+      nav={nav}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>

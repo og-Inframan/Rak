@@ -21,6 +21,9 @@ func TestAskQuestions(t *testing.T) {
 				map[string]any{"label": "Both"}}},
 			map[string]any{"id": "feel", "text": "How should it feel?", "multiple": true, "other": true, "options": []any{
 				map[string]any{"label": "Warm"}, map[string]any{"label": "Simple"}}},
+			// A fixed choice: RAK signs people in these two ways and no other.
+			map[string]any{"id": "signin", "text": "How should people sign in?", "other": false, "options": []any{
+				map[string]any{"label": "Google"}, map[string]any{"label": "Phone code"}}},
 		},
 	}
 	text, isErr, res := toolResult(t, f.post(t, call("ask_questions", args), nil))
@@ -32,7 +35,7 @@ func TestAskQuestions(t *testing.T) {
 	}
 	msgs, _ := f.st.Messages(ctx, f.project.ID, 0)
 	if len(msgs) != 1 || msgs[0].Role != store.RoleAssistant || msgs[0].Kind != store.KindQuestions ||
-		msgs[0].Text != "Questions: Who comes to the app? · How should it feel?" {
+		msgs[0].Text != "Questions: Who comes to the app? · How should it feel? · How should people sign in?" {
 		t.Fatalf("kept %+v", msgs)
 	}
 	var card store.QuestionsCard
@@ -40,8 +43,10 @@ func TestAskQuestions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := store.QuestionsCard{Intro: "Two quick ones.", Questions: []store.Question{
-		{ID: "who", Text: "Who comes to the app?", Options: []store.Option{{Label: "People in town"}, {Label: "Shopkeepers", Hint: "They list their shop"}, {Label: "Both"}}},
+		// No other given: Something else is on, so the customer can type their own.
+		{ID: "who", Text: "Who comes to the app?", Other: true, Options: []store.Option{{Label: "People in town"}, {Label: "Shopkeepers", Hint: "They list their shop"}, {Label: "Both"}}},
 		{ID: "feel", Text: "How should it feel?", Multiple: true, Other: true, Options: []store.Option{{Label: "Warm"}, {Label: "Simple"}}},
+		{ID: "signin", Text: "How should people sign in?", Options: []store.Option{{Label: "Google"}, {Label: "Phone code"}}},
 	}}
 	if got, _ := json.Marshal(card); string(got) != string(must(json.Marshal(want))) {
 		t.Fatalf("card %s", got)
@@ -73,6 +78,7 @@ func TestAskQuestions(t *testing.T) {
 		"a long hint": {map[string]any{"questions": []any{map[string]any{"id": "a", "text": "?", "options": []any{
 			map[string]any{"label": "x", "hint": strings.Repeat("h", 121)}, map[string]any{"label": "y"}}}}}, "questions[0].options[0].hint is at most 120"},
 		"multiple not a flag": {map[string]any{"questions": []any{map[string]any{"id": "a", "text": "?", "multiple": "yes", "options": ok["options"]}}}, "questions[0].multiple must be true or false."},
+		"other not a flag":    {map[string]any{"questions": []any{map[string]any{"id": "a", "text": "?", "other": "no", "options": ok["options"]}}}, "questions[0].other must be true or false."},
 		"a question's extra":  {map[string]any{"questions": []any{map[string]any{"id": "a", "text": "?", "options": ok["options"], "required": true}}}, "questions[0] takes no field required."},
 		"an option's extra":   {map[string]any{"questions": []any{map[string]any{"id": "a", "text": "?", "options": []any{map[string]any{"label": "x", "value": 1}, map[string]any{"label": "y"}}}}}, "questions[0].options[0] takes no field value."},
 		"a long intro":        {map[string]any{"intro": strings.Repeat("i", 301), "questions": []any{ok}}, "intro is at most 300"},
