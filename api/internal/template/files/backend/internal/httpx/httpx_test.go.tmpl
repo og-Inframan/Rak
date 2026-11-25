@@ -1,0 +1,48 @@
+package httpx
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestWriteError(t *testing.T) {
+	w := httptest.NewRecorder()
+	WriteError(w, http.StatusConflict, "That slot is taken.")
+	if w.Code != 409 || w.Body.String() != `{"error":"That slot is taken."}`+"\n" || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("%d %q %q", w.Code, w.Body.String(), w.Header().Get("Content-Type"))
+	}
+}
+
+func TestReadJSON(t *testing.T) {
+	type in struct {
+		Name string `json:"name"`
+		Qty  int    `json:"qty"`
+	}
+	for body, want := range map[string]string{
+		`{"name":"Cake","qty":2}`:   "",
+		``:                          "empty",
+		`{"name":`:                  "not valid JSON",
+		`{"name":"Cake","extra":1}`: `"extra"`,
+		`{"qty":"two"}`:             `"qty"`,
+		`{} {}`:                     "one JSON value",
+		`{"name":"` + strings.Repeat("a", MaxBody) + `"}`: "too large",
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/api/orders", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		var v in
+		err := ReadJSON(httptest.NewRecorder(), r, &v)
+		switch {
+		case want == "" && err != nil:
+			t.Errorf("%.30q: %v", body, err)
+		case want != "" && (err == nil || !strings.Contains(err.Error(), want)):
+			t.Errorf("%.30q: %v, want it to say %s", body, err, want)
+		}
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/orders", strings.NewReader(`{}`))
+	r.Header.Set("Content-Type", "text/plain")
+	if err := ReadJSON(httptest.NewRecorder(), r, &struct{}{}); err == nil {
+		t.Error("a body of text/plain was read")
+	}
+}

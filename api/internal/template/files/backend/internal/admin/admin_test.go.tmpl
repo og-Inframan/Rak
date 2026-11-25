@@ -1,0 +1,103 @@
+package admin
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time { return c.t }
+
+func guarded(pin string, c *clock) http.Handler {
+	g := New(pin)
+	g.Now = c.now
+	return g.Require(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+}
+
+func ask(h http.Handler, pin, xff string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodGet, "/api/admin/orders", nil)
+	if pin != "" {
+		r.Header.Set(Header, pin)
+	}
+	if xff != "" {
+		r.Header.Set("X-Forwarded-For", xff)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestThePINIsChecked(t *testing.T) {
+	c := &clock{time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)}
+	h := guarded("4321", c)
+	for pin, want := range map[string]int{"4321": 204, " 4321 ": 204, "1234": 401, "": 401, "43210": 401} {
+		if got := ask(h, pin, "").Code; got != want {
+			t.Errorf("PIN %q answered %d, want %d", pin, got, want)
+		}
+	}
+}
+
+func TestNoPINSetLetsNoOneIn(t *testing.T) {
+	c := &clock{time.Now()}
+	if got := ask(guarded("", c), "", "").Code; got != http.StatusUnauthorized {
+		t.Fatalf("no PIN set answered %d", got)
+	}
+	if got := ask(guarded("  ", c), "anything", "").Code; got != http.StatusUnauthorized {
+		t.Fatalf("a blank PIN set answered %d", got)
+	}
+}
+
+func TestTenWrongPINsWaitFifteenMinutes(t *testing.T) {
+	c := &clock{time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)}
+	h := guarded("4321", c)
+	for i := 0; i < MaxWrong; i++ {
+		if got := ask(h, "0000", "203.0.113.9").Code; got != http.StatusUnauthorized {
+			t.Fatalf("wrong PIN %d answered %d", i+1, got)
+		}
+		c.t = c.t.Add(time.Minute)
+	}
+	// Locked: the right PIN too, from the same visitor; another visitor may.
+	w := ask(h, "4321", "203.0.113.9")
+	if w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("the eleventh try answered %d, Retry-After %q", w.Code, w.Header().Get("Retry-After"))
+	}
+	if got := ask(h, "4321", "198.51.100.7").Code; got != http.StatusNoContent {
+		t.Fatalf("another visitor answered %d", got)
+	}
+	// Fifteen minutes after the first wrong one, a try is let through again.
+	c.t = time.Date(2026, 11, 25, 9, 15, 0, 0, time.UTC)
+	if got := ask(h, "4321", "203.0.113.9").Code; got != http.StatusNoContent {
+		t.Fatalf("after the window the right PIN answered %d", got)
+	}
+}
+
+func TestTheVisitorIsTheLastForwardedAddress(t *testing.T) {
+	for xff, want := range map[string]string{
+		"":                        "192.0.2.1",
+		"203.0.113.9":             "203.0.113.9",
+		"10.0.0.1, 203.0.113.9":   "203.0.113.9",
+		"6.6.6.6,  198.51.100.7 ": "198.51.100.7",
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = "192.0.2.1:5555"
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		if got := Visitor(r); got != want {
+			t.Errorf("X-Forwarded-For %q is the visitor %q, want %q", xff, got, want)
+		}
+	}
+	// A visitor cannot dodge the count by writing an address of their own
+	// before the ingress's.
+	c := &clock{time.Now()}
+	h := guarded("4321", c)
+	for i := 0; i < MaxWrong; i++ {
+		ask(h, "0000", "1.1.1."+string(rune('0'+i))+", 203.0.113.9")
+	}
+	if got := ask(h, "4321", "9.9.9.9, 203.0.113.9").Code; got != http.StatusTooManyRequests {
+		t.Fatalf("answered %d", got)
+	}
+}

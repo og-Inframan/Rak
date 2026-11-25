@@ -1,0 +1,13 @@
+package db
+
+// Migrations make the app's tables, in order, at every start. Each must be
+// idempotent, since every one runs every time: CREATE TABLE IF NOT EXISTS,
+// CREATE INDEX IF NOT EXISTS, ALTER TABLE … ADD COLUMN IF NOT EXISTS. Add new
+// ones at the end, and never change one that has run: change a table with a
+// step of its own.
+//
+// Sample content is seeded by a step of its own that inserts only when the
+// table is empty:
+//
+//	`INSERT INTO items (name) SELECT 'First item' WHERE NOT EXISTS (SELECT 1 FROM items)`
+var Migrations = []string{}

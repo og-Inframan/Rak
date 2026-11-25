@@ -13,7 +13,9 @@ import (
 
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/kit"
 	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
 )
 
 // work is one claimed build as this process advances it.
@@ -44,7 +46,7 @@ func fail(format string, args ...any) error { return failure{fmt.Sprintf(format,
 func (w *work) now() time.Time { return w.e.cfg.Now() }
 
 func (w *work) run(ctx context.Context) error {
-	if w.b.Status == store.BuildSucceeded || w.b.Status == store.BuildFailed {
+	if ended(w.b) {
 		return nil
 	}
 	p, err := w.e.store.Project(ctx, w.b.ProjectID)
@@ -83,6 +85,8 @@ func (w *work) run(ctx context.Context) error {
 			err = w.app(ctx)
 		case store.StageBuilder:
 			err = w.builder(ctx)
+		case store.StageGo:
+			err = w.goStage(ctx)
 		case store.StageRun:
 			err = w.runStage(ctx)
 		case store.StagePullRequest:
@@ -110,8 +114,38 @@ func (w *work) run(ctx context.Context) error {
 	}
 }
 
+// ended says the build has ended: nothing takes it again.
+func ended(b store.Build) bool {
+	return b.Status == store.BuildSucceeded || b.Status == store.BuildFailed || b.Status == store.BuildCancelled
+}
+
+// background says the build is a background build the customer has not
+// built with yet: begun when a palette was chosen, it has no spec until Build
+// with this design gives it one (store.QueueDesignBuild).
+func (w *work) background() bool {
+	return w.b.Kind == store.BuildInitial && w.b.SpecID == ""
+}
+
+// refreshSpec reads the spec a background build was given while this process
+// held it: QueueDesignBuild writes it on the store's copy, which a write of
+// this process's copy must not take away.
+func (w *work) refreshSpec(ctx context.Context) error {
+	if !w.background() {
+		return nil
+	}
+	b, err := w.e.store.Build(ctx, w.b.ID)
+	if err != nil {
+		return err
+	}
+	w.b.SpecID = b.SpecID
+	return nil
+}
+
 // write writes the build, which renews its lease.
 func (w *work) write(ctx context.Context) error {
+	if err := w.refreshSpec(ctx); err != nil {
+		return err
+	}
 	if err := w.e.store.UpdateBuild(ctx, w.b); err != nil {
 		return err
 	}
@@ -221,8 +255,12 @@ func (w *work) firstBuild(ctx context.Context) (bool, error) {
 	return w.p.LiveURL == "", nil
 }
 
-// projectStarted puts the project in the status of the build it is having.
+// projectStarted puts the project in the status of the build it is having. A
+// background build leaves it as it is: the customer has not built yet.
 func (w *work) projectStarted(ctx context.Context) error {
+	if w.background() {
+		return nil
+	}
 	first, err := w.firstBuild(ctx)
 	if err != nil {
 		return err
@@ -239,17 +277,47 @@ func (w *work) projectStarted(ctx context.Context) error {
 
 // fail ends the build with a sentence the customer reads, on the build and
 // on the project: a first build's failure fails the project, a later one's
-// leaves it live.
+// leaves it live, naming the step that did not make it, and queues the work
+// after it (a change accepted while it ran). A background build's failure
+// leaves the project alone: Build with this design starts another.
 func (w *work) fail(ctx context.Context, sentence string) error {
+	if err := w.refreshSpec(ctx); err != nil {
+		return err
+	}
+	if w.background() {
+		if err := w.event(ctx, "%s", sentence); err != nil {
+			return err
+		}
+		t := w.now()
+		w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, sentence, &t
+		return w.write(ctx)
+	}
 	first, err := w.firstBuild(ctx)
 	if err != nil {
 		return err
 	}
+	t := w.now()
+	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, sentence, &t
+	said := sentence
+	var next *store.Build
+	if !first {
+		if label, err := w.stepFailed(ctx); err != nil {
+			return err
+		} else if label != "" {
+			said = label + " " + sentence
+		}
+		if next, err = w.nextBuild(ctx); err != nil {
+			return err
+		}
+	}
 	if err := w.updateProject(ctx, func(p *store.Project) {
-		p.Error = sentence
-		if first {
+		p.Error = said
+		switch {
+		case first:
 			p.Status = store.ProjectFailed
-		} else {
+		case next != nil:
+			p.Status = store.ProjectChanging
+		default:
 			p.Status = store.ProjectLive
 		}
 	}); err != nil {
@@ -258,9 +326,7 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 	if err := w.event(ctx, "%s", sentence); err != nil {
 		return err
 	}
-	t := w.now()
-	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, sentence, &t
-	return w.write(ctx)
+	return w.finish(ctx, next)
 }
 
 // permanent says a platform's answer will be the same when asked again: a
@@ -349,8 +415,9 @@ func sentence(s string) string {
 // The stages.
 
 func (w *work) repo(ctx context.Context) error {
-	if w.b.Kind == store.BuildFix {
-		// The fix is the builder's: the repository is as the release left it.
+	if w.b.Kind == store.BuildFix || w.b.Kind == store.BuildStep {
+		// The fix, and a step after the first, are the builder's: the
+		// repository is as the last release left it.
 		return w.advance(ctx, store.StageApp)
 	}
 	if w.p.RepoFullName == "" {
@@ -380,6 +447,9 @@ func (w *work) repo(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if len(files) == 0 {
+		return w.advance(ctx, store.StageApp)
+	}
 	refused, err := w.try(ctx, func() error {
 		_, err := w.e.github.PutFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch, files, message)
 		return err
@@ -393,7 +463,7 @@ func (w *work) repo(ctx context.Context) error {
 	if w.b.Kind == store.BuildChange {
 		err = w.event(ctx, "Wrote the change request to CHANGES.md in %s.", w.p.RepoFullName)
 	} else {
-		err = w.event(ctx, "Wrote the app's template and SPEC.md to %s.", w.p.RepoFullName)
+		err = w.event(ctx, "Wrote the app's template and its starter app to %s.", w.p.RepoFullName)
 	}
 	if err != nil {
 		return err
@@ -401,10 +471,11 @@ func (w *work) repo(ctx context.Context) error {
 	return w.advance(ctx, store.StageApp)
 }
 
-// repoFiles is what the build commits: a first build the template and
-// SPEC.md, a change CHANGES.md with every change made so far and this one,
-// dated. Both are worked out from the store, so a commit made again is the
-// same commit, which PutFiles leaves.
+// repoFiles is what the build commits: a first build the template with its
+// starter app (SPEC.md and the design come at go), a change CHANGES.md with
+// every change made so far and this one, dated. Both are worked out from the
+// store, so a commit made again is the same commit, which PutFiles leaves.
+// A first build after one that made the application commits nothing.
 func (w *work) repoFiles(ctx context.Context) (map[string][]byte, string, error) {
 	if w.b.Kind == store.BuildChange {
 		changes, err := w.changesSoFar(ctx)
@@ -418,24 +489,34 @@ func (w *work) repoFiles(ctx context.Context) (map[string][]byte, string, error)
 		}
 		return map[string][]byte{"CHANGES.md": []byte(md.String())}, "RAK: a change request", nil
 	}
-	spec, err := w.spec(ctx)
+	if w.p.AppID != "" {
+		// A first build again, after one that failed or a background build
+		// that went as far: the application, and what the builder made of the
+		// template, are there already. The template written again would undo
+		// the builder's work.
+		return nil, "", nil
+	}
+	vars, err := w.templateVars()
 	if err != nil {
 		return nil, "", err
 	}
-	md := strings.TrimSpace(spec.Markdown) + "\n"
-	if w.p.AppID != "" {
-		// A first build again, after one that failed: the application, and
-		// what the builder made of the template, are there already. The
-		// template's inframan.yaml written again would take the builder's
-		// services out of it, which a release refuses.
-		return map[string][]byte{"SPEC.md": []byte(md)}, "RAK: SPEC.md", nil
-	}
-	files, err := renderTemplate(w.p.Slug)
+	files, err := renderTemplate(w.p.Slug, vars)
 	if err != nil {
 		return nil, "", fmt.Errorf("orchestrator: the template: %w", err)
 	}
-	files["SPEC.md"] = []byte(md)
-	return files, "RAK: the app's template and SPEC.md", nil
+	return files, "RAK: the app's template and its starter app", nil
+}
+
+// templateVars are what a new repository's template is filled with: RAK
+// Kit's address and the app's key there.
+func (w *work) templateVars() (template.Vars, error) {
+	if len(w.e.cfg.KitKeySecret) == 0 {
+		return nil, fail("RAK cannot make the app's key for RAK Kit: the secret it is made from is not set.")
+	}
+	return template.Vars{
+		template.VarKitURL: w.e.cfg.KitURL,
+		template.VarKitKey: kit.AppKey(w.e.cfg.KitKeySecret, w.p.Slug),
+	}, nil
 }
 
 // spec is the accepted spec the build is of.
@@ -566,7 +647,7 @@ func (w *work) builder(ctx context.Context) error {
 				if err := w.event(ctx, "The builder is ready."); err != nil {
 					return err
 				}
-				return w.advance(ctx, store.StageRun)
+				return w.advance(ctx, store.StageGo)
 			case "failing":
 				why := sentence(a.StatusDetail)
 				if why == "" {
@@ -800,7 +881,7 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 	// a crash between the two never loses the fix.
 	fix := store.Build{
 		ProjectID: w.b.ProjectID, Kind: store.BuildFix, SpecID: w.b.SpecID, ChangeID: w.b.ChangeID,
-		Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo,
+		Step: stepOf(w.b), Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo,
 	}
 	refused, err := w.try(ctx, func() error {
 		_, err := w.e.store.FinishBuildAndQueue(ctx, w.b, fix)
@@ -956,8 +1037,18 @@ func (w *work) done(ctx context.Context) error {
 	if host := webHost(app); host != "" {
 		live = "https://" + host
 	}
+	t := w.now()
+	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildSucceeded, "", &t
+	next, err := w.nextBuild(ctx)
+	if err != nil {
+		return err
+	}
 	if err := w.updateProject(ctx, func(p *store.Project) {
 		p.Status, p.LiveURL, p.Error = store.ProjectLive, live, ""
+		if next != nil {
+			// The next step or change is queued as this one ends.
+			p.Status = store.ProjectChanging
+		}
 	}); err != nil {
 		return err
 	}
@@ -966,12 +1057,14 @@ func (w *work) done(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := w.event(ctx, "The app is live at %s.", live); err != nil {
+	said, err := w.liveWords(ctx, live)
+	if err != nil {
 		return err
 	}
-	t := w.now()
-	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildSucceeded, "", &t
-	if err := w.write(ctx); err != nil {
+	if err := w.event(ctx, "%s", said); err != nil {
+		return err
+	}
+	if err := w.finish(ctx, next); err != nil {
 		return err
 	}
 	return errDone

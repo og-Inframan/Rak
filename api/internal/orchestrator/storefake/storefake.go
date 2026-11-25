@@ -475,7 +475,9 @@ func (s *Store) QueueDesignBuild(_ context.Context, specID string, d store.Chose
 		p.Status, p.Error = store.ProjectBuilding, ""
 	}
 	if bg != nil {
-		bg.b.SpecID, bg.b.UpdatedAt = sp.ID, s.now()
+		// Given its spec, a background build waiting at go is claimable at
+		// once.
+		bg.b.SpecID, bg.b.NotBefore, bg.b.UpdatedAt = sp.ID, nil, s.now()
 		return *sp, bg.b, nil
 	}
 	s.order++
@@ -682,6 +684,9 @@ func (s *Store) FinishBuildAndQueue(_ context.Context, finished store.Build, nex
 	}
 	keep := l.b
 	finished.ProjectID, finished.Kind, finished.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
+	if finished.SpecID == "" {
+		finished.SpecID = keep.SpecID
+	}
 	finished.UpdatedAt = s.now()
 	l.b = finished
 	l.worker, l.until = "", time.Time{}
@@ -791,6 +796,11 @@ func (s *Store) UpdateBuild(_ context.Context, b store.Build) error {
 	}
 	keep := l.b
 	b.ProjectID, b.Kind, b.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
+	if b.SpecID == "" {
+		// A spec once given (QueueDesignBuild's, to a background build) is
+		// kept by a write of a copy read before it.
+		b.SpecID = keep.SpecID
+	}
 	b.UpdatedAt = s.now()
 	l.b = b
 	switch {
