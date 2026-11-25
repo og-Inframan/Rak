@@ -577,7 +577,10 @@ export default function Chat({
   const viewingItem = viewing ? (cardData.get(viewing.id) ?? viewing) : null;
 
   return (
-    <section className="chat card" aria-label="Conversation with the planner">
+    <section className="chat card" aria-labelledby={`${inputId}-title`}>
+      <h2 id={`${inputId}-title`} className="visually-hidden">
+        Conversation with the planner
+      </h2>
       <div className="chat-log" ref={logRef} onScroll={onScroll} role="log" aria-live="off">
         {loadError ? (
           <ErrorNote error={loadError} title="The conversation didn't load." onRetry={load} />
