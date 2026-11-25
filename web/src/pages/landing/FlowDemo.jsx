@@ -135,7 +135,7 @@ function Build() {
   return (
     <>
       <p className="d-build-title d-in-1">
-        Step 2 of 3 <span>Orders &amp; pickup slots</span>
+        Made in 3 steps <span>Each goes live as it’s made</span>
       </p>
       <ol className="d-steps">
         <li className="d-step is-done d-in-1">

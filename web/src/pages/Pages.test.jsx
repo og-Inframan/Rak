@@ -14,14 +14,19 @@ describe('the landing page', () => {
     mockFetch({ 'GET /api/me': signedOut(), 'GET /api/auth/config': json({ google: true, dev_login: false }) });
     renderApp('/');
     expect(await screen.findByRole('heading', { level: 1, name: /built for you/ })).toBeInTheDocument();
-    const steps = within(screen.getByRole('list'));
+    const steps = within(screen.getByRole('list', { name: 'How it works' }));
     expect(steps.getAllByRole('listitem').map((li) => li.querySelector('h3').textContent)).toEqual([
-      'Tell us what you need',
-      'We write a plan you approve',
-      'Your app is live',
+      'Talk it through',
+      'Pick a look',
+      'Watch it go live',
     ]);
-    const google = await screen.findByRole('link', { name: 'Continue with Google' });
+    // Google is the hero's one action, and the closing's again.
+    const hero = within(screen.getByRole('region', { name: /built for you/ }));
+    const google = await hero.findByRole('link', { name: 'Continue with Google' });
     expect(google).toHaveAttribute('href', '/api/auth/google/start?next=%2Fprojects');
+    for (const link of screen.getAllByRole('link', { name: 'Continue with Google' })) {
+      expect(link).toHaveAttribute('href', '/api/auth/google/start?next=%2Fprojects');
+    }
     expect(screen.queryByRole('form', { name: 'Development sign-in' })).not.toBeInTheDocument();
   });
 
@@ -34,7 +39,8 @@ describe('the landing page', () => {
     });
     const user = userEvent.setup();
     renderApp('/');
-    const form = await screen.findByRole('form', { name: 'Development sign-in' });
+    const hero = within(await screen.findByRole('region', { name: /built for you/ }));
+    const form = await hero.findByRole('form', { name: 'Development sign-in' });
     expect(screen.queryByRole('link', { name: 'Continue with Google' })).not.toBeInTheDocument();
     await user.type(within(form).getByLabelText('Email'), 'rosie@example.com');
     await user.type(within(form).getByLabelText('Name'), 'Rosie Baker');

@@ -21,7 +21,7 @@
     if (theme === 'light') root.setAttribute('data-theme', 'light');
     else root.removeAttribute('data-theme');
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'light' ? '#f3f2ef' : '#0b0b0d');
+    if (meta) meta.setAttribute('content', theme === 'light' ? '#f4efe6' : '#0b0b0d');
   }
   apply();
   if (media && media.addEventListener) {

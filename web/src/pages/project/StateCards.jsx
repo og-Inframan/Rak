@@ -46,9 +46,10 @@ function LiveSteps({ steps }) {
 
 /**
  * The app's address, as large as anything on the page, and, for a plan built
- * in steps, which of them are live.
+ * in steps, which of them are live. `preview` is where the design it was
+ * built from is served, shown as the app's face.
  */
-export function LiveCard({ project, changing, steps = null }) {
+export function LiveCard({ project, changing, steps = null, preview = null }) {
   const href = safeHref(project.live_url);
   const [copied, setCopied] = useState(false);
 
@@ -69,7 +70,22 @@ export function LiveCard({ project, changing, steps = null }) {
   };
 
   return (
-    <Card className="live-card" aria-labelledby="live-title">
+    <Card className={`live-card${preview ? ' has-preview' : ''}`} aria-labelledby="live-title">
+      {preview ? (
+        <div className="live-preview">
+          <div className="live-preview-phone">
+            <iframe
+              className="live-preview-frame"
+              src={preview}
+              title="The design your app was built from"
+              sandbox=""
+              loading="lazy"
+              referrerPolicy="same-origin"
+              tabIndex={-1}
+            />
+          </div>
+        </div>
+      ) : null}
       <div className="card-head">
         <Badge tone={changing ? 'progress' : 'ok'} pulse>
           {changing ? 'Live · updating' : 'Live'}

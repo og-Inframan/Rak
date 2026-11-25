@@ -32,7 +32,7 @@ export function applyTheme(theme) {
   const look = resolved(theme);
   if (look === 'light') root.setAttribute('data-theme', 'light');
   else root.removeAttribute('data-theme');
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', look === 'light' ? '#f3f2ef' : '#0b0b0d');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', look === 'light' ? '#f4efe6' : '#0b0b0d');
   try {
     if (theme === 'dark') localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, theme);
