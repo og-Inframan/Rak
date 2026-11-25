@@ -62,12 +62,14 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	}, kit.Deps{
 		Apps:  kit.NewPostgresApps(pool),
 		Quota: kit.NewPostgresQuota(pool),
-		Auth:  kit.NewPostgresAuthStore(pool),
-		OTP:   kit.NewPostgresOTPStore(pool),
-		SMS:   kit.NewFast2SMS(cfg.Fast2SMSKey),
-		Media: media,
-		Blobs: blobs,
-		Log:   log,
+		// Every replica counts the rate limits together.
+		Limits: kit.NewPostgresLimits(pool),
+		Auth:   kit.NewPostgresAuthStore(pool),
+		OTP:    kit.NewPostgresOTPStore(pool),
+		SMS:    kit.NewFast2SMS(cfg.Fast2SMSKey),
+		Media:  media,
+		Blobs:  blobs,
+		Log:    log,
 	})
 	go k.SweepEvery(ctx, sweepEvery)
 	return serve.Run(ctx, fmt.Sprintf(":%d", cfg.Port), k.Handler(), log, 15*time.Second)

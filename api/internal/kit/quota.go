@@ -230,7 +230,7 @@ func sizeInWords(n int64) string {
 }
 
 // limiter is a fixed-window count of tries a key (a phone, an address), in
-// memory: the kit runs one replica, and a restart forgets at most a window.
+// this process alone: the memory Limits, for tests and a kit of one replica.
 type limiter struct {
 	mu  sync.Mutex
 	now func() time.Time

@@ -132,7 +132,12 @@ func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 		{key: "otp-send-hour:" + phone, max: otpPhoneHourly, window: time.Hour, why: "This number has been sent as many codes as it may be in an hour."},
 		{key: "otp-send-visitor:" + app.Slug + ":" + visitor, max: otpAddressHourly, window: time.Hour, why: "This address has asked for as many codes as it may in an hour."},
 	}
-	allowed, wait, refusing, undo := s.limiter.allowAll(rules)
+	allowed, wait, refusing, undo, err := s.limits.AllowAll(r.Context(), rules, s.cfg.Now())
+	if err != nil {
+		s.log.Error("kit: the one-time codes' limits could not be read", "app", app.Slug, "error", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not send a code just now. Try again in a moment.")
+		return
+	}
 	if !allowed {
 		writeRetryAfter(w, "too_many", rules[refusing].why+" Another can be sent in "+waitWords(wait)+".", wait)
 		return

@@ -60,16 +60,16 @@ var ErrNotFound = errors.New("kit: not found")
 // Server is the kit. Its stores are interfaces so each feature is tested
 // without Postgres; cmd/kit gives it the Postgres ones.
 type Server struct {
-	cfg     Config
-	log     *slog.Logger
-	apps    AppDirectory
-	quota   Quota
-	auth    AuthStore
-	otp     OTPStore
-	sms     SMSSender
-	media   MediaStore
-	blobs   Blobs
-	limiter *limiter
+	cfg    Config
+	log    *slog.Logger
+	apps   AppDirectory
+	quota  Quota
+	auth   AuthStore
+	otp    OTPStore
+	sms    SMSSender
+	media  MediaStore
+	blobs  Blobs
+	limits Limits
 	// google is RAK's Google client, nil where the kit has none.
 	google *auth.Provider
 }
@@ -85,7 +85,10 @@ type Deps struct {
 	SMS   SMSSender
 	Media MediaStore
 	Blobs Blobs
-	Log   *slog.Logger
+	// Limits keeps the rate limits' counts; nil is in memory, which holds
+	// only while the kit runs one replica.
+	Limits Limits
+	Log    *slog.Logger
 }
 
 // New is the kit, its defaults filled in.
@@ -118,8 +121,11 @@ func New(cfg Config, d Deps) *Server {
 	if d.Quota == nil {
 		d.Quota = &MemoryQuota{}
 	}
+	if d.Limits == nil {
+		d.Limits = NewMemoryLimits(cfg.Now)
+	}
 	s := &Server{cfg: cfg, log: d.Log, apps: d.Apps, quota: d.Quota, auth: d.Auth, otp: d.OTP,
-		sms: d.SMS, media: d.Media, blobs: d.Blobs, limiter: newLimiter(cfg.Now)}
+		sms: d.SMS, media: d.Media, blobs: d.Blobs, limits: d.Limits}
 	if cfg.GoogleClientID != "" {
 		s.google = auth.NewProvider(cfg.GoogleIssuer, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.HTTPClient, cfg.Now)
 	}
@@ -193,7 +199,7 @@ type sweeper interface {
 func (s *Server) Sweep(ctx context.Context) error {
 	before := s.cfg.Now().Add(-sweepAfter)
 	var errs []error
-	for _, st := range []any{s.auth, s.otp, s.media} {
+	for _, st := range []any{s.auth, s.otp, s.media, s.limits} {
 		if sw, ok := st.(sweeper); ok {
 			if err := sw.Sweep(ctx, before); err != nil {
 				errs = append(errs, err)
