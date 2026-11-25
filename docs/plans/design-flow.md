@@ -250,6 +250,40 @@ grep, glob]`, `knowledge: api/internal/template/files/.rak/skills`).
 - nginx: the design endpoint is framed by RAK's own page, so `/api/` sends
   `X-Frame-Options: SAMEORIGIN` and the page's CSP gets `frame-src 'self'`.
 
+## Notices
+
+The customer is told in the chat, by RAK itself, when their build moves on,
+without asking the planner. A **notice** is a message of kind `notice`
+(role `assistant`, `Data` a `NoticeCard`: the event, the build and its
+kind, the step and how many, its title, the live URL, what comes next, and
+the sentence, which is the message's `Text`). The orchestrator writes one as
+a build ends, in the transaction that ends it and queues the next
+(`FinishBuildAndNotify`), kept once by the build's key (`end:<build>`, the
+unique `messages.notice_key` of migration 0004), so a stage tried again or a
+crash tells it once:
+
+- step N of M live: "Step 1 of 4, See our work and book a cut, is live:
+  <url>." and, where the same transaction queued the next step or a change
+  that waited, "Now building step 2 of 4: Full gallery of our work." or "Now
+  making your change: …";
+- the last step: "All 4 steps are live: <url>." (an app built in one: "Your
+  app is live: <url>.");
+- a change: "Your change is live: <url>.", with what comes next as above
+  ("your next change" after a change);
+- a build that failed for good: what went wrong in plain words (the
+  project's error up to its detail), and where the app is: "Step 2 of 4, …,
+  did not go live: …. Your app stays live with the steps before it: <url>.",
+  "Your change did not go live: …. Your app stays live as it was: <url>.",
+  or, for the first build, "Your app did not go live: …. Nothing is live
+  yet; tell the planner, and it can help you try again."
+
+A fix that is queued is the same work going on, and the background build
+says nothing. `GET /api/projects/:id/messages?after=<id>&kind=notice` gives
+the notices after a message; the web reads them every 10 s while a build
+runs and as one ends, and shows each once, in time order, as a status line
+with **Open your app**. A conversation started again is seeded with them as
+"RAK told the customer: …", never as the customer's words.
+
 ## What is measured before the pitch is made
 
 Each stage's start and end is already a build event. Once the flow is

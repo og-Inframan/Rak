@@ -388,8 +388,15 @@ func TestTheNoticesWords(t *testing.T) {
 			t.Errorf("plainWords(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if got := changeWords("  Show the cakes' sizes.\nMore for the builder."); got != "Show the cakes' sizes." {
-		t.Errorf("changeWords = %q", got)
+	for in, want := range map[string]string{
+		"  Show the cakes' sizes.\nMore for the builder.":                              "Show the cakes' sizes.",
+		"On the home page:\n- add each cake's **sizes** under its name\n- keep prices": "On the home page: add each cake's sizes under its name keep prices",
+		"## Gallery\n\nA gallery of cakes. Twelve photos.":                             "Gallery: A gallery of cakes.",
+		"Show `prices` in rupees":                                                      "Show prices in rupees",
+	} {
+		if got := changeWords(in); got != want {
+			t.Errorf("changeWords(%q) = %q, want %q", in, got, want)
+		}
 	}
 	long := changeWords(strings.Repeat("word ", 60))
 	if !strings.HasSuffix(long, "…") || len([]rune(long)) > 121 || strings.Contains(long, "  ") {

@@ -99,19 +99,43 @@ func stepTitle(st store.Step) string {
 	return strings.TrimRight(strings.TrimSpace(st.Title), ".")
 }
 
-// changeWords is a change request in a few words: its first line, cut at a
-// word near 120 characters.
+// changeWords is a change request in a few words: its first sentence, or
+// the start of it cut at a word near 120 characters, without the Markdown
+// the planner writes it with.
 func changeWords(description string) string {
-	line := strings.Join(strings.Fields(firstLine(description)), " ")
-	r := []rune(line)
+	var lines []string
+	for _, l := range strings.Split(description, "\n") {
+		// A heading's, a quote's or a list's mark, and emphasis; a heading
+		// reads as what the line after it is about.
+		l = strings.TrimSpace(l)
+		heading := strings.HasPrefix(l, "#")
+		l = strings.TrimLeft(l, "#>-*•+ ")
+		if l = strings.NewReplacer("**", "", "__", "", "`", "").Replace(l); l == "" {
+			continue
+		}
+		if heading && !strings.HasSuffix(l, ":") {
+			l += ":"
+		}
+		lines = append(lines, l)
+	}
+	text := strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+	r := []rune(text)
+	head := text
+	if len(r) > 120 {
+		head = string(r[:120])
+	}
+	for _, end := range []string{". ", "! ", "? "} {
+		if i := strings.Index(head, end); i > 0 {
+			return head[:i+1]
+		}
+	}
 	if len(r) <= 120 {
-		return line
+		return text
 	}
-	cut := string(r[:120])
-	if i := strings.LastIndex(cut, " "); i > 60 {
-		cut = cut[:i]
+	if i := strings.LastIndex(head, " "); i > 60 {
+		head = head[:i]
 	}
-	return strings.TrimRight(cut, " ,;:.") + "…"
+	return strings.TrimRight(head, " ,;:.") + "…"
 }
 
 // plainWords is what a failure's sentence says before its detail: up to its
