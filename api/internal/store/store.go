@@ -426,7 +426,8 @@ type Store interface {
 	Project(ctx context.Context, id string) (Project, error)
 	ProjectsOf(ctx context.Context, userID string) ([]Project, error)
 	// UpdateProject writes Status, RepoFullName, AppID, BuilderAppID,
-	// BuilderServiceID, StepsServiceID, LiveURL and Error.
+	// BuilderServiceID, StepsServiceID, AppliedShape ("" or a plans.Shape's
+	// String), LiveURL and Error.
 	UpdateProject(ctx context.Context, p Project) error
 	// RenameProjectSlug names a project from its plan's title, before
 	// anything is made under its slug: name is written as the project's
