@@ -13,7 +13,9 @@ describe('the landing page', () => {
   it('says what RAK does in three steps, with Google sign-in', async () => {
     mockFetch({ 'GET /api/me': signedOut(), 'GET /api/auth/config': json({ google: true, dev_login: false }) });
     renderApp('/');
-    expect(await screen.findByRole('heading', { level: 1, name: /built for you/ })).toBeInTheDocument();
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Have an app idea, but don’t know how to build one?' });
+    // Its question's second half is the lit one.
+    expect(heading.querySelector('em')).toHaveTextContent('but don’t know how to build one?');
     const steps = within(screen.getByRole('list', { name: 'How it works' }));
     expect(steps.getAllByRole('listitem').map((li) => li.querySelector('h3').textContent)).toEqual([
       'Talk it through',
@@ -21,7 +23,7 @@ describe('the landing page', () => {
       'Watch it go live',
     ]);
     // Google is the hero's one action, and the closing's again.
-    const hero = within(screen.getByRole('region', { name: /built for you/ }));
+    const hero = within(screen.getByRole('region', { name: /don’t know how to build one/ }));
     const google = await hero.findByRole('link', { name: 'Continue with Google' });
     expect(google).toHaveAttribute('href', '/api/auth/google/start?next=%2Fprojects');
     for (const link of screen.getAllByRole('link', { name: 'Continue with Google' })) {
@@ -75,7 +77,7 @@ describe('the landing page', () => {
     });
     const user = userEvent.setup();
     renderApp('/');
-    const hero = within(await screen.findByRole('region', { name: /built for you/ }));
+    const hero = within(await screen.findByRole('region', { name: /don’t know how to build one/ }));
     const form = await hero.findByRole('form', { name: 'Development sign-in' });
     expect(screen.queryByRole('link', { name: 'Continue with Google' })).not.toBeInTheDocument();
     await user.type(within(form).getByLabelText('Email'), 'rosie@example.com');

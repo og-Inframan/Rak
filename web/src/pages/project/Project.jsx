@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { useAccount } from '../../account/AccountContext.jsx';
 import { designURL, getProject } from '../../api/rak.js';
 import { BackLink, Page } from '../../components/Layout.jsx';
 import Icon from '../../components/Icon.jsx';
@@ -10,6 +11,7 @@ import BuildProgress from './BuildProgress.jsx';
 import Chat from './Chat.jsx';
 import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
+import TestNumbers from './TestNumbers.jsx';
 
 /** The build the page is about: the backend's active one, else the newest. */
 export function currentBuild(data) {
@@ -183,13 +185,16 @@ export default function ProjectPage() {
   }, [name]);
 
   const refresh = useCallback(() => load({ quiet: true }), [load]);
+  const { account, reload: reloadAccount } = useAccount();
 
-  // A build that ended is told in the chat by RAK: the chat looks for it.
+  // A build that ended is told in the chat by RAK: the chat looks for it. It
+  // was charged as it ended: the credits are read again.
   const [noticeNudge, setNoticeNudge] = useState(0);
   const onBuildFinished = useCallback(() => {
     refresh();
+    reloadAccount();
     setNoticeNudge((n) => n + 1);
-  }, [refresh]);
+  }, [refresh, reloadAccount]);
 
   // One run builds the steps after the first: each step it puts live shows
   // on the page at once, and its notice in the chat.
@@ -373,6 +378,9 @@ export default function ProjectPage() {
             specRef={specRef}
             changeRef={changeRef}
           />
+          {account?.plan && account.plan.phone_codes === false ? (
+            <TestNumbers projectId={project.id} planName={account.plan.name} />
+          ) : null}
         </aside>
       </div>
     </Page>

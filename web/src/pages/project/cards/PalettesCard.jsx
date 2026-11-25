@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { usePlan } from '../../../account/AccountContext.jsx';
 import Icon from '../../../components/Icon.jsx';
 import { ErrorNote } from '../../../components/ui.jsx';
 import { PaletteStrip, fontStack, safeColor } from './palette.jsx';
@@ -93,6 +94,7 @@ export default function PalettesCard({ item, latest, choice, chosenEarlier, canC
   const palettes = Array.isArray(item.data?.palettes) ? item.data.palettes : [];
   const titleId = useId();
   const chosenHere = choice && choice.messageId === item.id ? choice.index : -1;
+  const one = usePlan()?.designs === 1;
 
   return (
     <section className={`pcard${latest ? '' : ' is-past'}`} aria-labelledby={titleId}>
@@ -104,7 +106,7 @@ export default function PalettesCard({ item, latest, choice, chosenEarlier, canC
           <p className="muted small">
             {chosenHere >= 0
               ? 'Tap another to see designs in it instead.'
-              : 'Tap the one that feels like your business. The planner then draws three designs in it.'}
+              : `Tap the one that feels like your business. The planner then draws ${one ? 'a design' : 'three designs'} in it.`}
           </p>
         ) : null}
       </div>

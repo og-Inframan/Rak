@@ -1,4 +1,6 @@
 import { forwardRef, useId, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { usePlan } from '../../account/AccountContext.jsx';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Badge, Card } from '../../components/ui.jsx';
@@ -13,10 +15,12 @@ const SPEC_STATUS = {
 
 /**
  * What the customer does next with the plan: pick a palette, then a design
- * (both in the chat), or nothing while it is built.
+ * (both in the chat), or nothing while it is built. `plan` is the account's,
+ * where it is known: a plan that draws one design says one.
  * @returns {{title: string, detail?: string, show?: string, showLabel?: string} | null}
  */
-export function nextStep(spec, build, seen = {}) {
+export function nextStep(spec, build, seen = {}, plan = null) {
+  const one = plan?.designs === 1;
   if (spec.status === 'proposed') {
     if (!spec.palette) {
       return seen.palettes
@@ -30,14 +34,18 @@ export function nextStep(spec, build, seen = {}) {
     }
     return seen.designs
       ? {
-          title: 'Pick a design in the chat',
-          detail: `The designs use ${spec.palette.name || 'your palette'}. Building with one starts your app.`,
+          title: one ? 'Build with the design in the chat' : 'Pick a design in the chat',
+          detail: one
+            ? `The design uses ${spec.palette.name || 'your palette'}. Building with it starts your app.`
+            : `The designs use ${spec.palette.name || 'your palette'}. Building with one starts your app.`,
           show: 'designs',
-          showLabel: 'Show the designs',
+          showLabel: one ? 'Show the design' : 'Show the designs',
         }
       : {
-          title: 'Pick a design',
-          detail: `The planner is drawing three designs in ${spec.palette.name || 'your palette'}. They appear in the chat.`,
+          title: one ? 'Your design comes next' : 'Pick a design',
+          detail: one
+            ? `The planner is drawing a design in ${spec.palette.name || 'your palette'}. It appears in the chat.`
+            : `The planner is drawing three designs in ${spec.palette.name || 'your palette'}. They appear in the chat.`,
         };
   }
   if (spec.status === 'accepted' && isActiveBuild(build) && !isBackgroundBuild(build) && !buildsChange(build)) {
@@ -60,7 +68,11 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
   const status = SPEC_STATUS[spec.status] ?? { label: spec.status, tone: 'neutral' };
   const proposed = spec.status === 'proposed';
   const steps = specSteps(spec);
-  const next = nextStep(spec, build, seen);
+  const plan = usePlan();
+  const next = nextStep(spec, build, seen, plan);
+  // A plan of one step names it; where the customer's plan builds one step, it says so there.
+  const only = !steps.length && Array.isArray(spec.steps) && spec.steps.length === 1 ? spec.steps[0] : null;
+  const oneStepPlan = plan && Number(plan.max_steps) === 1;
   const building = isActiveBuild(build) && !isBackgroundBuild(build) ? stepOfBuild(build) : 0;
 
   return (
@@ -100,6 +112,29 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
               </li>
             ))}
           </ol>
+        </div>
+      ) : null}
+
+      {!steps.length && (only || oneStepPlan) ? (
+        <div className="spec-steps-wrap spec-one-step">
+          <h3 className="spec-steps-title">Built in one step</h3>
+          {only ? (
+            <div className="spec-step is-only">
+              <span className="spec-step-n" aria-hidden="true">
+                1
+              </span>
+              <div className="spec-step-text">
+                <span className="spec-step-title">{only.title}</span>
+                {only.description ? <span className="spec-step-desc">{only.description}</span> : null}
+              </div>
+            </div>
+          ) : null}
+          {oneStepPlan ? (
+            <p className="locked-note">
+              {plan.name} builds the smallest app that solves your problem, in one step.{' '}
+              <Link to="/pricing">Go Pro to have it built step by step.</Link>
+            </p>
+          ) : null}
         </div>
       ) : null}
 

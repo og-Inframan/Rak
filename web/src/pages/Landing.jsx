@@ -6,6 +6,8 @@ import Lights from '../components/Lights.jsx';
 import Examples from './landing/Examples.jsx';
 import FlowDemo from './landing/FlowDemo.jsx';
 import IdeasSection from './landing/IdeasFlow.jsx';
+import PlanCards from './pricing/PlanCards.jsx';
+import usePlans from './pricing/usePlans.js';
 import SignInOptions from './SignInOptions.jsx';
 
 const STEPS = [
@@ -15,11 +17,11 @@ const STEPS = [
   },
   {
     title: 'Pick a look',
-    body: 'The planner writes a plan in steps. You pick one of three palettes, then one of three designs of your home screen.',
+    body: 'The planner writes a plan. You pick one of three palettes, then a design of your home screen: three to pick from on Pro.',
   },
   {
     title: 'Watch it go live',
-    body: 'RAK makes step 1 and puts it live at its own address, then the steps after it. The chat tells you as each one goes live.',
+    body: 'RAK makes your app and puts it live at its own address; on Pro, step by step. The chat tells you as each part goes live.',
   },
 ];
 
@@ -144,7 +146,7 @@ const FAQ = [
   },
   {
     q: 'How long does it take?',
-    a: 'The first version is usually live in about 20 minutes. RAK then makes the steps after it one by one, and your app stays live meanwhile.',
+    a: 'The first version is usually live in about 20 minutes. On Pro, RAK then makes the steps after it one by one, and your app stays live meanwhile.',
   },
 ];
 
@@ -193,6 +195,28 @@ function HowSteps() {
   );
 }
 
+/** The plans, as cards: start free, pay for always on or for the best AI. */
+function PricingBand() {
+  const plans = usePlans();
+  return (
+    <section className="band band-pricing" id="pricing" aria-labelledby="pricing-title">
+      <div className="band-head">
+        <h2 id="pricing-title" className="band-title">
+          Pricing
+        </h2>
+        <p className="band-lede">Start free with one app. Pay when you want it always on, or built step by step with the best AI.</p>
+      </div>
+      <PlanCards plans={plans} />
+      <p className="band-more">
+        <Link to="/pricing">
+          What credits are, and more about the plans
+          <Icon name="arrowRight" size={16} />
+        </Link>
+      </p>
+    </section>
+  );
+}
+
 export default function Landing() {
   useEffect(() => {
     document.title = 'RAK: the app you need, built for you';
@@ -205,7 +229,7 @@ export default function Landing() {
         <div className="hero-inner">
           <div className="hero-copy">
             <h1 id="hero-title" className="hero-title">
-              The app you need, <em>built for you.</em>
+              Have an app idea, <em>but don’t know how to build one?</em>
             </h1>
             <p className="lede">
               Tell RAK what your shop, salon or club needs, pick a look, and watch your app go live at its own address.
@@ -270,6 +294,8 @@ export default function Landing() {
         </ul>
       </section>
 
+      <PricingBand />
+
       <section className="band band-faq" id="questions" aria-labelledby="faq-title">
         <div className="band-head">
           <h2 id="faq-title" className="band-title">
@@ -306,6 +332,7 @@ export default function Landing() {
         <nav className="footer-nav" aria-label="On this page">
           <a href="#examples">What RAK can make</a>
           <a href="#how">How it works</a>
+          <a href="#pricing">Pricing</a>
           <a href="#questions">Questions</a>
           <Link to="/signin">Sign in</Link>
         </nav>

@@ -7,14 +7,17 @@
 export class ApiError extends Error {
   /**
    * @param {string} message
-   * @param {{ status?: number, code?: string, retryAfter?: number | null }} [info]
+   * `data` is the whole answer, for the fields a refusal carries beside its
+   * sentence (a 402's `plan`, a 403's `upgrade`).
+   * @param {{ status?: number, code?: string, retryAfter?: number | null, data?: object | null }} [info]
    */
-  constructor(message, { status = 0, code = '', retryAfter = null } = {}) {
+  constructor(message, { status = 0, code = '', retryAfter = null, data = null } = {}) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.retryAfter = retryAfter;
+    this.data = data;
   }
 }
 
@@ -61,7 +64,8 @@ export async function errorFrom(res) {
   }
   const message = (body && typeof body.error === 'string' && body.error) || fallbackMessage(res.status);
   const code = (body && typeof body.code === 'string' && body.code) || (res.status === 401 ? 'unauthenticated' : '');
-  return new ApiError(message, { status: res.status, code, retryAfter: retryAfterOf(res) });
+  const data = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+  return new ApiError(message, { status: res.status, code, retryAfter: retryAfterOf(res), data });
 }
 
 export const NETWORK_MESSAGE = "Couldn't reach RAK. Check your connection and try again.";

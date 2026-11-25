@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useAccount } from '../../account/AccountContext.jsx';
 import { buildWithDesign, choosePalette, getMessages, getMessagesAfter, sendAnswers, sendMessage } from '../../api/rak.js';
 import { isAbort } from '../../api/client.js';
 import Icon from '../../components/Icon.jsx';
@@ -211,6 +212,9 @@ export default function Chat({
   const inputId = useId();
   const hintId = useId();
   useSettleIn(logRef);
+  // Each turn's charge says what is left: the header's credits follow it.
+  const { account, setCredits } = useAccount();
+  const plan = account?.plan ?? null;
 
   const setDraft = useCallback((update) => {
     draftRef.current = typeof update === 'function' ? update(draftRef.current) : update;
@@ -383,6 +387,7 @@ export default function Chat({
               d && !d.cards.some((c) => c.id === message.id) ? { ...d, cards: [...d.cards, fromSaved(message, 'assistant')] } : d,
             ),
           onBuild: (build) => onBackgroundBuild?.(build),
+          onCredits: (credits) => setCredits(credits),
           onDone: (saved) => {
             const d = draftRef.current ?? { steps: [], text: '', cards: [] };
             const answer = saved
@@ -554,6 +559,11 @@ export default function Chat({
       {group.designs.some(canBuild) ? (
         <p className="muted small drow-hint">Building with a design starts your app. You can keep chatting while it’s built.</p>
       ) : null}
+      {plan?.designs === 1 && group.designs.length === 1 ? (
+        <p className="locked-note drow-locked">
+          {plan.name} shows one design. <Link to="/pricing">Go Pro for three.</Link>
+        </p>
+      ) : null}
     </CardSlot>
   );
 
@@ -645,7 +655,7 @@ export default function Chat({
                 <AssistantMessage item={draft} onReview={onReview} streaming={draft.status === 'streaming'} />
                 {groupDesigns(draft.cards).map(renderItem)}
                 {draft.status === 'error' ? (
-                  <ErrorNote error={draft.error.message} title="The planner couldn't finish its answer." />
+                  <ErrorNote error={draft.error} title="The planner couldn't finish its answer." />
                 ) : null}
                 {draft.status === 'cut' ? (
                   <ErrorNote
