@@ -205,12 +205,12 @@ func TestToolsList(t *testing.T) {
 			t.Errorf("%s's schema = %v", tl["name"], schema)
 		}
 	}
-	for _, want := range []string{"get_project", "propose_spec", "get_build_status", "propose_change"} {
+	for _, want := range toolNames {
 		if names[want] == nil {
 			t.Errorf("no %s", want)
 		}
 	}
-	if len(list) != 4 {
+	if len(list) != len(toolNames) {
 		t.Errorf("%d tools", len(list))
 	}
 	props := names["propose_spec"]["inputSchema"].(map[string]any)["properties"].(map[string]any)
@@ -232,7 +232,7 @@ func TestToolsList(t *testing.T) {
 func TestEveryToolWithoutAConversationSaysSo(t *testing.T) {
 	f := newFixture(t)
 	for _, conv := range []string{"", "someone-elses"} {
-		for _, name := range []string{"get_project", "propose_spec", "get_build_status", "propose_change"} {
+		for _, name := range toolNames {
 			text, isErr, _ := toolResult(t, f.post(t, call(name, map[string]any{"title": "x", "summary": "y", "markdown": "z", "description": "d"}),
 				map[string]string{ConversationHeader: conv}))
 			if !isErr || text != NotOurs {
@@ -242,20 +242,35 @@ func TestEveryToolWithoutAConversationSaysSo(t *testing.T) {
 	}
 }
 
+// toolNames are the planner's tools, as tools/list names them.
+var toolNames = []string{"get_project", "ask_questions", "propose_spec", "propose_palettes", "propose_design",
+	"get_build_status", "propose_change"}
+
+// twoSteps are the steps a spec of the tests is built in.
+var twoSteps = []any{
+	map[string]any{"title": "Order a cake", "description": "The home page, the cakes, and an order form."},
+	map[string]any{"title": "Ana's orders", "description": "A page where Ana sees the orders."},
+}
+
+// specArgs are propose_spec's arguments, with steps.
+func specArgs(title, summary, markdown string) map[string]any {
+	return map[string]any{"title": title, "summary": summary, "markdown": markdown, "steps": twoSteps}
+}
+
 func TestProposeSpec(t *testing.T) {
 	f := newFixture(t)
-	text, isErr, res := toolResult(t, f.post(t, call("propose_spec", map[string]any{
-		"title": "Ana's Bakery orders", "summary": "Customers order cakes; Ana sees the orders.",
-		"markdown": "# Ana's Bakery\n\n## Pages\n- Order a cake",
-	}), nil))
+	text, isErr, res := toolResult(t, f.post(t, call("propose_spec", specArgs(
+		"Ana's Bakery orders", "Customers order cakes; Ana sees the orders.", "# Ana's Bakery\n\n## Pages\n- Order a cake")), nil))
 	if isErr {
 		t.Fatal(text)
 	}
-	if res["spec_version"] != float64(1) || !strings.Contains(res["note"].(string), "Build it") {
+	if note := res["note"].(string); res["spec_version"] != float64(1) || !strings.Contains(note, "propose_palettes") ||
+		!strings.Contains(note, "2 steps") || strings.Contains(note, "Build it") {
 		t.Fatalf("result = %v", res)
 	}
 	sp, _ := f.st.LatestSpec(context.Background(), f.project.ID)
-	if sp.Title != "Ana's Bakery orders" || sp.Status != store.SpecProposed {
+	if sp.Title != "Ana's Bakery orders" || sp.Status != store.SpecProposed || len(sp.Steps) != 2 ||
+		sp.Steps[1] != (store.Step{Title: "Ana's orders", Description: "A page where Ana sees the orders."}) {
 		t.Fatalf("spec = %+v", sp)
 	}
 	p, _ := f.st.Project(context.Background(), f.project.ID)
@@ -263,7 +278,7 @@ func TestProposeSpec(t *testing.T) {
 		t.Fatalf("project = %s", p.Status)
 	}
 	// Again: version 2, the first superseded.
-	_, _, res = toolResult(t, f.post(t, call("propose_spec", map[string]any{"title": "t", "summary": "s", "markdown": "m"}), nil))
+	_, _, res = toolResult(t, f.post(t, call("propose_spec", specArgs("t", "s", "m")), nil))
 	if res["spec_version"] != float64(2) {
 		t.Fatalf("second = %v", res)
 	}
@@ -272,18 +287,42 @@ func TestProposeSpec(t *testing.T) {
 func TestProposeSpecsRefusals(t *testing.T) {
 	f := newFixture(t)
 	long := func(n int) string { return strings.Repeat("é", n) } // characters, not bytes
+	with := func(change map[string]any) map[string]any {
+		args := specArgs("t", "s", "m")
+		for k, v := range change {
+			if v == nil {
+				delete(args, k)
+			} else {
+				args[k] = v
+			}
+		}
+		return args
+	}
+	step := func(title, description any) map[string]any {
+		return map[string]any{"title": title, "description": description}
+	}
 	cases := map[string]struct {
 		args any
 		want string
 	}{
-		"no title":         {map[string]any{"summary": "s", "markdown": "m"}, "title is required."},
-		"blank title":      {map[string]any{"title": "  ", "summary": "s", "markdown": "m"}, "title is required."},
-		"title not text":   {map[string]any{"title": 5, "summary": "s", "markdown": "m"}, "title must be text."},
-		"title too long":   {map[string]any{"title": long(121), "summary": "s", "markdown": "m"}, "title is at most 120 characters; this one is 121."},
-		"summary too long": {map[string]any{"title": "t", "summary": long(601), "markdown": "m"}, "summary is at most 600"},
-		"spec too long":    {map[string]any{"title": "t", "summary": "s", "markdown": long(20001)}, "markdown is at most 20000"},
-		"an extra field":   {map[string]any{"title": "t", "summary": "s", "markdown": "m", "build": true}, "takes no argument build"},
+		"no title":         {with(map[string]any{"title": nil}), "title is required."},
+		"blank title":      {with(map[string]any{"title": "  "}), "title is required."},
+		"title not text":   {with(map[string]any{"title": 5}), "title must be text."},
+		"title too long":   {with(map[string]any{"title": long(121)}), "title is at most 120 characters; this one is 121."},
+		"summary too long": {with(map[string]any{"summary": long(601)}), "summary is at most 600"},
+		"spec too long":    {with(map[string]any{"markdown": long(20001)}), "markdown is at most 20000"},
+		"an extra field":   {with(map[string]any{"build": true}), "takes no argument build"},
 		"not an object":    {[]string{"t"}, "not a JSON object"},
+		"no steps":         {with(map[string]any{"steps": nil}), "steps is required."},
+		"steps not a list": {with(map[string]any{"steps": "one"}), "steps must be a list."},
+		"one step":         {with(map[string]any{"steps": []any{step("a", "b")}}), "steps holds at least 2; this one holds 1."},
+		"seven steps": {with(map[string]any{"steps": []any{step("a", "b"), step("a", "b"), step("a", "b"), step("a", "b"),
+			step("a", "b"), step("a", "b"), step("a", "b")}}), "steps holds at most 6; this one holds 7."},
+		"a step not an object":    {with(map[string]any{"steps": []any{"a", step("a", "b")}}), "steps[0] must be an object."},
+		"a step with no title":    {with(map[string]any{"steps": []any{step("a", "b"), step(nil, "b")}}), "steps[1].title is required."},
+		"a step's title too long": {with(map[string]any{"steps": []any{step(long(81), "b"), step("a", "b")}}), "steps[0].title is at most 80 characters; this one is 81."},
+		"a step's text too long":  {with(map[string]any{"steps": []any{step("a", long(601)), step("a", "b")}}), "steps[0].description is at most 600"},
+		"a step's extra field":    {with(map[string]any{"steps": []any{step("a", "b"), map[string]any{"title": "a", "description": "b", "when": 1}}}), "steps[1] takes no field when."},
 	}
 	for name, c := range cases {
 		text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", c.args), nil))
@@ -291,8 +330,13 @@ func TestProposeSpecsRefusals(t *testing.T) {
 			t.Errorf("%s: %v %q", name, isErr, text)
 		}
 	}
+	if sp, err := f.st.LatestSpec(context.Background(), f.project.ID); err == nil {
+		t.Fatalf("a refused spec was kept: %+v", sp)
+	}
 	// At its limits it is taken.
-	if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", map[string]any{"title": long(120), "summary": long(600), "markdown": long(20000)}), nil)); isErr {
+	six := []any{step(long(80), long(600)), step("b", "b"), step("c", "c"), step("d", "d"), step("e", "e"), step("f", "f")}
+	if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", map[string]any{"title": long(120), "summary": long(600),
+		"markdown": long(20000), "steps": six}), nil)); isErr {
 		t.Fatalf("at the limits: %s", text)
 	}
 	// Not while it builds, nor once it is live.
@@ -300,7 +344,7 @@ func TestProposeSpecsRefusals(t *testing.T) {
 		p, _ := f.st.Project(context.Background(), f.project.ID)
 		p.Status = st
 		_ = f.st.UpdateProject(context.Background(), p)
-		text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", map[string]any{"title": "t", "summary": "s", "markdown": "m"}), nil))
+		text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", specArgs("t", "s", "m")), nil))
 		if !isErr || text == "" {
 			t.Errorf("%s: %v %q", st, isErr, text)
 		}
@@ -346,15 +390,18 @@ func TestGetProject(t *testing.T) {
 	if proj["name"] != "Ana's Bakery" || proj["status"] != "chatting" || res["spec"] != nil || res["build"] != nil || res["change"] != nil {
 		t.Fatalf("a new project: %v", res)
 	}
-	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Orders", "Cakes", "# Spec", nil)
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Orders", "Cakes", "# Spec",
+		[]store.Step{{Title: "Order a cake", Description: "d1"}, {Title: "Ana's orders", Description: "d2"}, {Title: "Gallery", Description: "d3"}})
 	_, _ = f.st.AcceptSpec(ctx, sp.ID)
-	b, _ := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: store.BuildInitial, SpecID: sp.ID, Stage: store.StageRun, PRURL: "https://github.com/x/y/pull/1"})
+	b, _ := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: store.BuildStep, Step: 2, SpecID: sp.ID, Stage: store.StageRun, PRURL: "https://github.com/x/y/pull/1"})
 	_, _ = f.st.ProposeChange(ctx, f.project.ID, "Add a gallery")
 	_, _, res = toolResult(t, f.post(t, call("get_project", map[string]any{}), nil))
-	if s := res["spec"].(map[string]any); s["version"] != float64(1) || s["title"] != "Orders" || s["summary"] != "Cakes" || s["status"] != "accepted" {
+	if s := res["spec"].(map[string]any); s["version"] != float64(1) || s["title"] != "Orders" || s["summary"] != "Cakes" || s["status"] != "accepted" ||
+		len(s["steps"].([]any)) != 3 || s["steps"].([]any)[1].(map[string]any)["title"] != "Ana's orders" {
 		t.Fatalf("spec = %v", s)
 	}
-	if bv := res["build"].(map[string]any); bv["status"] != "queued" || bv["stage"] != "run" || bv["pr_url"] != "https://github.com/x/y/pull/1" {
+	if bv := res["build"].(map[string]any); bv["status"] != "queued" || bv["stage"] != "run" || bv["pr_url"] != "https://github.com/x/y/pull/1" ||
+		bv["step"] != "step 2 of 3: Ana's orders" || bv["kind"] != "step" {
 		t.Fatalf("build = %v", bv)
 	}
 	if c := res["change"].(map[string]any); c["description"] != "Add a gallery" || c["status"] != "proposed" {
@@ -377,6 +424,12 @@ func TestGetBuildStatus(t *testing.T) {
 		t.Fatalf("no build: %v", res)
 	}
 	b, _ := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: store.BuildInitial})
+	_, _, res = toolResult(t, f.post(t, call("get_build_status", nil), nil))
+	if step, _ := res["step"].(string); !strings.Contains(step, "chooses a design") {
+		t.Fatalf("the background build's step %q", step)
+	}
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Orders", "Cakes", "# Spec", nil)
+	b.SpecID, b.Step = sp.ID, 1
 	b.Status, b.Stage = store.BuildRunning, store.StageRun
 	_ = f.st.UpdateBuild(ctx, b)
 	for i := 0; i < 14; i++ {
@@ -384,7 +437,7 @@ func TestGetBuildStatus(t *testing.T) {
 	}
 	_, _, res = toolResult(t, f.post(t, call("get_build_status", nil), nil))
 	events := res["events"].([]any)
-	if res["status"] != "running" || res["stage"] != "run" || len(events) != 10 {
+	if res["status"] != "running" || res["stage"] != "run" || len(events) != 10 || res["step"] != "step 1 of 1" {
 		t.Fatalf("status = %v", res)
 	}
 	if first, last := events[0].(map[string]any), events[9].(map[string]any); first["message"] != "line e" || last["message"] != "line n" || last["stage"] != "run" || last["at"] == "" {
@@ -395,7 +448,7 @@ func TestGetBuildStatus(t *testing.T) {
 func TestAStoreThatFailsIsASentence(t *testing.T) {
 	f := newFixture(t)
 	f.st.Fail = func(string) error { return errors.New("the database is down") }
-	text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", map[string]any{"title": "t", "summary": "s", "markdown": "m"}), nil))
+	text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", specArgs("t", "s", "m")), nil))
 	if !isErr || strings.Contains(text, "database") || !strings.Contains(text, "Try again") {
 		t.Fatalf("%v %q", isErr, text)
 	}
