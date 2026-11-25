@@ -9,17 +9,16 @@
 //
 // # Mounting
 //
-// main.go mounts it once, on the mux every route is on, before the app's own
-// routes:
+// main.go mounts it once, on the mux every route is on:
 //
 //	mux := http.NewServeMux()
 //	rakkit.Mount(mux, pool, rakkit.ConfigFromEnv())
 //
 // Mount returns at once and creates its tables (users and sessions) in the
 // background where they are not there, trying again until the database
-// answers. They are rakkit's: never create, drop or rename a table of either name, and add
-// no column to them. An app's own table that belongs to a person refers to
-// users(id), which is a uuid:
+// answers. They are rakkit's: never create, drop or rename a table of either
+// name, and add no column to them. An app's own table that belongs to a
+// person refers to users(id), which is a uuid:
 //
 //	CREATE TABLE IF NOT EXISTS orders (
 //	    id bigserial PRIMARY KEY,
