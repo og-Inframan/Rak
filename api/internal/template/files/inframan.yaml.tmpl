@@ -148,15 +148,12 @@ services:
           backend/Dockerfile build and serve it: keep them as they are, unless
           the app cannot work without a change to them.
 
-        ## Accounts and photos: RAK Kit
+        ## RAK Kit
 
-        People's accounts (Continue with Google, or a code by SMS to an Indian
-        mobile number) and photo uploads go only through the starter's RAK Kit
-        code: the backend's internal/rakkit (`rakkit.CurrentUser(r)` in your
-        handlers) and the frontend's src/rak/, each of which says how to use
-        it. Never build sign-in or uploads of your own, never store a password,
-        and keep the api's RAK_KIT_URL and RAK_KIT_KEY in inframan.yaml as they
-        are.
+        When the app needs Google sign-in, sign-in with a one-time code by SMS
+        (Indian mobile numbers), or photo uploads, use RAK Kit: the backend's
+        internal/rakkit and the frontend's src/rak/, each of which says how.
+        Its settings, RAK_KIT_URL and RAK_KIT_KEY, are already in inframan.yaml.
 
         ## What SPEC.md becomes
 

@@ -227,8 +227,8 @@ func TestInframanYAMLDeclaresTheStarterApp(t *testing.T) {
 		".rak/skills/frontend-design/SKILL.md", ".rak/skills/impeccable/SKILL.md", "reference/craft-floor.md",
 		"DESIGN.md, PRODUCT.md and design/home.html", "follows design/home.html",
 		"sh /tmp/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src",
-		// RAK Kit, and no sign-in or uploads of the app's own.
-		"internal/rakkit", "src/rak/", "Never build sign-in or uploads of your own", "never store a password",
+		// RAK Kit, for sign-in and photos.
+		"## RAK Kit", "Google sign-in", "one-time code by SMS", "photo uploads", "internal/rakkit", "src/rak/",
 		"RAK_KIT_URL and RAK_KIT_KEY",
 		// What there is not, what runs at once, and where packages come from.
 		"There is no outside service and no key of the customer's own", ".rak/platform.md", "two replicas",
