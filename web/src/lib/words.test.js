@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { buildTitle, isBackgroundBuild, stepLabel, stepOfStage, stepsProgress, BUILD_STEPS } from './words.js';
+import {
+  buildTitle,
+  buildsChange,
+  isBackgroundBuild,
+  liveStepsOf,
+  stepLabel,
+  stepOfStage,
+  stepsProgress,
+  stepsRunLine,
+  BUILD_STEPS,
+} from './words.js';
 import { STEPS, build, spec } from '../test/helpers.jsx';
 
 const stepped = spec({ status: 'accepted', steps: STEPS });
@@ -65,5 +75,52 @@ describe("the plan's steps, live and not", () => {
 
   it('is nothing for a plan built in one go', () => {
     expect(stepsProgress(spec({ status: 'accepted' }), [], null)).toBe(null);
+  });
+});
+
+// One run builds the steps after the first (kind steps), each live as it
+// goes: `step` is the one it is at, `task` what it does there.
+describe('the steps after the first in one run', () => {
+  const run = (o = {}) => build({ id: 'b2', kind: 'steps', first_step: 2, step: 2, task: 'step', status: 'running', stage: 'run', ...o });
+  const first = build({ id: 'b1', step: 1, status: 'succeeded', stage: 'done' });
+
+  it('names the step, the change or the fix its run is at', () => {
+    expect(buildTitle(run(), stepped)).toBe('Step 2 of 3: List your shop');
+    expect(buildTitle(run({ step: 3, live_through: 2 }), stepped)).toBe('Step 3 of 3: The admin page');
+    expect(buildTitle(run({ task: 'fix' }), stepped)).toBe('Fixing step 2 of 3: List your shop');
+    expect(buildTitle(run({ task: 'change', task_change_id: 'c1', step: 3, live_through: 2 }), stepped)).toBe('Making your change');
+    expect(buildTitle(run({ task: 'fix', task_change_id: 'c1', step: 3, live_through: 2 }), stepped)).toBe('Fixing your change');
+    expect(buildsChange(run({ task: 'change', task_change_id: 'c1' }))).toBe(true);
+    expect(buildsChange(run())).toBe(false);
+  });
+
+  it('says how many steps are live', () => {
+    expect(liveStepsOf(run())).toBe(1);
+    expect(liveStepsOf(run({ live_through: 2, step: 3 }))).toBe(2);
+    expect(liveStepsOf(first)).toBe(0);
+    expect(stepsRunLine(run(), stepped)).toBe('One run builds steps 2 to 3; step 1 of 3 is live.');
+    expect(stepsRunLine(run({ live_through: 2, step: 3 }), stepped)).toBe('One run builds steps 2 to 3; steps 1 to 2 of 3 are live.');
+    expect(stepsRunLine(run({ live_through: 3, step: 3, task: '' }), stepped)).toBe('One run builds steps 2 to 3; all 3 steps are live.');
+    expect(stepsRunLine(run({ first_step: 3, step: 3 }), stepped)).toBe('One run builds step 3; steps 1 to 2 of 3 are live.');
+    expect(stepsRunLine(first, stepped)).toBe('');
+  });
+
+  it('shows its steps going live one after another', () => {
+    const states = (b) => stepsProgress(stepped, [b, first], b).map((s) => s.state);
+    expect(states(run())).toEqual(['live', 'building', 'later']);
+    expect(states(run({ live_through: 2, step: 3 }))).toEqual(['live', 'live', 'building']);
+    // At a change the run builds no step; its steps live stay live.
+    expect(states(run({ live_through: 2, step: 3, task: 'change', task_change_id: 'c1' }))).toEqual(['live', 'live', 'later']);
+    // Its fix of a step is that step's.
+    expect(states(run({ live_through: 2, step: 3, task: 'fix' }))).toEqual(['live', 'live', 'building']);
+    // Once all are live, the run ending.
+    expect(states(run({ live_through: 3, step: 3, task: '' }))).toEqual(['live', 'live', 'live']);
+  });
+
+  it('keeps what it put live after it ends, and marks the step it failed at', () => {
+    const ended = run({ live_through: 2, step: 3, task: 'fix', status: 'failed', created_at: '2026-11-25T09:00:00Z' });
+    expect(stepsProgress(stepped, [ended, first], null).map((s) => s.state)).toEqual(['live', 'live', 'failed']);
+    const short = run({ live_through: 2, step: 3, status: 'succeeded', stage: 'done', created_at: '2026-11-25T09:00:00Z' });
+    expect(stepsProgress(stepped, [short, first], null).map((s) => s.state)).toEqual(['live', 'live', 'later']);
   });
 });
