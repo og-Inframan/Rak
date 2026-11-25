@@ -1,10 +1,14 @@
 package admin
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
+
+	"app/internal/rakkit"
 )
 
 type clock struct{ t time.Time }
@@ -99,5 +103,263 @@ func TestTheVisitorIsTheLastForwardedAddress(t *testing.T) {
 	}
 	if got := ask(h, "4321", "9.9.9.9, 203.0.113.9").Code; got != http.StatusTooManyRequests {
 		t.Fatalf("answered %d", got)
+	}
+}
+
+// The staff, as SPEC.md's Staff lines give them.
+const staffSetting = "Asha.Bakes@Gmail.com (owner), +91 98765 43210, 0 91234 56789, ravi@example.com"
+
+func TestTheStaffAreReadAsTheKitReadsThem(t *testing.T) {
+	list, err := ParseStaff(staffSetting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Staff{
+		{Email: "asha.bakes@gmail.com", Owner: true},
+		{Phone: "+919876543210"},
+		{Phone: "+919123456789"},
+		{Email: "ravi@example.com"},
+	}
+	if len(list) != len(want) {
+		t.Fatalf("read %v", list)
+	}
+	for i := range want {
+		if list[i] != want[i] {
+			t.Errorf("entry %d is %+v, want %+v", i, list[i], want[i])
+		}
+	}
+	if got := list[0].String(); got != "asha.bakes@gmail.com (owner)" {
+		t.Errorf("an owner is written back as %q", got)
+	}
+	// One a line, and every form of a number RAK Kit takes.
+	list, err = ParseStaff("\n  919876543210 (owner)\n+919123456789, 08765432109\n")
+	if err != nil || len(list) != 3 || list[0] != (Staff{Phone: "+919876543210", Owner: true}) || list[2].Phone != "+918765432109" {
+		t.Fatalf("read %v, %v", list, err)
+	}
+}
+
+func TestAStaffSettingThatIsWrongIsRefusedSayingWhy(t *testing.T) {
+	for setting, says := range map[string]string{
+		"   ":                                      "names no one",
+		"asha@gmail.com,":                          "empty entry",
+		"asha@gmail.com,, ravi@example.com":        "empty entry",
+		"Asha — asha@gmail.com (owner)":            "not an email address",
+		"Asha <asha@gmail.com>":                    "no name",
+		"asha@gmail.com (Owner)":                   "no name",
+		"asha@gmail":                               "not an email address",
+		"asha@@gmail.com":                          "not an email address",
+		"+1 415 555 0100":                          "neither an email address nor an Indian mobile number",
+		"98765-43210":                              "neither an email address nor an Indian mobile number",
+		"5876543210":                               "neither an email address nor an Indian mobile number",
+		"the owner":                                "neither an email address nor an Indian mobile number",
+		"asha@gmail.com, ASHA@gmail.com (owner)":   "twice",
+		"+91 98765 43210, 9876543210":              "twice",
+		"asha@gmail.com; ravi@example.com":         "not an email address",
+		"(owner)":                                  "neither an email address nor an Indian mobile number",
+		"asha@gmail.com (owner) (owner)":           "no name",
+		"asha@gmail.com owner, ravi@example.com":   "not an email address",
+		"ravi@example.com\n\n,asha@gmail.com":      "empty entry",
+		"https://example.com, asha@gmail.com":      "neither an email address nor an Indian mobile number",
+		"+91 98765 43210 (owner), 98765 4321":      "neither an email address nor an Indian mobile number",
+		"asha@gmail.com (owner)\n98765 43210 ext 2": "neither an email address nor an Indian mobile number",
+	} {
+		list, err := ParseStaff(setting)
+		if err == nil {
+			t.Errorf("ParseStaff(%q) took %v", setting, list)
+			continue
+		}
+		if !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "ADMIN_STAFF") {
+			t.Errorf("ParseStaff(%q) said %q, want it to say %q", setting, err, says)
+		}
+	}
+}
+
+func TestTheSettingsChooseHowTheAdminPageIsEntered(t *testing.T) {
+	for _, c := range []struct {
+		pin, staff, access string
+	}{
+		{"", "", AccessPIN},
+		{"246810", "", AccessPIN},
+		{"", "asha@gmail.com (owner)", AccessSignIn},
+		{"  ", "asha@gmail.com", AccessSignIn},
+	} {
+		g, err := FromSettings(c.pin, c.staff)
+		if err != nil || g.Access() != c.access {
+			t.Errorf("ADMIN_PIN %q, ADMIN_STAFF %q: %v, %v; want %s", c.pin, c.staff, g, err, c.access)
+		}
+	}
+	if _, err := FromSettings("246810", "asha@gmail.com"); err == nil || !strings.Contains(err.Error(), "both set") {
+		t.Errorf("both set: %v", err)
+	}
+	if _, err := FromSettings("", "the owner"); err == nil || !strings.Contains(err.Error(), "ADMIN_STAFF") {
+		t.Errorf("a staff list that is wrong: %v", err)
+	}
+}
+
+// signedInAs is a guard of the staff that sees u signed in (or no one).
+func signedInAs(t *testing.T, u *rakkit.User) *Guard {
+	t.Helper()
+	g, err := FromSettings("", staffSetting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.User = func(*http.Request) (rakkit.User, bool) {
+		if u == nil {
+			return rakkit.User{}, false
+		}
+		return *u, true
+	}
+	return g
+}
+
+// who answers who passed the guard, as Current says.
+var who = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	p, ok := Current(r)
+	if !ok {
+		http.Error(w, "no person", http.StatusInternalServerError)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(p)
+})
+
+func call(h http.Handler, method string, header map[string]string) (*httptest.ResponseRecorder, map[string]any) {
+	r := httptest.NewRequest(method, "/api/admin/orders", nil)
+	for k, v := range header {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	var body map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	return w, body
+}
+
+func TestSignInLetsTheStaffInAndNoOneElse(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		user   *rakkit.User
+		status int
+		code   string
+		owner  bool
+	}{
+		{"signed out", nil, 401, "signed_out", false},
+		{"not listed", &rakkit.User{ID: "u9", Email: "stranger@gmail.com"}, 403, "not_staff", false},
+		{"a phone not listed", &rakkit.User{ID: "u8", Phone: "+919999999999"}, 403, "not_staff", false},
+		{"the owner, by email in another case", &rakkit.User{ID: "u1", Email: "asha.bakes@gmail.com"}, 200, "", true},
+		{"staff by phone", &rakkit.User{ID: "u2", Phone: "+919876543210"}, 200, "", false},
+		{"staff by email", &rakkit.User{ID: "u3", Name: "Ravi", Email: "Ravi@Example.com"}, 200, "", false},
+		{"by phone, an owner by email", &rakkit.User{ID: "u4", Email: "asha.bakes@gmail.com", Phone: "+919123456789"}, 200, "", true},
+	} {
+		w, body := call(signedInAs(t, c.user).Require(who), http.MethodGet, nil)
+		if w.Code != c.status {
+			t.Errorf("%s: answered %d %s, want %d", c.name, w.Code, w.Body, c.status)
+			continue
+		}
+		if c.status != 200 {
+			if body["code"] != c.code || body["access"] != AccessSignIn || body["error"] == "" {
+				t.Errorf("%s: answered %v", c.name, body)
+			}
+			if c.user != nil && body["user"].(map[string]any)["id"] != c.user.ID {
+				t.Errorf("%s: the refusal does not say who is signed in: %v", c.name, body)
+			}
+			continue
+		}
+		if body["Owner"] != c.owner || body["User"].(map[string]any)["id"] != c.user.ID {
+			t.Errorf("%s: Current is %v", c.name, body)
+		}
+	}
+}
+
+func TestOnlyAnOwnerPassesRequireOwner(t *testing.T) {
+	owner := &rakkit.User{ID: "u1", Email: "asha.bakes@gmail.com"}
+	staff := &rakkit.User{ID: "u2", Phone: "+919876543210"}
+	if w, _ := call(signedInAs(t, owner).RequireOwner(who), http.MethodDelete, nil); w.Code != http.StatusOK {
+		t.Errorf("the owner answered %d", w.Code)
+	}
+	w, body := call(signedInAs(t, staff).RequireOwner(who), http.MethodDelete, nil)
+	if w.Code != http.StatusForbidden || body["code"] != "not_owner" {
+		t.Errorf("staff who are not owners answered %d %v", w.Code, body)
+	}
+	if w, _ := call(signedInAs(t, nil).RequireOwner(who), http.MethodDelete, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("signed out answered %d", w.Code)
+	}
+	// The PIN opens everything.
+	c := &clock{time.Now()}
+	g := New("4321")
+	g.Now = c.now
+	w, body = call(g.RequireOwner(who), http.MethodDelete, map[string]string{Header: "4321"})
+	if w.Code != http.StatusOK || body["Owner"] != true {
+		t.Errorf("the PIN at an owner's route answered %d %v", w.Code, body)
+	}
+	if w, _ := call(g.RequireOwner(who), http.MethodDelete, map[string]string{Header: "0000"}); w.Code != http.StatusUnauthorized {
+		t.Errorf("a wrong PIN at an owner's route answered %d", w.Code)
+	}
+}
+
+func TestAPostFromAnotherSiteIsRefusedWithSignIn(t *testing.T) {
+	g := signedInAs(t, &rakkit.User{ID: "u1", Email: "asha.bakes@gmail.com"})
+	w, body := call(g.Require(who), http.MethodPost, map[string]string{"Sec-Fetch-Site": "same-site"})
+	if w.Code != http.StatusForbidden || body["code"] != "cross_origin" {
+		t.Errorf("a POST from another app's page answered %d %v", w.Code, body)
+	}
+	if w, _ := call(g.Require(who), http.MethodPost, map[string]string{"Sec-Fetch-Site": "same-origin"}); w.Code != http.StatusOK {
+		t.Errorf("the app's own POST answered %d", w.Code)
+	}
+	// A GET is never refused for its site: it changes nothing.
+	if w, _ := call(g.Require(who), http.MethodGet, map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != http.StatusOK {
+		t.Errorf("a GET from another site answered %d", w.Code)
+	}
+}
+
+func TestTheCheckSaysHowTheAdminPageIsEnteredAndWhetherTheVisitorIsIn(t *testing.T) {
+	c := &clock{time.Now()}
+	pin := New("4321")
+	pin.Now = c.now
+	if w, _ := call(pin.Check(), http.MethodGet, map[string]string{Header: "4321"}); w.Code != http.StatusNoContent || w.Body.Len() != 0 {
+		t.Errorf("the right PIN answered %d %q", w.Code, w.Body)
+	}
+	for give, code := range map[string]string{"": "pin_needed", "1234": "wrong_pin"} {
+		w, body := call(pin.Check(), http.MethodGet, map[string]string{Header: give})
+		if w.Code != http.StatusUnauthorized || body["access"] != AccessPIN || body["code"] != code {
+			t.Errorf("PIN %q answered %d %v", give, w.Code, body)
+		}
+	}
+	if _, body := call(New("").Check(), http.MethodGet, nil); body["code"] != "no_pin" || body["access"] != AccessPIN {
+		t.Errorf("no PIN set answered %v", body)
+	}
+
+	w, body := call(signedInAs(t, &rakkit.User{ID: "u1", Name: "Asha", Email: "asha.bakes@gmail.com"}).Check(), http.MethodGet, nil)
+	if w.Code != http.StatusOK || body["access"] != AccessSignIn || body["owner"] != true || body["user"].(map[string]any)["name"] != "Asha" {
+		t.Errorf("the owner's check answered %d %v", w.Code, body)
+	}
+	_, body = call(signedInAs(t, &rakkit.User{ID: "u2", Phone: "+919876543210"}).Check(), http.MethodGet, nil)
+	if body["owner"] != false {
+		t.Errorf("staff who are not owners checked as %v", body)
+	}
+	w, body = call(signedInAs(t, nil).Check(), http.MethodGet, nil)
+	if w.Code != http.StatusUnauthorized || body["access"] != AccessSignIn || body["code"] != "signed_out" {
+		t.Errorf("signed out, the check answered %d %v", w.Code, body)
+	}
+}
+
+// With sign-in, a PIN is no way in: the header is not read.
+func TestSignInTakesNoPIN(t *testing.T) {
+	w, body := call(signedInAs(t, nil).Require(who), http.MethodGet, map[string]string{Header: "4321"})
+	if w.Code != http.StatusUnauthorized || body["code"] != "signed_out" {
+		t.Errorf("a PIN with sign-in answered %d %v", w.Code, body)
+	}
+}
+
+// A PIN's refusals keep their status and their sentence.
+func TestThePINsRefusalsKeepTheirSentences(t *testing.T) {
+	c := &clock{time.Now()}
+	h := guarded("4321", c)
+	for pin, said := range map[string]string{"": "The admin PIN is needed.", "1234": "That PIN is not right."} {
+		w := ask(h, pin, "")
+		var body map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		if w.Code != http.StatusUnauthorized || body["error"] != said || w.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+			t.Errorf("PIN %q answered %d %v", pin, w.Code, body)
+		}
 	}
 }
