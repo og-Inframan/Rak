@@ -89,7 +89,9 @@ services:
           database from DATABASE_URL. It creates its tables at start with
           idempotent SQL (CREATE TABLE IF NOT EXISTS, then any ALTER it needs),
           and seeds sample data only when a table is empty.
-        - Postgres: declared in inframan.yaml under appstore, as below.
+        - Postgres: declared in inframan.yaml under appstore, as below, named
+          __APP__-db. The name is the infrastructure's, shared with every other
+          app there, so never call it db or anything else.
 
         ## inframan.yaml
 
@@ -100,7 +102,7 @@ services:
         keeps it and adds only what the change needs:
 
             appstore:
-              db:
+              __APP__-db:
                 app: postgres
                 version: "18"
                 instance_type: basic-256mb
@@ -120,7 +122,7 @@ services:
                 env:                     # plain settings the app needs, as strings
                   ADMIN_PIN: "<the PIN SPEC.md's Admin section names>"
                 connections:
-                  DATABASE_URL: postgres/db
+                  DATABASE_URL: postgres/__APP__-db
               web:
                 type: web
                 path: frontend
