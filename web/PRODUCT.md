@@ -28,6 +28,10 @@ RAK turns a conversation into a live web app:
 1. The person signs in (Google; a development sign-in exists on development servers).
 2. They chat with RAK's planner, which asks questions as options to tap, writes a plan
    in steps, offers three palettes, then three designs of the home screen.
+   Someone who knows what they have but not what to build ("I own a medical shop and a
+   clinic, what can we solve there?") says so; the planner answers with three to five
+   apps, each for a problem in their place, says which it would start with, and asks which
+   to build (`planner/AGENT.md`, "When they don't know what to build").
 3. They press **Build with this design**. RAK's builder makes the app in steps; each step
    goes live at the app's own address, and RAK posts a notice in the chat as each one does.
 
