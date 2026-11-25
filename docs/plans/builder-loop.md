@@ -168,8 +168,11 @@ oldest new first; `pull_request` where the platform lists none), then
 `pull_request`, `merge`, `release` (the app's release of the merge commit)
 and `smoke`; there `taskLive` records the task live, tells the customer, and
 gives the run its next task in one write, and the build is back at `run`.
-Each pull request is tied to its task by being the run's next after
-`last_pr` while the build is at that task. The project reads `changing`
+Each pull request is tied to its task: it is the run's oldest after
+`last_pr`, and the builder has said it published it for the task the build
+is at (`published_seq` is `task_seq`), or the run has ended. A pull request
+the run left open as it was given its next task is not merged as that task's
+before the task is built into it. The project reads `changing`
 while the run has a task, `live` once it has none.
 
 **Notices.** Each task gone live is its own notice, kept as it happens, once

@@ -77,7 +77,10 @@ func Step(sp store.Spec, n int) Answer {
 	if d := clean(a.Description); d != "" {
 		b.WriteString(" " + sentence(d))
 	}
-	if n > 1 {
+	switch {
+	case n == 2:
+		b.WriteString(" Step 1 is live: extend what is there.")
+	case n > 2:
 		fmt.Fprintf(&b, " Steps 1 to %d are live: extend what is there.", n-1)
 	}
 	if n < len(steps) {
