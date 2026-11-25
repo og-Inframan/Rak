@@ -1,12 +1,54 @@
 import { forwardRef, useEffect, useState } from 'react';
 import { acceptChange } from '../../api/rak.js';
-import Icon from '../../components/Icon.jsx';
+import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Badge, Button, ButtonLink, Card, ErrorNote } from '../../components/ui.jsx';
 import { displayURL, safeHref } from '../../lib/format.js';
+import { stepOfBuild } from '../../lib/words.js';
 
-/** The app's address, as large as anything on the page. */
-export function LiveCard({ project, changing }) {
+const STEP_STATE = {
+  live: { words: 'Live', icon: 'check' },
+  building: { words: 'Building', icon: null },
+  failed: { words: 'Didn’t make it', icon: 'x' },
+  later: { words: 'Later', icon: null },
+};
+
+/** Which of the plan's steps are live, which is being built, and which come later. */
+function LiveSteps({ steps }) {
+  const live = steps.filter((s) => s.state === 'live').length;
+  const building = steps.find((s) => s.state === 'building');
+  let summary = `${live} of ${steps.length} steps are live.`;
+  if (live === steps.length) summary = `All ${steps.length} steps are live.`;
+  else if (live === 1) summary = `Step 1 of ${steps.length} is live.`;
+  return (
+    <div className="live-steps">
+      <p className="live-steps-summary">
+        {summary}
+        {building ? ` Building step ${building.n}: ${building.title}.` : ''}
+      </p>
+      <ol className="live-steps-list" aria-label="Your app's steps">
+        {steps.map((s) => {
+          const state = STEP_STATE[s.state] ?? STEP_STATE.later;
+          return (
+            <li key={s.n} className={`live-step is-${s.state}`}>
+              <span className="live-step-dot" aria-hidden="true">
+                {s.state === 'building' ? <Spinner size={11} /> : state.icon ? <Icon name={state.icon} size={12} /> : s.n}
+              </span>
+              <span className="live-step-title">{s.title}</span>
+              <span className="live-step-state">{state.words}</span>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+/**
+ * The app's address, as large as anything on the page, and, for a plan built
+ * in steps, which of them are live.
+ */
+export function LiveCard({ project, changing, steps = null }) {
   const href = safeHref(project.live_url);
   const [copied, setCopied] = useState(false);
 
@@ -39,6 +81,7 @@ export function LiveCard({ project, changing }) {
       <a className="live-url" href={href} target="_blank" rel="noopener noreferrer">
         {displayURL(project.live_url)}
       </a>
+      {steps ? <LiveSteps steps={steps} /> : null}
       <div className="live-actions">
         <ButtonLink variant="primary" href={href} target="_blank" rel="noopener noreferrer" iconAfter="external">
           Open your app
@@ -51,31 +94,51 @@ export function LiveCard({ project, changing }) {
       </div>
       <p className="muted small">
         {changing
-          ? 'It stays live, as it is, while your change is built.'
+          ? 'It stays live, as it is, while the next part is built.'
           : 'Want something different? Tell the planner, and it will propose a change.'}
       </p>
     </Card>
   );
 }
 
-/** A change the planner proposed to a live app, with Accept change. */
-export const ChangeCard = forwardRef(function ChangeCard({ projectId, change, buildActive, onBuildStarted }, headingRef) {
+/** What a change accepted while a build runs waits for, in words. */
+export function changeWaitsFor(build) {
+  const n = stepOfBuild(build);
+  if (n > 0 && build?.kind !== 'change') return `It starts once step ${n} is done.`;
+  return 'It starts once the build running now is done.';
+}
+
+/**
+ * A change the planner proposed to a live app, with Accept change. Accepted
+ * while a step (or another change) is being built, it waits and runs next:
+ * `waitsFor` is the build it waits for.
+ */
+export const ChangeCard = forwardRef(function ChangeCard(
+  { projectId, change, buildActive, waitsFor = null, onBuildStarted, onWaiting },
+  headingRef,
+) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const proposed = change.status === 'proposed';
+  const waiting = !proposed && Boolean(waitsFor);
 
   const accept = async () => {
     setBusy(true);
     setError(null);
     try {
-      const build = await acceptChange(projectId, change.id);
-      onBuildStarted?.(build);
+      const answer = await acceptChange(projectId, change.id);
+      if (answer.build) onBuildStarted?.(answer.build);
+      else onWaiting?.(answer.change ?? { ...change, status: 'accepted' }, answer.waitsFor);
     } catch (err) {
       setError(err);
     } finally {
       setBusy(false);
     }
   };
+
+  let badge = { tone: 'progress', words: 'Being built' };
+  if (proposed) badge = { tone: 'accent', words: 'Waiting for you' };
+  else if (waiting) badge = { tone: 'neutral', words: 'Next in line' };
 
   return (
     <Card className={`change-card${proposed ? ' is-proposed' : ''}`} id="change-card" aria-labelledby="change-title">
@@ -84,23 +147,27 @@ export const ChangeCard = forwardRef(function ChangeCard({ projectId, change, bu
           <Icon name="spark" size={14} />
           Change request
         </span>
-        <Badge tone={proposed ? 'accent' : 'progress'}>{proposed ? 'Waiting for you' : 'Being built'}</Badge>
+        <Badge tone={badge.tone}>{badge.words}</Badge>
       </div>
       <h2 id="change-title" className="card-title" ref={headingRef} tabIndex={-1}>
-        {proposed ? 'The planner proposes a change' : 'Your change is being built'}
+        {proposed ? 'The planner proposes a change' : waiting ? 'Your change is next' : 'Your change is being built'}
       </h2>
       <Markdown className="change-text">{change.description}</Markdown>
       {proposed ? (
         <div className="spec-actions">
-          <Button variant="primary" icon="check" onClick={accept} busy={busy} disabled={buildActive}>
+          <Button variant="primary" icon="check" onClick={accept} busy={busy}>
             Accept change
           </Button>
           <p className="muted small">
             {buildActive
-              ? 'A build is running. You can accept this once it ends.'
-              : 'Accepting starts a build of about 20 minutes. Your app stays live meanwhile.'}
+              ? 'Something is being built right now. Accept, and your change runs as soon as it’s done.'
+              : 'Accepting starts a build. Your app stays live meanwhile.'}
           </p>
         </div>
+      ) : waiting ? (
+        <p className="note note-info" role="status">
+          Accepted. {changeWaitsFor(waitsFor)} Your app stays live meanwhile.
+        </p>
       ) : null}
       <ErrorNote error={error} compact />
     </Card>

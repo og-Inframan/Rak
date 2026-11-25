@@ -1,42 +1,67 @@
 import { forwardRef, useId, useState } from 'react';
-import { startBuild } from '../../api/rak.js';
-import Dialog from '../../components/Dialog.jsx';
-import Icon from '../../components/Icon.jsx';
+import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
-import { Badge, Button, Card, ErrorNote } from '../../components/ui.jsx';
+import { Badge, Card } from '../../components/ui.jsx';
+import { isActiveBuild, isBackgroundBuild, specSteps, stepOfBuild } from '../../lib/words.js';
+import { PaletteStrip } from './cards/palette.jsx';
 
 const SPEC_STATUS = {
-  proposed: { label: 'Ready to build', tone: 'accent' },
+  proposed: { label: 'Proposed', tone: 'accent' },
   accepted: { label: 'Approved', tone: 'ok' },
   superseded: { label: 'Replaced', tone: 'neutral' },
 };
 
 /**
- * The planner's plan. The customer reads it, and Build it — behind a short
- * confirmation, since a build takes about 20 minutes — starts the build.
+ * What the customer does next with the plan: pick a palette, then a design
+ * (both in the chat), or nothing while it is built.
+ * @returns {{title: string, detail?: string, show?: string, showLabel?: string} | null}
  */
-const SpecCard = forwardRef(function SpecCard({ projectId, spec, buildActive, onBuildStarted }, headingRef) {
+export function nextStep(spec, build, seen = {}) {
+  if (spec.status === 'proposed') {
+    if (!spec.palette) {
+      return seen.palettes
+        ? {
+            title: 'Pick a palette in the chat',
+            detail: 'Three palettes are waiting under the planner’s message. Tap the one that feels like your business.',
+            show: 'palettes',
+            showLabel: 'Show the palettes',
+          }
+        : { title: 'Palettes come next', detail: 'Once you’re happy with the plan, the planner shows you three palettes to pick from.' };
+    }
+    return seen.designs
+      ? {
+          title: 'Pick a design in the chat',
+          detail: `The designs use ${spec.palette.name || 'your palette'}. Building with one starts your app.`,
+          show: 'designs',
+          showLabel: 'Show the designs',
+        }
+      : {
+          title: 'Pick a design',
+          detail: `The planner is drawing three designs in ${spec.palette.name || 'your palette'}. They appear in the chat.`,
+        };
+  }
+  if (spec.status === 'accepted' && isActiveBuild(build) && !isBackgroundBuild(build) && build.kind !== 'change') {
+    const steps = specSteps(spec);
+    const n = stepOfBuild(build);
+    return { title: steps.length && n ? `Building step ${n} of ${steps.length}…` : 'Building your app…' };
+  }
+  return null;
+}
+
+/**
+ * The planner's plan: what the app is, and the steps it is built in. There
+ * is no Build it here: the customer picks a palette and then a design in the
+ * chat, and building with a design starts the app. The card says which of
+ * those comes next, and jumps to it.
+ */
+const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, seen, onShow }, headingRef) {
   const bodyId = useId();
   const [open, setOpen] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
   const status = SPEC_STATUS[spec.status] ?? { label: spec.status, tone: 'neutral' };
   const proposed = spec.status === 'proposed';
-
-  const start = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const build = await startBuild(projectId, spec.id);
-      setConfirming(false);
-      onBuildStarted?.(build);
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const steps = specSteps(spec);
+  const next = nextStep(spec, build, seen);
+  const building = isActiveBuild(build) && !isBackgroundBuild(build) ? stepOfBuild(build) : 0;
 
   return (
     <Card className={`spec-card${proposed ? ' is-proposed' : ''}`} id="spec-card" aria-labelledby={`${bodyId}-title`}>
@@ -51,6 +76,48 @@ const SpecCard = forwardRef(function SpecCard({ projectId, spec, buildActive, on
         {spec.title}
       </h2>
       {spec.summary ? <p className="spec-summary">{spec.summary}</p> : null}
+
+      {steps.length ? (
+        <div className="spec-steps-wrap">
+          <h3 className="spec-steps-title">Built in {steps.length} steps</h3>
+          <ol className="spec-steps">
+            {steps.map((step, i) => (
+              <li key={`${i}-${step.title}`} className={`spec-step${building === i + 1 ? ' is-building' : ''}`}>
+                <span className="spec-step-n" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <div className="spec-step-text">
+                  <span className="spec-step-title">
+                    {step.title}
+                    {i === 0 ? <span className="spec-step-note">the first live version</span> : null}
+                  </span>
+                  {step.description ? <span className="spec-step-desc">{step.description}</span> : null}
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+
+      {spec.palette || spec.design ? (
+        <dl className="spec-look">
+          {spec.palette ? (
+            <div>
+              <dt>Palette</dt>
+              <dd>
+                <PaletteStrip colors={spec.palette.colors} small label={`${spec.palette.name ?? 'The palette'}'s colours`} />
+                <span>{spec.palette.name}</span>
+              </dd>
+            </div>
+          ) : null}
+          {spec.design ? (
+            <div>
+              <dt>Design</dt>
+              <dd>{spec.design.name}</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
 
       {spec.markdown ? (
         <>
@@ -70,40 +137,30 @@ const SpecCard = forwardRef(function SpecCard({ projectId, spec, buildActive, on
         </>
       ) : null}
 
-      {proposed ? (
-        <div className="spec-actions">
-          <Button variant="primary" size="lg" icon="rocket" onClick={() => setConfirming(true)} disabled={buildActive}>
-            Build it
-          </Button>
-          <p className="muted small">
-            {buildActive
-              ? 'A build is running. You can build this plan once it ends.'
-              : 'Not quite right? Tell the planner what to change and it will write a new version.'}
+      {next ? (
+        <div className={`spec-next${proposed ? ' is-yours' : ''}`}>
+          <p className="spec-next-title">
+            {proposed ? <Icon name="arrowRight" size={16} /> : <Spinner size={14} />}
+            <span>{next.title}</span>
           </p>
+          {next.detail ? <p className="muted small">{next.detail}</p> : null}
+          {next.show && onShow ? (
+            <button type="button" className="link-btn spec-next-show" onClick={() => onShow(next.show)}>
+              {next.showLabel}
+            </button>
+          ) : null}
+          {proposed ? <p className="muted small">Not quite right? Tell the planner what to change and it writes a new version.</p> : null}
         </div>
       ) : spec.status === 'accepted' ? (
         <p className="muted small">You approved this plan. It is what the builder works from.</p>
       ) : null}
 
-      <Dialog
-        open={confirming}
-        onClose={() => setConfirming(false)}
-        busy={busy}
-        title="Build this app?"
-        description={`RAK will build “${spec.title}” from this plan and put it live at its own address. A build takes about 20 minutes. You can keep chatting while it runs.`}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirming(false)} disabled={busy}>
-              Not yet
-            </Button>
-            <Button variant="primary" onClick={start} busy={busy}>
-              Start the build
-            </Button>
-          </>
-        }
-      >
-        <ErrorNote error={error} compact />
-      </Dialog>
+      {preparing ? (
+        <p className="getting-ready" role="status">
+          <Spinner size={12} />
+          Getting your app’s home ready…
+        </p>
+      ) : null}
     </Card>
   );
 });

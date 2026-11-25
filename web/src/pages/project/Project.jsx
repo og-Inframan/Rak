@@ -5,7 +5,7 @@ import { BackLink, Page } from '../../components/Layout.jsx';
 import Icon from '../../components/Icon.jsx';
 import { Badge, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { displayURL, safeHref } from '../../lib/format.js';
-import { isActiveBuild, projectStatus } from '../../lib/words.js';
+import { isActiveBuild, isBackgroundBuild, projectStatus, stepsProgress } from '../../lib/words.js';
 import BuildProgress from './BuildProgress.jsx';
 import Chat from './Chat.jsx';
 import SpecCard from './SpecCard.jsx';
@@ -32,35 +32,47 @@ function PastBuild({ projectId, build }) {
   );
 }
 
-function ProjectState({ data, onBuildStarted, onBuildFinished, specRef, changeRef }) {
+function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onBuildFinished, specRef, changeRef }) {
   const { project, spec, change } = data;
   const build = currentBuild(data);
   const active = isActiveBuild(build);
-  const failed = !active && (build?.status === 'failed' || project.status === 'failed');
+  // The background build, begun by a palette choice, is a quiet line until a design is built with.
+  const background = active && isBackgroundBuild(build);
+  const failed = !active && ((build?.status === 'failed' && !isBackgroundBuild(build)) || project.status === 'failed');
   const changing = project.status === 'changing' || (active && Boolean(project.live_url));
-  // An accepted change is shown while its build runs; one whose build failed is the failure card's.
+  // An accepted change is shown while its build runs, or while it waits for the build running now;
+  // one whose build failed is the failure card's.
   const showChange = change && (change.status === 'proposed' || (change.status === 'accepted' && active));
+  const waitsFor = change?.status === 'accepted' && active && build.change_id !== change.id ? build : null;
+  const steps = spec?.status === 'accepted' ? stepsProgress(spec, data.builds, active ? build : null) : null;
   const nothingYet = !spec && !build && !project.live_url;
 
   return (
     <div className="state-stack">
-      {project.live_url ? <LiveCard project={project} changing={changing} /> : null}
+      {project.live_url ? <LiveCard project={project} changing={changing} steps={steps} /> : null}
       {failed ? <FailureCard project={project} build={build} /> : null}
-      {build && (active || failed) ? (
+      {build && !background && (active || failed) ? (
         <BuildProgress
           key={build.id}
           projectId={project.id}
           build={build}
+          spec={spec}
           onFinished={onBuildFinished}
           title={failed ? 'How far it got' : undefined}
         />
       ) : null}
       {showChange ? (
-        <ChangeCard ref={changeRef} projectId={project.id} change={change} buildActive={active} onBuildStarted={onBuildStarted} />
+        <ChangeCard
+          ref={changeRef}
+          projectId={project.id}
+          change={change}
+          buildActive={active && !background}
+          waitsFor={waitsFor}
+          onBuildStarted={onBuildStarted}
+          onWaiting={onChangeWaiting}
+        />
       ) : null}
-      {spec ? (
-        <SpecCard ref={specRef} projectId={project.id} spec={spec} buildActive={active} onBuildStarted={onBuildStarted} />
-      ) : null}
+      {spec ? <SpecCard ref={specRef} spec={spec} build={build} preparing={background} seen={seen} onShow={onShow} /> : null}
       {nothingYet ? (
         <div className="card state-empty">
           <span className="empty-icon">
@@ -68,7 +80,7 @@ function ProjectState({ data, onBuildStarted, onBuildFinished, specRef, changeRe
           </span>
           <h2 className="card-title">Your plan appears here</h2>
           <p className="muted small">
-            Once the planner knows enough, it writes a plan for your app. Read it, ask for changes, then press Build it.
+            Once the planner knows enough, it writes a plan for your app. Then you pick a palette and a design, and RAK builds it.
           </p>
         </div>
       ) : null}
@@ -84,9 +96,9 @@ function StateStrip({ data }) {
   const build = currentBuild(data);
   let text = null;
   let tone = '';
-  if (isActiveBuild(build)) text = 'Your app is being built';
+  if (isActiveBuild(build) && !isBackgroundBuild(build)) text = 'Your app is being built';
   else if (data.change?.status === 'proposed') text = 'A change waits for you';
-  else if (data.spec?.status === 'proposed') text = 'Your plan is ready to review';
+  else if (data.spec?.status === 'proposed') text = data.spec.palette ? 'Your plan is ready: pick a design' : 'Your plan is ready: pick a palette';
   else if (data.project.status === 'failed' || build?.status === 'failed') {
     text = 'The build needs attention';
     tone = ' is-err';
@@ -178,26 +190,75 @@ export default function ProjectPage() {
 
   const onChange = useCallback((change) => setData((d) => (d ? { ...d, change } : d)), []);
 
+  // The palette chosen in the chat is the plan's at once: the plan card says to pick a design.
+  const onChoice = useCallback((choice) => {
+    if (!choice?.palette) return;
+    setData((d) => (d?.spec?.status === 'proposed' ? { ...d, spec: { ...d.spec, palette: choice.palette } } : d));
+  }, []);
+
+  /**
+   * A build begun: by Build with this design (`design` is the card built
+   * with), by accepting a change, or the background build a palette choice
+   * began, which leaves the project as it is.
+   */
   const onBuildStarted = useCallback(
-    (build) => {
+    (build, { design } = {}) => {
       if (build) {
-        setData((d) =>
-          d
-            ? {
-                ...d,
-                build,
-                builds: [build, ...d.builds.filter((b) => b.id !== build.id)],
-                spec: build.spec_id && d.spec?.id === build.spec_id ? { ...d.spec, status: 'accepted' } : d.spec,
-                change: build.change_id && d.change?.id === build.change_id ? { ...d.change, status: 'accepted' } : d.change,
-                project: { ...d.project, status: d.project.live_url ? 'changing' : 'building', error: '' },
-              }
-            : d,
-        );
+        setData((d) => {
+          if (!d) return d;
+          const background = isBackgroundBuild(build);
+          let { spec } = d;
+          if (build.spec_id && spec?.id === build.spec_id) {
+            spec = { ...spec, status: 'accepted' };
+            if (design) spec.design = { message_id: design.id, ...(design.data ?? {}) };
+          }
+          return {
+            ...d,
+            build,
+            builds: [build, ...d.builds.filter((b) => b.id !== build.id)],
+            spec,
+            change: build.change_id && d.change?.id === build.change_id ? { ...d.change, status: 'accepted' } : d.change,
+            project: background ? d.project : { ...d.project, status: d.project.live_url ? 'changing' : 'building', error: '' },
+          };
+        });
       }
       refresh();
     },
     [refresh],
   );
+
+  // A change accepted while something is built waits for it, and runs next.
+  const onChangeWaiting = useCallback(
+    (change, waitsFor) => {
+      setData((d) => {
+        if (!d) return d;
+        const build = waitsFor ?? d.build;
+        return {
+          ...d,
+          change,
+          build,
+          builds: build ? [build, ...d.builds.filter((b) => b.id !== build.id)] : d.builds,
+        };
+      });
+      refresh();
+    },
+    [refresh],
+  );
+
+  // Which of the planner's cards the chat shows: the plan card points to them.
+  const [seen, setSeen] = useState({ palettes: false, designs: false });
+  const onCards = useCallback((next) => {
+    setSeen((s) => (s.palettes === next.palettes && s.designs === next.designs ? s : next));
+  }, []);
+
+  // Jumps to the newest card of a kind in the chat.
+  const onShow = useCallback((kind) => {
+    const found = document.querySelectorAll(`[data-card-kind="${kind}"]`);
+    const el = found[found.length - 1];
+    if (!el) return;
+    el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    el.focus?.({ preventScroll: true });
+  }, []);
 
   const onReview = useCallback((kind) => {
     const el = (kind === 'change' ? changeRef : specRef).current;
@@ -249,12 +310,26 @@ export default function ProjectPage() {
       <StateStrip data={data} />
 
       <div className="project-layout">
-        <Chat projectId={project.id} onSpec={onSpec} onChange={onChange} onAnswered={refresh} onReview={onReview} />
+        <Chat
+          projectId={project.id}
+          spec={data.spec}
+          onSpec={onSpec}
+          onChange={onChange}
+          onAnswered={refresh}
+          onReview={onReview}
+          onChoice={onChoice}
+          onBackgroundBuild={onBuildStarted}
+          onBuildStarted={onBuildStarted}
+          onCards={onCards}
+        />
         <aside className="project-state" id="project-state" aria-label="Your app">
           {refreshError ? <ErrorNote error={refreshError} title="This may be out of date." onRetry={refresh} compact /> : null}
           <ProjectState
             data={data}
+            seen={seen}
+            onShow={onShow}
             onBuildStarted={onBuildStarted}
+            onChangeWaiting={onChangeWaiting}
             onBuildFinished={refresh}
             specRef={specRef}
             changeRef={changeRef}

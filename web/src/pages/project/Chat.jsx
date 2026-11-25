@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { getMessages, sendMessage } from '../../api/rak.js';
+import { buildWithDesign, choosePalette, getMessages, sendAnswers, sendMessage } from '../../api/rak.js';
 import { isAbort } from '../../api/client.js';
 import Icon from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Button, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { humanize } from '../../lib/words.js';
+import { DesignCard, DesignRow, DesignViewer } from './cards/DesignCards.jsx';
+import PalettesCard from './cards/PalettesCard.jsx';
+import QuestionsCard from './cards/QuestionsCard.jsx';
+import { AnswersReply, ChoiceReply } from './cards/Replies.jsx';
+import { fromSaved, isCard, nextKey, orderTurns, readCards } from './transcript.js';
 
 export const MESSAGE_MAX = 4000;
 
@@ -13,14 +18,6 @@ const SUGGESTIONS = [
   'I need a booking page for my hair salon, with my opening hours.',
   'I want to keep track of my shop’s stock and get told when something runs low.',
 ];
-
-let seq = 0;
-const nextKey = (prefix) => `${prefix}-${++seq}`;
-
-function fromSaved(message, role) {
-  const key = message.id != null ? `m-${message.id}` : nextKey('saved');
-  return { key, id: message.id, role: message.role || role, text: message.text ?? '', at: message.created_at };
-}
 
 /** A tool step's line: its summary, or its name in words. */
 export function toolLine(step) {
@@ -69,6 +66,7 @@ function Step({ step, onReview }) {
 
 function AssistantMessage({ item, onReview, streaming = false }) {
   const steps = item.steps ?? [];
+  if (!streaming && !steps.length && !item.text) return null;
   return (
     <article className="msg msg-assistant" aria-busy={streaming || undefined} aria-label="The planner">
       <span className="msg-avatar" aria-hidden="true">
@@ -98,22 +96,40 @@ function AssistantMessage({ item, onReview, streaming = false }) {
   );
 }
 
-function Item({ item, onReview }) {
-  if (item.role === 'user') {
-    return (
-      <article className={`msg msg-user${item.pending ? ' is-pending' : ''}`} aria-label="You">
-        <div className="msg-bubble">{item.text}</div>
-        {item.pending ? <span className="msg-status">Sending…</span> : null}
-      </article>
-    );
+/** A card of the planner's sits under its words, in the planner's column. */
+function CardSlot({ children, label = 'The planner', kind }) {
+  return (
+    <article className="msg msg-assistant msg-card" aria-label={label} data-card-kind={kind} tabIndex={-1}>
+      <span className="msg-avatar-space" aria-hidden="true" />
+      <div className="msg-body">{children}</div>
+    </article>
+  );
+}
+
+function UserItem({ item, cards }) {
+  let bubble;
+  if (item.kind === 'answers') bubble = <AnswersReply item={item} card={cards.get(item.data?.message_id)?.data} />;
+  else if (item.kind === 'choice') bubble = <ChoiceReply item={item} />;
+  else bubble = <div className="msg-bubble">{item.text}</div>;
+  return (
+    <article className={`msg msg-user${item.pending ? ' is-pending' : ''}`} aria-label="You">
+      {bubble}
+      {item.pending ? <span className="msg-status">Sending…</span> : null}
+    </article>
+  );
+}
+
+/** The transcript's items as they are drawn: designs made one after another share a row. */
+function groupDesigns(list) {
+  const out = [];
+  for (const item of list) {
+    const last = out[out.length - 1];
+    if (isCard(item) && item.kind === 'design') {
+      if (last?.designs) last.designs.push(item);
+      else out.push({ key: `designs-${item.key}`, designs: [item] });
+    } else out.push(item);
   }
-  if (item.role === 'tool') {
-    return <Step step={{ type: 'tool', summary: item.text }} />;
-  }
-  if (item.role === 'system') {
-    return <p className="msg-system">{item.text}</p>;
-  }
-  return <AssistantMessage item={item} onReview={onReview} />;
+  return out;
 }
 
 function ChatSkeleton() {
@@ -128,17 +144,37 @@ function ChatSkeleton() {
 
 /**
  * The conversation with the planner. A message's answer streams in as it is
- * written: the planner's steps as quiet lines, then its words. A spec or a
- * change it proposes is handed up as it arrives, so the project's state beside
- * the chat shows it before the answer ends.
+ * written: the planner's steps as quiet lines, then its words, then the cards
+ * it made (questions, palettes, designs) under them. A spec or a change it
+ * proposes is handed up as it arrives, so the project's state beside the chat
+ * shows it before the answer ends.
+ *
+ * The customer answers a card in the card: the answers, a palette or a design
+ * are sent from there, an answer streaming in as a message's does.
  */
-export default function Chat({ projectId, onSpec, onChange, onAnswered, onReview }) {
+export default function Chat({
+  projectId,
+  spec = null,
+  onSpec,
+  onChange,
+  onAnswered,
+  onReview,
+  onChoice,
+  onBackgroundBuild,
+  onBuildStarted,
+  onCards,
+}) {
   const [items, setItems] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [draft, setDraftState] = useState(null);
   const draftRef = useRef(null);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const [busy, setBusy] = useState(null); // {kind, id, index?}: the card whose answer is being sent
+  const [cardErrors, setCardErrors] = useState({});
+  const [building, setBuilding] = useState(null); // the design being built with
+  const [viewing, setViewing] = useState(null); // the design shown larger
   const [sendError, setSendError] = useState(null);
   const [announce, setAnnounce] = useState('');
   const abortRef = useRef(null);
@@ -157,7 +193,7 @@ export default function Chat({ projectId, onSpec, onChange, onAnswered, onReview
     setLoadError(null);
     try {
       const messages = await getMessages(projectId);
-      setItems(messages.map((m) => fromSaved(m, 'assistant')));
+      setItems(orderTurns(messages.map((m) => fromSaved(m, 'assistant'))));
       setDraft(null);
       stick.current = true;
     } catch (err) {
@@ -191,16 +227,35 @@ export default function Chat({ projectId, onSpec, onChange, onAnswered, onReview
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   };
 
-  const send = async (value) => {
-    const message = value.trim();
-    if (!message || sending || message.length > MESSAGE_MAX) return;
-    setSendError(null);
-    setText('');
+  const setCardError = (key, error) => setCardErrors((all) => ({ ...all, [key]: error }));
+
+  /** An answer that ended without finishing stays in the transcript when the next is asked. */
+  const commitDraft = () => {
+    const d = draftRef.current;
+    if (!d) return;
+    const kept = [];
+    if (d.text || d.steps.length) kept.push({ key: nextKey('answer'), role: 'assistant', kind: 'text', steps: d.steps, text: d.text });
+    kept.push(...d.cards);
+    setDraft(null);
+    if (kept.length) setItems((list) => [...(list ?? []), ...kept]);
+  };
+
+  /**
+   * Posts to the conversation and streams the planner's answer: `local` is
+   * the customer's message as shown until it is saved; `post` sends it.
+   * A refusal before the answer begins removes the message again and is
+   * handed to onRefused.
+   */
+  const run = async ({ local, post, onRefused, busyAs = null }) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
+    setBusy(busyAs);
+    commitDraft();
     stick.current = true;
     const localKey = nextKey('local');
-    setItems((list) => [...(list ?? []), { key: localKey, role: 'user', text: message, pending: true }]);
-    setDraft({ steps: [], text: '', status: 'streaming', error: null });
+    setItems((list) => [...(list ?? []), { key: localKey, role: 'user', kind: 'text', text: '', data: null, ...local, pending: true }]);
+    setDraft({ steps: [], text: '', cards: [], status: 'streaming', error: null });
     setAnnounce('The planner is answering.');
 
     const controller = new AbortController();
@@ -209,28 +264,34 @@ export default function Chat({ projectId, onSpec, onChange, onAnswered, onReview
     const addStep = (step) => setDraft((d) => (d ? { ...d, steps: [...d.steps, { key: nextKey('step'), ...step }] } : d));
 
     try {
-      const { outcome } = await sendMessage(
-        projectId,
-        message,
+      const { outcome } = await post(
         {
-          onMessage: (saved) => setItems((list) => list?.map((x) => (x.key === localKey ? fromSaved(saved, 'user') : x))),
+          onMessage: (saved) => {
+            setItems((list) => list?.map((x) => (x.key === localKey ? fromSaved(saved, 'user') : x)));
+            if (saved?.kind === 'choice' && saved.data) onChoice?.(saved.data);
+          },
           onText: (delta) => setDraft((d) => (d ? { ...d, text: d.text + delta } : d)),
           onTool: (step) => addStep({ type: 'tool', ...step }),
-          onSpec: (spec) => {
-            addStep({ type: 'spec', spec });
-            onSpec?.(spec);
+          onSpec: (s) => {
+            addStep({ type: 'spec', spec: s });
+            onSpec?.(s);
           },
           onChange: (change) => {
             addStep({ type: 'change', change });
             onChange?.(change);
           },
+          onCard: (message) =>
+            setDraft((d) =>
+              d && !d.cards.some((c) => c.id === message.id) ? { ...d, cards: [...d.cards, fromSaved(message, 'assistant')] } : d,
+            ),
+          onBuild: (build) => onBackgroundBuild?.(build),
           onDone: (saved) => {
-            const d = draftRef.current ?? { steps: [], text: '' };
+            const d = draftRef.current ?? { steps: [], text: '', cards: [] };
             const answer = saved
               ? { ...fromSaved(saved, 'assistant'), steps: d.steps, text: saved.text || d.text }
-              : { key: nextKey('answer'), role: 'assistant', steps: d.steps, text: d.text };
+              : { key: nextKey('answer'), role: 'assistant', kind: 'text', steps: d.steps, text: d.text };
             setDraft(null);
-            setItems((list) => [...(list ?? []), answer]);
+            setItems((list) => [...(list ?? []), answer, ...d.cards]);
           },
           onError: (error) => setDraft((d) => (d ? { ...d, status: 'error', error } : d)),
         },
@@ -242,15 +303,68 @@ export default function Chat({ projectId, onSpec, onChange, onAnswered, onReview
       if (outcome === 'done') onAnswered?.();
     } catch (err) {
       if (isAbort(err)) return;
-      // Refused before the answer began: the message was not sent.
+      // Refused before the answer began: nothing was sent.
       setItems((list) => list?.filter((x) => x.key !== localKey));
       setDraft(null);
-      setText(message);
-      setSendError(err);
       setAnnounce('');
+      onRefused?.(err);
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
+      sendingRef.current = false;
       setSending(false);
+      setBusy(null);
+    }
+  };
+
+  const send = (value) => {
+    const message = value.trim();
+    if (!message || sendingRef.current || message.length > MESSAGE_MAX) return;
+    setSendError(null);
+    setText('');
+    run({
+      local: { text: message },
+      post: (on, opts) => sendMessage(projectId, message, on, opts),
+      onRefused: (err) => {
+        setText(message);
+        setSendError(err);
+      },
+    });
+  };
+
+  const answer = (card, answers) => {
+    setCardError(card.id, null);
+    run({
+      local: { kind: 'answers', data: { message_id: card.id, answers } },
+      post: (on, opts) => sendAnswers(projectId, card.id, answers, on, opts),
+      busyAs: { kind: 'answers', id: card.id },
+      onRefused: (err) => setCardError(card.id, err),
+    });
+  };
+
+  const choose = (card, index) => {
+    setCardError(card.id, null);
+    const palette = card.data?.palettes?.[index] ?? null;
+    run({
+      local: { kind: 'choice', data: { message_id: card.id, index, palette } },
+      post: (on, opts) => choosePalette(projectId, card.id, index, on, opts),
+      busyAs: { kind: 'choice', id: card.id, index },
+      onRefused: (err) => setCardError(card.id, err),
+    });
+  };
+
+  const buildWith = async (item) => {
+    if (!spec || building || sendingRef.current) return;
+    setBuilding(item.id);
+    setCardError(`design-${item.id}`, null);
+    try {
+      const build = await buildWithDesign(projectId, spec.id, item.id);
+      setViewing(null);
+      setAnnounce(`Building with ${item.data?.name ?? 'this design'}.`);
+      onBuildStarted?.(build, { design: item });
+    } catch (err) {
+      setCardError(`design-${item.id}`, err);
+    } finally {
+      setBuilding(null);
     }
   };
 
@@ -261,9 +375,104 @@ export default function Chat({ projectId, onSpec, onChange, onAnswered, onReview
     }
   };
 
+  // What the cards can do now, read from everything shown.
+  const all = items ? [...items, ...(draft?.cards ?? [])] : [];
+  const cards = readCards(all);
+  const cardData = new Map(all.filter(isCard).map((c) => [c.id, c]));
+  const specOpen = spec?.status === 'proposed';
+
+  const designState = (item) => {
+    if (spec?.design?.message_id === item.id) return 'chosen';
+    if (!cards.afterChoice(item)) return 'earlier';
+    return 'current';
+  };
+  const canBuild = (item) => specOpen && designState(item) === 'current';
+
+  // The plan card beside the chat points to the cards: it is told which there are.
+  const hasPalettes = cards.latestPalettes != null;
+  const hasDesigns = all.some((item) => isCard(item) && item.kind === 'design' && designState(item) === 'current');
+  useEffect(() => {
+    onCards?.({ palettes: hasPalettes, designs: hasDesigns });
+  }, [hasPalettes, hasDesigns, onCards]);
+
+  const renderCard = (item) => {
+    if (item.kind === 'questions') {
+      return (
+        <CardSlot key={item.key} kind="questions">
+          <QuestionsCard
+            item={item}
+            answers={cards.answers.get(item.id)}
+            live={cards.liveQuestions === item.id}
+            disabled={sending}
+            busy={busy?.kind === 'answers' && busy.id === item.id}
+            error={cardErrors[item.id]}
+            onSend={(answers) => answer(item, answers)}
+          />
+        </CardSlot>
+      );
+    }
+    if (item.kind === 'palettes') {
+      return (
+        <CardSlot key={item.key} kind="palettes">
+          <PalettesCard
+            item={item}
+            latest={cards.latestPalettes === item.id}
+            choice={cards.choice}
+            chosenEarlier={cards.chosenEarlier}
+            canChoose={cards.latestPalettes === item.id && specOpen && !sending && !building}
+            busyIndex={busy?.kind === 'choice' && busy.id === item.id ? busy.index : null}
+            error={cardErrors[item.id]}
+            onChoose={(index) => choose(item, index)}
+          />
+        </CardSlot>
+      );
+    }
+    return null;
+  };
+
+  const renderDesigns = (group) => (
+    <CardSlot key={group.key} kind="designs" label="The planner's designs">
+      <DesignRow>
+        {group.designs.map((item) => (
+          <DesignCard
+            key={item.key}
+            projectId={projectId}
+            item={item}
+            state={designState(item)}
+            canBuild={canBuild(item)}
+            busy={building === item.id}
+            disabled={sending || (building != null && building !== item.id)}
+            error={cardErrors[`design-${item.id}`]}
+            onBuild={() => buildWith(item)}
+            onView={() => setViewing(item)}
+          />
+        ))}
+      </DesignRow>
+      {group.designs.some(canBuild) ? (
+        <p className="muted small drow-hint">Building with a design starts your app. You can keep chatting while it’s built.</p>
+      ) : null}
+    </CardSlot>
+  );
+
+  const renderItem = (item) => {
+    if (item.designs) return renderDesigns(item);
+    if (isCard(item)) return renderCard(item);
+    if (item.role === 'user') return <UserItem key={item.key} item={item} cards={cardData} />;
+    if (item.role === 'tool') return <Step key={item.key} step={{ type: 'tool', summary: item.text }} />;
+    if (item.role === 'system') {
+      return (
+        <p key={item.key} className="msg-system">
+          {item.text}
+        </p>
+      );
+    }
+    return <AssistantMessage key={item.key} item={item} onReview={onReview} />;
+  };
+
   const tooLong = text.length > MESSAGE_MAX;
   const nearLimit = text.length > MESSAGE_MAX - 400;
   const empty = items && items.length === 0 && !draft;
+  const viewingItem = viewing ? (cardData.get(viewing.id) ?? viewing) : null;
 
   return (
     <section className="chat card" aria-label="Conversation with the planner">
@@ -281,7 +490,7 @@ export default function Chat({ projectId, onSpec, onChange, onAnswered, onReview
               <h2>What should your app do?</h2>
               <p className="muted">
                 Tell the planner about your business and what you want people to be able to do. It will ask what it needs to know,
-                then write a plan for you to approve. Nothing is built until you press Build it.
+                write a plan, and show you palettes and designs to pick from. Nothing is built until you pick a design.
               </p>
               <div className="suggestions">
                 {SUGGESTIONS.map((s) => (
@@ -302,12 +511,11 @@ export default function Chat({ projectId, onSpec, onChange, onAnswered, onReview
           </div>
         ) : (
           <>
-            {items.map((item) => (
-              <Item key={item.key} item={item} onReview={onReview} />
-            ))}
+            {groupDesigns(items).map(renderItem)}
             {draft ? (
               <>
                 <AssistantMessage item={draft} onReview={onReview} streaming={draft.status === 'streaming'} />
+                {groupDesigns(draft.cards).map(renderItem)}
                 {draft.status === 'error' ? (
                   <ErrorNote error={draft.error.message} title="The planner couldn't finish its answer." />
                 ) : null}
@@ -327,6 +535,17 @@ export default function Chat({ projectId, onSpec, onChange, onAnswered, onReview
       <p className="visually-hidden" role="status">
         {announce}
       </p>
+
+      <DesignViewer
+        projectId={projectId}
+        item={viewingItem}
+        open={Boolean(viewingItem)}
+        onClose={() => setViewing(null)}
+        canBuild={viewingItem ? canBuild(viewingItem) && !sending : false}
+        busy={viewingItem ? building === viewingItem.id : false}
+        error={viewingItem ? cardErrors[`design-${viewingItem.id}`] : null}
+        onBuild={() => viewingItem && buildWith(viewingItem)}
+      />
 
       <form
         className="composer"
