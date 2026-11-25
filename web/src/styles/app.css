@@ -2229,18 +2229,37 @@ textarea {
   color: var(--text-2);
 }
 
+/* Three side by side; on a phone, a row to swipe, the next one peeking. */
 .swatches {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
 .swatch-item {
   display: flex;
   min-width: 0;
+}
+
+@media (max-width: 559px) {
+  .swatches {
+    display: flex;
+    margin: 0 -16px;
+    padding: 4px 16px 10px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-padding: 0 16px;
+    overscroll-behavior-x: contain;
+  }
+
+  .swatch-item {
+    flex: none;
+    width: min(70vw, 240px);
+    scroll-snap-align: start;
+  }
 }
 
 .swatch {
@@ -2343,11 +2362,21 @@ textarea {
 }
 
 .palette-strip {
+  position: relative;
   display: flex;
   height: 14px;
   border-radius: 5px;
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+/* An edge over the colours, so a white or a near-white one still reads as a colour. */
+.palette-strip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+  pointer-events: none;
 }
 
 .palette-strip.is-small {
@@ -2716,6 +2745,10 @@ textarea {
   color: var(--accent-text);
 }
 
+.spec-step-note.is-now {
+  font-weight: 600;
+}
+
 .spec-step-text {
   display: flex;
   flex-direction: column;
@@ -2729,7 +2762,7 @@ textarea {
 }
 
 .spec-step-note {
-  margin-left: 6px;
+  margin-left: 2px;
   font-weight: 500;
   font-size: 12px;
   color: var(--accent-soft-text);

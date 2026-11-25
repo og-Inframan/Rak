@@ -88,8 +88,12 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
                 </span>
                 <div className="spec-step-text">
                   <span className="spec-step-title">
-                    {step.title}
-                    {i === 0 ? <span className="spec-step-note">the first live version</span> : null}
+                    {step.title}{' '}
+                    {building === i + 1 ? (
+                      <span className="spec-step-note is-now">being built now</span>
+                    ) : i === 0 ? (
+                      <span className="spec-step-note">the first live version</span>
+                    ) : null}
                   </span>
                   {step.description ? <span className="spec-step-desc">{step.description}</span> : null}
                 </div>

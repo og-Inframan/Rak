@@ -168,7 +168,10 @@ describe('the plan card', () => {
     expect(within(state).getByText('Approved')).toBeInTheDocument();
     const plan = within(state).getByRole('heading', { name: 'Cake orders' }).closest('section');
     expect(within(plan).getByText('Search first')).toBeInTheDocument();
-    await waitFor(() => expect(plan.querySelector('.spec-step.is-building')).toHaveTextContent('Browse shops'));
+    // Which step is being built is said, not only coloured.
+    const [first, second] = within(plan).getAllByRole('listitem');
+    expect(first).toHaveTextContent('Browse shops being built now');
+    expect(second).not.toHaveTextContent('being built now');
     expect(within(state).queryByText('Getting your app’s home ready…')).not.toBeInTheDocument();
   });
 });
