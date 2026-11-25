@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -162,15 +163,25 @@ func TestMigrationsAreInNameOrder(t *testing.T) {
 func TestThePostgresAppDirectory(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
-	apps := NewPostgresApps(pool)
+	clock := &testClock{t: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)}
+	billing := newFakeBilling()
+	apps := NewPostgresApps(pool, billing, clock.Now)
 	addProject(t, pool, "bakery", "https://Bakery-RAK.prod.example/some/path?x=1")
 	addProject(t, pool, "not-yet", "")
+	var projectID, owner string
+	if err := pool.QueryRow(ctx, "SELECT id::text, user_id::text FROM projects WHERE slug = 'bakery'").Scan(&projectID, &owner); err != nil {
+		t.Fatal(err)
+	}
+	billing.setPlan(owner, plans.GoLive, clock.Now())
 	app, err := apps.App(ctx, "bakery")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if app.Slug != "bakery" || len(app.Origins) != 1 || app.Origins[0] != "https://bakery-rak.prod.example" {
 		t.Fatalf("the live address's origin: %+v", app)
+	}
+	if app.ProjectID != projectID || app.Owner != owner || app.Plan != plans.Of(plans.GoLive) {
+		t.Fatalf("the app's project, owner and plan: %+v, want %s, %s on Go Live", app, projectID, owner)
 	}
 	if !app.Allows("https://bakery-rak.prod.example/api/auth/google/callback") {
 		t.Fatal("the app's own page is not allowed")
@@ -181,6 +192,32 @@ func TestThePostgresAppDirectory(t *testing.T) {
 	}
 	if _, err := apps.App(ctx, "nobody"); !errors.Is(err, ErrUnknownApp) {
 		t.Fatalf("no such project: %v", err)
+	}
+	// The plan is the owner's, kept a minute; the project is read each
+	// time, so an app that goes live is served from its address at once.
+	billing.setPlan(owner, plans.Pro, clock.Now())
+	if _, err := pool.Exec(ctx, "UPDATE projects SET live_url = 'https://bakery.example' WHERE slug = 'bakery'"); err != nil {
+		t.Fatal(err)
+	}
+	app, err = apps.App(ctx, "bakery")
+	if err != nil || app.Plan.ID != plans.GoLive || len(app.Origins) != 1 || app.Origins[0] != "https://bakery.example" || billing.reads() != 1 {
+		t.Fatalf("within the minute: %+v %v, %d plan reads", app, err, billing.reads())
+	}
+	clock.Advance(planLifetime)
+	if app, err = apps.App(ctx, "bakery"); err != nil || app.Plan.ID != plans.Pro {
+		t.Fatalf("a minute on: %+v %v", app, err)
+	}
+	// A plan that cannot be read is the app's PlanError: the app is still
+	// read, and given no plan.
+	billing.setFail("Account", errors.New("the database went away"))
+	clock.Advance(planLifetime)
+	app, err = apps.App(ctx, "bakery")
+	if err != nil || app.PlanError == nil || app.Plan.PhoneCodes || len(app.Origins) != 1 {
+		t.Fatalf("an app whose plan cannot be read: %+v %v, want it read with its PlanError", app, err)
+	}
+	billing.setFail("Account", nil)
+	if app, err = apps.App(ctx, "bakery"); err != nil || app.PlanError != nil || app.Plan.ID != plans.Pro {
+		t.Fatalf("once the plan can be read: %+v %v", app, err)
 	}
 }
 

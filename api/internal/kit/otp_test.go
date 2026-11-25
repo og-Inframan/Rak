@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/og-inframan/rak/api/internal/plans"
 )
 
 // The one-time codes' tests: the routes against a fake Fast2SMS that checks
@@ -158,14 +160,16 @@ func (f *fakeFast2SMS) last() (numbers, code string) {
 }
 
 type otpHarness struct {
-	t      *testing.T
-	server *Server
-	h      http.Handler
-	clock  *testClock
-	fast   *fakeFast2SMS
-	store  *MemoryOTPStore
-	quota  *MemoryQuota
-	logs   *lockedBuffer
+	t       *testing.T
+	server  *Server
+	h       http.Handler
+	clock   *testClock
+	fast    *fakeFast2SMS
+	store   *MemoryOTPStore
+	quota   *MemoryQuota
+	billing *fakeBilling
+	numbers *MemoryTestNumbers
+	logs    *lockedBuffer
 }
 
 type otpOptions struct {
@@ -173,17 +177,53 @@ type otpOptions struct {
 	quota   Quota
 	store   OTPStore
 	timeout time.Duration
+	// plans are the apps' plans by slug; an app it does not name is on Go
+	// Live, which texts codes. Each app's owner is "owner-<slug>", with the
+	// credits fakeBilling gives one it is not told of.
+	plans map[string]plans.ID
+	rates plans.Rates
+	// billing is the kit's billing: a fakeBilling where nil, and none at
+	// all where noBilling.
+	billing   Billing
+	noBilling bool
+	// numbers is the apps' test numbers: a MemoryTestNumbers where nil.
+	numbers TestNumbers
+}
+
+// testApp is an app of the harness's: its origin, its owner and its plan.
+func testApp(slug string, plan plans.ID) App {
+	return App{Slug: slug, Origins: []string{"https://" + slug + ".example"},
+		ProjectID: "project-" + slug, Owner: "owner-" + slug, Plan: plans.Of(plan)}
 }
 
 func newOTPHarness(t *testing.T, opt otpOptions) *otpHarness {
 	t.Helper()
 	h := &otpHarness{
-		t:     t,
-		clock: &testClock{t: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)},
-		fast:  newFakeFast2SMS(t),
-		store: &MemoryOTPStore{},
-		quota: &MemoryQuota{},
-		logs:  &lockedBuffer{},
+		t:       t,
+		clock:   &testClock{t: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)},
+		fast:    newFakeFast2SMS(t),
+		store:   &MemoryOTPStore{},
+		quota:   &MemoryQuota{},
+		billing: newFakeBilling(),
+		numbers: &MemoryTestNumbers{},
+		logs:    &lockedBuffer{},
+	}
+	var billing Billing = h.billing
+	switch {
+	case opt.noBilling:
+		billing = nil
+	case opt.billing != nil:
+		billing = opt.billing
+	}
+	var numbers TestNumbers = h.numbers
+	if opt.numbers != nil {
+		numbers = opt.numbers
+	}
+	planOf := func(slug string) plans.ID {
+		if p, ok := opt.plans[slug]; ok {
+			return p
+		}
+		return plans.GoLive
 	}
 	var store OTPStore = h.store
 	if opt.store != nil {
@@ -198,16 +238,19 @@ func newOTPHarness(t *testing.T, opt otpOptions) *otpHarness {
 		KeySecret:   testKeySecret,
 		Fast2SMSKey: testFast2SMSKey,
 		Quotas:      opt.quotas,
+		Rates:       opt.rates,
 		Now:         h.clock.Now,
 	}, Deps{
 		Apps: testApps{
-			"bakery": {Slug: "bakery", Origins: []string{"https://bakery.example"}},
-			"salon":  {Slug: "salon", Origins: []string{"https://salon.example"}},
+			"bakery": testApp("bakery", planOf("bakery")),
+			"salon":  testApp("salon", planOf("salon")),
 		},
-		Quota: quota,
-		OTP:   store,
-		SMS:   h.fast.sender(opt.timeout),
-		Log:   slog.New(slog.NewTextHandler(h.logs, nil)),
+		Quota:       quota,
+		OTP:         store,
+		SMS:         h.fast.sender(opt.timeout),
+		Billing:     billing,
+		TestNumbers: numbers,
+		Log:         slog.New(slog.NewTextHandler(h.logs, nil)),
 	})
 	h.h = h.server.Handler()
 	return h

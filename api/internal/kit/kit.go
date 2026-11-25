@@ -3,7 +3,8 @@
 // own Google client (auth.go), one-time codes by SMS through Fast2SMS
 // (otp.go), and image uploads (media.go). An app is known by its key
 // (apps.go), which RAK writes into its inframan.yaml; what each app may use
-// is held to a quota a day (quota.go). The kit keeps its tables (kit_*) in
+// is held to a quota a day (quota.go), and to its owner's plan, which also
+// decides whether its codes are texted and charges them (billing.go). The kit keeps its tables (kit_*) in
 // RAK's database, migrated at start (migrate.go).
 package kit
 
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/og-inframan/rak/api/internal/auth"
+	"github.com/og-inframan/rak/api/internal/plans"
 )
 
 // Config is the kit's settings, read once at start (cmd/kit).
@@ -39,6 +41,10 @@ type Config struct {
 	// Quotas, per app and UTC day: one-time codes sent, sign-ins, upload
 	// bytes. 0 is the default (DefaultQuotas).
 	Quotas Quotas
+	// Rates turn a code texted into the credits it is charged: its SMSPaise
+	// (RAK_SMS_PAISE) at its PaisePerCredit. A rate of 0 is
+	// plans.DefaultRates'.
+	Rates plans.Rates
 	// Now is the clock (time.Now where nil).
 	Now func() time.Time
 }
@@ -70,6 +76,10 @@ type Server struct {
 	media  MediaStore
 	blobs  Blobs
 	limits Limits
+	// billing charges the codes a paid plan's apps text; testNumbers are
+	// each app's test numbers.
+	billing     Billing
+	testNumbers TestNumbers
 	// google is RAK's Google client, nil where the kit has none.
 	google *auth.Provider
 }
@@ -88,7 +98,13 @@ type Deps struct {
 	// Limits keeps the rate limits' counts; nil is in memory, which holds
 	// only while the kit runs one replica.
 	Limits Limits
-	Log    *slog.Logger
+	// Billing is RAK's (store.Billing): what an app's owner has left, and
+	// the charge for each code texted. Without it a paid plan's app texts no
+	// code (503 unavailable); a test number needs none.
+	Billing Billing
+	// TestNumbers is each app's test numbers; nil is none.
+	TestNumbers TestNumbers
+	Log         *slog.Logger
 }
 
 // New is the kit, its defaults filled in.
@@ -112,6 +128,15 @@ func New(cfg Config, d Deps) *Server {
 	if cfg.Quotas.UploadBytes == 0 {
 		cfg.Quotas.UploadBytes = DefaultQuotas.UploadBytes
 	}
+	if cfg.Rates.PaisePerDollar == 0 {
+		cfg.Rates.PaisePerDollar = plans.DefaultRates.PaisePerDollar
+	}
+	if cfg.Rates.PaisePerCredit == 0 {
+		cfg.Rates.PaisePerCredit = plans.DefaultRates.PaisePerCredit
+	}
+	if cfg.Rates.SMSPaise == 0 {
+		cfg.Rates.SMSPaise = plans.DefaultRates.SMSPaise
+	}
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
@@ -125,7 +150,8 @@ func New(cfg Config, d Deps) *Server {
 		d.Limits = NewMemoryLimits(cfg.Now)
 	}
 	s := &Server{cfg: cfg, log: d.Log, apps: d.Apps, quota: d.Quota, auth: d.Auth, otp: d.OTP,
-		sms: d.SMS, media: d.Media, blobs: d.Blobs, limits: d.Limits}
+		sms: d.SMS, media: d.Media, blobs: d.Blobs, limits: d.Limits,
+		billing: d.Billing, testNumbers: d.TestNumbers}
 	if cfg.GoogleClientID != "" {
 		s.google = auth.NewProvider(cfg.GoogleIssuer, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.HTTPClient, cfg.Now)
 	}

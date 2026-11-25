@@ -11,9 +11,12 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/og-inframan/rak/api/internal/plans"
 )
 
 // An app key is "rkp_<slug>_<mac>", the mac the first 24 bytes of
@@ -62,10 +65,24 @@ func SlugOfKey(secret []byte, key string) (slug string, ok bool) {
 type App struct {
 	Slug    string
 	Origins []string
+	// ProjectID is RAK's project the app is, and Owner the project's owner
+	// (users.id), who pays for the codes the app texts.
+	ProjectID string
+	Owner     string
+	// Plan is the owner's plan, which the app is on: what it says of phone
+	// codes is what the kit does with them. The zero Plan gives none, as Free
+	// gives none.
+	Plan plans.Plan
+	// PlanError is why the plan could not be read, nil when it was. The app
+	// is still served what asks nothing of its plan (sign-in with Google,
+	// uploads, its test numbers); a code to any other number waits for it.
+	PlanError error
 }
 
-// AppDirectory says where an app is served. The Postgres one reads the
-// project's live address from RAK's own database (projects.live_url).
+// AppDirectory says where an app is served, and on which plan. The Postgres
+// one reads the project's live address and owner from RAK's own database
+// (projects.live_url, projects.user_id), and the owner's plan through RAK's
+// billing, kept a minute.
 type AppDirectory interface {
 	App(ctx context.Context, slug string) (App, error)
 }
@@ -163,7 +180,7 @@ func NewMemoryApps(apps ...App) *MemoryApps {
 	return m
 }
 
-// Set adds an app, or changes its origins.
+// Set adds an app, or changes its origins, owner or plan.
 func (m *MemoryApps) Set(a App) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -187,24 +204,37 @@ func (m *MemoryApps) App(_ context.Context, slug string) (App, error) {
 
 // PostgresApps is the AppDirectory of RAK's own database: an app is a
 // project, found by its slug, and its origin is its live address
-// (projects.live_url), which it has once it is live.
+// (projects.live_url), which it has once it is live. Its plan is its owner's
+// (Accounts), kept a minute; the project itself is read each time, so an app
+// that has just gone live is served from its address at once. A plan that
+// cannot be read is the app's PlanError, not the directory's: it holds back
+// only what the plan decides.
 type PostgresApps struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	plans *planCache
 }
 
-// NewPostgresApps reads the projects of the database pool is of.
-func NewPostgresApps(pool *pgxpool.Pool) *PostgresApps { return &PostgresApps{pool: pool} }
+// NewPostgresApps reads the projects of the database pool is of, and their
+// owners' plans from accounts (RAK's billing), on the clock now (time.Now
+// where nil).
+func NewPostgresApps(pool *pgxpool.Pool, accounts Accounts, now func() time.Time) *PostgresApps {
+	return &PostgresApps{pool: pool, plans: newPlanCache(accounts, now)}
+}
 
 func (p *PostgresApps) App(ctx context.Context, slug string) (App, error) {
-	var liveURL string
-	err := p.pool.QueryRow(ctx, "SELECT live_url FROM projects WHERE slug = $1", slug).Scan(&liveURL)
+	var liveURL, projectID, owner string
+	err := p.pool.QueryRow(ctx, "SELECT id::text, user_id::text, live_url FROM projects WHERE slug = $1", slug).
+		Scan(&projectID, &owner, &liveURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return App{}, ErrUnknownApp
 	}
 	if err != nil {
 		return App{}, fmt.Errorf("kit: the project %q could not be read: %w", slug, err)
 	}
-	app := App{Slug: slug}
+	app := App{Slug: slug, ProjectID: projectID, Owner: owner}
+	if app.Plan, err = p.plans.planOf(ctx, owner); err != nil {
+		app.Plan, app.PlanError = plans.Plan{}, fmt.Errorf("kit: the plan of %q: %w", slug, err)
+	}
 	if o := originOf(liveURL); o != "" {
 		app.Origins = []string{o}
 	}

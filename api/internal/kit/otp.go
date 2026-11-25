@@ -22,6 +22,11 @@ import (
 // and the phone, and has Fast2SMS text it. A verify spends one of the code's
 // tries; the right code is used up at once, and so is one whose tries ran out.
 // A new send to the same phone, by the same app, replaces the code before it.
+//
+// What the app's plan says of phone codes holds first (billing.go): a test
+// number of the app's is texted nothing on any plan, and its code is the one
+// its owner set; any other number is texted only on a plan with phone codes,
+// while the owner has credits, and each code texted is charged to the owner.
 
 const (
 	// otpLifetime is how long a code may be used after it is sent.
@@ -36,10 +41,18 @@ const (
 	// ask for (or, where the app names none, its one caller's address).
 	otpPhoneHourly   = 5
 	otpAddressHourly = 20
+	// testWrongTries is how many wrong codes a test number may be given in
+	// testLockout: its code is fixed, and no send replaces it, so the tries
+	// are held to a window instead of to a code.
+	testWrongTries = 5
+	testLockout    = 15 * time.Minute
 )
 
 // OTPCode is a code as the kit keeps it: the app's, for one phone, hashed.
 type OTPCode struct {
+	// ID is the code's own (a UUID): what a paid plan's charge for texting
+	// it is made once for.
+	ID string
 	// Slug is the app's.
 	Slug string
 	// Phone is "+91" and the 10 digits.
@@ -122,6 +135,44 @@ func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 		visitor = callerAddress(r)
 	}
 
+	// A test number is texted nothing, on any plan, and charged nothing:
+	// its code is the one its owner set. The app is answered as a code sent
+	// is, so its sign-in goes on to the code.
+	if _, isTest, ok := s.testNumberOf(w, r, app, digits); !ok {
+		return
+	} else if isTest {
+		writeSent(w)
+		return
+	}
+	if app.PlanError != nil {
+		s.log.Error("kit: an app's plan could not be read", "app", app.Slug, "error", app.PlanError.Error())
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not send a code just now. Try again in a moment.")
+		return
+	}
+	if !app.Plan.PhoneCodes {
+		writeError(w, http.StatusForbidden, "phone_codes_not_on_plan",
+			"Phone codes are not on this app's plan. Sign in with Google.")
+		return
+	}
+	// A code texted is charged to the owner, so none is texted while they
+	// have nothing left. Refused here, it counts against no limit or quota.
+	if s.billing == nil {
+		s.log.Error("kit: a paid plan's code cannot be charged: the kit has no billing", "app", app.Slug)
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not send a code just now. Try again in a moment.")
+		return
+	}
+	period, err := s.billing.CurrentPeriod(r.Context(), app.Owner, s.cfg.Now())
+	if err != nil {
+		s.log.Error("kit: the credits of an app's owner could not be read", "app", app.Slug, "error", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not send a code just now. Try again in a moment.")
+		return
+	}
+	if period.BalanceMilli() <= 0 {
+		writeError(w, http.StatusForbidden, "owner_out_of_credits",
+			"Sign-in codes are paused until this app's owner has credits again.")
+		return
+	}
+
 	// A phone's limits hold whichever app asks: an app's key is
 	// publishable, so a limit an app's alone would let anyone with the keys
 	// of many apps text one phone over and over. A visitor's is the app's:
@@ -171,8 +222,15 @@ func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "RAK could not make a code just now. Try again in a moment.")
 		return
 	}
+	codeID, err := newCodeID()
+	if err != nil {
+		undo()
+		s.log.Error("kit: a one-time code's ID could not be made", "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "internal", "RAK could not make a code just now. Try again in a moment.")
+		return
+	}
 	if err := s.otp.Put(r.Context(), OTPCode{
-		Slug: app.Slug, Phone: phone, Hash: codeHash(s.cfg.KeySecret, app.Slug, phone, code),
+		ID: codeID, Slug: app.Slug, Phone: phone, Hash: codeHash(s.cfg.KeySecret, app.Slug, phone, code),
 		Sent: now, Expires: now.Add(otpLifetime),
 	}); err != nil {
 		undo()
@@ -190,11 +248,44 @@ func (s *Server) sendOTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "sms_failed", "The text message could not be sent just now. Try again in a moment.")
 		return
 	}
+	// The code is texted, so it is charged: once, for its row, whether or
+	// not the caller still waits. A charge that could not be kept is logged
+	// with the code's ID, and the person still has their code.
+	charge := s.smsCharge(app, codeID)
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+	_, _, err = s.billing.Charge(cctx, charge, s.cfg.Now())
+	cancel()
+	if err != nil {
+		s.log.Error("kit: a code texted could not be charged", "app", app.Slug, "owner", app.Owner,
+			"ref", string(charge.Ref), "ref_id", charge.RefID, "milli", charge.Milli, "error", err.Error())
+	}
+	writeSent(w)
+}
+
+// writeSent is a send's answer: the code is on its way, works for five
+// minutes, and another may be asked for in 30 seconds.
+func writeSent(w http.ResponseWriter) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sent":         true,
 		"expires_in":   int(otpLifetime / time.Second),
 		"resend_after": int(otpResendAfter / time.Second),
 	})
+}
+
+// testNumberOf is the app's test number for the phone's 10 digits; isTest
+// false where it has none, and ok false once a store that could not be read
+// is answered.
+func (s *Server) testNumberOf(w http.ResponseWriter, r *http.Request, app App, digits string) (n TestNumber, isTest, ok bool) {
+	if s.testNumbers == nil {
+		return TestNumber{}, false, true
+	}
+	n, isTest, err := s.testNumbers.TestNumber(r.Context(), app.Slug, digits)
+	if err != nil {
+		s.log.Error("kit: an app's test numbers could not be read", "app", app.Slug, "error", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not read this app's sign-in settings just now. Try again in a moment.")
+		return TestNumber{}, false, false
+	}
+	return n, isTest, true
 }
 
 // verifyOTP is POST /v1/otp/verify, {"phone", "code"}.
@@ -223,6 +314,14 @@ func (s *Server) verifyOTP(w http.ResponseWriter, r *http.Request) {
 	// Any code is a try, one that is not six digits among them: it is
 	// hashed as given and cannot match.
 	code := withoutSpaces(req.Code)
+	n, isTest, ok := s.testNumberOf(w, r, app, digits)
+	if !ok {
+		return
+	}
+	if isTest {
+		s.verifyTestNumber(w, r, app, digits, n, code)
+		return
+	}
 	res, err := s.otp.Try(r.Context(), app.Slug, phone, codeHash(s.cfg.KeySecret, app.Slug, phone, code), s.cfg.Now(), otpMaxTries)
 	if err != nil {
 		s.log.Error("kit: a one-time code could not be checked", "app", app.Slug, "error", err.Error())
@@ -237,6 +336,38 @@ func (s *Server) verifyOTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{"verified": false, "attempts_left": res.AttemptsLeft})
 	}
+}
+
+// verifyTestNumber is a try at a test number's code: the one its owner set,
+// which no send replaces. Its wrong tries are held to the kit's limits
+// instead, five in 15 minutes: the sixth waits until the first is 15 minutes
+// old. The right code is no wrong try, and is not used up.
+func (s *Server) verifyTestNumber(w http.ResponseWriter, r *http.Request, app App, digits string, n TestNumber, code string) {
+	phone := "+91" + digits
+	key := "otp-test-try:" + app.Slug + ":" + phone
+	rules := []limitRule{{key: key, max: testWrongTries, window: testLockout,
+		why: "This number has been given too many wrong codes."}}
+	allowed, wait, _, undo, err := s.limits.AllowAll(r.Context(), rules, s.cfg.Now())
+	if err != nil {
+		s.log.Error("kit: a test number's tries could not be read", "app", app.Slug, "error", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not check the code just now. Try again in a moment.")
+		return
+	}
+	if !allowed {
+		writeRetryAfter(w, "too_many", rules[0].why+" It can be tried again in "+waitWords(wait)+".", wait)
+		return
+	}
+	if testCodeMatches(s.cfg.KeySecret, app.Slug, digits, n, code) {
+		undo()
+		writeJSON(w, http.StatusOK, map[string]any{"verified": true, "phone": phone})
+		return
+	}
+	tried, err := s.limits.Tries(r.Context(), key, testLockout, s.cfg.Now())
+	if err != nil {
+		s.log.Error("kit: a test number's tries could not be read", "app", app.Slug, "error", err.Error())
+		tried = testWrongTries
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"verified": false, "attempts_left": max(testWrongTries-tried, 0)})
 }
 
 func writeBadPhone(w http.ResponseWriter) {
