@@ -27,7 +27,9 @@ application with a public address, and every app uses it.
     secret `rak-google-client-secret`;
   - `FAST2SMS_API_KEY`: the secret `THELAWALA_FAST2SMS_API_KEY`;
   - the media bucket (track K3 says how).
-- **One replica**: the rate limits are in memory (`limiter`).
+- **Two replicas**: the rate limits (`Limits`, `kit_rate_hits`), the quotas,
+  sign-ins, codes and uploads are all kept in Postgres, which both count in
+  together.
 
 ## An app's key
 
