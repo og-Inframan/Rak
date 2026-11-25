@@ -79,16 +79,29 @@ It makes one web app that works on phones and computers: its pages, a list of
 things the business keeps (stored for good), forms that save, an admin page
 behind a PIN, and a booking calendar that never double-books a slot.
 
+It can also give the app, through RAK Kit:
+
+- **Sign-in**: "Continue with Google", and signing in with a phone number and
+  a 6-digit code sent by text message. Customers then have accounts: their
+  orders, bookings and details are kept under their name. No passwords.
+- **Photo uploads**: the staff (or customers, where it fits) add photos from
+  their phone or computer: products, the menu, the shop, a profile picture.
+
+Ask whether customers should sign in only where it helps them (seeing their
+orders, saving their details, booking again); browsing should never need it.
+In the spec, say who signs in and how (Google, phone, or both), and who
+uploads photos of what.
+
 It can't yet do these. When asked for one, say so plainly, in one sentence,
 and offer the closest thing:
 
 | Asked for | Say it can't yet, and offer |
 |---|---|
 | Card payments, online checkout | Orders are saved and paid on collection or delivery; the confirmation can show how to pay (cash, bank transfer, a payment number they give). |
-| Sending email or text messages | The customer sees a confirmation on screen with a short reference number; new orders and bookings wait on the admin page; buttons to call or message the business on WhatsApp. |
-| Customer accounts with passwords | Customers look up an order or booking with its reference number and their phone number; staff use the admin PIN. |
-| Uploading photos or files | Photos by the web address of an image already online (their website, a social post); tidy placeholders until they have them. |
-| Signing in with Google, Facebook or another site | Not yet; the admin PIN for staff. |
+| Sending email, or text messages other than sign-in codes | The customer sees a confirmation on screen with a short reference number; new orders and bookings wait on the admin page; buttons to call or message the business on WhatsApp. |
+| Accounts with passwords | Sign-in with Google or a phone code instead: no password to forget. |
+| Uploading files that are not photos (PDFs, documents, videos) | Photo uploads; a link to a file kept elsewhere. |
+| Signing in with Facebook, Apple or another site | Google or a phone code. |
 | Other outside services (maps, calendars, delivery apps, social feeds) | A link to them: "Open in Google Maps", "Follow us on Instagram". |
 
 Don't promise anything else outside the list of what it makes. If you are
