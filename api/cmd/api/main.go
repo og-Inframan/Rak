@@ -74,7 +74,7 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		DevLogin:           cfg.DevLogin,
 		Logger:             log,
 	}, st)
-	h := web.New(web.Config{MaxProjects: cfg.MaxProjects, Logger: log}, st, planner.NewClient(cfg.PlannerURL), au)
+	h := web.New(webConfig(cfg, log), st, planner.NewClient(cfg.PlannerURL), au)
 
 	engineCtx, stopEngine := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -94,6 +94,37 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		log.Warn("the orchestrator did not stop in time; its builds' leases let another replica take them")
 	}
 	return err
+}
+
+// webConfig is the web API's settings: its limits, and the plans and credits
+// it holds work to (docs/plans/plans-and-credits.md).
+func webConfig(cfg config.Config, log *slog.Logger) web.Config {
+	wc := web.Config{
+		MaxProjects:       cfg.MaxProjects,
+		Rates:             cfg.Rates,
+		KnativeReady:      cfg.KnativeReady,
+		AdminEmails:       cfg.AdminEmails,
+		FreeDayCapPaise:   cfg.FreeDayCapPaise,
+		FreeMonthCapPaise: cfg.FreeMonthCapPaise,
+		// The kit hashes test numbers' codes with the secret it makes app
+		// keys from, which is RAK's session secret.
+		KitKeySecret: cfg.SessionSecret,
+		Logger:       log,
+	}
+	if cfg.PlannerLiteURL != "" {
+		// Set only where there is one: an interface holding a nil client
+		// is not nil, and every light plan would be sent to it.
+		wc.LitePlanner = planner.NewClient(cfg.PlannerLiteURL)
+	} else {
+		log.Warn("PLANNER_LITE_URL is not set: every project is planned by the full planner")
+	}
+	if cfg.PaymentsReady() {
+		// TODO(plans-and-credits, track E): wc.Payments = billing.NewRazorpay(cfg.Razorpay.KeyID,
+		// cfg.Razorpay.KeySecret, cfg.Razorpay.WebhookSecret), once internal/billing is in the tree;
+		// until then it stays nil, as with no account.
+		log.Warn("Razorpay is configured, but this build takes no payments yet")
+	}
+	return wc
 }
 
 // runEngine runs the orchestrator until ctx ends: made where its settings
@@ -137,7 +168,14 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		Worker:           workerName(),
 		Poll:             10 * time.Second,
 		StepsInOneRun:    cfg.StepsInOneRun,
+		Rates:            cfg.Rates,
+		KnativeReady:     cfg.KnativeReady,
+		PlanSyncEvery:    cfg.PlanSyncEvery,
 	}, st, inframan.NewSDK(client), gh)
+
+	// The plan sync keeps every project's repository in its owner's plan's
+	// shape, beside the builds.
+	go runPlanSync(ctx, engine, log)
 
 	wait := time.Minute
 	for {
@@ -156,6 +194,26 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		case <-time.After(wait):
 		}
 		wait = min(wait*2, 10*time.Minute)
+	}
+}
+
+// runPlanSync runs the plan sync until ctx ends, started again a minute
+// after it stops: a panic of it is not the end of the web API.
+func runPlanSync(ctx context.Context, engine *orchestrator.Engine, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("the plan sync stopped; starting it again", "error", fmt.Sprint(v))
+				}
+			}()
+			_ = engine.RunPlanSync(ctx)
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
 	}
 }
 

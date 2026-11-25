@@ -37,4 +37,7 @@ type GitHub interface {
 	PullRequest(ctx context.Context, repo string, number int) (PullRequest, error)
 	// MergePullRequest squash-merges and returns the merge commit's SHA.
 	MergePullRequest(ctx context.Context, repo string, number int, title string) (string, error)
+	// File is a file's content on branch; an *Error of status 404 where the
+	// repository, the branch or the file is not there.
+	File(ctx context.Context, repo, branch, path string) ([]byte, error)
 }

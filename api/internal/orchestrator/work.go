@@ -14,6 +14,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/kit"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
 )
@@ -104,9 +105,12 @@ func (w *work) run(ctx context.Context) error {
 			err = fail("RAK does not know the build's stage %q.", w.b.Stage)
 		}
 		var f failure
+		var short outOfCredits
 		switch {
 		case errors.Is(err, errDone):
 			return nil
+		case errors.As(err, &short):
+			return w.failForCredits(ctx, short.sentence)
 		case errors.As(err, &f):
 			return w.fail(ctx, f.sentence)
 		case err != nil:
@@ -378,6 +382,10 @@ func (w *work) stopRun(ctx context.Context) {
 		o.RememberRun(w.b.RunID, w.agentService())
 	}
 	if run, err := w.e.infra.AgentRun(ctx, w.b.RunID); err == nil && run.Status.Finished() {
+		// It ended before the build: its cost is known, and charged.
+		if err := w.chargeRun(ctx, run); err != nil {
+			w.e.cfg.Log.Error("orchestrator: could not charge the steps build's run", "build", w.b.ID, "run", w.b.RunID, "err", err)
+		}
 		return
 	}
 	if err := w.e.infra.StopRun(ctx, w.b.RunID); err != nil {
@@ -488,7 +496,7 @@ func (w *work) repo(ctx context.Context) error {
 	}
 	// What the commit holds is worked out first: a template that cannot be
 	// made makes no repository either.
-	files, message, err := w.repoFiles(ctx)
+	files, message, shape, err := w.repoFiles(ctx)
 	if err != nil {
 		return err
 	}
@@ -524,6 +532,13 @@ func (w *work) repo(ctx context.Context) error {
 	}
 	if err != nil {
 		return err
+	}
+	if shape != (plans.Shape{}) && w.p.AppliedShape != shape.String() {
+		// The repository is in this shape now: the plan sync rewrites it
+		// once the owner's plan is another.
+		if err := w.updateProject(ctx, func(p *store.Project) { p.AppliedShape = shape.String() }); err != nil {
+			return err
+		}
 	}
 	if w.b.Kind == store.BuildChange {
 		err = w.event(ctx, "Wrote the change request to CHANGES.md in %s.", w.p.RepoFullName)
@@ -599,39 +614,43 @@ func (w *work) planTitle(ctx context.Context) (string, error) {
 }
 
 // repoFiles is what the build commits: a first build the template with its
-// starter app (SPEC.md and the design come at go), a change CHANGES.md with
-// every change made so far and this one, dated. Both are worked out from the
-// store, so a commit made again is the same commit, which PutFiles leaves.
-// A first build after one that made the application commits nothing.
-func (w *work) repoFiles(ctx context.Context) (map[string][]byte, string, error) {
+// starter app (SPEC.md and the design come at go), in the shape of its
+// owner's plan, which shape is; a change CHANGES.md with every change made
+// so far and this one, dated. Both are worked out from the store, so a
+// commit made again is the same commit, which PutFiles leaves. A first build
+// after one that made the application commits nothing.
+func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message string, shape plans.Shape, err error) {
 	if w.b.Kind == store.BuildChange {
 		changes, err := w.changesSoFar(ctx)
 		if err != nil {
-			return nil, "", err
+			return nil, "", plans.Shape{}, err
 		}
 		var md strings.Builder
 		md.WriteString("# Changes\n\nWhat the app's owner asked to change since it was first built, oldest first.\n")
 		for _, c := range changes {
 			fmt.Fprintf(&md, "\n## %s\n\n%s\n", c.CreatedAt.UTC().Format("2006-01-02"), strings.TrimSpace(c.Description))
 		}
-		return map[string][]byte{"CHANGES.md": []byte(md.String())}, "RAK: a change request", nil
+		return map[string][]byte{"CHANGES.md": []byte(md.String())}, "RAK: a change request", plans.Shape{}, nil
 	}
 	if w.p.AppID != "" {
 		// A first build again, after one that failed or a background build
 		// that went as far: the application, and what the builder made of the
 		// template, are there already. The template written again would undo
 		// the builder's work.
-		return nil, "", nil
+		return nil, "", plans.Shape{}, nil
 	}
 	vars, err := w.templateVars()
 	if err != nil {
-		return nil, "", err
+		return nil, "", plans.Shape{}, err
 	}
-	files, err := renderTemplate(w.p.Slug, vars)
+	if shape, err = w.shape(ctx); err != nil {
+		return nil, "", plans.Shape{}, err
+	}
+	files, err = renderTemplate(w.p.Slug, vars, shape)
 	if err != nil {
-		return nil, "", fmt.Errorf("orchestrator: the template: %w", err)
+		return nil, "", plans.Shape{}, fmt.Errorf("orchestrator: the template: %w", err)
 	}
-	return files, "RAK: the app's template and its starter app", nil
+	return files, "RAK: the app's template and its starter app", shape, nil
 }
 
 // templateVars are what a new repository's template is filled with: RAK

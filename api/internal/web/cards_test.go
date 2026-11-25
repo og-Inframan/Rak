@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/og-inframan/rak/api/internal/planner"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -188,7 +189,7 @@ func TestAnswersAreCheckedAndWritten(t *testing.T) {
 }
 
 func TestChoosingAPalette(t *testing.T) {
-	r := newRig(t, options{})
+	r := newRig(t, options{plan: plans.Pro})
 	ctx := context.Background()
 	c := r.customer("palette@example.com")
 	pr := c.project("bakery")
@@ -363,7 +364,7 @@ func TestCardsAreStreamedAsTheyAreKept(t *testing.T) {
 }
 
 func TestADesignsPage(t *testing.T) {
-	r := newRig(t, options{})
+	r := newRig(t, options{plan: plans.Pro})
 	c := r.customer("page@example.com")
 	pr := c.project("bakery")
 	d := designCard(t, r, pr.ID, "Search first", sunrise)
@@ -418,7 +419,7 @@ func TestADesignsPage(t *testing.T) {
 func TestBuildWithADesign(t *testing.T) {
 	for _, plain := range []bool{false, true} {
 		t.Run(fmt.Sprintf("plain=%v", plain), func(t *testing.T) {
-			r := newRig(t, options{plain: plain})
+			r := newRig(t, options{plain: plain, plan: plans.Pro})
 			ctx := context.Background()
 			c := r.customer("design@example.com")
 			pr := c.project("bakery")

@@ -14,6 +14,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/og-inframan/rak/api/internal/plans"
 )
 
 // Getenv is os.Getenv, or a map's lookup in tests.
@@ -28,6 +31,10 @@ type Config struct {
 	DatabaseURL string
 	// PlannerURL is the planner agent's conversation API (PLANNER_URL).
 	PlannerURL string
+	// PlannerLiteURL is the light planner's (PLANNER_LITE_URL): the planner
+	// of the plans with the light agents. Empty, every project is planned by
+	// the full one.
+	PlannerLiteURL string
 
 	// PublicURL is RAK's own address, as a browser reaches it
 	// (RAK_PUBLIC_URL), with no trailing slash: Google's sign-in comes back to
@@ -62,6 +69,31 @@ type Config struct {
 	// docs/plans/builder-loop.md), once the platform lets a run publish
 	// several pull requests.
 	StepsInOneRun bool
+
+	// Plans and credits (docs/plans/plans-and-credits.md).
+	//
+	// KnativeReady says Prod runs Knative (RAK_KNATIVE_READY, false): until
+	// then a plan's scale-to-zero hosting is given as always on.
+	KnativeReady bool
+	// AdminEmails may use /api/admin (RAK_ADMIN_EMAILS, a comma between
+	// each).
+	AdminEmails []string
+	// FreeDayCapPaise and FreeMonthCapPaise are the most RAK spends on every
+	// Free account together in a day and a calendar month, in IST
+	// (RAK_FREE_DAY_CAP_RUPEES, ₹500, and RAK_FREE_MONTH_CAP_RUPEES,
+	// ₹10,000, both in rupees; 0 is no cap).
+	FreeDayCapPaise   int64
+	FreeMonthCapPaise int64
+	// Rates turn what RAK spends into credits (RAK_PAISE_PER_DOLLAR,
+	// RAK_PAISE_PER_CREDIT, RAK_SMS_PAISE; plans.DefaultRates).
+	Rates plans.Rates
+	// PlanSyncEvery is how often the orchestrator looks for projects whose
+	// repository is not in their owner's plan's shape (RAK_PLAN_SYNC_EVERY,
+	// 5 minutes).
+	PlanSyncEvery time.Duration
+	// Razorpay is the payment gateway's account; payments are taken only
+	// where it is set (PaymentsReady).
+	Razorpay Razorpay
 
 	Inframan Inframan
 	GitHub   GitHub
@@ -102,6 +134,28 @@ type GitHub struct {
 	PrivateKeyPEM  []byte // RAK_GITHUB_APP_PRIVATE_KEY
 }
 
+// Razorpay is RAK's account at Razorpay: its key id (RAZORPAY_KEY_ID, not a
+// secret), its key secret (RAZORPAY_KEY_SECRET) and the secret its webhooks
+// are signed with (RAZORPAY_WEBHOOK_SECRET), both infrastructure secrets a
+// person makes.
+type Razorpay struct {
+	KeyID         string
+	KeySecret     string
+	WebhookSecret string
+}
+
+// PaymentsReady says whether payments can be taken: Razorpay's key id and
+// secret are both set (and so, LoadAPI makes sure, its webhook secret).
+func (c Config) PaymentsReady() bool { return c.Razorpay.KeyID != "" && c.Razorpay.KeySecret != "" }
+
+// The plans' defaults: ₹500 a day and ₹10,000 a month of Free work, and a
+// look for projects out of shape every five minutes.
+const (
+	DefaultFreeDayCapRupees   = 500
+	DefaultFreeMonthCapRupees = 10_000
+	DefaultPlanSyncEvery      = 5 * time.Minute
+)
+
 // GoogleEnabled says whether sign-in with Google is configured.
 func (c Config) GoogleEnabled() bool { return c.GoogleClientID != "" }
 
@@ -138,6 +192,28 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		// What the orchestrator does, not whether it can: a value that cannot
 		// be read stops the process, as RAK_DEV_LOGIN's does.
 		StepsInOneRun: r.boolean("RAK_STEPS_IN_ONE_RUN"),
+
+		PlannerLiteURL:    r.url("PLANNER_LITE_URL", false, false),
+		KnativeReady:      r.boolean("RAK_KNATIVE_READY"),
+		AdminEmails:       r.list("RAK_ADMIN_EMAILS"),
+		FreeDayCapPaise:   r.rupees("RAK_FREE_DAY_CAP_RUPEES", DefaultFreeDayCapRupees),
+		FreeMonthCapPaise: r.rupees("RAK_FREE_MONTH_CAP_RUPEES", DefaultFreeMonthCapRupees),
+		Rates:             r.rates(),
+		PlanSyncEvery:     r.duration("RAK_PLAN_SYNC_EVERY", DefaultPlanSyncEvery),
+	}
+	c.Razorpay = Razorpay{
+		KeyID:         strings.TrimSpace(getenv("RAZORPAY_KEY_ID")),
+		KeySecret:     strings.TrimSpace(getenv("RAZORPAY_KEY_SECRET")),
+		WebhookSecret: strings.TrimSpace(getenv("RAZORPAY_WEBHOOK_SECRET")),
+	}
+	switch rp := c.Razorpay; {
+	case rp.KeyID != "" && rp.KeySecret == "":
+		r.fail("RAZORPAY_KEY_SECRET is not set, and RAZORPAY_KEY_ID is: payments need both")
+	case rp.KeyID == "" && rp.KeySecret != "":
+		r.fail("RAZORPAY_KEY_ID is not set, and RAZORPAY_KEY_SECRET is: payments need both")
+	case rp.KeyID != "" && rp.WebhookSecret == "":
+		// A webhook checked with no secret could be signed by anyone.
+		r.fail("RAZORPAY_WEBHOOK_SECRET is not set, and RAZORPAY_KEY_ID is: Razorpay's webhooks are checked with it")
 	}
 	if c.KitPublicURL = r.url("KIT_PUBLIC_URL", false, true); c.KitPublicURL == "" {
 		c.KitPublicURL = DefaultKitPublicURL
@@ -293,6 +369,59 @@ func (r *reader) positive(name string, def int) int {
 		return def
 	}
 	return n
+}
+
+// nonNegative reads a whole number, 0 or more.
+func (r *reader) nonNegative(name string, def int64) int64 {
+	v := strings.TrimSpace(r.get(name))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 {
+		r.fail(fmt.Sprintf("%s is %q: it must be a whole number, 0 or more", name, v))
+		return def
+	}
+	return n
+}
+
+// rupees reads whole rupees, 0 or more, as paise.
+func (r *reader) rupees(name string, def int64) int64 {
+	return r.nonNegative(name, def) * 100
+}
+
+// rates reads the rates credits are counted at, each its default where unset.
+func (r *reader) rates() plans.Rates {
+	return plans.Rates{
+		PaisePerDollar: int64(r.positive("RAK_PAISE_PER_DOLLAR", int(plans.DefaultRates.PaisePerDollar))),
+		PaisePerCredit: int64(r.positive("RAK_PAISE_PER_CREDIT", int(plans.DefaultRates.PaisePerCredit))),
+		SMSPaise:       r.nonNegative("RAK_SMS_PAISE", plans.DefaultRates.SMSPaise),
+	}
+}
+
+// duration reads a Go duration ("5m"), above nothing.
+func (r *reader) duration(name string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(r.get(name))
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		r.fail(fmt.Sprintf("%s is %q: it must be a duration, as 5m or 90s", name, v))
+		return def
+	}
+	return d
+}
+
+// list reads values with a comma between each, each trimmed, none empty.
+func (r *reader) list(name string) []string {
+	var out []string
+	for _, v := range strings.Split(r.get(name), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (r *reader) id(name string) int64 {

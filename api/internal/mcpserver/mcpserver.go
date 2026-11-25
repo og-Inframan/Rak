@@ -31,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
 )
@@ -375,7 +376,8 @@ var tools = []tool{
 	{
 		Name: "get_project",
 		Description: "Reads the project this conversation is about: its name and status (chatting, spec_proposed, " +
-			"building, live, changing or failed), its live address and any error, the newest spec you proposed " +
+			"building, live, changing or failed), its live address and any error, the customer's plan (its name, " +
+			"how many designs it shows a palette and how many steps a spec may have), the newest spec you proposed " +
 			"(version, title, summary, status, its steps, the palette the customer chose and the design they built " +
 			"with), the newest build (status, stage, the step it builds as step 2 of 4, pull request, error) and the " +
 			"newest change request. Call it first in a conversation, and whenever the customer asks how things stand.",
@@ -395,9 +397,11 @@ var tools = []tool{
 	{
 		Name: "propose_spec",
 		Description: "Proposes what to build: a title, a summary of a few sentences, the full spec in Markdown, which " +
-			"the builder reads as SPEC.md, and the steps it is built in: two to six, step 1 the smallest version worth " +
+			"the builder reads as SPEC.md, and the steps it is built in, as many as the customer's plan allows " +
+			"(get_project's plan.max_steps): two to six where it allows several, step 1 the smallest version worth " +
 			"putting live (the main page or two, with sample content), each later step a slice the customer can see " +
-			"(a form, the admin page). It replaces the spec you proposed before, and builds nothing. To change the " +
+			"(a form, the admin page); exactly one where it allows one, the smallest app that solves the customer's " +
+			"problem. It replaces the spec you proposed before, and builds nothing. To change the " +
 			"spec proposed now, send edits in place of markdown (each a piece of it, found once, and what replaces " +
 			"it), and only the title, summary or steps that change: what you leave out stays as it was. With " +
 			"keep_look, a change that leaves the look and the home screen as they were keeps the palette the customer " +
@@ -420,9 +424,9 @@ var tools = []tool{
 			"in a sentence (\"Search first: one big box that finds any shop or item\"), and the screen as one " +
 			"self-contained HTML document at phone width, from <!doctype html> to </html>, its styles in a <style> of " +
 			"its own in the palette's colours and fonts. A design runs no script, frames nothing, sends no form, links " +
-			"to #, and loads nothing but Google Fonts and photos from https://images.unsplash.com. Call it three times " +
-			"after the customer chooses a palette, one design a call, each a different idea; the build starts when the " +
-			"customer chooses one.",
+			"to #, and loads nothing but Google Fonts and photos from https://images.unsplash.com. After the customer " +
+			"chooses a palette, call it as many times as their plan shows designs (get_project's plan.designs: three, " +
+			"or one), one design a call, each a different idea; the build starts when the customer chooses one.",
 		InputSchema: json.RawMessage(proposeDesignSchema),
 	},
 	{
@@ -469,7 +473,7 @@ const proposeSpecSchema = `{"type":"object","properties":{
 "replace":{"type":"string","description":"What it becomes; empty to remove it."}},
 "required":["find","replace"],"additionalProperties":false}},
 "keep_look":{"type":"boolean","description":"true where the change leaves the look and the home screen as they were: the palette the customer chose, and the designs made in it, are kept."},
-"steps":{"type":"array","minItems":2,"maxItems":6,"description":"The app in the order it is built; step 1 goes live first.","items":{"type":"object","properties":{
+"steps":{"type":"array","minItems":1,"maxItems":6,"description":"The app in the order it is built; step 1 goes live first. Two to six where the customer's plan allows several (get_project's plan.max_steps), exactly one where it allows one.","items":{"type":"object","properties":{
 "title":{"type":"string","minLength":1,"maxLength":80,"description":"The step in a few words, as the customer sees it: Browse shops."},
 "description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it."}},
 "required":["title","description"],"additionalProperties":false}}},
@@ -601,22 +605,40 @@ func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage
 		}
 	}
 	switch t.Name {
-	case "get_project":
-		return s.getProject(ctx, project)
 	case "get_build_status":
 		return s.getBuildStatus(ctx, project)
 	case "ask_questions":
 		return s.askQuestions(ctx, project, args)
-	case "propose_spec":
-		return s.proposeSpec(ctx, project, args)
-	case "propose_palettes":
-		return s.proposePalettes(ctx, project, args)
-	case "propose_design":
-		return s.proposeDesign(ctx, project, args)
 	case "propose_change":
 		return s.proposeChange(ctx, project, args)
 	}
+	// The rest are held to the plan the project's owner is on
+	// (docs/plans/plans-and-credits.md).
+	plan, err := s.planOf(ctx, project)
+	if err != nil {
+		s.log.Error("mcp: the project's plan could not be read", "err", err)
+		return refusal(unreadable)
+	}
+	switch t.Name {
+	case "get_project":
+		return s.getProject(ctx, project, plan)
+	case "propose_spec":
+		return s.proposeSpec(ctx, project, plan, args)
+	case "propose_palettes":
+		return s.proposePalettes(ctx, project, plan, args)
+	case "propose_design":
+		return s.proposeDesign(ctx, project, plan, args)
+	}
 	return refusal("RAK has no such tool.")
+}
+
+// planOf is the plan the project's owner is on now.
+func (s *server) planOf(ctx context.Context, p store.Project) (plans.Plan, error) {
+	a, err := s.store.Account(ctx, p.UserID, s.opts.Now())
+	if err != nil {
+		return plans.Plan{}, err
+	}
+	return plans.Of(a.Plan), nil
 }
 
 // text is a string argument trimmed, or why it is refused.
@@ -675,6 +697,15 @@ type specView struct {
 	DesignsShown *int `json:"designs_shown,omitempty"`
 }
 
+// planView is the customer's plan as the planner reads it: what its tools
+// hold the project to.
+type planView struct {
+	ID       plans.ID `json:"id"`
+	Name     string   `json:"name"`
+	Designs  int      `json:"designs"`
+	MaxSteps int      `json:"max_steps"`
+}
+
 type stepView struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
@@ -731,8 +762,11 @@ func (s *server) newestBuild(ctx context.Context, projectID string) (store.Build
 	return *newest, true, nil
 }
 
-func (s *server) getProject(ctx context.Context, p store.Project) map[string]any {
-	out := map[string]any{"project": projectView{Name: p.Name, Status: string(p.Status), LiveURL: p.LiveURL, Error: p.Error}}
+func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Plan) map[string]any {
+	out := map[string]any{
+		"project": projectView{Name: p.Name, Status: string(p.Status), LiveURL: p.LiveURL, Error: p.Error},
+		"plan":    planView{ID: plan.ID, Name: plan.Name, Designs: plan.Designs, MaxSteps: plan.MaxSteps},
+	}
 	spec, err := s.store.LatestSpec(ctx, p.ID)
 	switch {
 	case err == nil:
@@ -888,7 +922,7 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 	return result(out)
 }
 
-func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[string]any) map[string]any {
+func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Plan, args map[string]any) map[string]any {
 	if why := unexpected(args, "title", "summary", "markdown", "edits", "steps", "keep_look"); why != "" {
 		return refusal(why)
 	}
@@ -943,9 +977,12 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[stri
 		return refusal(why)
 	}
 	if !editing || args["steps"] != nil {
-		if planned, why = steps(args); why != "" {
+		if planned, why = steps(args, plan); why != "" {
 			return refusal(why)
 		}
+	} else if len(planned) > plan.MaxSteps {
+		// The spec proposed now was made on a plan of more steps.
+		return refusal(tooManySteps(plan, len(planned), true))
 	}
 
 	spec, err := s.store.ProposeSpec(ctx, p.ID, title, summary, markdown, planned)
@@ -961,22 +998,30 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, args map[stri
 		// The look is the customer's choice already: the palette carried over
 		// keeps it, and the designs made in it can still be built with.
 		if _, err := s.store.ChooseSpecPalette(ctx, spec.ID, *prev.Palette); err == nil {
-			out["note"] = fmt.Sprintf("The spec and its %d steps are shown to the customer, with the palette %s and the "+
+			out["note"] = fmt.Sprintf("The spec and %s are shown to the customer, with the palette %s and the "+
 				"designs made in it kept: they build with one of those designs as before. Do not propose palettes or "+
-				"designs again; end your turn.", len(spec.Steps), prev.Palette.Name)
+				"designs again; end your turn.", itsSteps(len(spec.Steps)), prev.Palette.Name)
 			return result(out)
 		} else {
 			s.log.Warn("mcp: propose_spec could not keep the palette", "err", err)
 		}
 	}
-	note := fmt.Sprintf("The spec and its %d steps are shown to the customer. Nothing is built yet. Now call "+
+	note := fmt.Sprintf("The spec and %s are shown to the customer. Nothing is built yet. Now call "+
 		"propose_palettes with three palettes, in this turn: the customer chooses one, then a design in it, and "+
-		"choosing the design starts the build.", len(spec.Steps))
+		"choosing the design starts the build.", itsSteps(len(spec.Steps)))
 	if keepLook {
 		note = "No palette had been chosen to keep, so the look could not be kept. " + note
 	}
 	out["note"] = note
 	return result(out)
+}
+
+// itsSteps is a spec's steps in words: "its 2 steps", "its one step".
+func itsSteps(n int) string {
+	if n == 1 {
+		return "its one step"
+	}
+	return fmt.Sprintf("its %d steps", n)
 }
 
 // MaxEdits is how many edits one propose_spec may make to the spec.

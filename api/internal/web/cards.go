@@ -185,9 +185,9 @@ func answerWords(a store.Answer) string {
 
 // choiceReply is the customer's choice of a palette, checked against its
 // card and the spec it is for: the reply kept, the words the planner is sent
-// (the palette in full, and the three designs to make in it), and the spec
-// whose palette it is.
-func (s *Server) choiceReply(ctx context.Context, pr store.Project, body chooseBody) (store.Message, store.Spec, *refusal, error) {
+// (the palette in full, and the designs to make in it: as many as the plan
+// gives, designs), and the spec whose palette it is.
+func (s *Server) choiceReply(ctx context.Context, pr store.Project, body chooseBody, designs int) (store.Message, store.Spec, *refusal, error) {
 	card, _, why, err := s.cardOf(ctx, pr.ID, body.MessageID, store.KindPalettes, "palettes")
 	if err != nil || why != nil {
 		return store.Message{}, store.Spec{}, why, err
@@ -225,7 +225,7 @@ func (s *Server) choiceReply(ctx context.Context, pr store.Project, body chooseB
 	if err != nil {
 		return store.Message{}, store.Spec{}, nil, err
 	}
-	return store.Message{ProjectID: pr.ID, Role: store.RoleUser, Kind: store.KindChoice, Text: choiceWords(pal), Data: data}, spec, nil, nil
+	return store.Message{ProjectID: pr.ID, Role: store.RoleUser, Kind: store.KindChoice, Text: choiceWords(pal, designs), Data: data}, spec, nil, nil
 }
 
 // newestPalettes is the ID of the project's newest palettes card, 0 for none.
@@ -248,15 +248,27 @@ func notCurrentPalettes() *refusal {
 }
 
 // choiceWords is a palette choice as the planner reads it: the palette in
-// full, and what to make of it.
-func choiceWords(p store.Palette) string {
+// full, and what to make of it: designs designs, as many as the plan gives.
+func choiceWords(p store.Palette, designs int) string {
 	c := p.Colors
+	ask := "Now make one design of the home screen in this palette: call propose_design once."
+	if designs > 1 {
+		n := numberWords(designs)
+		ask = fmt.Sprintf("Now make %s designs of the home screen in this palette, each a different idea: call propose_design %s times.", n, n)
+	}
 	return fmt.Sprintf("I choose the palette %s (%s).\n"+
 		"Colours: background %s, surface %s, text %s, muted %s, primary %s, accent %s.\n"+
-		"Fonts: %s for headings, %s for body text.\n"+
-		"Now make three designs of the home screen in this palette, each a different idea: call propose_design three times.",
+		"Fonts: %s for headings, %s for body text.\n%s",
 		p.Name, strings.TrimSuffix(p.Mood, "."), c.Background, c.Surface, c.Text, c.Muted, c.Primary, c.Accent,
-		p.Fonts.Heading, p.Fonts.Body)
+		p.Fonts.Heading, p.Fonts.Body, ask)
+}
+
+// numberWords is a small number in words: "two", "three".
+func numberWords(n int) string {
+	if words := []string{"no", "one", "two", "three", "four", "five", "six"}; n >= 0 && n < len(words) {
+		return words[n]
+	}
+	return strconv.Itoa(n)
 }
 
 // cardOf is the project's card of kind at id, with the transcript it was read
