@@ -432,10 +432,14 @@ type Store interface {
 	// background build its spec, which the holder's next write of the copy it
 	// read before must not take away. FinishBuildAndQueue keeps it alike.
 	UpdateBuild(ctx context.Context, b Build) error
-	// FinishBuildAndQueue writes finished (a build ending, succeeded or
-	// failed) and creates next (the project's next build: a fix, a change, a
-	// step, queued) in one transaction, so a crash between the two never
-	// loses the work after it. A change build made so marks its change
+	// FinishBuildAndQueue writes finished (a build ending, succeeded,
+	// failed or cancelled) and creates next (the project's next build: a
+	// fix, a change, a step, queued) in one transaction, so a crash between
+	// the two never loses the work after it. A next with no Kind is nothing
+	// to queue; where next is a step or nothing, a change accepted while
+	// finished ran and waiting with no build is made in its place (a change
+	// runs before the steps still to build). It returns the build made,
+	// Build{} where none was. A change build made so marks its change
 	// request as having a build.
 	FinishBuildAndQueue(ctx context.Context, finished Build, next Build) (Build, error)
 	AddBuildEvent(ctx context.Context, buildID string, stage BuildStage, message string) error

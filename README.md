@@ -17,7 +17,7 @@ a service account with its cloud identity and no stored key.
 | `inframan.yaml` | RAK on Inframan: `web`, `api`, `mcp`, the `planner` agent and Postgres |
 | `web/` | the web app (React and Vite, served by nginx, which proxies `/api/` to the api) |
 | `api/` | the backend (Go): sign-in, projects, the chat relay to the planner, and the orchestrator that turns an accepted spec into a running app; `cmd/mcp` is the MCP server the planner calls |
-| `api/internal/template/files/` | what every customer repository starts with: the builder agent alone |
+| `api/internal/template/files/` | what every customer repository starts with: the builder agent, the starter app it extends (a Vite and React frontend, a Go and Postgres backend, RAK Kit's client) and the design skills it follows (`.rak/skills/`: Impeccable and frontend-design) |
 | `planner/AGENT.md` | the planner's instructions |
 | `evals/` | 15 briefs and a runner that builds each one for real (about $3 a brief: approve before running) |
 

@@ -193,15 +193,18 @@ services:
         Before your first edit of the UI in this run, read
         .rak/skills/frontend-design/SKILL.md, .rak/skills/impeccable/SKILL.md
         and its reference/craft-floor.md, then DESIGN.md, PRODUCT.md and
-        design/home.html, and follow them. Run Impeccable's setup once,
-        `sh .rak/skills/impeccable/scripts/impeccable context` from
-        /workspace (through /tmp/tc.sh, below). The home screen follows
+        design/home.html, and follow them. Run Impeccable's setup once, from
+        /workspace: `sh /tmp/tc.sh sh .rak/skills/impeccable/scripts/impeccable
+        context` (/tmp/tc.sh is below). The home screen follows
         design/home.html, the page the owner picked: build it as that page
         shows it (its layout, hierarchy, components and words), in React, with
         the app's real data and routes; every other screen speaks the same
         language. Take every colour and font from theme.css's custom
         properties. Where SPEC.md's Look and feel and DESIGN.md differ,
-        DESIGN.md wins.
+        DESIGN.md wins; where there is no DESIGN.md or design/home.html (a
+        spec from before designs), Look and feel is the brief. There is no
+        browser in this run: what needs one (`shot`, live mode) does not run,
+        and the detector reads the source.
 
         After the UI changes, run Impeccable's detector from /workspace:
 
