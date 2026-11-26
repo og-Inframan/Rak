@@ -2,47 +2,20 @@ version: v1
 
 # Two Inframan applications from this one file, each released on its own: a
 # push releases an application only where its section, or a file its
-# services build from, changed. The app's section comes first. Each service
-# builds from its own folder and watches only it (build.watch_paths), so a
-# push to frontend/ alone builds web alone, and one to backend/ the api alone.
+# services build from, changed. The app's section comes first.
 applications:
-  # The app itself: its API, its web pages and its database.
+  # The app itself: one service, web, at its public HTTPS address. It is
+  # the frontend alone (frontend/, served by nginx) until a step needs the
+  # server: then RAK makes it the app's one server, the backend (backend/)
+  # with the frontend's build in it, built by the Dockerfile at the root,
+  # and gives it its database.
   __APP__:
     application: __APP__   # immutable — managed by Inframan, do not edit
     namespace: __APP__     # immutable — managed by Inframan, do not edit
 
-    # The app's database. Its name is the infrastructure's, shared with every
-    # other app there.
-    appstore:
-      __APP__-db:
-        app: postgres
-        version: "18"
-        instance_type: basic-256mb
-        storage_gi: 1
-        backup_hour_utc: 21
-
     services:
-      # The app's API (backend/). No domain: only web is public, and its nginx
-      # sends /api/ on to it.
-      api:
-        type: web
-        path: backend
-        port: 8080
-        scaling: {type: "off", min_replicas: 1}
-        resources: {cpu_request: "50m", memory_request: "64Mi", cpu_limit: "500m", memory_limit: "256Mi"}
-        network:
-          readiness_probe: {type: http, path: /api/health}
-          liveness_probe: {type: http, path: /api/health}
-        build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [backend]}
-        env:
-          # RAK Kit: sign-in with Google or a phone's one-time code, and image
-          # uploads. The key is the app's own, and publishable: not a secret.
-          RAK_KIT_URL: "__RAK_KIT_URL__"
-          RAK_KIT_KEY: "__RAK_KIT_KEY__"
-        connections:
-          DATABASE_URL: postgres/__APP__-db
-
-      # The app's web pages (frontend/), at its public HTTPS address.
+      # The app, at its public HTTPS address: its pages (frontend/), and
+      # once it is one server the backend too.
       web:
         type: web
         path: frontend
@@ -54,8 +27,6 @@ applications:
           readiness_probe: {type: http, path: /healthz}
           liveness_probe: {type: http, path: /healthz}
         build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [frontend]}
-        connections:
-          API_URL: service/__APP__/api
 
   # RAK's builders, which write the app, alone: released on their own (a
   # minute: nothing to build), in RAK's namespace beside the MCP server they
@@ -118,11 +89,12 @@ applications:
             entity and its fields), Admin (how the staff get in, or none), Look and feel, Sample
             content, Out of scope, and Steps, the order the app is built in.
 
-            - Step 1: build only it, on the starter app, whose first release may
-              still be running. Keep step 1 small and fast: the main page or two
-              with the sample content, the first live version the owner sees. Build
-              nothing of the later steps, and nothing that gets in their way. A spec
-              with no Steps is built in one run: all of it.
+            - Step 1: build only it, on the starter app. Keep step 1 small and fast:
+              the main page or two with the sample content, the first live version
+              the owner sees; the frontend alone unless its input says it needs the
+              server (The app's server, below). Build nothing of the later steps,
+              and nothing that gets in their way. A spec with no Steps is built in
+              one run: all of it.
             - Fix: find the cause, make the smallest fix, and run the same build or
               test until it passes. Change nothing else.
 
@@ -155,41 +127,61 @@ applications:
               its Migrations (idempotent SQL: CREATE TABLE IF NOT EXISTS, then any
               ALTER; seed Sample content only when a table is empty); a handler that
               uses the database begins with `if !a.ready(w) { return }`; GET
-              /api/health answers 200 whether or not the database is up. It listens
-              on 8080 and reads DATABASE_URL.
-            - frontend/Dockerfile, frontend/nginx.conf.template and
-              backend/Dockerfile build and serve it: keep them as they are unless the
-              app cannot work without a change.
+              /api/health answers 200 whether or not the database is up;
+              internal/web serves the frontend's build, which the binary embeds.
+              It listens on 8080 and reads DATABASE_URL.
+            - The Dockerfile at the root builds the app as one server (the
+              frontend, then the backend with it embedded); frontend/Dockerfile
+              and frontend/nginx.conf serve the frontend alone. Keep them as they
+              are unless the app cannot work without a change.
+
+            ## The app's server
+
+            The app is one service, web, and stays one: never add a service.
+            - While inframan.yaml's web builds from frontend/ (path: frontend), the
+              app is the frontend alone: no /api and no database. Keep its content
+              in the frontend's own files (src/content.js) and call nothing under
+              /api, even for a step that needs the server: this app has none yet.
+            - Before a step that needs the server (its input says so), RAK makes
+              web the app's one server: built by the Dockerfile at the root, the
+              backend serving /api/, /healthz and the frontend's build, with RAK
+              Kit's settings and a DATABASE_URL in its env. Then build the step's
+              data in the backend and its pages in the frontend.
+            - DATABASE_URL is the database the app is given (on the Free plan, a
+              database of the app's own on a Postgres shared with other apps): use
+              it and nothing else, with no connection string of your own, and never
+              make, drop or change a database or a role.
 
             ## RAK Kit
 
             When the app needs Google sign-in, sign-in with a one-time code by SMS
             (Indian mobile numbers), or photo uploads, use RAK Kit: the backend's
             internal/rakkit and the frontend's src/rak/, each of which says how.
-            Its settings, RAK_KIT_URL and RAK_KIT_KEY, are already in inframan.yaml.
+            It needs the server, whose env has its settings, RAK_KIT_URL and
+            RAK_KIT_KEY.
 
             ## What SPEC.md becomes
 
             - Build what SPEC.md describes. There is no outside service and no key
               of the customer's own: no card payments, no email or texts of the
               app's own (the kit's sign-in codes aside), no passwords.
-            - The api may run as two replicas, and always does while a release
-              rolls out: scheduled work must run once across them, and live updates
-              must reach the visitors of both. .rak/platform.md says how, with the
-              other facts of where the app runs.
+            - The app's server may run as two replicas, and always does while a
+              release rolls out: scheduled work must run once across them, and live
+              updates must reach the visitors of both. .rak/platform.md says how,
+              with the other facts of where the app runs.
             - Packages come from npm's registry and Go's module proxy alone: this
               run reaches no other source of them.
 
-            Admin, unless SPEC.md's Admin section says None: its `Access:` says how
-            /admin is entered. With PIN (or a `PIN:` line alone), the PIN goes in
-            inframan.yaml as the api's ADMIN_PIN setting, never into the code or
-            the frontend's build; wrap every admin route in `a.Admin.Require`; the
-            frontend's src/components/AdminGate.jsx asks for the PIN and keeps it
-            in sessionStorage, `api(path, {admin: true})` sends it, and GET
-            /api/admin/check answers 204 to the right one. With Sign-in, the people
-            its Staff names go in the api's ADMIN_STAFF setting instead, behind the
-            same Require and AdminGate (RequireOwner for what only an owner may
-            do): internal/admin's package doc says how.
+            Admin, unless SPEC.md's Admin section says None (it needs the server):
+            its `Access:` says how /admin is entered. With PIN (or a `PIN:` line
+            alone), the PIN goes in inframan.yaml as web's ADMIN_PIN setting, never
+            into the code or the frontend's build; wrap every admin route in
+            `a.Admin.Require`; the frontend's src/components/AdminGate.jsx asks for
+            the PIN and keeps it in sessionStorage, `api(path, {admin: true})`
+            sends it, and GET /api/admin/check answers 204 to the right one. With
+            Sign-in, the people its Staff names go in web's ADMIN_STAFF setting
+            instead, behind the same Require and AdminGate (RequireOwner for what
+            only an owner may do): internal/admin's package doc says how.
 
             ## Design
 
@@ -237,23 +229,21 @@ applications:
             ## inframan.yaml
 
             It declares two applications under `applications:`. The app is the
-            `__APP__` section, first in the file: api, web and the __APP__-db
-            database; everything the app needs goes there, so read only that
-            section. The builders are the `__APP__-builder` section: never change
-            it. Keep the `applications:` structure, `version`, and each section's
-            `application` and `namespace` exactly as they are, and add no section. A
-            change to the app's section adds only what it needs: a setting in the
-            api's env, as a string; resources raised where the app needs more. Keys
-            are lower-case letters, digits and hyphens. Never rename the database:
-            its name is the infrastructure's. web keeps `API_URL:
-            service/__APP__/api` and the api `DATABASE_URL: postgres/__APP__-db`,
-            which Inframan sets to the api's address (no trailing slash, no port)
-            and the database's connection string. Never write an address or a
-            password into the code or the file; a setting goes in env, as this app
-            has no secrets. Each service builds from its own folder and watches only
-            it (`watch_paths`), so a push rebuilds only what changed: keep the api's
-            code in backend/ and the web's in frontend/, and never make one build
-            from the other's.
+            `__APP__` section, first in the file: its one service, web, and its
+            database where it has one; everything the app needs goes there, so read
+            only that section. The builders are the `__APP__-builder` section: never
+            change it. Keep the `applications:` structure, `version`, and each
+            section's `application` and `namespace` exactly as they are, and add no
+            section and no service. A change to the app's section adds only what it
+            needs: a setting in web's env, as a string, once it is the app's server;
+            resources raised where the app needs more. Keys are lower-case letters,
+            digits and hyphens. Never change web's `path`, `build` or
+            `connections`, nor the database: RAK writes them, and Inframan sets
+            DATABASE_URL to the database's connection string. Never write an
+            address or a password into the code or the file; a setting goes in env,
+            as this app has no secrets. web watches only what it builds from
+            (`watch_paths`), so a push rebuilds it only where that changed: keep the
+            frontend's code in frontend/ and the backend's in backend/.
 
             Commit frontend/package-lock.json and backend/go.sum whenever they
             change. Rewrite README.md for the app (what it does, how it is laid out,
@@ -278,9 +268,14 @@ applications:
             what you changed (`go test ./internal/orders/`, `npx vitest run
             src/pages/Orders.test.jsx`). Before the pull request, run all of these once, and
             fix what fails:
-            - backend: `go vet ./...`, `go build ./...` and `go test ./...`;
             - frontend: `npm test` and `npm run build`;
+            - backend, on a step that needs the server: `go vet ./...`, `go build
+              ./...` and `go test ./...`;
             - after UI changes, the detector (Design, above).
+            A step whose input says it is the frontend alone needs no server:
+            leave backend/ as it is and never build or test it (no `go vet`, `go
+            build` or `go test`); set up with `sh .rak/tc.sh setup frontend`,
+            which leaves Go out, and run only the frontend's build and tests.
             Keep every test that passes passing. There is no Docker and no database
             here: these are your check, so make them meaningful.
 
@@ -376,7 +371,9 @@ applications:
 
             - step: build only that step; the steps before it are live, so extend
               what is there. Build nothing of the later steps, and nothing that gets
-              in their way.
+              in their way. A step whose data the frontend kept in its own files
+              before the app had its server moves it to the backend (its seed data,
+              from Sample content), and the pages read it from there.
             - change: change what it asks and nothing else, keep what works working,
               and add tests for what you change. Where it and SPEC.md disagree, it
               wins.
@@ -422,41 +419,61 @@ applications:
               its Migrations (idempotent SQL: CREATE TABLE IF NOT EXISTS, then any
               ALTER; seed Sample content only when a table is empty); a handler that
               uses the database begins with `if !a.ready(w) { return }`; GET
-              /api/health answers 200 whether or not the database is up. It listens
-              on 8080 and reads DATABASE_URL.
-            - frontend/Dockerfile, frontend/nginx.conf.template and
-              backend/Dockerfile build and serve it: keep them as they are unless the
-              app cannot work without a change.
+              /api/health answers 200 whether or not the database is up;
+              internal/web serves the frontend's build, which the binary embeds.
+              It listens on 8080 and reads DATABASE_URL.
+            - The Dockerfile at the root builds the app as one server (the
+              frontend, then the backend with it embedded); frontend/Dockerfile
+              and frontend/nginx.conf serve the frontend alone. Keep them as they
+              are unless the app cannot work without a change.
+
+            ## The app's server
+
+            The app is one service, web, and stays one: never add a service.
+            - While inframan.yaml's web builds from frontend/ (path: frontend), the
+              app is the frontend alone: no /api and no database. Keep its content
+              in the frontend's own files (src/content.js) and call nothing under
+              /api, even for a step that needs the server: this app has none yet.
+            - Before a step that needs the server (its input says so), RAK makes
+              web the app's one server: built by the Dockerfile at the root, the
+              backend serving /api/, /healthz and the frontend's build, with RAK
+              Kit's settings and a DATABASE_URL in its env. Then build the step's
+              data in the backend and its pages in the frontend.
+            - DATABASE_URL is the database the app is given (on the Free plan, a
+              database of the app's own on a Postgres shared with other apps): use
+              it and nothing else, with no connection string of your own, and never
+              make, drop or change a database or a role.
 
             ## RAK Kit
 
             When the app needs Google sign-in, sign-in with a one-time code by SMS
             (Indian mobile numbers), or photo uploads, use RAK Kit: the backend's
             internal/rakkit and the frontend's src/rak/, each of which says how.
-            Its settings, RAK_KIT_URL and RAK_KIT_KEY, are already in inframan.yaml.
+            It needs the server, whose env has its settings, RAK_KIT_URL and
+            RAK_KIT_KEY.
 
             ## What SPEC.md becomes
 
             - Build what SPEC.md describes. There is no outside service and no key
               of the customer's own: no card payments, no email or texts of the
               app's own (the kit's sign-in codes aside), no passwords.
-            - The api may run as two replicas, and always does while a release
-              rolls out: scheduled work must run once across them, and live updates
-              must reach the visitors of both. .rak/platform.md says how, with the
-              other facts of where the app runs.
+            - The app's server may run as two replicas, and always does while a
+              release rolls out: scheduled work must run once across them, and live
+              updates must reach the visitors of both. .rak/platform.md says how,
+              with the other facts of where the app runs.
             - Packages come from npm's registry and Go's module proxy alone: this
               run reaches no other source of them.
 
-            Admin, unless SPEC.md's Admin section says None: its `Access:` says how
-            /admin is entered. With PIN (or a `PIN:` line alone), the PIN goes in
-            inframan.yaml as the api's ADMIN_PIN setting, never into the code or
-            the frontend's build; wrap every admin route in `a.Admin.Require`; the
-            frontend's src/components/AdminGate.jsx asks for the PIN and keeps it
-            in sessionStorage, `api(path, {admin: true})` sends it, and GET
-            /api/admin/check answers 204 to the right one. With Sign-in, the people
-            its Staff names go in the api's ADMIN_STAFF setting instead, behind the
-            same Require and AdminGate (RequireOwner for what only an owner may
-            do): internal/admin's package doc says how.
+            Admin, unless SPEC.md's Admin section says None (it needs the server):
+            its `Access:` says how /admin is entered. With PIN (or a `PIN:` line
+            alone), the PIN goes in inframan.yaml as web's ADMIN_PIN setting, never
+            into the code or the frontend's build; wrap every admin route in
+            `a.Admin.Require`; the frontend's src/components/AdminGate.jsx asks for
+            the PIN and keeps it in sessionStorage, `api(path, {admin: true})`
+            sends it, and GET /api/admin/check answers 204 to the right one. With
+            Sign-in, the people its Staff names go in web's ADMIN_STAFF setting
+            instead, behind the same Require and AdminGate (RequireOwner for what
+            only an owner may do): internal/admin's package doc says how.
 
             ## Design
 
@@ -488,23 +505,21 @@ applications:
             ## inframan.yaml
 
             It declares two applications under `applications:`. The app is the
-            `__APP__` section, first in the file: api, web and the __APP__-db
-            database; everything the app needs goes there, so read only that
-            section. The builders are the `__APP__-builder` section: never change
-            it. Keep the `applications:` structure, `version`, and each section's
-            `application` and `namespace` exactly as they are, and add no section. A
-            change to the app's section adds only what it needs: a setting in the
-            api's env, as a string; resources raised where the app needs more. Keys
-            are lower-case letters, digits and hyphens. Never rename the database:
-            its name is the infrastructure's. web keeps `API_URL:
-            service/__APP__/api` and the api `DATABASE_URL: postgres/__APP__-db`,
-            which Inframan sets to the api's address (no trailing slash, no port)
-            and the database's connection string. Never write an address or a
-            password into the code or the file; a setting goes in env, as this app
-            has no secrets. Each service builds from its own folder and watches only
-            it (`watch_paths`), so a push rebuilds only what changed: keep the api's
-            code in backend/ and the web's in frontend/, and never make one build
-            from the other's.
+            `__APP__` section, first in the file: its one service, web, and its
+            database where it has one; everything the app needs goes there, so read
+            only that section. The builders are the `__APP__-builder` section: never
+            change it. Keep the `applications:` structure, `version`, and each
+            section's `application` and `namespace` exactly as they are, and add no
+            section and no service. A change to the app's section adds only what it
+            needs: a setting in web's env, as a string, once it is the app's server;
+            resources raised where the app needs more. Keys are lower-case letters,
+            digits and hyphens. Never change web's `path`, `build` or
+            `connections`, nor the database: RAK writes them, and Inframan sets
+            DATABASE_URL to the database's connection string. Never write an
+            address or a password into the code or the file; a setting goes in env,
+            as this app has no secrets. web watches only what it builds from
+            (`watch_paths`), so a push rebuilds it only where that changed: keep the
+            frontend's code in frontend/ and the backend's in backend/.
 
             Commit frontend/package-lock.json and backend/go.sum whenever they
             change. Keep README.md about the app (what it does, how it is laid out,
@@ -529,9 +544,14 @@ applications:
             what you changed (`go test ./internal/orders/`, `npx vitest run
             src/pages/Orders.test.jsx`). Before each pull request, run all of these once, and
             fix what fails:
-            - backend: `go vet ./...`, `go build ./...` and `go test ./...`;
             - frontend: `npm test` and `npm run build`;
+            - backend, on a step that needs the server: `go vet ./...`, `go build
+              ./...` and `go test ./...`;
             - after UI changes, the detector (Design, above).
+            A step whose input says it is the frontend alone needs no server:
+            leave backend/ as it is and never build or test it (no `go vet`, `go
+            build` or `go test`); set up with `sh .rak/tc.sh setup frontend`,
+            which leaves Go out, and run only the frontend's build and tests.
             Keep every test that passes passing. There is no Docker and no database
             here: these are your check, so make them meaningful.
 

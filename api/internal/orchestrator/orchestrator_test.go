@@ -390,8 +390,8 @@ func TestTimeouts(t *testing.T) {
 			store.StageBuilder, "The builder was not ready after 20 minutes. Its infrastructure has no model connection.", 20 * time.Minute},
 		{"the release", func(e *env) { e.pf.releases = []string{"never"} },
 			store.StageRelease, "The release of the builder's change did not finish within 30 minutes.", 30 * time.Minute},
-		{"the smoke", func(e *env) { e.health.Store(502) },
-			store.StageSmoke, "The app was released, but after 5 minutes https://web-bakery.prod-1234abcd.inframan.live/api/health still answered 502, not 200.", 5 * time.Minute},
+		{"the smoke", func(e *env) { e.page.Store(502) },
+			store.StageSmoke, "The app was released, but after 5 minutes https://web-bakery.prod-1234abcd.inframan.live/ still answered 502, not 200.", 5 * time.Minute},
 	}
 	for _, c := range cases {
 		e := newEnv(t)

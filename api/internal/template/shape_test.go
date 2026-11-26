@@ -59,7 +59,7 @@ func expectedIn(t *testing.T, shape plans.Shape) string {
 		replace("          budget:\n            run: \"$20\"\n            month: \"$40\"\n", budget, 1)
 	}
 	if shape.Hosting == plans.HostingScaleToZero {
-		replace("        scaling: {type: \"off\", min_replicas: 1}\n", "        scaling: {type: concurrency, min_replicas: 0, max_replicas: 1}\n", 2)
+		replace("        scaling: {type: \"off\", min_replicas: 1}\n", "        scaling: {type: concurrency, min_replicas: 0, max_replicas: 1}\n", 1)
 	}
 	return s
 }
@@ -167,7 +167,7 @@ func TestRenderIsTheFullShape(t *testing.T) {
 // template's own.
 func TestTheFullShapeIsTheTemplates(t *testing.T) {
 	checkShaped(t, "Render", rendered(t)["inframan.yaml"], slug, FullShape,
-		wantAgents(FullShape, BuilderAgent(slug), StepsAgent(slug)), []string{"api", "web"})
+		wantAgents(FullShape, BuilderAgent(slug), StepsAgent(slug)), []string{"web"})
 }
 
 // Each shape changes the lines the plan says, and nothing else of the
@@ -180,7 +180,7 @@ func TestEachShapeRendersAsThePlanSays(t *testing.T) {
 			t.Errorf("%s: inframan.yaml is\n%s", shape, lineDiff(want, got))
 		}
 		checkShaped(t, "the template", files["inframan.yaml"], slug, shape,
-			wantAgents(shape, BuilderAgent(slug), StepsAgent(slug)), []string{"api", "web"})
+			wantAgents(shape, BuilderAgent(slug), StepsAgent(slug)), []string{"web"})
 		for name, content := range full {
 			if name != "inframan.yaml" && !bytes.Equal(files[name], content) {
 				t.Errorf("%s: %s differs from Render's", shape, name)

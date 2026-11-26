@@ -15,10 +15,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"app/internal/admin"
 	"app/internal/db"
 	"app/internal/rakkit"
+	"app/internal/web"
 )
 
 // testApp is the API with no database: what it answers before the database
@@ -101,7 +103,7 @@ func TestTheAdminCheckTakesTheStaffsSignIn(t *testing.T) {
 	}
 }
 
-// An ADMIN_STAFF the api cannot read stops it as it starts, saying what is
+// An ADMIN_STAFF the server cannot read stops it as it starts, saying what is
 // wrong, before it serves anything: a release with one never goes live.
 func TestAStaffSettingThatDoesNotReadStopsTheAppAtStart(t *testing.T) {
 	for _, c := range []struct{ pin, staff, says string }{
@@ -122,7 +124,7 @@ func TestAStaffSettingThatDoesNotReadStopsTheAppAtStart(t *testing.T) {
 }
 
 // The admin page's settings in the repository's inframan.yaml are ones the
-// api starts with: a release with an ADMIN_STAFF it refuses would never
+// server starts with: a release with an ADMIN_STAFF it refuses would never
 // start.
 func TestTheAdminSettingsInInframanYAMLAreTaken(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "inframan.yaml"))
@@ -241,6 +243,39 @@ func TestSettingsOfReadsWhatYAMLWouldGive(t *testing.T) {
 	}
 	if got := settingsOf(file, "ADMIN_PIN"); len(got) != 1 || got[0] != "246810" {
 		t.Errorf("ADMIN_PIN read as %q", got)
+	}
+}
+
+// The one server answers the API, its check and the app's pages, each with
+// the page's security headers.
+func TestTheServerServesTheAPIAndThePages(t *testing.T) {
+	pool, err := db.Open(context.Background(), "postgres://app@127.0.0.1:1/app?connect_timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a := &App{Pool: pool, DB: db.NewState(pool), Admin: admin.New(""), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	site := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>The app</title>")}}
+	h := handler(a, pool, rakkit.Config{URL: "https://kit.example"}, site)
+	for _, c := range []struct {
+		path string
+		code int
+		says string
+	}{
+		{"/", http.StatusOK, "<title>The app</title>"},
+		{"/orders/12", http.StatusOK, "<title>The app</title>"},
+		{"/healthz", http.StatusOK, "ok"},
+		{"/api/health", http.StatusOK, `"status":"ok"`},
+		{"/api/nothing-here", http.StatusNotFound, `"error"`},
+	} {
+		w := get(t, h, c.path, nil)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.says) {
+			t.Errorf("%s answered %d %q", c.path, w.Code, w.Body)
+		}
+		if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "connect-src 'self' https://kit.example;") ||
+			!strings.Contains(csp, "frame-ancestors "+web.RAKOrigin+";") || w.Header().Get("X-Frame-Options") != "" {
+			t.Errorf("%s's policy is %q", c.path, csp)
+		}
 	}
 }
 

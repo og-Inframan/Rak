@@ -34,6 +34,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -66,6 +68,10 @@ type Config struct {
 	// kit.AppKey of the project's slug, as RAK_KIT_KEY (docs/plans/kit.md).
 	KitURL       string
 	KitKeySecret []byte
+	// RAKOrigin is RAK's own origin (RAK_PUBLIC_URL's;
+	// config.DefaultPublicURL where empty), the one page a new repository's
+	// app lets frame it: RAK's live view shows the app as it is built.
+	RAKOrigin string
 
 	// Lease is how long a claim holds a build without a write (2 minutes).
 	Lease time.Duration
@@ -109,6 +115,11 @@ type Config struct {
 	KnativeReady  bool
 	PlanSyncEvery time.Duration
 	PlanSyncBatch int
+	// FreeDBInstall is the Postgres install every Free app's server shares,
+	// each with a database of its own (RAK_FREE_DB_INSTALL): a Free app given
+	// a server connects to it. Empty, a Free app is given no server, and a
+	// step that needs one is built as the frontend alone (server.go).
+	FreeDBInstall string
 
 	// Now and Sleep are the clock (time.Now, and a timer that ctx ends).
 	Now   func() time.Time
@@ -141,6 +152,9 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 	}
 	if cfg.KitURL == "" {
 		cfg.KitURL = config.DefaultKitPublicURL
+	}
+	if cfg.RAKOrigin = originOf(cfg.RAKOrigin); cfg.RAKOrigin == "" {
+		cfg.RAKOrigin = config.DefaultPublicURL
 	}
 	if cfg.Poll <= 0 {
 		cfg.Poll = 10 * time.Second
@@ -200,6 +214,15 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 		cfg.Log = slog.Default()
 	}
 	return &Engine{cfg: cfg, store: st, infra: p, github: gh}
+}
+
+// originOf is an address's scheme and host, "" where it has none.
+func originOf(address string) string {
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

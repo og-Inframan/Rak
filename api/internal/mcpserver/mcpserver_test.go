@@ -331,7 +331,12 @@ func TestProposeSpecsRefusals(t *testing.T) {
 		"not an object":    {[]string{"t"}, "not a JSON object"},
 		"no steps":         {with(map[string]any{"steps": nil}), "steps is required."},
 		"steps not a list": {with(map[string]any{"steps": "one"}), "steps must be a list."},
-		"one step":         {with(map[string]any{"steps": []any{step("a", "b")}}), "steps holds at least 2; this one holds 1."},
+		"no step":          {with(map[string]any{"steps": []any{}}), "steps holds at least 1; this one holds 0."},
+		"a backend of words": {with(map[string]any{"steps": []any{step("a", "b"), map[string]any{"title": "a", "description": "b", "backend": "yes"}}}),
+			"steps[1].backend must be true or false."},
+		// On Pro, step 1 is the frontend alone.
+		"step 1 on the server": {with(map[string]any{"steps": []any{map[string]any{"title": "a", "description": "b", "backend": true}, step("c", "d")}}),
+			"steps[0].backend is true, and on the customer's Pro plan step 1 is the frontend alone (backend false)"},
 		"seven steps": {with(map[string]any{"steps": []any{step("a", "b"), step("a", "b"), step("a", "b"), step("a", "b"),
 			step("a", "b"), step("a", "b"), step("a", "b")}}), "steps holds at most 6; this one holds 7."},
 		"a step not an object":    {with(map[string]any{"steps": []any{"a", step("a", "b")}}), "steps[0] must be an object."},

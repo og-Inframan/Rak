@@ -5,13 +5,19 @@ for, and Inframan runs it.
 
 ## How it is laid out
 
-- `frontend/`: the web app, React with Vite, served by nginx, which sends
-  `/api/` on to the backend. `npm ci`, then `npm test` and `npm run build`.
+The app is one service, `web`, at its public address.
+
+- `frontend/`: the web app, React with Vite. `npm ci`, then `npm test` and
+  `npm run build`. While the app has no server, `web` is this alone, served
+  by nginx (`frontend/Dockerfile`).
 - `backend/`: the API, Go with Postgres. `go vet ./...`, `go test ./...` and
-  `go build ./...`.
+  `go build ./...`. Once a step needs it, `web` is one server: this backend
+  with the frontend's build in it, serving `/api/` and the pages, built by
+  the `Dockerfile` at the repository's root. In development, `npm run dev` in
+  `frontend/` sends `/api` to `go run .` in `backend/`.
 - `inframan.yaml`: how Inframan runs the app: in its `__APP__` section the
-  `web` and `api` services and the `__APP__-db` database; in its
-  `__APP__-builder` section the builders.
+  `web` service, and its database once it has one; in its `__APP__-builder`
+  section the builders.
 
 ## About this repository
 
@@ -26,7 +32,7 @@ for, and Inframan runs it.
   `.rak/design-notes.md`, which the first step writes, is what of them the
   later steps follow.
 - `.rak/platform.md` is what the app runs on, and what its code must allow
-  for (more than one api at once, the database's connections). RAK writes it.
+  for (more than one copy of its server at once, the database's connections). RAK writes it.
 - `.rak/tc.sh` gives the builders Node and Go, which their runs do not have.
   RAK keeps it.
 - `inframan.yaml` is how Inframan runs the app, as two applications: the app

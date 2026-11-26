@@ -89,6 +89,9 @@ const labelMax = 63
 const (
 	VarKitURL = "RAK_KIT_URL" // RAK Kit's public address, an https origin
 	VarKitKey = "RAK_KIT_KEY" // the app's RAK Kit key, kit.AppKey of its slug
+	// VarRAKOrigin is RAK's own origin (RAK_PUBLIC_URL's), which may frame
+	// the app's pages: RAK's live view shows the app as it is built.
+	VarRAKOrigin = "RAK_ORIGIN"
 )
 
 var (
@@ -104,6 +107,18 @@ var (
 // a template file that names a placeholder no variable fills.
 func Render(app string, vars Vars) (map[string][]byte, error) {
 	return render(files, "files", app, vars)
+}
+
+// checkVar refuses a variable that is not a name, or a value a file could
+// not hold as it is.
+func checkVar(name, value string) error {
+	if !varNameRe.MatchString(name) || name == "APP" {
+		return fmt.Errorf("template: %q is not a variable's name", name)
+	}
+	if value == "" || strings.ContainsAny(value, "\"\\'`$") || strings.ContainsFunc(value, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return fmt.Errorf("template: %s is %q: a variable is one line with no quote, backslash, dollar or control character", name, value)
+	}
+	return nil
 }
 
 func render(fsys fs.FS, root, app string, vars Vars) (map[string][]byte, error) {
@@ -130,11 +145,8 @@ func render(fsys fs.FS, root, app string, vars Vars) (map[string][]byte, error) 
 	sort.Strings(names)
 	for _, name := range names {
 		value := vars[name]
-		if !varNameRe.MatchString(name) || name == "APP" {
-			return nil, fmt.Errorf("template: %q is not a variable's name", name)
-		}
-		if value == "" || strings.ContainsAny(value, "\"\\'`$") || strings.ContainsFunc(value, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-			return nil, fmt.Errorf("template: %s is %q: a variable is one line with no quote, backslash, dollar or control character", name, value)
+		if err := checkVar(name, value); err != nil {
+			return nil, err
 		}
 		fill = append(fill, "__"+name+"__", value)
 		known["__"+name+"__"] = true

@@ -7,7 +7,7 @@ import { ErrorState, Loading } from './States.jsx';
 //
 //   <Route path="/admin/*" element={<AdminGate><Admin /></AdminGate>} />
 //
-// It asks GET /api/admin/check how the admin page is entered, which the api's
+// It asks GET /api/admin/check how the admin page is entered, which the server's
 // settings choose (backend/internal/admin says how), and shows its content
 // only to someone who is in:
 //

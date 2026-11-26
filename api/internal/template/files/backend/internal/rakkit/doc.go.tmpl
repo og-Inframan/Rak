@@ -29,7 +29,7 @@
 // Call rakkit.Migrate(ctx, pool) at the start of the app's own migrations,
 // so users is there before a table that refers to it.
 //
-// Its settings come from the api service's environment, which RAK writes into
+// Its settings come from the web service's environment, which RAK writes into
 // inframan.yaml: RAK_KIT_URL and RAK_KIT_KEY (leave both as RAK wrote them),
 // and APP_PUBLIC_URL, optional, the app's own https origin. Without
 // RAK_KIT_URL or RAK_KIT_KEY (on a laptop, say) the app still runs, and
@@ -81,7 +81,7 @@
 // # The staff
 //
 // The admin page is internal/admin's, behind a PIN (no user) or behind the
-// staff's sign-in: this package's sign-in, held to the people the api's
+// staff's sign-in: this package's sign-in, held to the people web's
 // ADMIN_STAFF setting lists, Google emails and Indian mobile numbers
 // separated by commas, " (owner)" after an owner's:
 //

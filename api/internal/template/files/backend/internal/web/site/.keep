@@ -1,0 +1,3 @@
+The frontend's build goes here: the Dockerfile at the repository's root
+copies frontend/dist in before it builds the server, which embeds it. Keep
+this file, so the server builds before the frontend has been built.

@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/og-inframan/rak/api/internal/config"
 	"github.com/og-inframan/rak/api/internal/plans"
 )
 
@@ -140,8 +141,10 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 		t.Errorf("the plans' rates are %+v, not what RAK's inframan.yaml sets", d)
 	}
 	apiEnv := map[string]string{
-		"RAK_KNATIVE_READY": "true", "RAK_ADMIN_EMAILS": "", "RAK_FREE_DAY_CAP_RUPEES": "500",
+		"RAK_KNATIVE_READY": "true", "RAK_FREE_DB_INSTALL": "", "RAK_ADMIN_EMAILS": "", "RAK_FREE_DAY_CAP_RUPEES": "500",
 		"RAK_FREE_MONTH_CAP_RUPEES": "10000", "RAK_PLAN_SYNC_EVERY": "5m",
+		// The origin a new app lets frame its pages, where none is set.
+		"RAK_PUBLIC_URL": config.DefaultPublicURL,
 	}
 	for k, v := range rates {
 		apiEnv[k] = v
@@ -207,8 +210,10 @@ func TestTheLightPlannersInstructions(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"**one round of questions**, at most four", "**a plan of exactly one step**", "**three palettes, then exactly one design**",
-		"`rak_propose_spec` refuses more", "`rak_propose_design` refuses a second", "`rak_get_project`'s `plan`",
+		"**one round of questions**, at most four", "**a plan of one to six steps, of which their plan builds step 1**",
+		"**three palettes, then exactly one design**", "the later steps wait for Pro",
+		"`backend: true` only where that version must save what people send", "a few words each",
+		"`rak_propose_design` refuses a second", "`rak_get_project`'s `plan`",
 		"exactly one", "Something else", "`other: false`", "`keep_look: true`", "`edits`", "Build with this design",
 		"Never ask about technology", "Write in the customer's language",
 	} {
@@ -216,8 +221,18 @@ func TestTheLightPlannersInstructions(t *testing.T) {
 			t.Errorf("AGENT-lite.md does not say %q", want)
 		}
 	}
-	// Every plan it plans for is held to one step and one design by the
-	// tools, as it says.
+	// The planner plans the whole app, frontend first, step 1 the frontend
+	// alone, as RAK's tools hold it to.
+	fullWords := strings.Join(strings.Fields(full), " ")
+	for _, want := range []string{"`steps`: 1 to 6 steps, the whole app, frontend first", "and it is the frontend alone** (`backend: false`)",
+		"`rak_propose_spec` refuses a step 1 that needs it", "`backend: true` where it needs the server",
+		"every step `backend: false`, and never has a server or a database"} {
+		if !strings.Contains(fullWords, want) {
+			t.Errorf("AGENT.md does not say %q", want)
+		}
+	}
+	// Every plan it plans for builds one step and shows one design, as it
+	// says.
 	for _, p := range plans.All() {
 		if p.Agents == plans.AgentsLite && (p.MaxSteps != 1 || p.Designs != 1) {
 			t.Errorf("%s is planned by the light planner, but has %d steps and %d designs", p.Name, p.MaxSteps, p.Designs)

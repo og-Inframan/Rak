@@ -1,0 +1,7 @@
+# What the build of the app as one server leaves out: its context is the
+# repository's root.
+.git
+.toolchain
+**/node_modules
+frontend/dist
+backend/app
