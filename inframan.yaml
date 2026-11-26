@@ -45,9 +45,10 @@ services:
       # every plan's apps always on.
       RAK_KNATIVE_READY: "true"
       # The Postgres install every Free app's server shares, each app with a
-      # database and a login of its own. Empty, a Free app is its pages
-      # alone, with no server and no database.
-      RAK_FREE_DB_INSTALL: ""
+      # database and a login of its own: Prod's rak-free-apps, a basic
+      # PostgreSQL with a database for each application. Empty, a Free app
+      # is its pages alone, with no server and no database.
+      RAK_FREE_DB_INSTALL: "rak-free-apps"
       # The accounts that may use /admin, by email, comma-separated.
       RAK_ADMIN_EMAILS: ""
       # The most RAK spends on every Free account together, in rupees: a
