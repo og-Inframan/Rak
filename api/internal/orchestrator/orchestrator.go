@@ -121,13 +121,6 @@ type Config struct {
 	// step that needs one is built as the frontend alone (server.go).
 	FreeDBInstall string
 
-	// FirstLive is told, once a build of step 1 has gone live and its end is
-	// written, that the project's first version is live, with the spec it
-	// was built from: the Pro previews' runner (internal/previews), which
-	// returns at once and makes a Free project's previews in the background.
-	// Nil tells no one.
-	FirstLive func(projectID, specID string)
-
 	// Now and Sleep are the clock (time.Now, and a timer that ctx ends).
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error

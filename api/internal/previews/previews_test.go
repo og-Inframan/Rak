@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -177,6 +179,12 @@ func (r *rig) logged() string {
 // liveProject is a project of a customer on plan, built from a spec in
 // Sunrise (palette false: with none): its first version is live.
 func (r *rig) liveProject(email string, plan plans.ID, palette bool) (store.Project, store.Spec) {
+	return r.project(email, plan, palette, store.SpecWebApp, true)
+}
+
+// project is a project of a customer on plan, of a spec of kind, accepted,
+// in Sunrise where palette; live where live, else building.
+func (r *rig) project(email string, plan plans.ID, palette bool, kind store.SpecKind, live bool) (store.Project, store.Spec) {
 	r.t.Helper()
 	ctx := context.Background()
 	u, _ := r.st.UpsertGoogleUser(ctx, email, "Ana", "sub-"+email)
@@ -190,7 +198,7 @@ func (r *rig) liveProject(email string, plan plans.ID, palette bool) (store.Proj
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	sp, _ := r.st.ProposeSpec(ctx, p.ID, store.SpecWebApp, "Ana's Bakery", "Cakes, ordered online.", "# Ana's Bakery\n\nCakes.",
+	sp, _ := r.st.ProposeSpec(ctx, p.ID, kind, "Ana's Bakery", "Cakes, ordered online.", "# Ana's Bakery\n\nCakes.",
 		[]store.Step{{Title: "See the cakes", Description: "The home page."}})
 	if palette {
 		if _, err := r.st.ChooseSpecPalette(ctx, sp.ID, sunrise); err != nil {
@@ -198,6 +206,14 @@ func (r *rig) liveProject(email string, plan plans.ID, palette bool) (store.Proj
 		}
 	}
 	sp, _ = r.st.AcceptSpec(ctx, sp.ID)
+	p.Status = store.ProjectBuilding
+	if live {
+		p.Status, p.LiveURL = store.ProjectLive, "https://web-"+p.Slug+".example"
+	}
+	if err := r.st.UpdateProject(ctx, p); err != nil {
+		r.t.Fatal(err)
+	}
+	p, _ = r.st.Project(ctx, p.ID)
 	return p, sp
 }
 
@@ -213,18 +229,45 @@ func (r *rig) preview(projectID string) (store.ProPreview, bool) {
 	return pv, true
 }
 
-// A Free project going live is made its preview: a conversation of RAK's
-// own with the Pro planner, two designs in the palette it was built with,
-// kept locked, what it cost kept and logged; once, however often it is told.
-func TestAFreeProjectGoingLiveIsMadeItsPreviewOnce(t *testing.T) {
+func (r *rig) count() int {
+	r.t.Helper()
+	n, err := r.st.ProPreviewCount(context.Background())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return n
+}
+
+func canMake(t *testing.T, run *previews.Runner, p store.Project) bool {
+	t.Helper()
+	ok, err := run.CanMake(context.Background(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+// A preview is made when its customer asks for it: CanMake claims nothing;
+// Make claims it and answers it making, and in the background a conversation
+// of RAK's own with the Pro planner makes two designs in the palette the app
+// was built with, kept locked, what it cost kept and logged. Asked again, the
+// project is answered the preview it has.
+func TestAPreviewIsMadeWhenItsCustomerAsks(t *testing.T) {
 	r := newRig(t)
+	ctx := context.Background()
 	p, sp := r.liveProject("ana@bakery.example", plans.Free, true)
 	run := r.runner(100)
-	run.FirstLive(p.ID, sp.ID)
-	run.Wait()
+	if !canMake(t, run, p) || r.count() != 0 || len(r.planner.messages()) != 0 {
+		t.Fatalf("CanMake claimed or asked: %d previews, %d messages", r.count(), len(r.planner.messages()))
+	}
 
+	made, err := run.Make(ctx, p)
+	if err != nil || made.Status != store.PreviewMaking || made.Wanted != 2 || made.SpecID != sp.ID || len(made.Designs) != 0 {
+		t.Fatalf("made %+v, %v", made, err)
+	}
+	run.Wait()
 	pv, ok := r.preview(p.ID)
-	if !ok || pv.Status != store.PreviewReady || len(pv.Designs) != 2 || pv.SpecID != sp.ID || pv.Palette != sunrise ||
+	if !ok || pv.ID != made.ID || pv.Status != store.PreviewReady || len(pv.Designs) != 2 || pv.Palette != sunrise ||
 		pv.CostMicros != 412_000 || pv.Attempts != 1 {
 		t.Fatalf("the preview %v %+v", ok, pv)
 	}
@@ -239,76 +282,182 @@ func TestAFreeProjectGoingLiveIsMadeItsPreviewOnce(t *testing.T) {
 		t.Fatalf("the planner was sent %q", sent)
 	}
 	// Its conversation is no customer's.
-	if _, err := r.st.CurrentConversation(context.Background(), p.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := r.st.CurrentConversation(ctx, p.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the preview's conversation is the project's: %v", err)
 	}
-	if log := r.logged(); !strings.Contains(log, "cost_micros=412000") || !strings.Contains(log, "a Pro preview's conversation ended") {
+	if log := r.logged(); !strings.Contains(log, "cost_micros=412000") || !strings.Contains(log, "a Pro preview's conversation ended") ||
+		!strings.Contains(log, "making a Pro preview its customer asked for") {
 		t.Fatalf("logged %s", log)
 	}
 
-	// Told again (a fix of step 1 going live, a second replica): nothing more.
-	run.FirstLive(p.ID, sp.ID)
+	// Asked again (a second tap, a second tab): the preview it has, and
+	// nothing more.
+	again, err := run.Make(ctx, p)
 	run.Wait()
-	if again, _ := r.preview(p.ID); again.ID != pv.ID || len(r.planner.messages()) != 1 {
-		t.Fatalf("made again: %+v, sent %d", again, len(r.planner.messages()))
+	if err != nil || again.ID != pv.ID || again.Status != store.PreviewReady || len(r.planner.messages()) != 1 || r.count() != 1 {
+		t.Fatalf("made again: %+v %v, sent %d", again, err, len(r.planner.messages()))
+	}
+	if canMake(t, run, p) {
+		t.Fatal("a project with its preview can make another")
 	}
 }
 
-// Only Free projects built with a palette get one.
-func TestOnlyAFreeProjectBuiltInAPaletteGetsAPreview(t *testing.T) {
+// Only a live Free project built in a palette can ask: a paid one, one not
+// live yet and one built with no palette are refused, and nothing is claimed
+// or asked of the planner.
+func TestOnlyALiveFreeProjectBuiltInAPaletteCanAsk(t *testing.T) {
 	r := newRig(t)
+	ctx := context.Background()
 	run := r.runner(100)
-	pro, proSpec := r.liveProject("pro@salon.example", plans.Pro, true)
-	goLive, goLiveSpec := r.liveProject("live@clinic.example", plans.GoLive, true)
-	none, noneSpec := r.liveProject("none@shop.example", plans.Free, false)
-	run.FirstLive(pro.ID, proSpec.ID)
-	run.FirstLive(goLive.ID, goLiveSpec.ID)
-	run.FirstLive(none.ID, noneSpec.ID)
-	run.Wait()
-	for _, id := range []string{pro.ID, goLive.ID, none.ID} {
-		if _, ok := r.preview(id); ok {
-			t.Errorf("project %s got a preview", id)
+	pro, _ := r.liveProject("pro@salon.example", plans.Pro, true)
+	goLive, _ := r.liveProject("live@clinic.example", plans.GoLive, true)
+	none, _ := r.liveProject("none@shop.example", plans.Free, false)
+	building, _ := r.project("building@cafe.example", plans.Free, true, store.SpecWebApp, false)
+	for _, c := range []struct {
+		name string
+		p    store.Project
+		want *previews.Refusal
+	}{
+		{"Pro", pro, previews.RefusedPlan},
+		{"Go Live", goLive, previews.RefusedPlan},
+		{"no palette", none, previews.RefusedNoPalette},
+		{"not live", building, previews.RefusedNotLive},
+	} {
+		if canMake(t, run, c.p) {
+			t.Errorf("%s: can make", c.name)
+		}
+		_, err := run.Make(ctx, c.p)
+		var no *previews.Refusal
+		if !errors.As(err, &no) || no != c.want {
+			t.Errorf("%s: %v, not %v", c.name, err, c.want)
 		}
 	}
-	if n := len(r.planner.messages()); n != 0 {
+	run.Wait()
+	if r.count() != 0 || len(r.planner.messages()) != 0 {
+		t.Fatalf("%d previews claimed, the planner asked %d times", r.count(), len(r.planner.messages()))
+	}
+}
+
+// At most Projects projects get previews, every customer's together: past
+// it CanMake says no and Make refuses; 0 makes none and asks the planner
+// nothing.
+func TestTheCapOfProjectsHolds(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	run := r.runner(2)
+	var ps []store.Project
+	for i := 0; i < 3; i++ {
+		p, _ := r.liveProject(fmt.Sprintf("owner%d@example.com", i), plans.Free, true)
+		ps = append(ps, p)
+		if !canMake(t, run, p) {
+			t.Fatalf("project %d cannot make one with room", i)
+		}
+	}
+	for _, p := range ps[:2] {
+		if _, err := run.Make(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run.Wait()
+	if canMake(t, run, ps[2]) {
+		t.Fatal("the third can make one past the cap")
+	}
+	if _, err := run.Make(ctx, ps[2]); !errors.Is(err, previews.RefusedFull) {
+		t.Fatalf("past the cap: %v", err)
+	}
+	if _, ok := r.preview(ps[2].ID); ok || r.count() != 2 {
+		t.Fatalf("the third, past the cap, has one (%d)", r.count())
+	}
+
+	off := newRig(t)
+	p, _ := off.liveProject("ana@bakery.example", plans.Free, true)
+	stopped := off.runner(0)
+	if canMake(t, stopped, p) {
+		t.Fatal("a cap of 0 can make one")
+	}
+	if _, err := stopped.Make(ctx, p); !errors.Is(err, previews.RefusedFull) {
+		t.Fatalf("a cap of 0: %v", err)
+	}
+	stopped.RetryOnce(ctx)
+	stopped.Wait()
+	if _, ok := off.preview(p.ID); ok || len(off.planner.messages()) != 0 {
+		t.Fatalf("a cap of 0 made one, or asked the planner %d times", len(off.planner.messages()))
+	}
+}
+
+// Customers asking at once, two taps each, take no more places than the cap
+// has, and each project gets one preview at most.
+func TestCustomersAskingAtOnceHoldTheCap(t *testing.T) {
+	r := newRig(t)
+	run := r.runner(3)
+	var ps []store.Project
+	for i := 0; i < 8; i++ {
+		p, _ := r.liveProject(fmt.Sprintf("owner%d@example.com", i), plans.Free, true)
+		ps = append(ps, p)
+	}
+	var wg sync.WaitGroup
+	for _, p := range ps {
+		for tap := 0; tap < 2; tap++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _ = run.Make(context.Background(), p)
+			}()
+		}
+	}
+	wg.Wait()
+	run.Wait()
+	if n := r.count(); n != 3 {
+		t.Fatalf("%d previews under a cap of 3", n)
+	}
+	if n := len(r.planner.messages()); n != 3 {
 		t.Fatalf("the planner was asked %d times", n)
 	}
 }
 
-// At most Projects projects get previews, every customer's together; 0 makes
-// none, and asks the planner nothing.
-func TestTheCapOfProjectsHolds(t *testing.T) {
-	r := newRig(t)
-	run := r.runner(2)
-	var ids []string
-	for i := 0; i < 3; i++ {
-		p, sp := r.liveProject(fmt.Sprintf("owner%d@example.com", i), plans.Free, true)
-		ids = append(ids, p.ID)
-		run.FirstLive(p.ID, sp.ID)
-		run.Wait()
+// RAK's request names the one design guide the planner reads, by the spec's
+// kind, as a path of its knowledge, and forbids searching for anything; it
+// holds each design to 15,000 characters of HTML. Each guide is a file of
+// the planner's knowledge.
+func TestTheRequestNamesTheOneGuideAndForbidsSearching(t *testing.T) {
+	pv := store.ProPreview{Wanted: 2, Palette: sunrise}
+	for kind, guide := range map[store.SpecKind]string{
+		store.SpecWebApp:      "api/internal/template/files/.rak/skills/impeccable/reference/craft-floor.md",
+		"":                    "api/internal/template/files/.rak/skills/impeccable/reference/craft-floor.md",
+		store.SpecLandingPage: "api/internal/template/files/.rak/skills/landing-page-design/SKILL.md",
+	} {
+		if got := previews.Guide(kind); got != guide {
+			t.Errorf("%q: the guide is %s", kind, got)
+		}
+		req := previews.Request(pv, store.Spec{Kind: kind, Title: "Ana's Bakery"})
+		for _, want := range []string{"Call rak_get_project first", "read one design guide, once, and nothing else: " + guide,
+			"Do not glob, grep or list your knowledge, and read no other file", "at most 15,000 characters of HTML",
+			"rak_propose_design twice"} {
+			if !strings.Contains(req, want) {
+				t.Errorf("%q: the request lacks %q:\n%s", kind, want, req)
+			}
+		}
+		other := "landing-page-design"
+		if kind == store.SpecLandingPage {
+			other = "impeccable"
+		}
+		if strings.Contains(req, other) || strings.Count(req, ".md") != 1 {
+			t.Errorf("%q: the request names another guide:\n%s", kind, req)
+		}
+		if strings.Index(req, "rak_get_project") > strings.Index(req, guide) {
+			t.Errorf("%q: the guide comes before rak_get_project", kind)
+		}
+		if _, err := os.Stat(filepath.Join("..", "..", "..", guide)); err != nil {
+			t.Errorf("%q: the guide is not in the repository: %v", kind, err)
+		}
 	}
-	if _, ok := r.preview(ids[0]); !ok {
-		t.Fatal("the first has none")
+	// The guides are the Pro planner's knowledge.
+	manifest, err := os.ReadFile(filepath.Join("..", "..", "..", "inframan.yaml"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := r.preview(ids[1]); !ok {
-		t.Fatal("the second has none")
-	}
-	if _, ok := r.preview(ids[2]); ok {
-		t.Fatal("the third, past the cap, has one")
-	}
-	if !strings.Contains(r.logged(), "claim=capped") {
-		t.Fatalf("logged %s", r.logged())
-	}
-
-	off := newRig(t)
-	p, sp := off.liveProject("ana@bakery.example", plans.Free, true)
-	stopped := off.runner(0)
-	stopped.FirstLive(p.ID, sp.ID)
-	stopped.Wait()
-	stopped.RetryOnce(context.Background())
-	stopped.Wait()
-	if _, ok := off.preview(p.ID); ok || len(off.planner.messages()) != 0 {
-		t.Fatalf("a cap of 0 made one, or asked the planner %d times", len(off.planner.messages()))
+	if !strings.Contains(string(manifest), "- path: "+previews.Guides+"\n") {
+		t.Fatalf("inframan.yaml's planner does not know %s", previews.Guides)
 	}
 }
 
@@ -316,10 +465,12 @@ func TestTheCapOfProjectsHolds(t *testing.T) {
 // the designs the preview lacks; never a third time.
 func TestAPreviewThatEndsShortIsAskedAgainForWhatItLacks(t *testing.T) {
 	r := newRig(t)
-	p, sp := r.liveProject("ana@bakery.example", plans.Free, true)
+	p, _ := r.liveProject("ana@bakery.example", plans.Free, true)
 	run := r.runner(100)
 	r.planner.makes, r.planner.fail = 1, errors.New("planner: the answer ended before it was done")
-	run.FirstLive(p.ID, sp.ID)
+	if _, err := run.Make(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
 	run.Wait()
 	pv, _ := r.preview(p.ID)
 	if pv.Status != store.PreviewReady || len(pv.Designs) != 1 || pv.CostMicros != 0 {
@@ -354,10 +505,12 @@ func TestAPreviewThatEndsShortIsAskedAgainForWhatItLacks(t *testing.T) {
 // A preview whose project went Pro meanwhile is not asked again.
 func TestAPreviewOfAProjectGonePaidIsNotAskedAgain(t *testing.T) {
 	r := newRig(t)
-	p, sp := r.liveProject("ana@bakery.example", plans.Free, true)
+	p, _ := r.liveProject("ana@bakery.example", plans.Free, true)
 	run := r.runner(100)
 	r.planner.makes, r.planner.fail = 0, errors.New("planner: the planner could not be reached")
-	run.FirstLive(p.ID, sp.ID)
+	if _, err := run.Make(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
 	run.Wait()
 	if pv, _ := r.preview(p.ID); pv.Status != store.PreviewFailed {
 		t.Fatalf("failed %+v", pv)

@@ -45,16 +45,17 @@ export function GoProThanks({ product, plans = [] }) {
 /**
  * After a Free build, what the paid plans would build next and how it would
  * be better: the plan's later steps, each locked; or, for a plan of one step,
- * what Pro adds in general. Then, where RAK made the project a Pro preview
- * (GET /api/projects/:id/pro-preview), the designs Pro's planner drew of the
- * app, locked, each with Unlock with Pro; with none, nothing in their place.
+ * what Pro adds in general. Then the project's Pro preview
+ * (GET /api/projects/:id/pro-preview): the designs Pro's planner drew of the
+ * app, locked, each with Unlock with Pro; with none, a button that asks for
+ * it where the api says it can be made, else nothing in their place.
  * Then what Pro makes better, its price and Go Pro, and Go Live for an app
  * the owner wants always on with real phone sign-in. Every number is the
  * api's (GET /api/plans); nothing here repeats one.
  */
 export default function GoProNext({ project, spec, account, onPaid }) {
   const plans = usePlans();
-  const preview = useProPreview(project?.id);
+  const proPreview = useProPreview(project?.id);
   const [buying, setBuying] = useState(null);
   const [error, setError] = useState(null);
   const all = plans.data?.plans ?? [];
@@ -120,7 +121,7 @@ export default function GoProNext({ project, spec, account, onPaid }) {
         </p>
       )}
 
-      {project?.id ? <ProPreviewDesigns projectId={project.id} preview={preview} /> : null}
+      {project?.id ? <ProPreviewDesigns projectId={project.id} pro={proPreview} /> : null}
 
       {plans.error ? (
         <p className="muted small go-pro-quiet">

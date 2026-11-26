@@ -43,6 +43,8 @@ func (s *memStore) ProPreviewOf(context.Context, string) (store.ProPreview, erro
 	return store.ProPreview{}, store.ErrNotFound
 }
 
+func (s *memStore) ProPreviewCount(context.Context) (int, error) { return 0, nil }
+
 func (s *memStore) ProPreviewDesignHTML(context.Context, string, int) (string, error) {
 	return "", store.ErrNotFound
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/planner"
 	"github.com/og-inframan/rak/api/internal/plans"
+	"github.com/og-inframan/rak/api/internal/previews"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -137,6 +138,10 @@ type rig struct {
 	// plan is the plan each customer is put on as they sign in ("" leaves
 	// them on Free).
 	plan plans.ID
+	// previews is the Pro previews' runner, and previewPlanner the Pro
+	// planner it asks, where the rig has one (options.previews).
+	previews       *previews.Runner
+	previewPlanner *fakePlanner
 }
 
 type options struct {
@@ -153,7 +158,13 @@ type options struct {
 	freeMonthCapPaise int64
 	// notify is what the web API offers of notifications.
 	notify NotifyConfig
+	// previews gives the rig a Pro previews' runner of this cap
+	// (Config.ProPreviews); nil gives it none.
+	previews *int
 }
+
+// capOf is a cap of Pro previews, for options.previews.
+func capOf(n int) *int { return &n }
 
 func newRig(t *testing.T, o options) *rig {
 	t.Helper()
@@ -171,11 +182,20 @@ func newRig(t *testing.T, o options) *rig {
 		lite = &fakePlanner{prefix: "LITE"}
 		cfg.LitePlanner = lite
 	}
+	var pro *previews.Runner
+	var proPlanner *fakePlanner
+	if o.previews != nil {
+		proPlanner = &fakePlanner{prefix: "PREVIEW"}
+		pro = previews.New(previews.Config{Projects: *o.previews, Now: o.now}, st, proPlanner)
+		cfg.ProPreviews = pro
+		t.Cleanup(pro.Wait) // before the store's: its conversations write to it
+	}
 	au := auth.New(auth.Config{PublicURL: "https://rak.example", DevLogin: true}, st)
 	h := New(cfg, st, pl, au)
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
-	return &rig{t: t, store: st, pg: pg, planner: pl, lite: lite, srv: srv, plan: o.plan}
+	return &rig{t: t, store: st, pg: pg, planner: pl, lite: lite, srv: srv, plan: o.plan, previews: pro,
+		previewPlanner: proPlanner}
 }
 
 // customer is a signed-in browser.

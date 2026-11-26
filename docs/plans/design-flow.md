@@ -318,23 +318,34 @@ with **Open your app**. A conversation started again is seeded with them as
 ## Pro previews
 
 On Free the design step shows one design. Once a Free project's first
-version is live, RAK shows its customer what Pro would make of it: two
-designs of the app's home screen by the Pro planner, in the palette and spec
-it was built with, shown **locked** in "What Go Pro builds next". The design
-step itself is as it was.
+version is live, RAK offers its customer a look at what Pro would make of
+it: two designs of the app's home screen by the Pro planner, in the palette
+and spec it was built with, shown **locked** in "What Go Pro builds next".
+They are made only when the customer asks. The design step itself is as it
+was.
 
-- **The trigger.** As a build of step 1 (an initial build, or a fix of one)
-  goes live and its end is written, the orchestrator tells the previews'
-  runner (`internal/previews`, `Config.FirstLive`), which returns at once.
-  For a project whose owner is on Free, built from a spec with a palette, it
-  claims the project's preview and makes it in the background. A change, a
-  later step or a project already live makes none.
+- **The trigger: the customer asks.** "What Go Pro builds next" shows **See
+  what Pro would design for your app** where `GET
+  /api/projects/:id/pro-preview` says `can_make`: the project has no
+  preview, its owner is on Free, it is live (`live` or `changing`, with its
+  address), it was built from an accepted spec with a palette, and RAK's
+  cap has room (`ProPreviewCount`). The tap is `POST
+  /api/projects/:id/pro-preview`: the runner (`internal/previews`,
+  `Runner.Make`) checks the same again, claims the project's preview and
+  makes it in the background, answering it `making`; the web app shows a
+  placeholder for each design and reads it again every 6 seconds until it
+  is made. A project that has its preview is answered it as it is. One
+  that cannot have one is refused 409: `not_on_free`, `not_live`,
+  `no_palette` or `pro_previews_full`. Going live makes none: until
+  2026-11-26 every Free project's first version going live made one, and
+  most were never seen.
 - **Once a project, 100 projects in all.** `store.ClaimProPreview` is one
   transaction under one advisory lock: a project with a preview keeps it;
   else, while fewer than `RAK_PRO_PREVIEW_PROJECTS` projects (100) have one,
   one is made (`pro_previews`, migration 0013, a row a project); else none.
-  Two projects going live at once never both take the last place. `0` makes
-  none: the kill switch. A preview already made is still shown.
+  Two customers asking at once never both take the last place. `0` makes
+  none and offers none: the kill switch. A preview already made is still
+  shown.
 - **A conversation of RAK's own.** The runner starts a conversation with the
   Pro planner (`PLANNER_URL`), records it as the preview's
   (`SetProPreviewConversation`) before sending it anything, and sends "RAK
@@ -346,24 +357,43 @@ step itself is as it was.
   preview's (`AddProPreviewDesign`, `DesignCard.Preview` `pro`), two at
   most; every other tool is refused. Nothing of it is a message of the
   customer's: their planner never counts it, reads it or is seeded with it.
+- **One guide, named.** The request names the one design guide to read, by
+  its path in the planner's knowledge (`previews.Guide`): Impeccable's
+  `reference/craft-floor.md` for a web app, the landing-page-design
+  `SKILL.md` for a landing page. It says to read it once, after
+  `rak_get_project`, and to glob, grep and list nothing; `planner/AGENT.md`'s
+  preview section says the same. The first preview, before this, searched
+  its knowledge six times and read two files on the way.
+- **15,000 characters a design.** A preview's design is at most 15,000
+  characters of HTML (`store.MaxPreviewDesignHTML`), half a customer's
+  (`mcpserver.MaxDesignHTML`, 30,000): it is shown, never built from.
+  `propose_design` in a preview's conversation refuses a longer one, saying
+  how long it was and to make it shorter; the request, `get_project`'s note
+  and `AGENT.md` say the limit.
 - **Cost.** The conversation's `done` cost is logged and kept on the preview
-  (`cost_micros`): RAK's, never the customer's credits. About $0.40 to $0.80
-  a project at the Pro planner's prices.
+  (`cost_micros`): RAK's, never the customer's credits. The first, on
+  2026-11-26, cost $0.50 in nine requests (`get_project`, six searches and
+  two reads of its knowledge, two designs); with the guide named and the
+  limit, it is to be `get_project`, one read and two designs.
 - **Lost conversations.** One that ends short, or makes nothing for
   `store.PreviewStale` (20 minutes: its process stopped), is asked once more
   for the designs it lacks (`RetryProPreview`, every 5 minutes), while its
   project is on Free; meanwhile it is shown with what it has.
-- **Web API.** `GET /api/projects/:id/pro-preview` is `{"preview": null}` or
-  `{"preview": {status, wanted, palette, designs: [{index, name, idea,
-  palette, preview: "pro", locked: true, has_html}]}}`; `GET
-  /api/projects/:id/pro-preview/designs/:n` is a design's page, served as a
-  design card's is. `POST /api/projects/:id/build` refuses a design card
-  marked `preview` (403 `pro_preview`): a preview is never built with.
+- **Web API.** `GET /api/projects/:id/pro-preview` is `{"preview": null,
+  "can_make": …}` or `{"preview": {status, wanted, palette, designs:
+  [{index, name, idea, palette, preview: "pro", locked: true, has_html}]},
+  "can_make": false}`, and makes nothing; `POST` the same path makes it, as
+  above; `GET /api/projects/:id/pro-preview/designs/:n` is a design's page,
+  served as a design card's is. `POST /api/projects/:id/build` refuses a
+  design card marked `preview` (403 `pro_preview`): a preview is never
+  built with.
 - **Web.** "What Go Pro builds next" shows the preview's designs whole, in a
   phone frame that takes no pointer and no focus, each with a Pro badge and
   **Unlock with Pro** (to `/account`, where plans are bought), and **View
   larger** (the design at full height, still taking nothing); while they are
-  made, two placeholders. A project with no preview shows the card as it was.
+  made, two placeholders. A project with no preview shows the button where
+  one can be made, and otherwise the card as it was; a refusal is said in
+  place of the button.
 
 ## What is measured before the pitch is made
 

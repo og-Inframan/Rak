@@ -77,6 +77,9 @@ type Config struct {
 	// PreviewClient is what asks a live app whether RAK's page may frame
 	// it (a 5 s time-out where nil).
 	PreviewClient *http.Client
+	// ProPreviews makes a project's Pro preview when its customer asks for
+	// it (internal/previews.Runner); nil makes none, and offers none.
+	ProPreviews ProPreviews
 
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -150,6 +153,7 @@ func (s *Server) routes() {
 	m.Handle("POST /api/projects/{id}/messages", user(s.ownProject(s.handlePostMessage)))
 	m.Handle("GET /api/projects/{id}/designs/{messageId}", user(s.ownProject(s.handleDesign)))
 	m.Handle("GET /api/projects/{id}/pro-preview", user(s.ownProject(s.handleProPreview)))
+	m.Handle("POST /api/projects/{id}/pro-preview", user(s.ownProject(s.handleMakeProPreview)))
 	m.Handle("GET /api/projects/{id}/pro-preview/designs/{n}", user(s.ownProject(s.handleProPreviewDesign)))
 	m.Handle("POST /api/projects/{id}/build", user(s.ownProject(s.handleBuild)))
 	m.Handle("POST /api/projects/{id}/changes/{changeId}/accept", user(s.ownProject(s.handleAcceptChange)))

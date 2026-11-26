@@ -14,7 +14,7 @@ import (
 // pro_previews (migration 0013).
 
 // previewLock is the advisory lock every claim of a preview holds, so the
-// cap's count and the claim are one: two projects going live at once never
+// cap's count and the claim are one: two customers asking at once never
 // both take the last place.
 const previewLock int64 = 0x72616b5f70726576 // "rak_prev"
 
@@ -209,6 +209,15 @@ func (p *Postgres) ProPreviewOf(ctx context.Context, projectID string) (ProPrevi
 		return ProPreview{}, ErrNotFound
 	}
 	return scanPreview(p.pool.QueryRow(ctx, "SELECT "+previewCols+" FROM pro_previews WHERE project_id = $1", projectID))
+}
+
+// ProPreviewCount is how many projects have a preview.
+func (p *Postgres) ProPreviewCount(ctx context.Context) (int, error) {
+	var n int
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM pro_previews`).Scan(&n); err != nil {
+		return 0, mapErr(err)
+	}
+	return n, nil
 }
 
 func (p *Postgres) ProPreviewDesignHTML(ctx context.Context, projectID string, index int) (string, error) {

@@ -140,6 +140,12 @@
   margin: 0 -6px;
 }
 
+/* Before there are any: the button that asks Pro's planner for them. */
+.go-pro-ask .btn {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
 .go-pro-designs .drow-list {
   padding: 10px 6px 14px;
   scroll-padding: 0 6px;

@@ -125,6 +125,60 @@ func TestAPreviewsDesignIsCheckedAsAnyDesign(t *testing.T) {
 	}
 }
 
+// designOfLength is goodDesign padded to n characters, still a design the
+// checks keep.
+func designOfLength(t *testing.T, n int) string {
+	t.Helper()
+	pad := n - len(goodDesign) - len("<p></p>")
+	if pad < 0 {
+		t.Fatalf("%d is shorter than the design", n)
+	}
+	page := strings.Replace(goodDesign, "<main>", "<main><p>"+strings.Repeat("a", pad)+"</p>", 1)
+	if len(page) != n {
+		t.Fatalf("padded to %d, not %d", len(page), n)
+	}
+	return page
+}
+
+// A preview's design is held to 15,000 characters of HTML, the refusal
+// saying so and to make it shorter; a customer's design still takes up to
+// 30,000.
+func TestAPreviewsDesignIsHeldToFifteenThousandCharacters(t *testing.T) {
+	f, _, _ := previewFixture(t)
+	ctx := context.Background()
+	long := designArg("Long")
+	long["html"] = designOfLength(t, store.MaxPreviewDesignHTML+1)
+	text, isErr, _ := toolResult(t, f.post(t, call("propose_design", long), asPreview()))
+	if !isErr || text != PreviewTooLong(store.MaxPreviewDesignHTML+1) ||
+		!strings.Contains(text, "at most 15,000 characters of HTML; this one is 15,001") || !strings.Contains(text, "Make it shorter") {
+		t.Fatalf("a preview's design past 15,000: %v %q", isErr, text)
+	}
+	if got := must(f.st.ProPreviewOf(ctx, f.project.ID)); len(got.Designs) != 0 {
+		t.Fatalf("kept %+v", got.Designs)
+	}
+	whole := designArg("Just right")
+	whole["html"] = designOfLength(t, store.MaxPreviewDesignHTML)
+	if text, isErr, res := toolResult(t, f.post(t, call("propose_design", whole), asPreview())); isErr || res["designs_kept"] != 1.0 {
+		t.Fatalf("a preview's design of 15,000: %v %q", isErr, text)
+	}
+	// get_project says the limit too.
+	_, _, res := toolResult(t, f.post(t, call("get_project", nil), asPreview()))
+	if note := res["preview"].(map[string]any)["note"].(string); !strings.Contains(note, "at most 15,000 characters of HTML") ||
+		!strings.Contains(note, "search for nothing") {
+		t.Fatalf("the note %q", note)
+	}
+
+	// The customer's own design of 25,000 is kept: theirs is held to 30,000.
+	own := designArg("Search first")
+	own["html"] = designOfLength(t, 25000)
+	if text, isErr, res := toolResult(t, f.post(t, call("propose_design", own), nil)); isErr || res["designs_shown"] != 1.0 {
+		t.Fatalf("the customer's design of 25,000: %v %q", isErr, text)
+	}
+	if MaxDesignHTML != 30000 || store.MaxPreviewDesignHTML != 15000 {
+		t.Fatalf("the limits are %d and %d", MaxDesignHTML, store.MaxPreviewDesignHTML)
+	}
+}
+
 // Every tool but get_project and propose_design is refused in a preview's
 // conversation: it asks nothing and proposes nothing.
 func TestAPreviewsConversationIsRefusedEveryOtherTool(t *testing.T) {
