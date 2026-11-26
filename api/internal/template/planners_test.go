@@ -140,7 +140,7 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 		t.Errorf("the plans' rates are %+v, not what RAK's inframan.yaml sets", d)
 	}
 	apiEnv := map[string]string{
-		"RAK_KNATIVE_READY": "false", "RAK_ADMIN_EMAILS": "", "RAK_FREE_DAY_CAP_RUPEES": "500",
+		"RAK_KNATIVE_READY": "true", "RAK_ADMIN_EMAILS": "", "RAK_FREE_DAY_CAP_RUPEES": "500",
 		"RAK_FREE_MONTH_CAP_RUPEES": "10000", "RAK_PLAN_SYNC_EVERY": "5m",
 	}
 	for k, v := range rates {

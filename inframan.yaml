@@ -27,7 +27,7 @@ services:
     scaling: {type: "off", min_replicas: 2}
     resources: {cpu_request: "20m", memory_request: "64Mi", cpu_limit: "500m", memory_limit: "256Mi"}
     network:
-      readiness_probe: {path: /healthz}
+      readiness_probe: {path: /readyz}   # ready once its database is open
       liveness_probe: {path: /healthz}
     build: {method: docker, dockerfile: ./Dockerfile}
     env:
@@ -98,7 +98,7 @@ services:
     scaling: {type: "off", min_replicas: 2}
     resources: {cpu_request: "10m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "128Mi"}
     network:
-      readiness_probe: {path: /healthz}
+      readiness_probe: {path: /readyz}   # ready once its database is open
       liveness_probe: {path: /healthz}
     build: {method: docker, dockerfile: ./Dockerfile}
     connections:
@@ -124,7 +124,7 @@ services:
     # megapixels alone takes most of that.
     resources: {cpu_request: "20m", memory_request: "128Mi", cpu_limit: "1", memory_limit: "1Gi"}
     network:
-      readiness_probe: {path: /healthz}
+      readiness_probe: {path: /readyz}   # ready once its database is open
       liveness_probe: {path: /healthz}
     build: {method: docker, dockerfile: ./Dockerfile}
     env:
