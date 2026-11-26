@@ -230,3 +230,46 @@ func TestRunPlanSyncLooksEveryPeriod(t *testing.T) {
 		t.Fatalf("slept %v, shape %q", slept, e.appliedShape(p.ID))
 	}
 }
+
+// A Free app with a database of its own is moved to the shared one, once;
+// a paid plan's app, and every app while no shared install is set, is not.
+func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
+	e := newBareEnv(t)
+	ctx := context.Background()
+	own := func(slug string) string {
+		return "version: v1\napplication: " + slug + "\nappstore:\n  " + slug + "-db: {app: postgres}\nservices:\n  api:\n    type: web\n    connections:\n      DATABASE_URL: postgres/" + slug + "-db   # its own\n"
+	}
+	free := e.repoProject("Florist", plans.Free, "", "")
+	pro := e.repoProject("Garage", plans.Pro, "", "")
+	for _, p := range []store.Project{free, pro} {
+		if _, err := e.gh.PutFiles(ctx, p.RepoFullName, "main", map[string][]byte{"inframan.yaml": []byte(own(p.Slug))}, "RAK: the template"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	done := map[string]bool{}
+	if n, err := e.engine("w1").MoveFreeDatabases(ctx, done); err != nil || n != 0 {
+		t.Fatalf("with no shared install: %d %v", n, err)
+	}
+
+	c := e.config("w1")
+	c.FreeDBInstall = "rak-free-db"
+	eng := New(c, e.st, e.pf, e.gh)
+	commits := e.gh.commits
+	if n, err := eng.MoveFreeDatabases(ctx, done); err != nil || n != 1 {
+		t.Fatalf("moved %d, %v", n, err)
+	}
+	want := strings.Replace(own(free.Slug), "postgres/"+free.Slug+"-db   #", "postgres/rak-free-db   #", 1)
+	if got := e.gh.file(free.RepoFullName, "inframan.yaml"); got != want {
+		t.Fatalf("Free's file:\n%s", got)
+	}
+	if got := e.gh.file(pro.RepoFullName, "inframan.yaml"); got != own(pro.Slug) {
+		t.Fatalf("Pro's file was changed:\n%s", got)
+	}
+	if e.gh.commits != commits+1 || e.gh.messages[len(e.gh.messages)-1] != "RAK: the Free plan's shared database" {
+		t.Fatalf("%d commits, %q", e.gh.commits-commits, e.gh.messages[len(e.gh.messages)-1])
+	}
+	if n, err := eng.MoveFreeDatabases(ctx, map[string]bool{}); err != nil || n != 0 {
+		t.Fatalf("again: %d %v", n, err)
+	}
+}
