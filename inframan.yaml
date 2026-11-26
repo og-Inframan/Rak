@@ -251,6 +251,35 @@ services:
     # One replica, as the planner's.
     scaling: {type: "off", min_replicas: 1}
 
+  # RAK's own builder (builder/AGENT.md): an on-demand agent that changes
+  # this repository. A person runs it from Inframan's console with an input
+  # such as "add X" or "fix Y"; it works on og-Inframan/Rak, tests what it
+  # touched, and opens a pull request, which the person reviews and merges.
+  # No trigger starts it, and nothing waits for approval: the person reads
+  # the pull request. Its toolchain is builder/tc.sh, which downloads Node
+  # and Go into its workspace, from the hosts below.
+  builder:
+    type: agent
+    agent:
+      run: on_demand
+      instructions: builder/AGENT.md
+      model: openrouter/deepseek/deepseek-v4-pro-0813
+      tools: [read, grep, glob, edit, write, bash, todo]
+      repository: true
+      inframan: none
+      egress:
+        - unofficial-builds.nodejs.org   # Node, downloaded into the workspace for the run
+        - dl.google.com                  # Go, likewise
+        - registry.npmjs.org             # npm packages
+        - proxy.golang.org               # Go modules
+        - sum.golang.org
+        - storage.googleapis.com
+      budget: {run: "$3", month: "$60"}
+      timeout_minutes: 60
+      max_turns: 200
+    # A Go build and its tests, as the template's builders run them.
+    resources: {cpu_request: "500m", memory_request: "1Gi", memory_limit: "3Gi"}
+
   # RAK's web app (rak/web): React behind nginx, which proxies /api/ to the
   # api unchanged.
   web:
