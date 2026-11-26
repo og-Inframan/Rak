@@ -118,9 +118,27 @@ type Run struct {
 // output).
 type RunEvent struct {
 	N    int    `json:"n"`
-	Kind string `json:"kind"` // text, tool, note
+	Kind string `json:"kind"` // text, tool, note, result
 	Text string `json:"text"`
+	// At is when the run did it; zero where the platform did not say.
+	At time.Time `json:"at,omitempty"`
+	// ToolID pairs a tool call with its result.
+	ToolID string `json:"tool_id,omitempty"`
+	// Says is what the builder said a tool call is for, in its own few
+	// words: a command's description, the task its task list marks in
+	// progress. "" for none.
+	Says string `json:"says,omitempty"`
+	// Outcome is, for a result (Kind "result", Text ""), how the test or
+	// build it answered came out: OutcomePassed, OutcomeFailed, or "" where
+	// its output does not say. The output itself is never kept.
+	Outcome string `json:"outcome,omitempty"`
 }
+
+// A result's outcome, read from its output.
+const (
+	OutcomePassed = "passed"
+	OutcomeFailed = "failed"
+)
 
 // ReleaseStatus is a release's state: pending, running, succeeded or failed.
 type Release struct {

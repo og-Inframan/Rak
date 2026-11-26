@@ -421,11 +421,14 @@ func (a prAnswer) pullRequest() PullRequest {
 }
 
 type runEventAnswer struct {
-	Seq   int64  `json:"seq"`
-	Kind  string `json:"kind"`
-	Text  string `json:"text"`
-	Tool  string `json:"tool"`
-	Input string `json:"input"`
+	Seq     int64     `json:"seq"`
+	At      time.Time `json:"at"`
+	Kind    string    `json:"kind"`
+	Text    string    `json:"text"`
+	Tool    string    `json:"tool"`
+	ToolID  string    `json:"tool_id"`
+	Input   string    `json:"input"`
+	IsError bool      `json:"is_error"`
 }
 
 func (r runAnswer) run() Run {
@@ -586,10 +589,11 @@ func (p *sdkPlatform) FindRun(ctx context.Context, serviceID, marker string) (Ru
 }
 
 // RunEvents is a page of the run's transcript from offset: its words, tool
-// calls and notes. A tool call is its tool's name and what it was about (a
-// path, a command's first line, a pattern), never its input whole or its
-// output; what tools answered and the run's prompt are left out, but counted
-// in the offset.
+// calls, notes and results. A tool call is its tool's name and what it was
+// about (a path, a command's first line, a pattern), with what the builder
+// said it is for (Says), never its input whole or its output; a result is its
+// call's ID and how a test or build came out (Outcome), never what it said;
+// the run's prompt is left out, but counted in the offset.
 func (p *sdkPlatform) RunEvents(ctx context.Context, runID string, offset int) ([]RunEvent, int, error) {
 	r, err := p.runDetail(ctx, runID, 200, offset)
 	if err != nil {
@@ -603,13 +607,23 @@ func (p *sdkPlatform) RunEvents(ctx context.Context, runID string, offset int) (
 	for _, e := range r.Events {
 		switch e.Kind {
 		case "text", "note":
-			out = append(out, RunEvent{N: int(e.Seq), Kind: e.Kind, Text: e.Text})
+			out = append(out, RunEvent{N: int(e.Seq), Kind: e.Kind, Text: e.Text, At: e.At})
 		case "tool":
 			text := e.Tool
 			if s := toolSubject(e.Tool, e.Input); s != "" {
 				text += " " + s
 			}
-			out = append(out, RunEvent{N: int(e.Seq), Kind: "tool", Text: text})
+			out = append(out, RunEvent{N: int(e.Seq), Kind: "tool", Text: text, At: e.At,
+				ToolID: e.ToolID, Says: toolSays(e.Tool, e.Input)})
+		case "tool_result":
+			if e.ToolID == "" {
+				continue
+			}
+			outcome := ""
+			if !e.IsError {
+				outcome = judgeOutput(e.Text)
+			}
+			out = append(out, RunEvent{N: int(e.Seq), Kind: "result", At: e.At, ToolID: e.ToolID, Outcome: outcome})
 		}
 	}
 	return out, next, nil

@@ -1,0 +1,396 @@
+/* The live view of a build (docs/plans/live-build.md, R2): the app in a
+   phone, held up beside what the builder does now, a line at a time. The
+   phone is what is being shown to you, so it alone has a pool of light when
+   a step goes live; the feed is a working surface and sits level. Nothing
+   here changes size as it goes: lines grow in at the bottom of a window of
+   fixed height and fade out at its top. */
+
+/* --- How far through the plan, and how long is left ------------------------ */
+
+.lb-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  min-height: 24px;
+  margin-top: -4px;
+}
+
+.lb-steps {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lb-steps-bar {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 4px;
+}
+
+/* A step is a short wire: lit amber once live, glowing while it is made. */
+.lb-step {
+  position: relative;
+  width: 22px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--wire);
+}
+
+.lb-step.is-live {
+  background: var(--accent);
+}
+
+.lb-step.is-building {
+  background: var(--accent-line);
+  overflow: hidden;
+}
+
+/* At rest (and under reduced motion) half lit; breathing while it plays. */
+.lb-step.is-building::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  opacity: 0.55;
+  animation: lb-breathe 2.4s ease-in-out infinite;
+}
+
+.lb-steps-words {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.lb-left {
+  font-size: 13.5px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- The view: the phone beside the feed, stacked where it is narrow --------- */
+
+.lb-view {
+  container: lbview / inline-size;
+}
+
+.lb-view-in {
+  --lb-scale: 0.3846; /* a 390 x 844 screen at 150 px wide */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 16px;
+}
+
+@container lbview (min-width: 340px) {
+  .lb-view-in {
+    --lb-scale: 0.3385; /* 132 px wide */
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: stretch;
+    align-items: start;
+    gap: 18px;
+  }
+
+  .lb-view-in .lb-feed {
+    height: calc(844px * var(--lb-scale));
+  }
+}
+
+@container lbview (min-width: 520px) {
+  .lb-view-in {
+    --lb-scale: 0.4103; /* 160 px wide */
+    gap: 24px;
+  }
+}
+
+.lb-view.is-past .lb-view-in {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+}
+
+.lb-view.is-past .lb-feed {
+  height: 132px;
+}
+
+/* --- The phone ------------------------------------------------------------- */
+
+.lb-preview {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lb-phone {
+  position: relative;
+  flex: none;
+}
+
+.lb-screen {
+  position: relative;
+  width: calc(390px * var(--lb-scale) + 2px);
+  height: calc(844px * var(--lb-scale) + 2px);
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 22px;
+  background: var(--surface-2);
+  box-shadow: 0 0 0 4px var(--bg-raised), var(--shadow-md);
+  transition: box-shadow var(--t-4) var(--ease);
+}
+
+/* A step just went live: a warm pool beneath what is held up. */
+.lb-preview.has-moment .lb-screen {
+  box-shadow: 0 0 0 4px var(--bg-raised), var(--shadow-md), var(--lit);
+}
+
+.lb-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 390px;
+  height: 844px;
+  border: 0;
+  background: #fff;
+  transform: scale(var(--lb-scale));
+  transform-origin: 0 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--t-4) var(--ease);
+}
+
+.lb-frame.is-loaded {
+  opacity: 1;
+}
+
+.lb-screen-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+
+.lb-moment-slot {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  width: max-content;
+  max-width: calc(100% + 44px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.lb-moment {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px 7px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  animation: lb-moment-in var(--t-4) var(--ease) both;
+}
+
+.lb-moment-bulb {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bulb);
+  box-shadow: 0 0 10px var(--glow);
+}
+
+.lb-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: 8px;
+  max-width: calc(390px * var(--lb-scale) + 40px);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text-3);
+  text-align: center;
+}
+
+.lb-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  font-weight: 650;
+  color: var(--accent-ink);
+}
+
+/* --- The feed -------------------------------------------------------------- */
+
+.lb-feed {
+  position: relative;
+  width: 100%;
+  height: 168px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  /* What it did before fades out above. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 46%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 46%);
+}
+
+.lb-feed-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* A new line grows in from nothing, so the lines above glide up. */
+.lb-line {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.lb-line.is-new {
+  animation: lb-grow var(--t-3) var(--ease) both;
+}
+
+.lb-line-in {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+  padding: 4px 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text-3);
+}
+
+.lb-line.is-new .lb-line-in {
+  animation: lb-settle var(--t-4) var(--ease) both;
+}
+
+.lb-line-dot {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+.lb-line-dot::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--wire);
+}
+
+.lb-line-words {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lb-line:last-child .lb-line-in,
+.lb-line:nth-last-child(2) .lb-line-in {
+  color: var(--text-2);
+}
+
+/* A test or build that came out right: a lit dot with its tick. */
+.lb-line.is-done .lb-line-dot {
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.lb-line.is-done .lb-line-dot::before {
+  content: none;
+}
+
+.lb-line.is-done .lb-line-dot .icon {
+  stroke-width: 3;
+}
+
+/* The thing being done now: its bulb lit, breathing. */
+.lb-line.is-now .lb-line-in {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.lb-line.is-now:not(.is-done) .lb-line-dot::before {
+  background: var(--bulb);
+  box-shadow: 0 0 8px var(--glow);
+  animation: lb-pulse 1.8s ease-out infinite;
+}
+
+.lb-line.is-stage .lb-line-in {
+  color: var(--accent-soft-text);
+}
+
+@keyframes lb-grow {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+
+@keyframes lb-settle {
+  from {
+    transform: translateY(8px);
+    filter: blur(4px);
+  }
+}
+
+@keyframes lb-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--glow);
+  }
+  100% {
+    box-shadow: 0 0 0 7px rgba(255, 181, 71, 0);
+  }
+}
+
+@keyframes lb-breathe {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes lb-moment-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+    filter: blur(4px);
+  }
+}
+
+/* Under reduced motion every line is simply there, the pulses are still
+   (app.css stops every animation at its last frame), and the frames swap at
+   once. */
+@media (prefers-reduced-motion: reduce) {
+  .lb-frame,
+  .lb-screen {
+    transition: none;
+  }
+}

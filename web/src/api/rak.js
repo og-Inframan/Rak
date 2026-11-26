@@ -109,10 +109,27 @@ export function designURL(projectId, messageId) {
   return `/api/projects/${p(projectId)}/designs/${p(messageId)}`;
 }
 
-/** @returns {Promise<{build: object, events: object[]}>} */
-export async function getBuildEvents(projectId, buildId, after = 0) {
-  const body = await request(`/api/projects/${p(projectId)}/builds/${p(buildId)}/events?after=${encodeURIComponent(after)}`);
-  return { build: body?.build, events: Array.isArray(body?.events) ? body.events : [] };
+/**
+ * A build's events after an event (its ID), and its live view: the lines of
+ * its live feed after `activityAfter` (the newest of them where none is
+ * named), each {id, at, step, words, done}; how long a step takes here
+ * (pace: {step_seconds, step_started_at}, either absent where not known);
+ * the project's live address, and whether the app there lets this page show
+ * it in a frame.
+ * @returns {Promise<{build: object, events: object[], activity: object[], pace: object, liveURL: string, liveFrame: boolean}>}
+ */
+export async function getBuildEvents(projectId, buildId, after = 0, { activityAfter = 0 } = {}) {
+  const q = new URLSearchParams({ after: String(after) });
+  if (Number(activityAfter) > 0) q.set('activity_after', String(activityAfter));
+  const body = await request(`/api/projects/${p(projectId)}/builds/${p(buildId)}/events?${q}`);
+  return {
+    build: body?.build,
+    events: Array.isArray(body?.events) ? body.events : [],
+    activity: Array.isArray(body?.activity) ? body.activity : [],
+    pace: body?.pace && typeof body.pace === 'object' ? body.pace : {},
+    liveURL: typeof body?.live_url === 'string' ? body.live_url : '',
+    liveFrame: Boolean(body?.live_frame),
+  };
 }
 
 // --- The chat ----------------------------------------------------------------

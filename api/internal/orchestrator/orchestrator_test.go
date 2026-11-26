@@ -106,7 +106,6 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 		"builder: The builder is ready.",
 		"go: Wrote SPEC.md to rak-apps/bakery.",
 		"run: The builder is writing the app.",
-		"run: Writing api/main.go",
 		"run: The builder opened pull request #1.",
 		"pull_request: The builder's pull request #1 changes 12 files.",
 		"merge: Merged the builder's pull request #1.",
@@ -489,54 +488,6 @@ func TestATransientFailureLeavesTheBuildForTheNextClaim(t *testing.T) {
 	e.runAll(e.engine("w2"))
 	_, b = e.reload()
 	e.checkLive(b, 1, 1)
-}
-
-func TestProgressIsOneLineEveryFiveSecondsAtMost(t *testing.T) {
-	e := newEnv(t)
-	var events []inframan.RunEvent
-	for i := 0; i < 400; i++ {
-		events = append(events, inframan.RunEvent{N: i, Kind: "tool", Text: fmt.Sprintf("edit web/src/page%d.jsx", i)})
-	}
-	e.pf.scripts = []runScript{{status: inframan.RunSucceeded, pr: true, files: 3, polls: 40, events: events, cost: 1}}
-	eng := New(func() Config { c := e.config("w1"); c.Poll = time.Second; return c }(), e.st, e.pf, e.gh)
-	e.runAll(eng)
-	_, b := e.reload()
-	var last time.Time
-	progress := 0
-	for _, ev := range e.events(b.ID) {
-		if ev.Stage != store.StageRun || !strings.HasPrefix(ev.Message, "Editing web/src/page") {
-			continue
-		}
-		progress++
-		if !last.IsZero() && ev.At.Sub(last) < 5*time.Second {
-			t.Fatalf("two lines %s apart", ev.At.Sub(last))
-		}
-		last = ev.At
-	}
-	if progress < 5 || progress > 9 {
-		t.Fatalf("%d progress lines over a 40 s run", progress)
-	}
-}
-
-func TestToolWords(t *testing.T) {
-	for in, want := range map[string]string{
-		"write api/main.go":                   "Writing api/main.go",
-		"read SPEC.md":                        "Reading SPEC.md",
-		"edit web/src/App.jsx":                "Editing web/src/App.jsx",
-		"bash go test ./...":                  "Running go test ./...",
-		"grep TODO":                           "Searching for TODO",
-		"glob **/*.go":                        "Looking for **/*.go",
-		"todo":                                "Planning its work",
-		"platform_open_pull_request Build it": "Opening the pull request: Build it",
-		"inframan_get_logs":                   "Reading Inframan",
-		"mystery thing":                       "Using mystery",
-		"":                                    "",
-		"bash " + strings.Repeat("x", 200):    "Running " + strings.Repeat("x", 111) + "…",
-	} {
-		if got := toolWords(in); got != want {
-			t.Errorf("toolWords(%q) = %q, want %q", in, got, want)
-		}
-	}
 }
 
 // liveProject makes the env's project one a first build made live, and

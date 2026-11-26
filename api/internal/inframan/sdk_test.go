@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/inframan-tech/inframan-go"
 )
@@ -474,6 +475,11 @@ func TestRunEventsAreToolLinesAndWordsNeverOutput(t *testing.T) {
 			"input": `{"command":"cd web && npm test\nnpm run build","description":"Run the tests"}`},
 		map[string]any{"seq": 6, "at": "2026-11-25T10:00:05Z", "kind": "tool", "tool": "inframan_get_logs", "tool_id": "t3", "input": `{"application":"bakery"}`},
 		map[string]any{"seq": 7, "at": "2026-11-25T10:00:06Z", "kind": "note", "text": "The run reached its budget."},
+		map[string]any{"seq": 8, "at": "2026-11-25T10:00:07Z", "kind": "tool_result", "tool_id": "t2",
+			"text": "RAK_KIT_KEY=sk-12345\n Test Files  3 passed (3)\n      Tests  12 passed (12)"},
+		map[string]any{"seq": 9, "at": "2026-11-25T10:00:08Z", "kind": "tool", "tool": "todo", "tool_id": "t4",
+			"input": `{"todos":[{"content":"Read SPEC.md","status":"completed"},{"content":"Build the Menu page","status":"in_progress"}]}`},
+		map[string]any{"seq": 10, "at": "2026-11-25T10:00:09Z", "kind": "tool_result", "tool_id": "t5", "is_error": true, "text": "3 passed"},
 	}
 	r["next_offset"] = 207
 	f.answer("GET", "/v1/capabilities/agents/svc-builder/runs/run-1", 200, map[string]any{"run": r})
@@ -481,12 +487,20 @@ func TestRunEventsAreToolLinesAndWordsNeverOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	at := func(s int) time.Time { return time.Date(2026, 11, 25, 10, 0, s, 0, time.UTC) }
 	want := []RunEvent{
-		{N: 2, Kind: "text", Text: "I will start with the API."},
-		{N: 3, Kind: "tool", Text: "write api/main.go"},
-		{N: 5, Kind: "tool", Text: "bash cd web && npm test"},
-		{N: 6, Kind: "tool", Text: "inframan_get_logs"},
-		{N: 7, Kind: "note", Text: "The run reached its budget."},
+		{N: 2, Kind: "text", Text: "I will start with the API.", At: at(1)},
+		{N: 3, Kind: "tool", Text: "write api/main.go", At: at(2), ToolID: "t1"},
+		// What a write answered is no verdict: no outcome, and never its words.
+		{N: 4, Kind: "result", At: at(3), ToolID: "t1"},
+		{N: 5, Kind: "tool", Text: "bash cd web && npm test", At: at(4), ToolID: "t2", Says: "Run the tests"},
+		{N: 6, Kind: "tool", Text: "inframan_get_logs", At: at(5), ToolID: "t3"},
+		{N: 7, Kind: "note", Text: "The run reached its budget.", At: at(6)},
+		// A test run's verdict, and nothing of what it printed.
+		{N: 8, Kind: "result", At: at(7), ToolID: "t2", Outcome: OutcomePassed},
+		{N: 9, Kind: "tool", Text: "todo", At: at(8), ToolID: "t4", Says: "Build the Menu page"},
+		// A tool that failed to run says nothing of how a test came out.
+		{N: 10, Kind: "result", At: at(9), ToolID: "t5"},
 	}
 	if !reflect.DeepEqual(events, want) || next != 207 {
 		t.Fatalf("events = %+v, next %d", events, next)
@@ -497,8 +511,8 @@ func TestRunEventsAreToolLinesAndWordsNeverOutput(t *testing.T) {
 	// what this one read.
 	r["next_offset"] = -1
 	f.answer("GET", "/v1/capabilities/agents/svc-builder/runs/run-1", 200, map[string]any{"run": r})
-	if _, next, _ := p.RunEvents(context.Background(), "run-1", 200); next != 207 {
-		t.Fatalf("next = %d, want 207", next)
+	if _, next, _ := p.RunEvents(context.Background(), "run-1", 200); next != 210 {
+		t.Fatalf("next = %d, want 210", next)
 	}
 }
 

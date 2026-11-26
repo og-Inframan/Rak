@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/store"
@@ -330,37 +331,92 @@ func (w *work) followRun(ctx context.Context) (inframan.Run, error) {
 				return run, nil
 			}
 		}
-		if err := w.wait(ctx); err != nil {
+		if err := w.watch(ctx); err != nil {
 			return inframan.Run{}, err
 		}
 	}
+}
+
+// watch waits a poll as wait does, reading the run's transcript every
+// FeedEvery meanwhile, so the build's live feed keeps up with the builder:
+// the run's state is still read once a poll. A store that keeps no feed
+// waits the poll whole.
+func (w *work) watch(ctx context.Context) error {
+	poll, every := w.e.cfg.Poll, w.e.cfg.FeedEvery
+	if _, feeds := w.e.store.(store.ActivityStore); !feeds || every <= 0 || every >= poll {
+		return w.wait(ctx)
+	}
+	if w.now().Sub(w.lastWrite) >= w.e.cfg.Lease/4 {
+		if err := w.write(ctx); err != nil {
+			return err
+		}
+	}
+	for slept := time.Duration(0); slept < poll; {
+		d := min(every, poll-slept)
+		if err := w.e.cfg.Sleep(ctx, d); err != nil {
+			return err
+		}
+		if slept += d; slept < poll {
+			if err := w.progress(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // progressPages is how many pages of a transcript one look reads.
 const progressPages = 20
 
 // progress reads the run's transcript on from where it was read to, and
-// writes its newest tool call as the build's progress, one line every
-// ProgressEvery at most. A transcript that cannot be read now is read on at
-// the next look.
+// writes what the builder did meanwhile, in the customer's words (feed.go),
+// as the build's live feed: a line for each meaningful thing, as it was
+// done. A store that keeps no feed is written the newest line among the
+// build's events, one every ProgressEvery at most. A transcript that cannot
+// be read now is read on at the next look.
 func (w *work) progress(ctx context.Context) error {
+	acts, feeds := w.e.store.(store.ActivityStore)
+	if w.feed == nil || w.feed.runID != w.b.RunID {
+		f := newFeed(w.b.RunID)
+		if feeds {
+			// A build resumed by another process: what it wrote is not
+			// written again.
+			last, ok, err := acts.LastActivity(ctx, w.b.ID, w.b.RunID)
+			if err != nil {
+				return nil
+			}
+			if ok {
+				f.since = last.Seq
+			}
+		}
+		w.feed = f
+	}
+	step := stepOf(w.b)
 	for page := 0; page < progressPages; page++ {
 		events, next, err := w.e.infra.RunEvents(ctx, w.b.RunID, w.offset)
 		if err != nil {
 			break
 		}
 		for _, ev := range events {
-			if ev.Kind != "tool" {
-				continue
-			}
-			if words := toolWords(ev.Text); words != "" {
-				w.pending = words
-			}
+			w.feed.see(ev, step)
 		}
 		moved := next > w.offset
 		w.offset = next
 		if !moved || len(events) == 0 {
 			break
+		}
+	}
+	lines := w.feed.take(w.now())
+	if feeds {
+		if len(lines) == 0 {
+			return nil
+		}
+		return acts.AddActivity(ctx, w.b.ID, lines)
+	}
+	if n := len(lines); n > 0 {
+		w.pending = lines[n-1].Words
+		if lines[n-1].Done {
+			w.pending += " ✓"
 		}
 	}
 	if w.pending == "" {
@@ -374,51 +430,4 @@ func (w *work) progress(ctx context.Context) error {
 	}
 	w.lastProgress, w.pending = w.now(), ""
 	return nil
-}
-
-// toolVerbs is what a tool does, as the progress line says it. A tool's
-// line from the transcript is its name and what it was about (a path, a
-// command, a pattern), never what it wrote or read.
-var toolVerbs = map[string]string{
-	"read":                       "Reading",
-	"write":                      "Writing",
-	"edit":                       "Editing",
-	"bash":                       "Running",
-	"grep":                       "Searching for",
-	"glob":                       "Looking for",
-	"todo":                       "Planning its work",
-	"todowrite":                  "Planning its work",
-	"web_fetch":                  "Reading",
-	"subagents":                  "Handing work to a helper",
-	"platform_open_pull_request": "Opening the pull request",
-	"platform_post_message":      "Writing a message",
-}
-
-// toolWords is a tool call's line in a few words.
-func toolWords(text string) string {
-	name, subject, _ := strings.Cut(strings.TrimSpace(text), " ")
-	if name == "" {
-		return ""
-	}
-	verb, ok := toolVerbs[name]
-	switch {
-	case !ok && strings.HasPrefix(name, "inframan_"):
-		verb, subject = "Reading Inframan", ""
-	case !ok:
-		verb, subject = "Using "+name, ""
-	case verb == "Planning its work" || verb == "Handing work to a helper" || verb == "Writing a message":
-		subject = ""
-	}
-	line := verb
-	if s := strings.TrimSpace(subject); s != "" {
-		if verb == "Opening the pull request" {
-			line += ": " + s
-		} else {
-			line += " " + s
-		}
-	}
-	if r := []rune(line); len(r) > 120 {
-		line = string(r[:119]) + "…"
-	}
-	return line
 }
