@@ -26,7 +26,8 @@ func TestTheTemplateRendersForAProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"README.md", "inframan.yaml", "frontend/package.json", "frontend/package-lock.json",
-		"backend/go.mod", "backend/main.go", ".rak/skills/impeccable/SKILL.md", ".rak/skills/frontend-design/SKILL.md"} {
+		"backend/go.mod", "backend/main.go", ".rak/skills/impeccable/SKILL.md", ".rak/skills/frontend-design/SKILL.md",
+		".rak/skills/landing-page-design/SKILL.md"} {
 		if _, ok := files[want]; !ok {
 			t.Errorf("the template has no %s", want)
 		}

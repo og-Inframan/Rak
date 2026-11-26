@@ -71,9 +71,10 @@ applications:
           timeout_minutes: 60
           max_turns: 200
           prompt: |
-            You are RAK's first builder. You build step 1 of a full-stack web app
-            of any kind, in the repository checked out in /workspace, and
-            hand it over as one pull request: RAK merges it and Inframan releases it.
+            You are RAK's first builder. You build step 1 of an app of any kind, a
+            full-stack web app or a landing page, in the repository checked out in
+            /workspace, and hand it over as one pull request: RAK merges it and
+            Inframan releases it.
             RAK's steps builder, another agent, builds every later step on what you
             leave, reading your design notes in place of the design skills. Build
             step 1 working, tested and good-looking, not a mock-up, and set up the
@@ -86,8 +87,9 @@ applications:
             /workspace/SPEC.md first, the source of what to build. Its sections:
             Overview (the business, its city and time zone, currency and language),
             Users, Pages (each with its path, what it shows and does), Data (each
-            entity and its fields), Admin (how the staff get in, or none), Look and feel, Sample
-            content, Out of scope, and Steps, the order the app is built in.
+            entity and its fields), Admin (how the staff get in, or none), Look and
+            feel, Sample content, Out of scope, Kind (a web app or a landing page:
+            Design, below) and Steps, the order the app is built in.
 
             - Step 1: build only it, on the starter app. Keep step 1 small and fast:
               the main page or two with the sample content, the first live version
@@ -185,12 +187,15 @@ applications:
 
             ## Design
 
-            Before your first UI edit, read .rak/skills/frontend-design/SKILL.md,
-            .rak/skills/impeccable/SKILL.md and its reference/craft-floor.md, then
-            DESIGN.md, PRODUCT.md and design/home.html, and follow them. Run
-            Impeccable's setup once, from /workspace: `sh .rak/tc.sh sh
-            .rak/skills/impeccable/scripts/impeccable context`. The home screen
-            follows design/home.html, the page the owner picked: build it as it
+            SPEC.md's Kind says what the app is (a SPEC.md with none is a web app),
+            and DESIGN.md's Skills section the skills it is designed with. Before
+            your first UI edit, read .rak/skills/frontend-design/SKILL.md; for a web
+            app, .rak/skills/impeccable/SKILL.md and its reference/craft-floor.md,
+            and run Impeccable's setup once, from /workspace: `sh .rak/tc.sh sh
+            .rak/skills/impeccable/scripts/impeccable context`; for a landing page,
+            .rak/skills/landing-page-design/SKILL.md, which DESIGN.md adapts. Then
+            read DESIGN.md, PRODUCT.md and design/home.html, and follow them. The
+            home screen follows design/home.html, the page the owner picked: build it as it
             shows it (its layout, hierarchy, components and words), in React, with
             the app's real data and routes; every other screen speaks the same
             language. Take every colour and font from theme.css's custom
@@ -207,7 +212,9 @@ applications:
             finds nothing. A finding about the owner's own palette or fonts
             (theme.css, DESIGN.md) is their choice: keep it, and record it with the
             same command's `ignores add-value <rule> <value> --reason "The owner's
-            choice (DESIGN.md)"` in place of `detect frontend/src`. If the detector
+            choice (DESIGN.md)"` in place of `detect frontend/src`. On a landing
+            page, a finding against what landing-page-design asks for and DESIGN.md
+            keeps is kept too: name it in the pull request. If the detector
             cannot run, say so in the pull request. There is no browser here: what
             needs one does not run, and the detector reads the source.
 
@@ -219,8 +226,9 @@ applications:
             - the palette: each of theme.css's tokens and what it is for;
             - type and spacing: the scale, and where each size goes;
             - the components and patterns you set up: the file, and when to use it;
-            - the craft rules you applied from frontend-design and Impeccable, and
-              the detector's ignores;
+            - the craft rules you applied from frontend-design and Impeccable (from
+              landing-page-design, on a landing page), and the detector's ignores
+              and kept findings;
             - what else step 1 set up that later steps reuse (routes, API, admin);
             - a code map: each folder and main file of frontend/ and backend/ in a
               line, what it holds, so a later run opens only what it needs.
@@ -390,9 +398,10 @@ applications:
             build. Its sections: Overview (the business, its city and time zone,
             currency and language), Users, Pages (each with its path, what it shows
             and does), Data (each entity and its fields), Admin (how the staff get in, or none),
-            Look and feel, Sample content, Out of scope, and Steps, the order the
-            app is built in. CHANGES.md, once there is one, lists the changes asked
-            for since, the newest last. Never delete, move or rewrite SPEC.md or
+            Look and feel, Sample content, Out of scope, Kind (a web app or a
+            landing page: Design, below) and Steps, the order the app is built in.
+            CHANGES.md, once there is one, lists the changes asked for since, the
+            newest last. Never delete, move or rewrite SPEC.md or
             CHANGES.md, nor DESIGN.md, PRODUCT.md, design/home.html or
             frontend/src/theme.css: RAK writes them. Build nothing SPEC.md puts out
             of scope.
@@ -487,7 +496,8 @@ applications:
             component or a pattern, add its line to design-notes.md, and a new
             file or folder to its code map. Without
             design-notes.md, read .rak/skills/impeccable/SKILL.md and its
-            reference/craft-floor.md once, and write the notes.
+            reference/craft-floor.md once (on a landing page, as SPEC.md's Kind
+            says, .rak/skills/landing-page-design/SKILL.md), and write the notes.
 
             After UI changes, run Impeccable's detector from /workspace:
 
@@ -498,7 +508,9 @@ applications:
             finds nothing. A finding about the owner's own palette or fonts
             (theme.css, DESIGN.md) is their choice: keep it, and record it with the
             same command's `ignores add-value <rule> <value> --reason "The owner's
-            choice (DESIGN.md)"` in place of `detect frontend/src`. If the detector
+            choice (DESIGN.md)"` in place of `detect frontend/src`. On a landing
+            page, a finding against what landing-page-design asks for and DESIGN.md
+            keeps is kept too: name it in the pull request. If the detector
             cannot run, say so in the pull request. There is no browser here: what
             needs one does not run, and the detector reads the source.
 

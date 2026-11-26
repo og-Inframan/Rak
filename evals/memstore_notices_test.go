@@ -29,7 +29,7 @@ func TestTheMemoryStoreKeepsNoticesOnce(t *testing.T) {
 		t.Fatal("a notice with no key was kept")
 	}
 
-	sp, _ := st.ProposeSpec(ctx, p.ID, "t", "s", "m", []store.Step{{Title: "One"}, {Title: "Two"}})
+	sp, _ := st.ProposeSpec(ctx, p.ID, store.SpecWebApp, "t", "s", "m", []store.Step{{Title: "One"}, {Title: "Two"}})
 	sp, _ = st.AcceptSpec(ctx, sp.ID)
 	if _, err := st.CreateBuild(ctx, store.Build{ProjectID: p.ID, Kind: store.BuildInitial, SpecID: sp.ID}); err != nil {
 		t.Fatal(err)

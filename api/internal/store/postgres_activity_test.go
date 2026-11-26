@@ -11,7 +11,7 @@ func TestABuildsLiveFeed(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "feed@example.com"), "feed")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", nil))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", nil))
 	b := must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildInitial, SpecID: spec.ID}))
 
 	if got := must(st.Activity(ctx, b.ID, 0, 30)); len(got) != 0 {
@@ -94,7 +94,7 @@ func TestFirstStepTimesAreWhatRAKsFirstStepsTook(t *testing.T) {
 	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	first := func(name string, took time.Duration, status BuildStatus, wrote bool) {
 		pr := newProject(t, st, u, name)
-		spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", nil))
+		spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", nil))
 		b := must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildInitial, SpecID: spec.ID, Step: 1}))
 		if wrote {
 			if err := st.AddBuildEvent(ctx, b.ID, StageGo, "Wrote SPEC.md, the design and the plan to rak-apps/"+name+"."); err != nil {

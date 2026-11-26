@@ -907,7 +907,7 @@ func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := newBareEnv(t)
 	ctx := context.Background()
-	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, "Bakery", "Cakes, ordered online.", specMarkdown, nil)
+	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, store.SpecWebApp, "Bakery", "Cakes, ordered online.", specMarkdown, nil)
 	e.spec, _ = e.st.AcceptSpec(ctx, e.spec.ID)
 	var err error
 	e.build, err = e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: e.spec.ID})

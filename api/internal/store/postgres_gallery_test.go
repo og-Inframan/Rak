@@ -15,7 +15,7 @@ func liveProject(t *testing.T, st *Postgres, u User, name, summary, html string,
 	t.Helper()
 	ctx := context.Background()
 	pr := newProject(t, st, u, name)
-	spec := must(st.ProposeSpec(ctx, pr.ID, name, summary, "# "+name, []Step{{Title: "One"}}))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, name, summary, "# "+name, []Step{{Title: "One"}}))
 	var b Build
 	if html != "" {
 		must(st.ChooseSpecPalette(ctx, spec.ID, testPalette))
@@ -122,7 +122,7 @@ func TestTheGallerysSpecIsTheNewestAccepted(t *testing.T) {
 	u := newUser(t, st, "specs@example.com")
 	pr := liveProject(t, st, u, "Shop", "The first plan.", "<!doctype html><html>one</html>", time.Now())
 	// A plan proposed since, not built, is not what the app is.
-	must(st.ProposeSpec(ctx, pr.ID, "Shop", "A later idea.", "m", nil))
+	must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "Shop", "A later idea.", "m", nil))
 	if g := must(st.GalleryProject(ctx, pr.ID)); g.Summary != "The first plan." || !g.HasDesign {
 		t.Fatalf("the newest accepted spec %+v", g)
 	}

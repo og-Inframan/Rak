@@ -722,7 +722,7 @@ func (p *Postgres) CustomerMessagesSince(ctx context.Context, userID string, sin
 // specCols reads a spec as every read but Spec gives it: its design's HTML
 // left out; specColsWithHTML keeps it.
 const (
-	specColsHead = "id::text, project_id::text, version, title, summary, markdown, steps, palette, "
+	specColsHead = "id::text, project_id::text, version, kind, title, summary, markdown, steps, palette, "
 	specColsTail = ", status, created_at"
 	specCols     = specColsHead + `CASE WHEN design IS NULL THEN NULL
 		ELSE (design - 'html') || jsonb_build_object('has_html', COALESCE(design->>'html', '') <> '') END` + specColsTail
@@ -732,13 +732,14 @@ const (
 
 func scanSpec(row pgx.Row) (Spec, error) {
 	var s Spec
-	var status string
+	var status, kind string
 	var steps, palette, design []byte
-	err := row.Scan(&s.ID, &s.ProjectID, &s.Version, &s.Title, &s.Summary, &s.Markdown, &steps, &palette, &design,
+	err := row.Scan(&s.ID, &s.ProjectID, &s.Version, &kind, &s.Title, &s.Summary, &s.Markdown, &steps, &palette, &design,
 		&status, &s.CreatedAt)
 	if err != nil {
 		return Spec{}, mapErr(err)
 	}
+	s.Kind = SpecKind(kind).OrDefault()
 	s.Status = SpecStatus(status)
 	s.Steps = []Step{}
 	if len(steps) > 0 {
@@ -769,12 +770,15 @@ func lockProject(ctx context.Context, tx pgx.Tx, projectID string) (ProjectStatu
 	return ProjectStatus(status), mapErr(err)
 }
 
-// ProposeSpec keeps the planner's spec, and the steps it is built in, as the
-// project's newest, supersedes the one proposed before it, and moves a
-// chatting (or failed) project to spec_proposed.
-func (p *Postgres) ProposeSpec(ctx context.Context, projectID, title, summary, markdown string, steps []Step) (Spec, error) {
+// ProposeSpec keeps the planner's spec, its kind and the steps it is built
+// in, as the project's newest, supersedes the one proposed before it, and
+// moves a chatting (or failed) project to spec_proposed.
+func (p *Postgres) ProposeSpec(ctx context.Context, projectID string, kind SpecKind, title, summary, markdown string, steps []Step) (Spec, error) {
 	if !isID(projectID) {
 		return Spec{}, ErrNotFound
+	}
+	if kind = kind.OrDefault(); !kind.Valid() {
+		return Spec{}, fmt.Errorf("store: %q is no kind of spec", kind)
 	}
 	if steps == nil {
 		steps = []Step{}
@@ -794,9 +798,9 @@ func (p *Postgres) ProposeSpec(ctx context.Context, projectID, title, summary, m
 	if _, err := tx.Exec(ctx, "UPDATE specs SET status = 'superseded' WHERE project_id = $1 AND status = 'proposed'", projectID); err != nil {
 		return Spec{}, err
 	}
-	s, err := scanSpec(tx.QueryRow(ctx, `INSERT INTO specs (id, project_id, version, title, summary, markdown, steps, status)
-		SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6::jsonb, 'proposed' FROM specs WHERE project_id = $2
-		RETURNING `+specCols, newID(), projectID, title, summary, markdown, string(stepsJSON)))
+	s, err := scanSpec(tx.QueryRow(ctx, `INSERT INTO specs (id, project_id, version, title, summary, markdown, steps, kind, status)
+		SELECT $1, $2, COALESCE(MAX(version), 0) + 1, $3, $4, $5, $6::jsonb, $7, 'proposed' FROM specs WHERE project_id = $2
+		RETURNING `+specCols, newID(), projectID, title, summary, markdown, string(stepsJSON), string(kind)))
 	if err != nil {
 		return Spec{}, err
 	}

@@ -112,7 +112,7 @@ func TestFinishingABuildQueuesTheFixTogether(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "fix@example.com"), "p")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", nil))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", nil))
 	must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildInitial, SpecID: spec.ID}))
 	b, _, _ := st.ClaimBuild(ctx, "w1", time.Minute)
 	held := WithLeaseHolder(ctx, "w1")

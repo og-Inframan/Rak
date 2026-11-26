@@ -1,18 +1,24 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/og-inframan/rak/api/internal/store"
 )
 
 // A brief is a spec as RAK's planner writes it (rak/planner/AGENT.md, "Proposing the spec"),
 // in briefs/<name>/SPEC.md: what an eval asks the builder to build, as if the
-// planner had proposed it and the customer had pressed Build it.
+// planner had proposed it and the customer had pressed Build it. Its kind,
+// the planner's propose_spec kind, is briefs/<name>/KIND (landing_page or
+// web_app), and a brief with none is a web app.
 
 // Sections are a spec's sections, in their order. The planner's instructions
 // define them, and the builder's prompt names them (brief_test.go holds both
@@ -31,7 +37,9 @@ const (
 // Brief is one spec to build.
 type Brief struct {
 	// Name is its folder's name: bakery, salon, ….
-	Name     string
+	Name string
+	// Kind is a landing page or a web app, as the planner proposes it.
+	Kind     store.SpecKind
 	Title    string
 	Summary  string
 	Markdown string
@@ -203,8 +211,17 @@ func subsections(section string) []subsection {
 	return out
 }
 
-// LoadBriefs reads every briefs/<name>/SPEC.md under dir, by name, and the
-// problems of each.
+// BriefKind is a brief's KIND, a web app where it has none.
+func BriefKind(raw string) (store.SpecKind, error) {
+	k := store.SpecKind(strings.TrimSpace(raw)).OrDefault()
+	if !k.Valid() {
+		return "", fmt.Errorf("its KIND is %q; a spec's kind is %q", strings.TrimSpace(raw), store.SpecKinds)
+	}
+	return k, nil
+}
+
+// LoadBriefs reads every briefs/<name>/SPEC.md under dir, by name, with its
+// KIND, and the problems of each.
 func LoadBriefs(dir string) ([]Brief, map[string][]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -221,6 +238,13 @@ func LoadBriefs(dir string) ([]Brief, map[string][]string, error) {
 			return nil, nil, fmt.Errorf("brief %s: %w", e.Name(), err)
 		}
 		b, p := ParseBrief(e.Name(), string(raw))
+		kind, err := os.ReadFile(filepath.Join(dir, e.Name(), "KIND"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, fmt.Errorf("brief %s: %w", e.Name(), err)
+		}
+		if b.Kind, err = BriefKind(string(kind)); err != nil {
+			p = append(p, err.Error())
+		}
 		briefs = append(briefs, b)
 		if len(p) > 0 {
 			problems[b.Name] = p

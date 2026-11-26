@@ -67,8 +67,9 @@ func rakManifest(t *testing.T) (raw []byte, services map[string]*rakService) {
 	return raw, m.Services
 }
 
-// The light planner is the planner on the small model at low effort, with
-// budgets of its own; everything else of it is the planner's.
+// The light planner is the planner on DeepSeek through Prod's OpenRouter
+// connection, with no effort, and budgets of its own; everything else of it
+// is the planner's.
 func TestRAKsPlannersAreThePlans(t *testing.T) {
 	raw, services := rakManifest(t)
 	full, lite := services["planner"], services["planner-lite"]
@@ -83,7 +84,7 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 	}{
 		{"planner", full, "planner/AGENT.md", "anthropic/claude-opus-5-5", "medium",
 			map[string]string{"conversation": "$8", "day": "$30", "month": "$150"}},
-		{"planner-lite", lite, "planner/AGENT-lite.md", "anthropic/claude-haiku-5-5", "low",
+		{"planner-lite", lite, "planner/AGENT-lite.md", "openrouter/deepseek/deepseek-v4-pro-0813", "",
 			map[string]string{"conversation": "$0.15", "day": "$5", "month": "$25"}},
 	} {
 		a := c.s.Agent
@@ -246,6 +247,56 @@ func TestTheLightPlannersInstructions(t *testing.T) {
 	for _, ref := range refs {
 		if _, err := os.Stat(filepath.Join("files", filepath.FromSlash(ref[2]+ref[1]))); err != nil {
 			t.Errorf("AGENT-lite.md reads %s%s, which its knowledge does not have", ref[2], ref[1])
+		}
+	}
+}
+
+// Both planners tell a landing page from a web app (rak_propose_spec's
+// kind) and design each with its own skill: a landing page with
+// landing-page-design, a web app with Impeccable. Every skill file they name
+// is in their knowledge.
+func TestThePlannersKnowALandingPageFromAWebApp(t *testing.T) {
+	for _, name := range []string{"AGENT.md", "AGENT-lite.md"} {
+		b, err := os.ReadFile(filepath.Join(repoRoot, "planner", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := string(b)
+		words := strings.Join(strings.Fields(doc), " ")
+		for _, want := range []string{"`kind`", "`landing_page`", "`web_app`", "landing-page-design", "Never invent proof",
+			"one action", "sign in, order, book, search"} {
+			if !strings.Contains(words, want) {
+				t.Errorf("%s does not say %q", name, want)
+			}
+		}
+		named := 0
+		for _, m := range regexp.MustCompile("(\\.rak/skills/[a-z-]+/)([A-Za-z0-9_/-]+\\.md)").FindAllStringSubmatch(doc, -1) {
+			named++
+			if _, err := os.Stat(filepath.Join("files", filepath.FromSlash(m[1]+m[2]))); err != nil {
+				t.Errorf("%s reads %s%s, which its knowledge does not have", name, m[1], m[2])
+			}
+		}
+		for _, m := range regexp.MustCompile("`([A-Za-z0-9_/-]+\\.md)` of\\s+`(\\.rak/skills/[a-z-]+/)`").FindAllStringSubmatch(doc, -1) {
+			named++
+			if _, err := os.Stat(filepath.Join("files", filepath.FromSlash(m[2]+m[1]))); err != nil {
+				t.Errorf("%s reads %s%s, which its knowledge does not have", name, m[2], m[1])
+			}
+		}
+		if !strings.Contains(doc, ".rak/skills/landing-page-design/") || named < 2 {
+			t.Errorf("%s names %d skill files, landing-page-design's not among them", name, named)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(repoRoot, "planner", "AGENT.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	words := strings.Join(strings.Fields(string(b)), " ")
+	for _, want := range []string{"## A landing page or a web app", "- `kind`: `landing_page` or `web_app` (above);",
+		"Ask only when it could be either", "**For a landing page, three ways the page persuades**",
+		"for a landing page, `.rak/skills/landing-page-design/SKILL.md` (once in a conversation) and nothing of Impeccable",
+		"A landing page is one step, or two"} {
+		if !strings.Contains(words, want) {
+			t.Errorf("AGENT.md does not say %q", want)
 		}
 	}
 }

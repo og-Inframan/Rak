@@ -202,7 +202,7 @@ func TestFinishingABuildKeepsItsNoticeTogether(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "finish-notice@example.com"), "finish")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", []Step{{Title: "One"}, {Title: "Two"}}))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", []Step{{Title: "One"}, {Title: "Two"}}))
 	must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildInitial, SpecID: spec.ID}))
 	b, _, _ := st.ClaimBuild(ctx, "w1", time.Minute)
 	held := WithLeaseHolder(ctx, "w1")

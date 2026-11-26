@@ -35,7 +35,7 @@ func newNamedEnv(t *testing.T, title string) *env {
 		}
 		return e
 	}
-	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, title, "Haircuts, booked online.", "# "+title+"\n", nil)
+	e.spec, _ = e.st.ProposeSpec(ctx, e.project.ID, store.SpecWebApp, title, "Haircuts, booked online.", "# "+title+"\n", nil)
 	e.spec, _ = e.st.AcceptSpec(ctx, e.spec.ID)
 	if e.build, err = e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: e.spec.ID}); err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestAProjectWithItsRepositoryKeepsItsName(t *testing.T) {
 func TestTheBackgroundBuildIsNamedFromThePlanProposed(t *testing.T) {
 	e := newNamedEnv(t, "")
 	ctx := context.Background()
-	if _, err := e.st.ProposeSpec(ctx, e.project.ID, "Snip & Shine", "Haircuts.", "# Snip & Shine\n", nil); err != nil {
+	if _, err := e.st.ProposeSpec(ctx, e.project.ID, store.SpecWebApp, "Snip & Shine", "Haircuts.", "# Snip & Shine\n", nil); err != nil {
 		t.Fatal(err)
 	}
 	e.runAll(e.engine("w1"))

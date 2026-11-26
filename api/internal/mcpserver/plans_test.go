@@ -39,7 +39,7 @@ func TestEveryPlanPlansTheWholeApp(t *testing.T) {
 	for _, plan := range []plans.ID{plans.Free, plans.GoLive, plans.Pro} {
 		f := newFixtureOn(t, plan)
 		ctx := context.Background()
-		four := map[string]any{"title": "Bakery", "summary": "Cakes.", "markdown": "# Bakery", "steps": []any{
+		four := map[string]any{"kind": "web_app", "title": "Bakery", "summary": "Cakes.", "markdown": "# Bakery", "steps": []any{
 			map[string]any{"title": "See the cakes", "description": "The home page and the cakes."},
 			map[string]any{"title": "Order a cake", "description": "An order form, saved.", "backend": true},
 			map[string]any{"title": "The orders", "description": "The admin page of orders.", "backend": true},
@@ -70,7 +70,7 @@ func TestEveryPlanPlansTheWholeApp(t *testing.T) {
 // that is built and the app's smallest version may need to save what people
 // send.
 func TestStepOneNeedsTheServerOnlyOnAPlanOfOne(t *testing.T) {
-	needs := map[string]any{"title": "Bakery", "summary": "Cakes.", "markdown": "# Bakery", "steps": []any{
+	needs := map[string]any{"kind": "web_app", "title": "Bakery", "summary": "Cakes.", "markdown": "# Bakery", "steps": []any{
 		map[string]any{"title": "Order a cake", "description": "The cakes and an order form, saved.", "backend": true},
 		map[string]any{"title": "The orders", "description": "The admin page of orders.", "backend": true},
 	}}
@@ -97,7 +97,7 @@ func TestStepOneNeedsTheServerOnlyOnAPlanOfOne(t *testing.T) {
 func TestAnEditOfASpecFromAPlanOfOneStep(t *testing.T) {
 	f := newFixtureOn(t, plans.Pro)
 	ctx := context.Background()
-	_, _ = f.st.ProposeSpec(ctx, f.project.ID, "Bakery", "Cakes.", "# Bakery\n\nCakes.",
+	_, _ = f.st.ProposeSpec(ctx, f.project.ID, store.SpecWebApp, "Bakery", "Cakes.", "# Bakery\n\nCakes.",
 		[]store.Step{{Title: "a", Description: "a", Backend: true}, {Title: "b", Description: "b"}})
 	edit := map[string]any{"edits": []any{map[string]any{"find": "Cakes.", "replace": "Bread."}}}
 	text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", edit), nil))
@@ -117,7 +117,7 @@ func TestAnEditOfASpecFromAPlanOfOneStep(t *testing.T) {
 func TestAPlanOfOneDesignShowsOne(t *testing.T) {
 	f := newFixtureOn(t, plans.Free)
 	ctx := context.Background()
-	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Shops", "s", "m", nil)
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, store.SpecWebApp, "Shops", "s", "m", nil)
 	text, isErr, res := toolResult(t, f.post(t, call("propose_palettes", map[string]any{"palettes": threePalettes()}), nil))
 	if isErr || !strings.HasSuffix(res["note"].(string), "and then you propose one design in it.") {
 		t.Fatalf("palettes on Free: %q", text)

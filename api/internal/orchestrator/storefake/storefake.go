@@ -424,7 +424,7 @@ func (s *Store) DesignHTML(_ context.Context, projectID string, messageID int64)
 	return d.HTML, nil
 }
 
-func (s *Store) ProposeSpec(_ context.Context, projectID, title, summary, markdown string, steps []store.Step) (store.Spec, error) {
+func (s *Store) ProposeSpec(_ context.Context, projectID string, kind store.SpecKind, title, summary, markdown string, steps []store.Step) (store.Spec, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.fail("ProposeSpec"); err != nil {
@@ -433,6 +433,9 @@ func (s *Store) ProposeSpec(_ context.Context, projectID, title, summary, markdo
 	p, ok := s.projects[projectID]
 	if !ok {
 		return store.Spec{}, store.ErrNotFound
+	}
+	if kind = kind.OrDefault(); !kind.Valid() {
+		return store.Spec{}, fmt.Errorf("%q is no kind of spec", kind)
 	}
 	version := 1
 	for _, sp := range s.specs {
@@ -446,7 +449,7 @@ func (s *Store) ProposeSpec(_ context.Context, projectID, title, summary, markdo
 			sp.Status = store.SpecSuperseded
 		}
 	}
-	sp := &store.Spec{ID: newID(), ProjectID: projectID, Version: version, Title: title, Summary: summary,
+	sp := &store.Spec{ID: newID(), ProjectID: projectID, Version: version, Kind: kind, Title: title, Summary: summary,
 		Markdown: markdown, Steps: append([]store.Step(nil), steps...), Status: store.SpecProposed, CreatedAt: s.now()}
 	s.specs[sp.ID] = sp
 	if p.Status == store.ProjectChatting || p.Status == store.ProjectFailed {

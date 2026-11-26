@@ -81,6 +81,14 @@ export function isBackgroundBuild(build) {
 }
 
 /** The spec's steps, as the page names them: none for a spec built in one go. */
+/**
+ * What a spec builds, in the customer's words: its kind, landing_page or
+ * web_app. A spec from before kinds is a web app.
+ */
+export function specKindLabel(spec) {
+  return spec?.kind === 'landing_page' ? 'A landing page' : 'A web app';
+}
+
 export function specSteps(spec) {
   const steps = Array.isArray(spec?.steps) ? spec.steps : [];
   return steps.length > 1 ? steps : [];

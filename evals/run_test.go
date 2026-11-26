@@ -141,7 +141,7 @@ func TestARunWithoutApprovalSpendsNothing(t *testing.T) {
 	if err := run(context.Background(), options{briefs: "briefs", dryRun: true}, &stdout); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String(), "15 briefs are specs") {
+	if !strings.Contains(stdout.String(), "16 briefs are specs") {
 		t.Errorf("a dry run says:\n%s", stdout.String())
 	}
 }

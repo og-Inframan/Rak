@@ -111,6 +111,7 @@ export function spec(overrides = {}) {
     id: 's1',
     project_id: 'p1',
     version: 1,
+    kind: 'web_app',
     title: 'Cake orders',
     summary: 'Customers order cakes online and choose when to collect them.',
     markdown: '# Cake orders\n\n- Order a cake\n- Pick a collection time',
