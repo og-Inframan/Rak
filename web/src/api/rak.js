@@ -51,7 +51,11 @@ export async function createProject(name) {
   return body?.project;
 }
 
-/** @returns {Promise<{project: object, spec?: object, change?: object, build?: object, builds: object[]}>} */
+/**
+ * A project, its newest spec and change, and its builds. `gallery` is said
+ * once it is live: whether it is in RAK's gallery ({shown}).
+ * @returns {Promise<{project: object, spec?: object, change?: object, build?: object, builds: object[], gallery: {shown: boolean} | null}>}
+ */
 export async function getProject(id) {
   const body = await request(`/api/projects/${p(id)}`);
   return {
@@ -60,6 +64,7 @@ export async function getProject(id) {
     change: body?.change ?? null,
     build: body?.build ?? null,
     builds: Array.isArray(body?.builds) ? body.builds : [],
+    gallery: body?.gallery && typeof body.gallery === 'object' ? { shown: Boolean(body.gallery.shown) } : null,
   };
 }
 
@@ -367,4 +372,42 @@ export async function giveAdminPlan(userId, plan, days) {
 /** Gives (positive) or takes (negative) credits, with a note the customer reads. */
 export async function giveAdminCredits(userId, credits, note) {
   return request(`/api/admin/accounts/${p(userId)}/credits`, { method: 'POST', body: { credits, note } });
+}
+
+// --- Built with RAK (docs/plans/live-build/R5.md) -------------------------------
+
+/**
+ * A page of RAK's gallery of what it has built, for anyone: the newest live
+ * apps first, `limit` of them (24 at most), after `cursor`. `next` is the
+ * cursor of the page after, null at the end.
+ * @returns {Promise<{apps: Array<{slug: string, name: string, description: string, live_url: string, live_at: string, has_preview: boolean}>, next: string | null, total: number}>}
+ */
+export async function getGallery({ cursor, limit, signal } = {}) {
+  const q = new URLSearchParams();
+  if (cursor) q.set('cursor', cursor);
+  if (limit) q.set('limit', String(limit));
+  const qs = q.toString();
+  const body = await request(`/api/showcase${qs ? `?${qs}` : ''}`, { signal });
+  return {
+    apps: Array.isArray(body?.apps) ? body.apps : [],
+    next: typeof body?.next === 'string' && body.next ? body.next : null,
+    total: Number(body?.total) || 0,
+  };
+}
+
+/** Where a gallery app's design is served, for its card's sandboxed frame. */
+export function galleryPreviewURL(slug) {
+  return `/api/showcase/${p(slug)}/preview`;
+}
+
+/** Every live app, on every plan, with whether it is shown: for an admin. */
+export async function getAdminGallery() {
+  const body = await request('/api/admin/gallery');
+  return Array.isArray(body?.apps) ? body.apps : [];
+}
+
+/** Hides an app from the gallery, or shows it again; answers its row as it is now. */
+export async function setGalleryHidden(projectId, hidden) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/gallery`, { method: 'POST', body: { hidden } });
+  return body?.app ?? null;
 }

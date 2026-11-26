@@ -8,6 +8,7 @@ import Markdown from '../../components/Markdown.jsx';
 import { Button, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { humanize } from '../../lib/words.js';
 import { DesignCard, DesignRow, DesignViewer } from './cards/DesignCards.jsx';
+import GalleryNotice from '../gallery/GalleryNotice.jsx';
 import PalettesCard from './cards/PalettesCard.jsx';
 import QuestionsCard from './cards/QuestionsCard.jsx';
 import { AnswersReply, ChoiceReply } from './cards/Replies.jsx';
@@ -587,6 +588,11 @@ export default function Chat({
           {plan.name} shows one design. <Link to="/pricing">Go Pro for three.</Link>
         </p>
       ) : null}
+      {plan?.gallery && group.designs.some(canBuild) ? (
+        <p className="locked-note drow-gallery">
+          <GalleryNotice plan={plan} />
+        </p>
+      ) : null}
     </CardSlot>
   );
 
@@ -708,6 +714,7 @@ export default function Chat({
         busy={viewingItem ? building === viewingItem.id : false}
         error={viewingItem ? cardErrors[`design-${viewingItem.id}`] : null}
         onBuild={() => viewingItem && buildWith(viewingItem)}
+        note={plan?.gallery ? <GalleryNotice plan={plan} /> : null}
       />
 
       <form

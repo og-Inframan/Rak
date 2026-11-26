@@ -27,6 +27,7 @@ The money: RAK has ₹10,000 for AI. Hosting is taken as free.
 | Hosting | scales to zero: Knative, at most one copy | always on, one copy | always on |
 | Phone sign-in codes | test numbers only, no SMS | real SMS codes | real SMS codes |
 | Test phone numbers per app | 10 | 10 | 10 |
+| In RAK's gallery, "Built with RAK" (live-build/R5.md) | yes, no opting out | no | no |
 
 **Done for you** is ₹4,999 + GST once: a month of Pro, and RAK's team builds the
 app with the customer on a call. It's a product, not a plan.

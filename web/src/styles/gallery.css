@@ -1,0 +1,220 @@
+/* Built with RAK (docs/plans/live-build/R5.md): the gallery of the apps RAK
+   has built. Each card holds its app's home screen, a phone's page shrunk to
+   the card, as the design cards in the chat do: two to a row on a phone, more
+   as the screen widens. Every colour is the Night Market's token. */
+
+.gallery-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px 14px;
+}
+
+@media (min-width: 640px) {
+  .gallery-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 30px 20px;
+  }
+}
+
+@media (min-width: 960px) {
+  .gallery-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.band-gallery .gallery-grid {
+  max-width: 1080px;
+}
+
+@media (min-width: 960px) {
+  .band-gallery .gallery-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    max-width: none;
+  }
+}
+
+.gallery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The phone: its page at 390 × 844, shrunk to the card's width. */
+.gallery-phone {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 390 / 844;
+  border: 1px solid var(--border-strong);
+  border-radius: 22px;
+  background: var(--surface-3);
+  overflow: hidden;
+  box-shadow: 0 0 0 4px var(--bg-raised), var(--shadow-md);
+  transition:
+    transform var(--t-3) var(--ease),
+    box-shadow var(--t-3) var(--ease);
+}
+
+.gallery-card:hover .gallery-phone {
+  transform: translateY(-3px);
+  box-shadow: 0 0 0 4px var(--bg-raised), var(--shadow-lg), 0 26px 40px -30px var(--glow);
+}
+
+.gallery-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  border: 0;
+  background: #fff;
+  transform-origin: 0 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--t-3) ease;
+}
+
+/* Shown once its page is in: until then the phone is its own surface. */
+.gallery-frame.is-loaded {
+  opacity: 1;
+}
+
+.gallery-phone.is-loading .skeleton {
+  width: 100%;
+  height: 100%;
+}
+
+/* An app built before designs: its initial, lit. */
+.gallery-phone.is-bare {
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 50% 30%, var(--accent-soft), var(--surface-2) 70%);
+}
+
+.gallery-initial {
+  font-family: var(--display);
+  font-size: clamp(44px, 10vw, 72px);
+  color: var(--display-accent);
+}
+
+.gallery-words {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 2px;
+  min-width: 0;
+}
+
+.gallery-name {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.gallery-line {
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gallery-open {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+.gallery-sleeps {
+  margin: -14px 0 22px;
+}
+
+.gallery-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 32px;
+}
+
+.gallery-empty {
+  max-width: 560px;
+}
+
+/* The owner's own app, on its live card: where it is shown. */
+.live-gallery {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.live-gallery .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent-ink);
+}
+
+.live-gallery a {
+  font-weight: 700;
+}
+
+/* A plan's word on the gallery, on its card and at Build. */
+.plan-gallery {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
+.plan-gallery a,
+.gallery-note a {
+  font-weight: 700;
+}
+
+.drow-gallery {
+  margin-top: 6px;
+}
+
+/* The admins' gallery. */
+.admin-gallery {
+  margin-top: 48px;
+}
+
+.admin-gallery-head {
+  margin-bottom: 18px;
+}
+
+.admin-gallery-head h2 {
+  font-size: clamp(26px, 1.4vw + 20px, 34px);
+}
+
+.admin-gallery-head p {
+  margin-top: 6px;
+  max-width: 60ch;
+}
+
+.admin-app-link {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.admin-app-link .icon {
+  margin-left: 5px;
+  vertical-align: -1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gallery-phone,
+  .gallery-card:hover .gallery-phone {
+    transition: none;
+    transform: none;
+  }
+
+  .gallery-frame {
+    transition: none;
+  }
+}

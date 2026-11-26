@@ -92,6 +92,7 @@ type Server struct {
 	limit   *messageLimit
 	frames  *frameChecks
 	paces   *paceCache
+	gallery *gallery
 	mux     *http.ServeMux
 	handler http.Handler
 }
@@ -129,6 +130,7 @@ func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
 	s.limit = newMessageLimit(st, cfg.MessagesPerHour, cfg.Now)
 	s.frames = newFrameChecks(cfg.PreviewClient, cfg.Now)
 	s.paces = newPaceCache(cfg.Now)
+	s.gallery = newGallery(st, cfg.Now, cfg.Logger)
 	s.routes()
 	s.handler = s.withCSRF(s.mux)
 	return s
@@ -153,6 +155,7 @@ func (s *Server) routes() {
 	s.accountRoutes(m)
 	s.billingRoutes(m)
 	s.notifyRoutes(m)
+	s.showcaseRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})

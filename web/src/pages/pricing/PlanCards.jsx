@@ -5,6 +5,7 @@ import { signInPath, useAuth } from '../../auth/AuthContext.jsx';
 import Icon from '../../components/Icon.jsx';
 import { Badge, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { monthlyCredits, planLines, planName, priceWords } from '../../lib/plans.js';
+import GalleryNotice from '../gallery/GalleryNotice.jsx';
 import { productsOf } from './usePlans.js';
 
 /** "₹499 + GST a month", its amount large. */
@@ -45,7 +46,7 @@ function Choose({ label, signedIn, current, primary = false }) {
   );
 }
 
-function PlanCard({ title, current = false, price, alt, credits, before, lines, cta, kind }) {
+function PlanCard({ title, current = false, price, alt, credits, before, lines, note, cta, kind }) {
   const id = useId();
   return (
     <li className={`plan-card is-${kind}${current ? ' is-current' : ''}`} aria-labelledby={id}>
@@ -67,6 +68,7 @@ function PlanCard({ title, current = false, price, alt, credits, before, lines, 
           </li>
         ))}
       </ul>
+      {note ? <p className="plan-gallery">{note}</p> : null}
       <div className="plan-card-foot">{cta}</div>
     </li>
   );
@@ -120,6 +122,7 @@ export default function PlanCards({ plans: { data, error, reload } }) {
         price={<Price free />}
         credits={monthlyCredits(free)}
         lines={lines}
+        note={free.gallery ? <GalleryNotice plan={free} /> : null}
         cta={
           signedIn ? (
             mine === 'free' ? (
