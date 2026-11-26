@@ -78,6 +78,11 @@ type Config struct {
 	// KnativeReady says Prod runs Knative (RAK_KNATIVE_READY, false): until
 	// then a plan's scale-to-zero hosting is given as always on.
 	KnativeReady bool
+	// FullDesignsForLite sends a light plan's design turn (the customer's
+	// palette choice) to the full planner (RAK_FULL_DESIGNS_FOR_LITE, false):
+	// Free and Go Live get Opus's design, the rest of their chat staying on
+	// the light planner.
+	FullDesignsForLite bool
 	// FreeDBInstall is the Postgres install every Free app's server shares,
 	// each app with a database and a login of its own
 	// (RAK_FREE_DB_INSTALL, its name on Prod; docs/plans/live-build.md).
@@ -254,6 +259,7 @@ func LoadAPI(getenv Getenv) (Config, error) {
 
 		PlannerLiteURL:     r.url("PLANNER_LITE_URL", false, false),
 		KnativeReady:       r.boolean("RAK_KNATIVE_READY"),
+		FullDesignsForLite: r.boolean("RAK_FULL_DESIGNS_FOR_LITE"),
 		FreeDBInstall:      r.install("RAK_FREE_DB_INSTALL"),
 		AdminEmails:        r.list("RAK_ADMIN_EMAILS"),
 		FreeDayCapPaise:    r.rupees("RAK_FREE_DAY_CAP_RUPEES", DefaultFreeDayCapRupees),

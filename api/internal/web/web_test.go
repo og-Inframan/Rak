@@ -153,6 +153,9 @@ type options struct {
 	plan plans.ID
 	// lite gives the rig a light planner (Config.LitePlanner).
 	lite bool
+	// fullDesigns sends a light plan's design turn to the full planner
+	// (Config.FullDesignsForLite).
+	fullDesigns bool
 	// freeDayCapPaise and freeMonthCapPaise are RAK's caps on Free work.
 	freeDayCapPaise   int64
 	freeMonthCapPaise int64
@@ -176,7 +179,7 @@ func newRig(t *testing.T, o options) *rig {
 	pl := &fakePlanner{}
 	cfg := Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
 		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise,
-		Notify: o.notify}
+		Notify: o.notify, FullDesignsForLite: o.fullDesigns}
 	var lite *fakePlanner
 	if o.lite {
 		lite = &fakePlanner{prefix: "LITE"}

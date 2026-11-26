@@ -50,6 +50,9 @@ type Config struct {
 	// LitePlanner is the planner of the plans with the light agents
 	// (PLANNER_LITE_URL); nil sends every project to the full one.
 	LitePlanner planner.Client
+	// FullDesignsForLite sends a light plan's design turn, the customer's
+	// palette choice, to the full planner (relay, designPlanner).
+	FullDesignsForLite bool
 	// Rates turn what RAK spends into credits (plans.DefaultRates when
 	// zero).
 	Rates plans.Rates

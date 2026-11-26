@@ -44,6 +44,11 @@ services:
       # Knative, so a Free project's app scales to zero; set "false" to keep
       # every plan's apps always on.
       RAK_KNATIVE_READY: "true"
+      # "true" sends a Free or Go Live project's design turn (the customer's
+      # palette choice) to the full planner, Opus: their one design is Pro's
+      # quality, the rest of their chat staying on planner-lite. RAK pays
+      # for it above $0.03 a design (web.LiteDesignChargeMicros).
+      RAK_FULL_DESIGNS_FOR_LITE: "true"
       # The Postgres install every Free app's server shares, each app with a
       # database and a login of its own. Empty, a Free app is its pages
       # alone, with no server and no database.
