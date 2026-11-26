@@ -127,6 +127,10 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, "the active build could not be read", err)
 		return
 	}
+	// Once it is live: whether it is in RAK's gallery (showcase.go).
+	if g := s.galleryOf(ctx, pr); g != nil {
+		out["gallery"] = g
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

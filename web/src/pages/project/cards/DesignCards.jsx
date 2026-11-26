@@ -61,11 +61,12 @@ function DesktopView({ src, title }) {
 
 /**
  * A design, larger: at a phone's width, or a computer's. Build with this
- * design is here too, where it can be built. With `designs`, the ones drawn
+ * design is here too, where it can be built, with `note` beside it (what the
+ * plan says of building: its gallery). With `designs`, the ones drawn
  * beside it, Previous and Next move through them without closing it, at the
  * width chosen; `onMove` is told the design to show.
  */
-export function DesignViewer({ projectId, item, designs = [], onMove, open, onClose, canBuild, busy, error, onBuild }) {
+export function DesignViewer({ projectId, item, designs = [], onMove, open, onClose, canBuild, busy, error, onBuild, note = null }) {
   const [width, setWidth] = useState('phone');
   const groupId = useId();
   useEffect(() => {
@@ -129,6 +130,7 @@ export function DesignViewer({ projectId, item, designs = [], onMove, open, onCl
           <DesktopView src={src} title={`${name}, at a computer's width`} />
         )}
       </div>
+      {canBuild && note ? <p className="locked-note viewer-note">{note}</p> : null}
       <ErrorNote error={error} compact />
     </Dialog>
   );

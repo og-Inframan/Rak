@@ -106,7 +106,10 @@ describe('the pricing page', () => {
       'Do unused credits carry over?',
       'What does it mean that a Free app sleeps?',
       'What are test phone numbers?',
+      'Will other people see my app?',
     ]);
+    await user.click(faq.getByText('Will other people see my app?'));
+    expect(faq.getByText(/Every live Free app appears in RAK’s gallery/)).toBeVisible();
     await user.click(faq.getByText('Do unused credits carry over?'));
     expect(faq.getByText(/Each month your plan gives its credits again/)).toBeVisible();
     await user.click(faq.getByText('What are test phone numbers?'));

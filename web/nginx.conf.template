@@ -10,7 +10,8 @@ map $http_x_forwarded_proto $rak_forwarded_proto {
 }
 
 # Framing. RAK's page frames a design's page, which the api serves
-# (/api/projects/:id/designs/:messageId) with its own Content-Security-Policy
+# (/api/projects/:id/designs/:messageId, and a gallery app's at
+# /api/showcase/:slug/preview) with its own Content-Security-Policy
 # (sandbox; frame-ancestors 'self') and X-Frame-Options: SAMEORIGIN. What the
 # api sends of these two stands: nginx adds its own only to a response that
 # has none (an empty value is a header nginx does not add). The page's own

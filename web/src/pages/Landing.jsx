@@ -5,6 +5,7 @@ import Icon from '../components/Icon.jsx';
 import Lights from '../components/Lights.jsx';
 import Examples from './landing/Examples.jsx';
 import FlowDemo from './landing/FlowDemo.jsx';
+import GalleryBand from './landing/GalleryBand.jsx';
 import IdeasSection from './landing/IdeasFlow.jsx';
 import PlanCards from './pricing/PlanCards.jsx';
 import usePlans from './pricing/usePlans.js';
@@ -260,6 +261,8 @@ export default function Landing() {
         <Examples />
       </section>
 
+      <GalleryBand />
+
       <IdeasSection />
 
       <section className="band band-how" id="how" aria-labelledby="how-title">
@@ -331,6 +334,7 @@ export default function Landing() {
         </div>
         <nav className="footer-nav" aria-label="On this page">
           <a href="#examples">What RAK can make</a>
+          <a href="#built-with-rak">Built with RAK</a>
           <a href="#how">How it works</a>
           <a href="#pricing">Pricing</a>
           <a href="#questions">Questions</a>

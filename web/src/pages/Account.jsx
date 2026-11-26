@@ -18,6 +18,7 @@ import {
   writeToUs,
 } from '../lib/plans.js';
 import usePlans, { productsOf } from './pricing/usePlans.js';
+import GalleryNotice from './gallery/GalleryNotice.jsx';
 
 /** How long the plan lasts, in words. */
 export function planTimeWords(account) {
@@ -342,6 +343,11 @@ export default function Account() {
               {account.projects ? (
                 <p className="muted small">
                   Apps: {account.projects.count} of {account.projects.max}.
+                </p>
+              ) : null}
+              {account.plan?.gallery ? (
+                <p className="plan-gallery">
+                  <GalleryNotice plan={account.plan} own />
                 </p>
               ) : null}
               <Link to="/pricing" className="link-btn">

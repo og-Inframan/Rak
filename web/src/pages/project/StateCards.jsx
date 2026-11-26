@@ -7,6 +7,7 @@ import Markdown from '../../components/Markdown.jsx';
 import { Badge, Button, ButtonLink, Card, ErrorNote } from '../../components/ui.jsx';
 import { displayURL, safeHref } from '../../lib/format.js';
 import { buildsChange, stepOfBuild } from '../../lib/words.js';
+import { GALLERY_PATH } from '../gallery/GalleryNotice.jsx';
 
 const STEP_STATE = {
   live: { words: 'Live', icon: 'check' },
@@ -49,9 +50,10 @@ function LiveSteps({ steps }) {
 /**
  * The app's address, as large as anything on the page, and, for a plan built
  * in steps, which of them are live. `preview` is where the design it was
- * built from is served, shown as the app's face.
+ * built from is served, shown as the app's face. `inGallery` says the app is
+ * in RAK's gallery (a Free app's, the api says).
  */
-export function LiveCard({ project, changing, steps = null, preview = null }) {
+export function LiveCard({ project, changing, steps = null, preview = null, inGallery = false }) {
   const href = safeHref(project.live_url);
   const [copied, setCopied] = useState(false);
 
@@ -115,6 +117,14 @@ export function LiveCard({ project, changing, steps = null, preview = null }) {
           ? 'It stays live, as it is, while the next part is built.'
           : 'Want something different? Tell the planner, and it will propose a change.'}
       </p>
+      {inGallery ? (
+        <p className="live-gallery">
+          <Icon name="spark" size={14} />
+          <span>
+            Your app is in <Link to={GALLERY_PATH}>RAK’s gallery</Link>.
+          </span>
+        </p>
+      ) : null}
     </Card>
   );
 }

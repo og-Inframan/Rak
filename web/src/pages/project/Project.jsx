@@ -78,6 +78,7 @@ function ProjectState({
           changing={changing}
           steps={steps}
           preview={spec?.design?.message_id ? designURL(project.id, spec.design.message_id) : null}
+          inGallery={Boolean(data.gallery?.shown)}
         />
       ) : null}
       {failed ? <FailureCard project={project} build={build} /> : null}

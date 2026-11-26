@@ -20,8 +20,8 @@ type ID string
 
 const (
 	// Free is every account's plan until it pays: 8 credits a month, the
-	// light agents, an app that sleeps when nobody visits, and phone sign-in
-	// for the owner's test numbers alone.
+	// light agents, an app that sleeps when nobody visits, phone sign-in
+	// for the owner's test numbers alone, and the app shown in RAK's gallery.
 	Free ID = "free"
 	// GoLive is Free's agents with the app always on, real phone codes and
 	// 30 credits a month.
@@ -76,13 +76,17 @@ type Plan struct {
 	PhoneCodes bool `json:"phone_codes"`
 	// TestNumbers is how many test phone numbers each app may have.
 	TestNumbers int `json:"test_numbers"`
+	// Gallery says the plan's live apps are shown in RAK's gallery of what
+	// it has built, "Built with RAK" (docs/plans/live-build/R5.md), and
+	// their owners cannot keep them out but by going to a plan without it.
+	Gallery bool `json:"gallery"`
 }
 
 var plans = map[ID]Plan{
 	Free: {
 		ID: Free, Name: "Free", MonthlyCredits: 8, MaxProjects: 1,
 		Agents: AgentsLite, Hosting: HostingScaleToZero,
-		Designs: 1, MaxSteps: 1, PhoneCodes: false, TestNumbers: 10,
+		Designs: 1, MaxSteps: 1, PhoneCodes: false, TestNumbers: 10, Gallery: true,
 	},
 	GoLive: {
 		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxProjects: 1,

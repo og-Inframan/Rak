@@ -8,6 +8,7 @@ import usePlans from './pricing/usePlans.js';
 export function pricingFAQ(data) {
   const free = data?.plans?.find((p) => p.id === 'free');
   const numbers = free?.test_numbers || 10;
+  const gallery = free ? free.gallery : true;
   return [
     {
       q: 'What is a credit?',
@@ -25,6 +26,14 @@ export function pricingFAQ(data) {
       q: 'What are test phone numbers?',
       a: `On Free, your app doesn’t send sign-in codes by text message. To try phone sign-in, add up to ${numbers} test numbers on your project’s page, each with its own code: signing in with one takes that code, and no message is sent. Go Live and Pro send real codes by SMS, and test numbers work there too.`,
     },
+    ...(gallery
+      ? [
+          {
+            q: 'Will other people see my app?',
+            a: 'On Free, yes. Every live Free app appears in RAK’s gallery of what it has built, with a picture of its home screen and a link to it. Go Live or Go Pro to keep yours out.',
+          },
+        ]
+      : []),
   ];
 }
 

@@ -6,6 +6,7 @@ import { Header, Page } from './components/Layout.jsx';
 import { Button, ErrorNote, Skeleton } from './components/ui.jsx';
 import Account from './pages/Account.jsx';
 import Admin from './pages/Admin.jsx';
+import BuiltWithRAK from './pages/BuiltWithRAK.jsx';
 import Landing from './pages/Landing.jsx';
 import Pricing from './pages/Pricing.jsx';
 import Projects from './pages/Projects.jsx';
@@ -121,6 +122,7 @@ function Shell() {
               <Route path="/" element={<Home />} />
               <Route path="/signin" element={auth.status === 'loading' ? <PageLoading /> : <SignIn />} />
               <Route path="/pricing" element={<Pricing />} />
+              <Route path="/built-with-rak" element={<BuiltWithRAK />} />
               <Route
                 path="/account"
                 element={

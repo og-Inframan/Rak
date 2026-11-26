@@ -7,6 +7,7 @@ import Dialog from '../components/Dialog.jsx';
 import { Page } from '../components/Layout.jsx';
 import { Badge, Button, ErrorNote, Skeleton } from '../components/ui.jsx';
 import { creditsWords, dayWords, planName } from '../lib/plans.js';
+import AdminGallery from './admin/AdminGallery.jsx';
 
 /** The plans an admin can give, if GET /api/plans doesn't answer. */
 const PLANS = [
@@ -220,7 +221,11 @@ function AccountRow({ entry, plans, onPlan, onCredits }) {
   );
 }
 
-/** Every account, for RAK's admins: its plan and credits, a plan given for days, credits given or taken. */
+/**
+ * Every account, for RAK's admins: its plan and credits, a plan given for
+ * days, credits given or taken; and every live app, hidden from the gallery
+ * or shown again.
+ */
 export default function Admin() {
   const auth = useAuth();
   const { reload: reloadAccount } = useAccount();
@@ -333,6 +338,7 @@ export default function Admin() {
           )}
         </>
       )}
+      {accounts !== null ? <AdminGallery plans={plans} /> : null}
       <PlanDialog target={giving} plans={plans} onClose={() => setGiving(null)} onDone={finished(giving)} />
       <CreditsDialog target={crediting} onClose={() => setCrediting(null)} onDone={finished(crediting)} />
     </Page>

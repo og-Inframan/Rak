@@ -236,8 +236,17 @@ export const FREE = {
   max_steps: 1,
   phone_codes: false,
   test_numbers: 10,
+  gallery: true,
 };
-export const GO_LIVE = { ...FREE, id: 'go_live', name: 'Go Live', monthly_credits: 30, hosting: 'always_on', phone_codes: true };
+export const GO_LIVE = {
+  ...FREE,
+  id: 'go_live',
+  name: 'Go Live',
+  monthly_credits: 30,
+  hosting: 'always_on',
+  phone_codes: true,
+  gallery: false,
+};
 export const PRO = {
   ...GO_LIVE,
   id: 'pro',
@@ -280,6 +289,21 @@ export function accountBody(overrides = {}) {
     payments: [],
     payments_ready: false,
     admin: false,
+    ...overrides,
+  };
+}
+
+// --- Built with RAK (docs/plans/live-build/R5.md) -------------------------------
+
+/** An app of the gallery, as GET /api/showcase lists it. */
+export function galleryApp(n, overrides = {}) {
+  return {
+    slug: `app-${n}`,
+    name: `App ${n}`,
+    description: `What app ${n} does.`,
+    live_url: `https://web-app-${n}.prod.inframan.live`,
+    live_at: `2026-11-2${n % 10}T08:00:00Z`,
+    has_preview: true,
     ...overrides,
   };
 }
