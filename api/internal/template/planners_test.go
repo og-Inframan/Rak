@@ -142,9 +142,9 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 	}
 	apiEnv := map[string]string{
 		"RAK_KNATIVE_READY": "true", "RAK_FREE_DB_INSTALL": "", "RAK_ADMIN_EMAILS": "", "RAK_FREE_DAY_CAP_RUPEES": "500",
+		"RAK_FREE_MONTH_CAP_RUPEES": "10000", "RAK_PLAN_SYNC_EVERY": "5m",
 		// The origin a new app lets frame its pages, where none is set.
 		"RAK_PUBLIC_URL": config.DefaultPublicURL,
-		"RAK_FREE_MONTH_CAP_RUPEES": "10000", "RAK_PLAN_SYNC_EVERY": "5m",
 	}
 	for k, v := range rates {
 		apiEnv[k] = v
