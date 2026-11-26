@@ -26,9 +26,13 @@ const shapeFile = "inframan.yaml"
 // RunPlanSync syncs the projects' shapes every PlanSyncEvery until ctx ends;
 // a look that fails is logged, and the next one tries again.
 func (e *Engine) RunPlanSync(ctx context.Context) error {
+	moved := map[string]bool{}
 	for {
 		if _, err := e.SyncShapes(ctx); err != nil && ctx.Err() == nil {
 			e.cfg.Log.Error("orchestrator: the plan sync could not look at the projects", "err", err)
+		}
+		if _, err := e.MoveFreeDatabases(ctx, moved); err != nil && ctx.Err() == nil {
+			e.cfg.Log.Error("orchestrator: the plan sync could not move the Free apps' databases", "err", err)
 		}
 		if e.cfg.Sleep(ctx, e.cfg.PlanSyncEvery) != nil {
 			return nil
@@ -115,4 +119,79 @@ func (e *Engine) syncShape(ctx context.Context, p store.Project, plan plans.Plan
 	}
 	cur.AppliedShape = shape.String()
 	return e.store.UpdateProject(ctx, cur)
+}
+
+// applySharedDatabase is template.ApplySharedDatabase, which the tests replace.
+var applySharedDatabase = template.ApplySharedDatabase
+
+// MoveFreeDatabases moves each Free project's app from a database of its own
+// to the Postgres every Free app shares (Config.FreeDBInstall), where it has
+// one: its inframan.yaml's DATABASE_URL pointed there and committed to the
+// default branch, which releases the app on a new, empty database of its own
+// there; its data is not copied, and its old database stays declared until a
+// person deletes it. A project is looked at once a process (done records it),
+// but for one whose build is under way, taken at a later look. It returns how
+// many it committed; one that fails is logged, and taken again later.
+func (e *Engine) MoveFreeDatabases(ctx context.Context, done map[string]bool) (int, error) {
+	install := e.cfg.FreeDBInstall
+	if install == "" {
+		return 0, nil
+	}
+	accounts, err := e.store.AccountSummaries(ctx, e.cfg.Now())
+	if err != nil {
+		return 0, err
+	}
+	committed := 0
+	for _, a := range accounts {
+		if a.Projects == 0 || plans.Of(a.Account.Plan).ID != plans.Free {
+			continue
+		}
+		projects, err := e.store.ProjectsOf(ctx, a.User.ID)
+		if err != nil {
+			e.cfg.Log.Error("orchestrator: the plan sync could not read a customer's projects", "user", a.User.ID, "err", err)
+			continue
+		}
+		for _, p := range projects {
+			if p.RepoFullName == "" || done[p.ID] {
+				continue
+			}
+			switch _, err := e.store.ActiveBuild(ctx, p.ID); {
+			case err == nil:
+				continue // its build writes the repository: a later look
+			case !errors.Is(err, store.ErrNotFound):
+				e.cfg.Log.Error("orchestrator: the plan sync could not read a project's build", "project", p.ID, "err", err)
+				continue
+			}
+			changed, err := e.moveFreeDatabase(ctx, p, install)
+			if err != nil {
+				e.cfg.Log.Error("orchestrator: the plan sync could not move a Free app's database", "project", p.ID,
+					"repository", p.RepoFullName, "install", install, "err", err)
+				continue
+			}
+			done[p.ID] = true
+			if changed {
+				committed++
+				e.cfg.Log.Info("orchestrator: a Free app's database is the shared one", "project", p.ID,
+					"repository", p.RepoFullName, "install", install)
+			}
+		}
+	}
+	return committed, nil
+}
+
+// moveFreeDatabase points a project's app at install on the default branch.
+func (e *Engine) moveFreeDatabase(ctx context.Context, p store.Project, install string) (bool, error) {
+	file, err := e.github.File(ctx, p.RepoFullName, e.cfg.Branch, shapeFile)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", shapeFile, err)
+	}
+	out, changed, err := applySharedDatabase(file, p.Slug, install)
+	if err != nil || !changed {
+		return false, err
+	}
+	message := "RAK: the Free plan's shared database"
+	if _, err := e.github.PutFiles(ctx, p.RepoFullName, e.cfg.Branch, map[string][]byte{shapeFile: out}, message); err != nil {
+		return false, fmt.Errorf("commit %s: %w", shapeFile, err)
+	}
+	return true, nil
 }
