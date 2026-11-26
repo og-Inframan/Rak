@@ -653,11 +653,25 @@ func (s *stream) write(frame string) {
 	}
 }
 
-// keepAlive writes a comment every so often until stop is called.
+// close ends the stream: nothing is written to the customer after it. The
+// handler that opened the stream closes it before it returns, since writing
+// to a response, or flushing it, once its handler has returned panics, and
+// the panic of a goroutine of its own ends the process.
+func (s *stream) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lost = true
+}
+
+// keepAlive writes a comment every so often until stop is called. stop
+// waits for the writer to have stopped and closes the stream, so a tick
+// that was under way when the handler returned writes nothing after it.
 func (s *stream) keepAlive(every time.Duration) (stop func()) {
 	done := make(chan struct{})
+	exited := make(chan struct{})
 	var once sync.Once
 	go func() {
+		defer close(exited)
 		t := time.NewTicker(every)
 		defer t.Stop()
 		for {
@@ -669,5 +683,11 @@ func (s *stream) keepAlive(every time.Duration) (stop func()) {
 			}
 		}
 	}()
-	return func() { once.Do(func() { close(done) }) }
+	return func() {
+		once.Do(func() {
+			close(done)
+			<-exited
+			s.close()
+		})
+	}
 }
