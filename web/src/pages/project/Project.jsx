@@ -6,10 +6,12 @@ import { BackLink, Page } from '../../components/Layout.jsx';
 import Icon from '../../components/Icon.jsx';
 import { Badge, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { displayURL, safeHref } from '../../lib/format.js';
+import { MOMENT, momentOfNotice, momentOfTurn } from '../../lib/notify.js';
 import { isActiveBuild, isBackgroundBuild, projectStatus, stepsProgress } from '../../lib/words.js';
 import BuildProgress from './BuildProgress.jsx';
 import Chat from './Chat.jsx';
 import GoProNext, { GoProThanks, showsGoProNext } from './GoProNext.jsx';
+import Moments, { useMoments } from './Moments.jsx';
 import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
@@ -337,6 +339,28 @@ export default function ProjectPage() {
     el.focus?.({ preventScroll: true });
   }, []);
 
+  // A moment's own place: the card it asks about in the chat, else the app's
+  // state (below the chat on a phone).
+  const onMoment = useCallback(
+    (moment) => {
+      if (moment?.kind === MOMENT.NEEDS_YOU) {
+        if (moment.need === 'change' || moment.need === 'plan') return onReview(moment.need === 'change' ? 'change' : 'spec');
+        if (moment.need === 'designs' || moment.need === 'palettes' || moment.need === 'questions') return onShow(moment.need);
+        return undefined;
+      }
+      const el = document.getElementById('project-state');
+      el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      return undefined;
+    },
+    [onReview, onShow],
+  );
+
+  // What the page tells as the build moves on (lib/notify.js).
+  const moments = useMoments({ project: name, onOpen: onMoment });
+  const { tell } = moments;
+  const onNotices = useCallback((notices) => notices.forEach((n) => tell(momentOfNotice(n))), [tell]);
+  const onTurn = useCallback((turn) => tell(momentOfTurn(turn)), [tell]);
+
   if (error) {
     const missing = error.status === 404;
     return (
@@ -395,6 +419,8 @@ export default function ProjectPage() {
           onCards={onCards}
           watchNotices={watchNotices}
           noticeNudge={noticeNudge}
+          onNotices={onNotices}
+          onTurn={onTurn}
         />
         <aside className="project-state" id="project-state" aria-label="Your app">
           {refreshError ? <ErrorNote error={refreshError} title="This may be out of date." onRetry={refresh} compact /> : null}
@@ -417,6 +443,14 @@ export default function ProjectPage() {
           ) : null}
         </aside>
       </div>
+
+      <Moments
+        toast={moments.toast}
+        onDismiss={moments.dismiss}
+        onAction={onMoment}
+        asking={watchNotices}
+        projectId={project.id}
+      />
     </Page>
   );
 }
