@@ -163,3 +163,44 @@ export function projectLimit(account) {
   if (count > max) return { words: `${name} has room for ${room}, and you have ${numberWord(count)} from before.`, upgrade };
   return { words: `${name} has room for ${room}, and you have ${max === 1 ? 'it' : 'them'}.`, upgrade };
 }
+
+/**
+ * What a plan gives that a plan below it doesn't, one line each, from the two
+ * plans' numbers alone: what "What Go Pro builds next" says Pro (or Go Live)
+ * makes better than Free. Empty while either isn't known.
+ * @returns {Array<{ key: string, text: string }>}
+ */
+export function planGains(from, to) {
+  if (!from || !to) return [];
+  const out = [];
+  if (to.agents === 'full' && from.agents !== 'full') {
+    out.push({ key: 'builders', text: 'The best builders, for a fuller, more finished app' });
+  }
+  const designs = Number(to.designs) || 1;
+  if (designs > (Number(from.designs) || 1)) {
+    out.push({ key: 'designs', text: `${capital(numberWord(designs))} designs to choose from` });
+  }
+  const steps = Number(to.max_steps) || 1;
+  if (steps > (Number(from.max_steps) || 1)) {
+    out.push({ key: 'steps', text: `Every step of your plan built, up to ${numberWord(steps)}, each live as it’s made` });
+  }
+  if (to.hosting === 'always_on' && from.hosting !== 'always_on') {
+    out.push({ key: 'always-on', text: 'Always on: your app opens at once, and never sleeps' });
+  }
+  if (to.phone_codes && !from.phone_codes) {
+    out.push({ key: 'sms', text: 'Real phone sign-in codes by SMS' });
+  }
+  return out;
+}
+
+/**
+ * Go Live's offer in a few words, from what it gives over Free: "always on,
+ * with real phone sign-in". "" where it gives neither.
+ */
+export function goLiveWords(gains = []) {
+  const keys = new Set(gains.map((g) => g.key));
+  if (keys.has('always-on') && keys.has('sms')) return 'always on, with real phone sign-in';
+  if (keys.has('always-on')) return 'always on';
+  if (keys.has('sms')) return 'with real phone sign-in';
+  return '';
+}
