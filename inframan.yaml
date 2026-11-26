@@ -228,18 +228,17 @@ services:
     scaling: {type: "off", min_replicas: 1}
 
   # RAK's planner for the plans with the light agents (Free and Go Live):
-  # planner/AGENT-lite.md on DeepSeek's flash model, the light builders' own
-  # (api/internal/template/shape.go), through Prod's OpenRouter model
-  # connection, with no effort (an effort is an OpenCode variant, which this
-  # model does not have), for one round of questions, a plan of one step and
-  # one design, which RAK's tools hold it to. Its tools, knowledge, limits
-  # and replicas are the planner's.
+  # planner/AGENT-lite.md on Z.ai's GLM 5.2, through Prod's OpenRouter model
+  # connection (which prices it), with no effort, for one round of questions,
+  # a plan of one step and one design, which RAK's tools hold it to. The
+  # light builders stay on DeepSeek's flash model (template/shape.go). Its
+  # tools, knowledge, limits and replicas are the planner's.
   planner-lite:
     type: agent
     agent:
       run: always
       instructions: planner/AGENT-lite.md
-      model: openrouter/deepseek/deepseek-v4.1-flash
+      model: openrouter/z-ai/glm-5.2
       tools: [read, grep, glob]
       knowledge:
         - path: api/internal/template/files/.rak/skills
@@ -251,8 +250,9 @@ services:
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
                   get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
-      # A plan of one step and one design are a few thousand output tokens.
-      budget: {conversation: "$0.15", day: "$5", month: "$25"}
+      # A plan of one step and one design are a few thousand output tokens;
+      # GLM 5.2 costs about five times DeepSeek's flash model.
+      budget: {conversation: "$1", day: "$10", month: "$50"}
       limits:
         per_visitor: "100000/1h"
         concurrency: 16
