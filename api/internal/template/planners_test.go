@@ -331,7 +331,7 @@ func TestRAKsOwnBuilder(t *testing.T) {
 	if want := []string{"read", "grep", "glob", "edit", "write", "bash", "todo"}; !reflect.DeepEqual(a.Tools, want) {
 		t.Errorf("RAK's builder has the tools %v", a.Tools)
 	}
-	if want := map[string]string{"run": "$10", "month": "$60"}; !reflect.DeepEqual(a.Budget, want) || a.TimeoutMinutes != 60 || a.MaxTurns != 200 {
+	if want := map[string]string{"run": "$30", "month": "$60"}; !reflect.DeepEqual(a.Budget, want) || a.TimeoutMinutes != 120 || a.MaxTurns != 400 {
 		t.Errorf("RAK's builder's budget %v, timeout %d, turns %d", a.Budget, a.TimeoutMinutes, a.MaxTurns)
 	}
 	if b.Resources["memory_limit"] == "" {
