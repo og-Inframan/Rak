@@ -365,3 +365,69 @@ func TestAFreeChoiceAsksForOneDesign(t *testing.T) {
 		t.Fatalf("sent %+v", sent)
 	}
 }
+
+// With FullDesignsForLite, a light plan's palette choice (its design turn) is
+// answered by the full planner, charged at most LiteDesignChargeMicros; the
+// next message goes back to the light planner, told what was said.
+func TestALightPlansDesignTurnIsTheFullPlanners(t *testing.T) {
+	r := newRig(t, options{lite: true, fullDesigns: true})
+	ctx := context.Background()
+	c := r.customer("design@example.com")
+	pr := c.project("bakery")
+	c.chat(pr.ID, "I sell bread")
+	if _, err := r.store.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "Bakery", "s", "m", twoSteps); err != nil {
+		t.Fatal(err)
+	}
+	pc := palettesCard(t, r, pr.ID)
+
+	r.planner.then(func(_, _ string, emit func(planner.Event)) error {
+		emit(planner.Event{Kind: "text", Delta: "Here is your home screen."})
+		emit(planner.Event{Kind: "done", CostMicros: 400_000}) // $0.40 of Opus
+		return nil
+	})
+	c.send(pr.ID, map[string]any{"choose": map[string]any{"message_id": pc.ID, "index": 0}})
+	full := r.planner.sentMessages()
+	if len(full) != 1 || full[0].conv != "CONV1" || !strings.HasPrefix(full[0].text, SeedHeader) {
+		t.Fatalf("the full planner was sent %+v", full)
+	}
+	if len(r.lite.sentMessages()) != 1 {
+		t.Fatalf("the light planner was sent the design turn: %+v", r.lite.sentMessages())
+	}
+	entries, _ := r.store.CreditEntries(ctx, c.user.ID, 10)
+	var designMilli int64 = -1
+	for _, e := range entries {
+		if strings.HasPrefix(e.RefID, "CONV1/") {
+			designMilli = e.Milli
+		}
+	}
+	if want := plans.DefaultRates.MilliOfMicros(LiteDesignChargeMicros); designMilli != want {
+		t.Fatalf("the design turn was charged %d milli-credits, not %d: %+v", designMilli, want, entries)
+	}
+
+	// The next message is the light planner's again.
+	c.chat(pr.ID, "make the buttons bigger")
+	lite := r.lite.sentMessages()
+	if len(lite) != 2 || lite[1].conv != "LITE2" || !strings.HasPrefix(lite[1].text, SeedHeader) {
+		t.Fatalf("the light planner was sent %+v", lite)
+	}
+	if len(r.planner.sentMessages()) != 1 {
+		t.Fatal("a later message reached the full planner")
+	}
+}
+
+// Without FullDesignsForLite, a light plan's design turn stays the light
+// planner's.
+func TestALightPlansDesignTurnStaysLightWhenNotAsked(t *testing.T) {
+	r := newRig(t, options{lite: true})
+	ctx := context.Background()
+	c := r.customer("lightdesign@example.com")
+	pr := c.project("bakery")
+	if _, err := r.store.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "Bakery", "s", "m", twoSteps); err != nil {
+		t.Fatal(err)
+	}
+	pc := palettesCard(t, r, pr.ID)
+	c.send(pr.ID, map[string]any{"choose": map[string]any{"message_id": pc.ID, "index": 0}})
+	if len(r.planner.sentMessages()) != 0 || len(r.lite.sentMessages()) != 1 {
+		t.Fatalf("full %+v, lite %+v", r.planner.sentMessages(), r.lite.sentMessages())
+	}
+}

@@ -202,6 +202,11 @@ type answer struct {
 func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg store.Message, plan plans.Plan) {
 	props := s.proposalsNow(ctx, pr.ID)
 	pl, which := s.plannerOf(plan)
+	designTurn := false
+	if pl2, which2, ok := s.designPlanner(msg, which); ok {
+		pl, which, designTurn = pl2, which2, true
+		s.log.Info("a light plan's design turn goes to the full planner", "project", pr.ID)
+	}
 	conv, fresh, err := s.conversation(ctx, pr.ID, pl, which)
 	if err != nil {
 		s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
@@ -287,7 +292,15 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 	case a.done:
 		// The turn is the owner's to pay for whether or not its words are
 		// kept.
-		s.chargeTurn(ctx, out, pr, conv.ID, msg.ID, a.cost)
+		charged := a.cost
+		if designTurn && charged > LiteDesignChargeMicros {
+			// RAK pays for the full planner's design above what the light
+			// planner's would have cost the customer.
+			s.log.Info("RAK pays for a light plan's design", "project", pr.ID, "cost_micros", a.cost,
+				"charged_micros", LiteDesignChargeMicros)
+			charged = LiteDesignChargeMicros
+		}
+		s.chargeTurn(ctx, out, pr, conv.ID, msg.ID, charged)
 		saved, err := s.store.AddMessage(ctx, store.Message{ProjectID: pr.ID, Role: store.RoleAssistant, Text: a.text.String()})
 		if err != nil {
 			s.log.Error("the planner's answer could not be kept", "project", pr.ID, "error", err.Error())
@@ -420,6 +433,24 @@ func (s *Server) plannerOf(plan plans.Plan) (planner.Client, string) {
 		return s.cfg.LitePlanner, store.PlannerLite
 	}
 	return s.planner, store.PlannerFull
+}
+
+// LiteDesignChargeMicros is the most a light plan's customer is charged for
+// a design turn the full planner answers ($0.03, about what the light
+// planner's design turn cost): RAK pays the rest.
+const LiteDesignChargeMicros int64 = 30_000
+
+// designPlanner is the full planner for a light plan's design turn, the
+// customer's choice of a palette, where RAK sends it there
+// (Config.FullDesignsForLite): its designs are Opus's, in a conversation of
+// the full planner's started fresh and told in short what was said, and the
+// next message goes back to the light planner the same way. ok is false for
+// every other turn.
+func (s *Server) designPlanner(msg store.Message, which string) (planner.Client, string, bool) {
+	if !s.cfg.FullDesignsForLite || which != store.PlannerLite || msg.Kind != store.KindChoice {
+		return nil, "", false
+	}
+	return s.planner, store.PlannerFull, true
 }
 
 // plannerOfConversation is which planner a conversation is with; one from

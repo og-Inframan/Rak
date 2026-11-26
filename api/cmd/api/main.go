@@ -131,12 +131,13 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 // it holds work to (docs/plans/plans-and-credits.md).
 func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 	wc := web.Config{
-		MaxProjects:       cfg.MaxProjects,
-		Rates:             cfg.Rates,
-		KnativeReady:      cfg.KnativeReady,
-		AdminEmails:       cfg.AdminEmails,
-		FreeDayCapPaise:   cfg.FreeDayCapPaise,
-		FreeMonthCapPaise: cfg.FreeMonthCapPaise,
+		MaxProjects:        cfg.MaxProjects,
+		Rates:              cfg.Rates,
+		KnativeReady:       cfg.KnativeReady,
+		FullDesignsForLite: cfg.FullDesignsForLite,
+		AdminEmails:        cfg.AdminEmails,
+		FreeDayCapPaise:    cfg.FreeDayCapPaise,
+		FreeMonthCapPaise:  cfg.FreeMonthCapPaise,
 		// The kit hashes test numbers' codes with the secret it makes app
 		// keys from, which is RAK's session secret.
 		KitKeySecret: cfg.SessionSecret,
