@@ -267,6 +267,11 @@ func (s *Server) designToBuild(ctx context.Context, projectID string, spec store
 	if err := json.Unmarshal(m.Data, &card); err != nil {
 		return store.ChosenDesign{}, nil, fmt.Errorf("%w: %v", errUnreadable, err)
 	}
+	if card.Preview != "" {
+		// One of Pro's, shown locked: never built with on any plan.
+		return store.ChosenDesign{}, refused(http.StatusForbidden, "pro_preview",
+			"This design is one of Pro's, shown to you locked: build with your own design, or go Pro for designs like it."), nil
+	}
 	if spec.Palette == nil {
 		return store.ChosenDesign{}, refused(http.StatusConflict, "design_not_current",
 			"No palette is chosen for this spec yet: choose a palette, then one of the designs made in it."), nil

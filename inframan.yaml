@@ -61,6 +61,12 @@ services:
       # How often each project's repository is put in its owner's plan's
       # shape: its builders and its hosting.
       RAK_PLAN_SYNC_EVERY: "5m"
+      # Pro previews: once a Free project's first version is live, the
+      # planner makes two designs of its home screen, shown to its customer
+      # locked in "What Go Pro builds next", at RAK's cost (about $0.40 to
+      # $0.80 a project). At most this many projects get them, every
+      # customer's together; "0" makes none.
+      RAK_PRO_PREVIEW_PROJECTS: "100"
       # "true" builds a new project's steps after the first in one run of its
       # steps agent, each its own pull request, where Inframan lets one run
       # open several (docs/plans/builder-loop.md); "false", a run each.
@@ -199,7 +205,10 @@ services:
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
                   get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
-      # Three designs of a home screen are about 10,000 output tokens.
+      # Three designs of a home screen are about 10,000 output tokens. The
+      # Pro previews' conversations (RAK_PRO_PREVIEW_PROJECTS, above) are its
+      # too: two designs each, well within a conversation's budget, and at
+      # most 100 of them in all.
       budget: {conversation: "$8", day: "$30", month: "$150"}
       limits:
         # Every message comes from the api's pods, which hold each customer
@@ -219,7 +228,8 @@ services:
     scaling: {type: "off", min_replicas: 1}
 
   # RAK's planner for the plans with the light agents (Free and Go Live):
-  # planner/AGENT-lite.md on DeepSeek, through Prod's OpenRouter model
+  # planner/AGENT-lite.md on DeepSeek's flash model, the light builders' own
+  # (api/internal/template/shape.go), through Prod's OpenRouter model
   # connection, with no effort (an effort is an OpenCode variant, which this
   # model does not have), for one round of questions, a plan of one step and
   # one design, which RAK's tools hold it to. Its tools, knowledge, limits
@@ -229,7 +239,7 @@ services:
     agent:
       run: always
       instructions: planner/AGENT-lite.md
-      model: openrouter/deepseek/deepseek-v4-pro-0813
+      model: openrouter/deepseek/deepseek-v4.1-flash
       tools: [read, grep, glob]
       knowledge:
         - path: api/internal/template/files/.rak/skills

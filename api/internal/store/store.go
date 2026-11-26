@@ -211,6 +211,10 @@ type DesignCard struct {
 	// there is one.
 	HTML    string `json:"html,omitempty"`
 	HasHTML bool   `json:"has_html"`
+	// Preview is PreviewPro for a design the Pro planner made for a project
+	// on a plan of one design, shown to its customer locked (previews.go):
+	// never chosen, never built with. "" for the customer's own.
+	Preview string `json:"preview,omitempty"`
 }
 
 // SpecStatus is where a spec is.
@@ -460,6 +464,7 @@ type BuildEvent struct {
 // Store is RAK's database. Every method is safe to call from several replicas.
 type Store interface {
 	Billing
+	ProPreviews
 
 	// Users and sessions.
 	UpsertGoogleUser(ctx context.Context, email, name, googleSub string) (User, error)

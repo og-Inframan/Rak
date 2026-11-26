@@ -12,7 +12,7 @@ export const DESKTOP = { width: 1280, height: 800 };
  * A design's page in an iframe. The api serves it sandboxed (its own CSP),
  * and the frame is sandboxed too: no script, no same origin, no forms.
  */
-function DesignFrame({ src, title, className = '', style, tabIndex }) {
+export function DesignFrame({ src, title, className = '', style, tabIndex }) {
   return (
     <iframe
       className={className}

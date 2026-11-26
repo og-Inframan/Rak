@@ -125,3 +125,97 @@
     width: 100%;
   }
 }
+
+/* Pro's designs of the app, locked: each drawn whole, as the customer's own
+   design is, and nothing in it takes a tap. The lock is said in words and a
+   badge, never by blurring the design. */
+
+.go-pro-designs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.go-pro-designs .drow {
+  margin: 0 -6px;
+}
+
+.go-pro-designs .drow-list {
+  padding: 10px 6px 14px;
+  scroll-padding: 0 6px;
+}
+
+.dcard.is-locked {
+  background: var(--surface-2);
+}
+
+.locked-phone,
+.locked-phone .dcard-frame,
+.locked-viewer-page,
+.locked-viewer-frame {
+  pointer-events: none;
+}
+
+.badge-pro {
+  gap: 5px;
+}
+
+.badge-pro .icon {
+  flex: none;
+}
+
+
+/* A design still being made: the phone's place, quietly shimmering. */
+.locked-coming {
+  display: grid;
+  place-items: center;
+}
+
+.locked-coming .skeleton {
+  position: absolute;
+  inset: 0;
+}
+
+.locked-coming-words {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 16px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+
+/* A locked design, larger: the whole page at a phone's width, in a box that
+   scrolls; the page itself takes nothing. */
+.locked-viewer {
+  position: relative;
+  width: min(390px, 100%);
+  height: min(70dvh, 760px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-strong);
+  border-radius: 34px;
+  background: #fff;
+  box-shadow: 0 0 0 6px var(--bg-raised), var(--shadow-lg);
+}
+
+.locked-viewer:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+.locked-viewer-frame {
+  display: block;
+  max-width: 100%;
+  border: 0;
+}
+
+@media (max-width: 559px) {
+  .go-pro-designs .dcard {
+    width: min(70vw, 236px);
+  }
+}

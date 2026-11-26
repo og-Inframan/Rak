@@ -315,6 +315,56 @@ runs and as one ends, and shows each once, in time order, as a status line
 with **Open your app**. A conversation started again is seeded with them as
 "RAK told the customer: …", never as the customer's words.
 
+## Pro previews
+
+On Free the design step shows one design. Once a Free project's first
+version is live, RAK shows its customer what Pro would make of it: two
+designs of the app's home screen by the Pro planner, in the palette and spec
+it was built with, shown **locked** in "What Go Pro builds next". The design
+step itself is as it was.
+
+- **The trigger.** As a build of step 1 (an initial build, or a fix of one)
+  goes live and its end is written, the orchestrator tells the previews'
+  runner (`internal/previews`, `Config.FirstLive`), which returns at once.
+  For a project whose owner is on Free, built from a spec with a palette, it
+  claims the project's preview and makes it in the background. A change, a
+  later step or a project already live makes none.
+- **Once a project, 100 projects in all.** `store.ClaimProPreview` is one
+  transaction under one advisory lock: a project with a preview keeps it;
+  else, while fewer than `RAK_PRO_PREVIEW_PROJECTS` projects (100) have one,
+  one is made (`pro_previews`, migration 0013, a row a project); else none.
+  Two projects going live at once never both take the last place. `0` makes
+  none: the kill switch. A preview already made is still shown.
+- **A conversation of RAK's own.** The runner starts a conversation with the
+  Pro planner (`PLANNER_URL`), records it as the preview's
+  (`SetProPreviewConversation`) before sending it anything, and sends "RAK
+  preview request…" with the palette in full. The MCP server, finding the
+  conversation is no customer's (`ProjectOfConversation`), finds it the
+  preview's (`ProPreviewOfConversation`): `get_project` answers `preview`
+  (how many designs are left, the palette, the ones kept, the design built
+  with) and the spec in full; `propose_design` keeps each design as the
+  preview's (`AddProPreviewDesign`, `DesignCard.Preview` `pro`), two at
+  most; every other tool is refused. Nothing of it is a message of the
+  customer's: their planner never counts it, reads it or is seeded with it.
+- **Cost.** The conversation's `done` cost is logged and kept on the preview
+  (`cost_micros`): RAK's, never the customer's credits. About $0.40 to $0.80
+  a project at the Pro planner's prices.
+- **Lost conversations.** One that ends short, or makes nothing for
+  `store.PreviewStale` (20 minutes: its process stopped), is asked once more
+  for the designs it lacks (`RetryProPreview`, every 5 minutes), while its
+  project is on Free; meanwhile it is shown with what it has.
+- **Web API.** `GET /api/projects/:id/pro-preview` is `{"preview": null}` or
+  `{"preview": {status, wanted, palette, designs: [{index, name, idea,
+  palette, preview: "pro", locked: true, has_html}]}}`; `GET
+  /api/projects/:id/pro-preview/designs/:n` is a design's page, served as a
+  design card's is. `POST /api/projects/:id/build` refuses a design card
+  marked `preview` (403 `pro_preview`): a preview is never built with.
+- **Web.** "What Go Pro builds next" shows the preview's designs whole, in a
+  phone frame that takes no pointer and no focus, each with a Pro badge and
+  **Unlock with Pro** (to `/account`, where plans are bought), and **View
+  larger** (the design at full height, still taking nothing); while they are
+  made, two placeholders. A project with no preview shows the card as it was.
+
 ## What is measured before the pitch is made
 
 Each stage's start and end is already a build event. Once the flow is

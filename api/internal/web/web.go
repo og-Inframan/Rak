@@ -149,6 +149,8 @@ func (s *Server) routes() {
 	m.Handle("GET /api/projects/{id}/messages", user(s.ownProject(s.handleMessages)))
 	m.Handle("POST /api/projects/{id}/messages", user(s.ownProject(s.handlePostMessage)))
 	m.Handle("GET /api/projects/{id}/designs/{messageId}", user(s.ownProject(s.handleDesign)))
+	m.Handle("GET /api/projects/{id}/pro-preview", user(s.ownProject(s.handleProPreview)))
+	m.Handle("GET /api/projects/{id}/pro-preview/designs/{n}", user(s.ownProject(s.handleProPreviewDesign)))
 	m.Handle("POST /api/projects/{id}/build", user(s.ownProject(s.handleBuild)))
 	m.Handle("POST /api/projects/{id}/changes/{changeId}/accept", user(s.ownProject(s.handleAcceptChange)))
 	m.Handle("GET /api/projects/{id}/builds/{buildId}/events", user(s.ownProject(s.handleBuildEvents)))

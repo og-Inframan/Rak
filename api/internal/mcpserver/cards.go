@@ -400,6 +400,31 @@ func (s *server) designsSinceChoice(ctx context.Context, projectID string, pal s
 	return n, nil
 }
 
+// designOf is propose_design's design in palette, or why it is refused: its
+// name, its idea, and its page, one HTML document that runs nothing and
+// loads nothing but its fonts and photos (checkDesignHTML).
+func designOf(args map[string]any, palette store.Palette) (store.DesignCard, string) {
+	name, why := field(args, "name", "name", MaxDesignName, true)
+	if why != "" {
+		return store.DesignCard{}, why
+	}
+	idea, why := field(args, "idea", "idea", MaxIdea, true)
+	if why != "" {
+		return store.DesignCard{}, why
+	}
+	page, why := field(args, "html", "html", MaxDesignHTML, true)
+	if why != "" {
+		return store.DesignCard{}, why
+	}
+	if !utf8.ValidString(page) {
+		return store.DesignCard{}, "html is not valid UTF-8 text."
+	}
+	if why := checkDesignHTML(page); why != "" {
+		return store.DesignCard{}, why
+	}
+	return store.DesignCard{Name: name, Idea: idea, Palette: palette, HTML: page}, ""
+}
+
 func (s *server) proposeDesign(ctx context.Context, p store.Project, plan plans.Plan, args map[string]any) map[string]any {
 	spec, refused := s.proposedSpec(ctx, p)
 	if refused != nil {
@@ -429,26 +454,11 @@ func (s *server) proposeDesign(ctx context.Context, p store.Project, plan plans.
 		}
 		return refusal(fmt.Sprintf("%s. End your turn: they build with %s, or tell you what to change, or choose another palette.", why, with))
 	}
-	name, why := field(args, "name", "name", MaxDesignName, true)
+	card, why := designOf(args, *spec.Palette)
 	if why != "" {
 		return refusal(why)
 	}
-	idea, why := field(args, "idea", "idea", MaxIdea, true)
-	if why != "" {
-		return refusal(why)
-	}
-	page, why := field(args, "html", "html", MaxDesignHTML, true)
-	if why != "" {
-		return refusal(why)
-	}
-	if !utf8.ValidString(page) {
-		return refusal("html is not valid UTF-8 text.")
-	}
-	if why := checkDesignHTML(page); why != "" {
-		return refusal(why)
-	}
-	card := store.DesignCard{Name: name, Idea: idea, Palette: *spec.Palette, HTML: page}
-	if _, refused := s.keepCard(ctx, p, store.KindDesign, "Design: "+name+". "+idea, card); refused != nil {
+	if _, refused := s.keepCard(ctx, p, store.KindDesign, "Design: "+card.Name+". "+card.Idea, card); refused != nil {
 		return refused
 	}
 	shown++
