@@ -13,11 +13,14 @@
 // its input ends with, a merge by the pull request it merged.
 //
 // A project has two Inframan applications, from the two sections of its
-// repository's inframan.yaml: the app (Project.AppID), whose releases put it
-// live, and the builder agent alone (Project.BuilderAppID), released without
-// waiting for the app's, so the builder writes code while the app's first
-// release installs the database and builds the images. A project made before
-// has one application holding both, and is built as it was.
+// repository's inframan.yaml: the builder agents alone (Project.BuilderAppID),
+// made and released at setup in about a minute, and the app
+// (Project.AppID), whose releases put it live. The app's application is made
+// only once the builder's first pull request has merged: making it releases
+// the merged branch, so the app's first release is its first version, and
+// nothing of the app runs before there is something to show. A project made
+// before has its app's application made at setup, or one application
+// holding both, and is built as it was.
 //
 // A new project's builder application holds two agents: builder-<slug>
 // builds step 1, and steps-<slug> every later step, change and fix. Where

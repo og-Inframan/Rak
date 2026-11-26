@@ -56,7 +56,7 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 	_, b := e.reload()
 	e.checkLive(b, 1, 1)
 	if b.Kind != store.BuildInitial || b.Attempt != 1 || b.RunID != "run-1" || b.PRNumber != 1 ||
-		b.PRURL != "https://github.com/rak-apps/bakery/pull/1" || b.MergedSHA == "" || b.Revision != 2 || b.CostMicros != 2_920_000 {
+		b.PRURL != "https://github.com/rak-apps/bakery/pull/1" || b.MergedSHA == "" || b.Revision != 1 || b.CostMicros != 2_920_000 {
 		t.Fatalf("build = %+v", b)
 	}
 	// The repository: the template with its starter app, which releases;
@@ -82,15 +82,16 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 	if in := e.pf.inputs()[0]; in != fmt.Sprintf("Build the app SPEC.md describes.\n\n(RAK build %s, run 1.)", b.ID) {
 		t.Fatalf("input = %q", in)
 	}
-	// Two applications of the repository's two sections, the app's first,
-	// each linked to the pipeline and the GitHub App.
+	// Two applications of the repository's two sections, each linked to the
+	// pipeline and the GitHub App: the builder's at setup, the app's once
+	// the first pull request has merged.
 	app := inframan.CreateApplicationInput{Name: "bakery", Repository: "rak-apps/bakery", Branch: "main",
 		InfrastructureID: "infra-prod", PipelineID: "pl-rak", GitHubAppID: "3"}
 	// The builder's application deploys into RAK's own namespace, where
 	// RAK's MCP server is.
 	builderApp := app
 	builderApp.Name, builderApp.Namespace = "bakery-builder", "rak"
-	if made := e.pf.made; len(made) != 2 || made[0] != app || made[1] != builderApp {
+	if made := e.pf.made; len(made) != 2 || made[0] != builderApp || made[1] != app {
 		t.Fatalf("CreateApplication made %+v", made)
 	}
 	if e.asked.Load() != "web-bakery.prod-1234abcd.inframan.live" {
@@ -100,7 +101,6 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"repo: Making the app's repository.",
 		"repo: Wrote the app's template and its starter app to rak-apps/bakery.",
-		"app: Making the app on Inframan.",
 		"app: Making the app's builder on Inframan.",
 		"builder: Waiting for the builder to be ready.",
 		"builder: The builder is ready.",
@@ -110,8 +110,8 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 		"run: The builder opened pull request #1.",
 		"pull_request: The builder's pull request #1 changes 12 files.",
 		"merge: Merged the builder's pull request #1.",
-		"release: Releasing the app.",
-		"release: Release 2 is out.",
+		"release: Making the app on Inframan: its first release puts the merged pull request live.",
+		"release: Release 1 is out.",
 		"smoke: Checking that the app answers.",
 		"done: The app is live at https://web-bakery.prod-1234abcd.inframan.live.",
 	} {
@@ -329,17 +329,19 @@ func TestAFailedReleaseStartsFixBuildsUpToTwo(t *testing.T) {
 		if b.Status != store.BuildFailed {
 			t.Fatalf("build %d = %+v", i, b)
 		}
-		if b.SpecID != e.spec.ID || b.Revision != i+2 {
+		// The first's release is the app's first, which made its
+		// application; each fix's merge releases it again.
+		if b.SpecID != e.spec.ID || b.Revision != i+1 {
 			t.Fatalf("build %d carries %q, revision %d", i, b.SpecID, b.Revision)
 		}
 	}
-	if !strings.HasPrefix(bs[0].Error, `Release 2 failed: Service web: step "Build image" (build) failed. RAK asked the builder to fix it (fix 1 of 2).`) {
+	if !strings.HasPrefix(bs[0].Error, `Release 1 failed: Service web: step "Build image" (build) failed. RAK asked the builder to fix it (fix 1 of 2).`) {
 		t.Fatalf("the first's error = %q", bs[0].Error)
 	}
 	if !strings.Contains(bs[1].Error, "(fix 2 of 2)") {
 		t.Fatalf("the second's error = %q", bs[1].Error)
 	}
-	want := `The app's release 4 failed, and RAK's 2 fixes did not mend it: Service web: step "Build image" (build) failed.`
+	want := `The app's release 3 failed, and RAK's 2 fixes did not mend it: Service web: step "Build image" (build) failed.`
 	if bs[2].Error != want {
 		t.Fatalf("the last's error = %q", bs[2].Error)
 	}
@@ -348,8 +350,8 @@ func TestAFailedReleaseStartsFixBuildsUpToTwo(t *testing.T) {
 		t.Fatalf("project = %+v", p)
 	}
 	ins := e.pf.inputs()
-	if len(ins) != 3 || !strings.Contains(ins[1], "npm ERR! build failed") || !strings.Contains(ins[1], "Release 2 (") ||
-		!strings.Contains(ins[2], "Release 3 (") || !strings.HasSuffix(ins[1], "(RAK build "+bs[1].ID+", run 1.)") {
+	if len(ins) != 3 || !strings.Contains(ins[1], "npm ERR! build failed") || !strings.Contains(ins[1], "Release 1 (") ||
+		!strings.Contains(ins[2], "Release 2 (") || !strings.HasSuffix(ins[1], "(RAK build "+bs[1].ID+", run 1.)") {
 		t.Fatalf("inputs = %q", ins)
 	}
 	if e.gh.merges != 3 {
@@ -362,7 +364,7 @@ func TestAFixThatWorksMakesTheAppLive(t *testing.T) {
 	e.pf.releases = []string{"failed", "succeeded"}
 	e.runAll(e.engine("w1"))
 	bs := e.builds()
-	if len(bs) != 2 || bs[1].Kind != store.BuildFix || bs[1].Status != store.BuildSucceeded || bs[1].Revision != 3 {
+	if len(bs) != 2 || bs[1].Kind != store.BuildFix || bs[1].Status != store.BuildSucceeded || bs[1].Revision != 2 {
 		t.Fatalf("builds = %+v", bs)
 	}
 	p, _ := e.st.Project(context.Background(), e.project.ID)
@@ -462,7 +464,8 @@ func TestARefusalOfInframansIsTheCustomersSentence(t *testing.T) {
 	e.pf.createErr = &sdk.Error{Status: 400, Message: "invalid inframan.yaml: services.builder.agent.model is not a model"}
 	e.runAll(e.engine("w1"))
 	p, b := e.reload()
-	want := "Inframan could not make the app: invalid inframan.yaml: services.builder.agent.model is not a model."
+	// The first application setup makes is the builder's.
+	want := "Inframan could not make the app's builder: invalid inframan.yaml: services.builder.agent.model is not a model."
 	if b.Error != want || p.Error != want || p.Status != store.ProjectFailed || e.pf.creates != 1 {
 		t.Fatalf("build %q, project %+v, creates %d", b.Error, p, e.pf.creates)
 	}
@@ -629,7 +632,7 @@ func TestAChangesFailedReleaseIsFixedAsAChange(t *testing.T) {
 	if got, _ := e.st.Change(context.Background(), ch.ID); got.Status != store.ChangeDone {
 		t.Fatalf("change = %+v", got)
 	}
-	if !hasLine(e.messages(bs[1].ID), "Release 3 failed") {
+	if !hasLine(e.messages(bs[1].ID), "Release 2 failed") {
 		t.Fatalf("events = %v", e.messages(bs[1].ID))
 	}
 }
@@ -638,7 +641,8 @@ func TestAFirstBuildAgainWritesOnlyTheSpec(t *testing.T) {
 	e := newEnv(t)
 	e.pf.scripts = []runScript{{status: inframan.RunFailed, polls: 1}, {status: inframan.RunFailed, polls: 1}}
 	e.runAll(e.engine("w1"))
-	if p, _ := e.reload(); p.Status != store.ProjectFailed || p.AppID == "" {
+	// The builder's application is made; the app's waits for a merge.
+	if p, _ := e.reload(); p.Status != store.ProjectFailed || p.BuilderAppID == "" || p.AppID != "" {
 		t.Fatalf("project = %+v", p)
 	}
 	// What the builder made of the template, which a second first build

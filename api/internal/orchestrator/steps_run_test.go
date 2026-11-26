@@ -279,12 +279,12 @@ func TestAReleaseThatFailsForGoodMidRunIsTold(t *testing.T) {
 		t.Fatalf("runs stopped: %v", e.pf.stopped)
 	}
 	p := e.project1()
-	if p.Status != store.ProjectLive || !strings.HasPrefix(p.Error, "Step 2 of 3, Order a cake, did not go live: The app's release 5 failed, and RAK's 2 fixes did not mend it: Service web") {
+	if p.Status != store.ProjectLive || !strings.HasPrefix(p.Error, "Step 2 of 3, Order a cake, did not go live: The app's release 4 failed, and RAK's 2 fixes did not mend it: Service web") {
 		t.Fatalf("project %+v", p)
 	}
 	ns := e.wantNotices(
 		"Step 1 of 3, Browse cakes, is live: "+liveURL+". Now building step 2 of 3: Order a cake.",
-		"Step 2 of 3, Order a cake, did not go live: The app's release 5 failed, and RAK's 2 fixes did not mend it. Your app stays live with the steps before it: "+liveURL+".",
+		"Step 2 of 3, Order a cake, did not go live: The app's release 4 failed, and RAK's 2 fixes did not mend it. Your app stays live with the steps before it: "+liveURL+".",
 	)
 	if c := ns[1].card; c.Event != store.NoticeFailed || c.BuildKind != store.BuildSteps || c.Step != 2 || c.Steps != 3 {
 		t.Fatalf("the failure's notice: %+v", c)
@@ -344,7 +344,7 @@ func TestARunThatEndsBeforeItsFixQueuesAFixBuild(t *testing.T) {
 		t.Fatalf("the runs were of %s", got)
 	}
 	bs := e.builds()
-	if !hasLine(e.messages(bs[1].ID), "The builder's run ended before it fixed release 3 (it ran out of time). RAK asked the builder to fix it (fix 1 of 2).") {
+	if !hasLine(e.messages(bs[1].ID), "The builder's run ended before it fixed release 2 (it ran out of time). RAK asked the builder to fix it (fix 1 of 2).") {
 		t.Fatalf("events:\n%s", strings.Join(e.messages(bs[1].ID), "\n"))
 	}
 	if in := e.pf.inputs()[2]; !strings.HasPrefix(in, "You were building step 2 of 3, Order a cake, and its release failed.") {
@@ -504,7 +504,7 @@ func TestAProjectFromBeforeIsBuiltAsItWasWithTheSwitchOn(t *testing.T) {
 			e := newBareEnv(t)
 			e.stepsInOneRun, e.pf.severalPRs = true, true
 			if from == "one application" {
-				e.pf.oneApp = true
+				e.madeWithOneApplication()
 			} else {
 				e.pf.oldBuilder = true
 			}
@@ -532,7 +532,7 @@ func TestAProjectFromBeforeIsBuiltAsItWasWithTheSwitchOn(t *testing.T) {
 // run) goes on as it was, on its one builder, and the step after it too.
 func TestAProjectFromBeforeMidStepGoesOnAsItWas(t *testing.T) {
 	e := newBareEnv(t)
-	e.pf.oneApp = true
+	e.madeWithOneApplication()
 	e.proposeWithSteps(bakerySteps)
 	e.build = e.buildWithDesign()
 	ctx := context.Background()

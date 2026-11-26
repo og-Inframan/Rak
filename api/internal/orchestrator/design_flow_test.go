@@ -112,8 +112,9 @@ func TestTheBackgroundBuildWaitsAtGoAndBuildsWithTheDesign(t *testing.T) {
 	}
 	e.build = bg
 
-	// Repository, application and builder, then a wait at go that holds no
-	// worker.
+	// Repository and the builder's application, then a wait at go that
+	// holds no worker: the app's own application waits for its first
+	// version.
 	e.runAll(e.engine("w1"))
 	b := e.build1(bg.ID)
 	if b.Status != store.BuildQueued || b.Stage != store.StageGo || b.NotBefore == nil || !b.NotBefore.Equal(e.clock.Now().Add(5*time.Second)) {
@@ -122,8 +123,12 @@ func TestTheBackgroundBuildWaitsAtGoAndBuildsWithTheDesign(t *testing.T) {
 	if w, _ := e.st.Worker(bg.ID); w != "" {
 		t.Fatalf("%s holds a build that waits", w)
 	}
-	if p := e.project1(); p.Status != store.ProjectSpecProposed || p.RepoFullName != bakeryRepo || p.AppID == "" || p.Error != "" {
+	if p := e.project1(); p.Status != store.ProjectSpecProposed || p.RepoFullName != bakeryRepo || p.AppID != "" ||
+		p.BuilderAppID == "" || p.Error != "" {
 		t.Fatalf("the project is %+v", p)
+	}
+	if len(e.pf.made) != 1 || e.pf.made[0].Name != "bakery-builder" {
+		t.Fatalf("applications made %+v", e.pf.made)
 	}
 	if e.gh.commits != 1 || e.gh.file(bakeryRepo, "SPEC.md") != "" || e.gh.file(bakeryRepo, "frontend/src/App.jsx") == "" {
 		t.Fatalf("commits %d: the template with its starter app, and no SPEC.md", e.gh.commits)
@@ -504,7 +509,7 @@ func TestAStepThatFailsForGoodLeavesTheAppLive(t *testing.T) {
 		}
 	}
 	p := e.project1()
-	if p.Status != store.ProjectLive || p.LiveURL == "" || !strings.HasPrefix(p.Error, "Step 2 of 3, Order a cake, did not go live: The app's release 5 failed, and RAK's 2 fixes did not mend it") {
+	if p.Status != store.ProjectLive || p.LiveURL == "" || !strings.HasPrefix(p.Error, "Step 2 of 3, Order a cake, did not go live: The app's release 4 failed, and RAK's 2 fixes did not mend it") {
 		t.Fatalf("the project is %+v", p)
 	}
 	if ok, _ := e.engine("w1").RunOnce(context.Background()); ok {
