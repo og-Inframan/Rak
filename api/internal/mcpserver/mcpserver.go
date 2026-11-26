@@ -819,7 +819,7 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 func (s *server) stepWords(ctx context.Context, b store.Build) (string, error) {
 	switch {
 	case b.Kind == store.BuildInitial && b.SpecID == "":
-		return "getting the app's home ready (its repository, app and database) while the customer chooses a design", nil
+		return "getting the app's home ready (its repository and its builder) while the customer chooses a design", nil
 	case b.Step <= 0:
 		return "", nil
 	case b.SpecID == "":

@@ -304,9 +304,11 @@ type fakePlatform struct {
 	apps    map[string]*fakeApp
 	creates int
 	created int
-	// createErr is what CreateApplication answers.
-	createErr  error
-	lastCreate inframan.CreateApplicationInput
+	// createErr is what CreateApplication answers; createFails, by
+	// application name, how many asks of it answer 503 before one goes.
+	createErr   error
+	createFails map[string]int
+	lastCreate  inframan.CreateApplicationInput
 	// made is every application CreateApplication made, in order.
 	made []inframan.CreateApplicationInput
 	// oneApp is a repository whose inframan.yaml is from before the builder
@@ -315,10 +317,13 @@ type fakePlatform struct {
 	// refused, as Inframan refuses a name the file has no section of.
 	oneApp bool
 	// firstRelease is the status of the app's first release, revision 1
-	// (succeeded unless set): the starter app's, which nothing waits for.
+	// (succeeded unless set), where the app's application was made before
+	// any merge (a project made before): the starter app's, which nothing
+	// waits for. An application made after a merge is first released with
+	// that merge, as the merge's release goes (releases).
 	firstRelease string
 	// calls is what was asked of the platform, in order: "Releases <app>",
-	// "RunAgent <service>".
+	// "RunAgent <service>", "CreateApplication <name>".
 	calls []string
 
 	// readyAfter is how many looks at an agent find it not released yet;
@@ -374,6 +379,11 @@ type fakeApp struct {
 	// builderOnly is the builder's own application: the builder alone, which
 	// no merge releases.
 	builderOnly bool
+	// mergesAtCreate is how many merges its repository had when it was made:
+	// with any, its first release is of the newest of them, and names no
+	// commit (Inframan's "Initial deploy"); the merges after it release it
+	// each, as pushes.
+	mergesAtCreate int
 }
 
 // builderServiceOf is the builder's service ID in the fake, whichever
@@ -397,8 +407,13 @@ func (f *fakePlatform) CreateApplication(_ context.Context, in inframan.CreateAp
 	defer f.mu.Unlock()
 	f.creates++
 	f.lastCreate = in
+	f.calls = append(f.calls, "CreateApplication "+in.Name)
 	if f.createErr != nil {
 		return inframan.Application{}, f.createErr
+	}
+	if f.createFails[in.Name] > 0 {
+		f.createFails[in.Name]--
+		return inframan.Application{}, &sdk.Error{Status: 503, Message: "Service Unavailable"}
 	}
 	for _, a := range f.apps {
 		if a.app.Name == in.Name && a.repo == in.Repository {
@@ -423,8 +438,8 @@ func (f *fakePlatform) CreateApplication(_ context.Context, in inframan.CreateAp
 	case builderOnly || f.oneApp:
 		services = []inframan.Service{{ID: builderServiceOf(in.Name), Name: "builder", Type: "agent"}}
 	}
-	f.apps[id] = &fakeApp{repo: in.Repository, builderOnly: builderOnly, app: inframan.Application{ID: id, Name: in.Name, Namespace: in.Name, Status: "active",
-		Services: services}}
+	f.apps[id] = &fakeApp{repo: in.Repository, builderOnly: builderOnly, mergesAtCreate: len(f.gh.mergedSHAs(in.Repository)),
+		app: inframan.Application{ID: id, Name: in.Name, Namespace: in.Name, Status: "active", Services: services}}
 	return f.appViewLocked(f.apps[id]), nil
 }
 
@@ -467,7 +482,8 @@ func (f *fakePlatform) servedLocked(a *fakeApp) bool {
 		return false
 	}
 	for i, sha := range f.gh.mergedSHAs(a.repo) {
-		if f.releaseStatusLocked(i, sha, false) == "succeeded" {
+		// The merges before the newest one at its making released nothing.
+		if i >= a.mergesAtCreate-1 && f.releaseStatusLocked(i, sha, false) == "succeeded" {
 			return true
 		}
 	}
@@ -788,11 +804,17 @@ func (f *fakePlatform) Releases(_ context.Context, appID string) ([]inframan.Rel
 	}
 	out := []inframan.Release{}
 	shas := f.gh.mergedSHAs(a.repo)
-	for i := len(shas) - 1; i >= 0; i-- {
-		out = append(out, inframan.Release{Revision: i + 2, Commit: shas[i][:7], Status: f.releaseStatusLocked(i, shas[i], true)})
+	// The merges after it was made, each a push that releases it.
+	from := a.mergesAtCreate
+	for i := len(shas) - 1; i >= from; i-- {
+		out = append(out, inframan.Release{Revision: i - from + 2, Commit: shas[i][:7], Status: f.releaseStatusLocked(i, shas[i], true)})
 	}
+	// Its first release, as it was made, names no commit: the starter's,
+	// or, where it was made after a merge, the newest merge's.
 	first := f.firstRelease
-	if first == "" {
+	if k := a.mergesAtCreate; k > 0 {
+		first = f.releaseStatusLocked(k-1, shas[k-1], true)
+	} else if first == "" {
 		first = "succeeded"
 	}
 	out = append(out, inframan.Release{Revision: 1, Status: first})

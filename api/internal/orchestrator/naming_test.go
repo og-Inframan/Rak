@@ -81,8 +81,8 @@ func TestAProjectIsNamedFromItsPlanBeforeItsRepositoryIsMade(t *testing.T) {
 	if strings.Contains(yaml, "jewellery") || !strings.HasPrefix(e.gh.file("rak-apps/snip-shine", "README.md"), "# snip-shine\n") {
 		t.Errorf("the template was made under the first words")
 	}
-	if len(e.pf.made) != 2 || e.pf.made[0].Name != "snip-shine" || e.pf.made[1].Name != "snip-shine-builder" ||
-		e.pf.made[0].Repository != "rak-apps/snip-shine" {
+	if len(e.pf.made) != 2 || e.pf.made[0].Name != "snip-shine-builder" || e.pf.made[1].Name != "snip-shine" ||
+		e.pf.made[1].Repository != "rak-apps/snip-shine" {
 		t.Fatalf("applications made %+v", e.pf.made)
 	}
 	if p.LiveURL != "https://web-snip-shine.prod-1234abcd.inframan.live" {
@@ -128,7 +128,7 @@ func TestAProjectWithItsRepositoryKeepsItsName(t *testing.T) {
 		p.Status != store.ProjectLive {
 		t.Fatalf("project %+v", p)
 	}
-	if e.pf.made[0].Name != "a-website-for-a-jewellery-store" || hasLine(e.messages(b.ID), "Named the app") {
+	if len(e.pf.made) != 2 || e.pf.made[1].Name != "a-website-for-a-jewellery-store" || hasLine(e.messages(b.ID), "Named the app") {
 		t.Fatalf("made %+v, events %v", e.pf.made, e.messages(b.ID))
 	}
 }

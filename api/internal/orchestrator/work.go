@@ -618,7 +618,7 @@ func (w *work) planTitle(ctx context.Context) (string, error) {
 // owner's plan, which shape is; a change CHANGES.md with every change made
 // so far and this one, dated. Both are worked out from the store, so a
 // commit made again is the same commit, which PutFiles leaves. A first build
-// after one that made the application commits nothing.
+// after one that made an application commits nothing.
 func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message string, shape plans.Shape, err error) {
 	if w.b.Kind == store.BuildChange {
 		changes, err := w.changesSoFar(ctx)
@@ -632,11 +632,11 @@ func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message 
 		}
 		return map[string][]byte{"CHANGES.md": []byte(md.String())}, "RAK: a change request", plans.Shape{}, nil
 	}
-	if w.p.AppID != "" {
+	if w.p.AppID != "" || w.p.BuilderAppID != "" {
 		// A first build again, after one that failed or a background build
-		// that went as far: the application, and what the builder made of the
-		// template, are there already. The template written again would undo
-		// the builder's work.
+		// that went as far: the template was committed before the first of
+		// the project's applications was made, and the builder may have built
+		// on it since. The template written again would undo its work.
 		return nil, "", plans.Shape{}, nil
 	}
 	vars, err := w.templateVars()
@@ -713,50 +713,38 @@ func (w *work) changesSoFar(ctx context.Context) ([]store.ChangeRequest, error) 
 	return out, nil
 }
 
-// app makes the project's two Inframan applications, from the two sections
-// of the repository's inframan.yaml: the app itself (the slug: its api, web
-// and database), whose first release installs the database and builds the
-// starter app's images, and then the builder's (template.BuilderApplication
-// of the slug: the builder agent alone), whose first release builds nothing
-// and is out in about a minute. Nothing waits for the app's first release:
-// the builder stage waits for the builder alone, and the builder writes code
-// while the app's release runs. CreateApplication returns an application of
-// the name already made from the repository, so a stage begun again makes
-// neither twice.
+// app makes the builder's Inframan application (template.BuilderApplication
+// of the slug: the builder agents alone, from their section of the
+// repository's inframan.yaml), whose first release builds nothing and is out
+// in about a minute, and records its agents. It is all setup releases: the
+// app's own application (the slug, from the app's section) is made once the
+// builder's first pull request has merged (makeApp, at the release stage),
+// so the app's first release is its first version, never the starter app.
+// CreateApplication returns an application of the name already made from
+// the repository, so a stage begun again makes none twice.
 //
-// A project made before builders had applications of their own has one,
-// AppID, whose services hold the builder too: its builder is taken from
-// there, and no builder application is made (BuilderAppID stays "").
+// A project made before has its app's application made at setup already,
+// and is built as it was: one whose builder has an application of its own
+// has both; one from before builders had applications of their own has
+// one, AppID, whose services hold the builder too, which is taken from
+// there (BuilderAppID stays ""). One whose app's application holds no
+// builder has the builder's made beside it.
 func (w *work) app(ctx context.Context) error {
-	var services []inframan.Service // the app's, as made
-	if w.p.AppID == "" {
-		if err := w.event(ctx, "Making the app on Inframan."); err != nil {
-			return err
-		}
-		app, err := w.makeApplication(ctx, w.p.Slug, "", "the app")
-		if err != nil {
-			return err
-		}
-		if err := w.updateProject(ctx, func(p *store.Project) { p.AppID = app.ID }); err != nil {
-			return err
-		}
-		services = app.Services
-	}
 	if w.p.BuilderServiceID == "" {
+		var services []inframan.Service // the builder's application's
 		if w.p.BuilderAppID == "" {
-			if services == nil {
+			if w.p.AppID != "" {
 				app, err := w.application(ctx, w.p.AppID)
 				if err != nil {
 					return err
 				}
-				services = app.Services
-			}
-			if builder := builderService(services); builder != "" {
-				// The app holds its builder: a project from before.
-				if err := w.updateProject(ctx, func(p *store.Project) { p.BuilderServiceID = builder }); err != nil {
-					return err
+				if builder := builderService(app.Services); builder != "" {
+					// The app holds its builder: a project from before.
+					if err := w.updateProject(ctx, func(p *store.Project) { p.BuilderServiceID = builder }); err != nil {
+						return err
+					}
+					return w.advance(ctx, store.StageBuilder)
 				}
-				return w.advance(ctx, store.StageBuilder)
 			}
 			if err := w.event(ctx, "Making the app's builder on Inframan."); err != nil {
 				return err
@@ -1002,8 +990,67 @@ func releaseOf(rels []inframan.Release, sha string) (inframan.Release, bool) {
 	return best, found
 }
 
+// firstRelease is the release Inframan makes as it makes an application: of
+// its branch as it stands, naming no commit ("Initial deploy"); the first of
+// those where there are several.
+func firstRelease(rels []inframan.Release) (inframan.Release, bool) {
+	var first inframan.Release
+	found := false
+	for _, r := range rels {
+		if r.Commit == "" && (!found || r.Revision < first.Revision) {
+			first, found = r, true
+		}
+	}
+	return first, found
+}
+
+// appMadeEntry is the release stage's first event in a build that makes the
+// app's application: the one whose merge is the app's first version.
+const appMadeEntry = "Making the app on Inframan: its first release puts the merged pull request live."
+
+// makeApp makes the app's own application, from the app's section of the
+// repository's inframan.yaml, once the builder's first pull request has
+// merged: making it releases the branch as it stands, which is the merge,
+// so the app's first release is its first version. A stage begun again
+// finds it made (CreateApplication returns it by name).
+func (w *work) makeApp(ctx context.Context) error {
+	if _, err := w.stageStart(ctx, appMadeEntry); err != nil {
+		return err
+	}
+	app, err := w.makeApplication(ctx, w.p.Slug, "", "the app")
+	if err != nil {
+		return err
+	}
+	return w.updateProject(ctx, func(p *store.Project) { p.AppID = app.ID })
+}
+
+// madeApp says this build made the app's application at its release stage
+// (makeApp): its merge is released by the release that made it.
+func (w *work) madeApp(ctx context.Context) (bool, error) {
+	events, err := w.e.store.BuildEvents(ctx, w.b.ID, 0)
+	if err != nil {
+		return false, err
+	}
+	for _, ev := range events {
+		if ev.Stage == store.StageRelease && ev.Message == appMadeEntry {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (w *work) release(ctx context.Context) error {
+	if w.p.AppID == "" {
+		// The app's first version: its application is made now.
+		if err := w.makeApp(ctx); err != nil {
+			return err
+		}
+	}
 	start, err := w.stageStart(ctx, w.stageEntry("Releasing the app."))
+	if err != nil {
+		return err
+	}
+	first, err := w.madeApp(ctx)
 	if err != nil {
 		return err
 	}
@@ -1019,7 +1066,12 @@ func (w *work) release(ctx context.Context) error {
 			}
 		default:
 			failed = 0
-			if r, ok := releaseOf(rels, w.b.MergedSHA); ok {
+			r, ok := releaseOf(rels, w.b.MergedSHA)
+			if !ok && first {
+				// The release that made the application, of the merge.
+				r, ok = firstRelease(rels)
+			}
+			if ok {
 				if r.Status == "superseded" {
 					// A newer release served first, and carries this commit:
 					// the newest of them that ended is this one's outcome.
