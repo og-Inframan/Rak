@@ -23,5 +23,7 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.js'],
     css: false,
     restoreMocks: true,
+    // Each test's own budget, above the waits' 10 s (src/test/setup.js).
+    testTimeout: 30_000,
   },
 });
