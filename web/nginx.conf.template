@@ -25,6 +25,10 @@ map $upstream_http_x_frame_options $rak_frame_options {
     default "";
 }
 
+# The service worker (/sw.js, docs/plans/live-build/R4.md) and the manifest
+# are RAK's own: worker-src and manifest-src 'self'. The worker shows pings and
+# talks to RAK's own API alone.
+#
 # Razorpay's checkout (docs/plans/plans-and-credits.md, Web) runs in the page:
 # checkout.js from checkout.razorpay.com, which may add Razorpay's own script
 # from cdn.razorpay.com; its payment window, a frame of api.razorpay.com; the
@@ -35,7 +39,7 @@ map $upstream_http_x_frame_options $rak_frame_options {
 # 'unsafe-inline' is allowed for styles alone (never scripts), so the window
 # is laid out as Razorpay draws it.
 map $upstream_http_content_security_policy $rak_csp {
-    ''      "default-src 'self'; script-src 'self' https://checkout.razorpay.com https://cdn.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.razorpay.com; font-src 'self'; connect-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://lumberjack.razorpay.com https://lumberjack-cx.razorpay.com https://lumberjack-metrics.razorpay.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+    ''      "default-src 'self'; script-src 'self' https://checkout.razorpay.com https://cdn.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.razorpay.com; font-src 'self'; connect-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://lumberjack.razorpay.com https://lumberjack-cx.razorpay.com https://lumberjack-metrics.razorpay.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
     default "";
 }
 
@@ -97,6 +101,20 @@ server {
     # The page itself is asked again each time, so a release reaches everyone.
     location = /index.html {
         expires -1;
+    }
+
+    # The service worker is asked again each time too, so a release's reaches
+    # every browser; it is the site's root's, which its scope needs.
+    location = /sw.js {
+        expires -1;
+        try_files $uri =404;
+    }
+
+    # The manifest, which makes RAK installable on a phone's Home Screen.
+    location = /manifest.webmanifest {
+        types { application/manifest+json webmanifest; }
+        expires 1h;
+        try_files $uri =404;
     }
 
     # Any other path is the app's own: React's router reads it.

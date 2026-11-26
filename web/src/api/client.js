@@ -79,9 +79,9 @@ export function isAbort(err) {
  * answer that is not 2xx is thrown as an ApiError.
  *
  * @param {string} path
- * @param {{ method?: string, body?: unknown, signal?: AbortSignal, accept?: string, allow401?: boolean }} [opts]
+ * @param {{ method?: string, body?: unknown, signal?: AbortSignal, accept?: string, allow401?: boolean, keepalive?: boolean }} [opts]
  */
-export async function send(path, { method = 'GET', body, signal, accept = 'application/json', allow401 = false } = {}) {
+export async function send(path, { method = 'GET', body, signal, accept = 'application/json', allow401 = false, keepalive } = {}) {
   const headers = { Accept: accept };
   const upper = method.toUpperCase();
   if (!SAFE_METHODS.has(upper)) headers['X-RAK'] = '1';
@@ -92,7 +92,9 @@ export async function send(path, { method = 'GET', body, signal, accept = 'appli
   }
   let res;
   try {
-    res = await fetch(path, { method: upper, headers, body: payload, credentials: 'same-origin', signal });
+    const init = { method: upper, headers, body: payload, credentials: 'same-origin', signal };
+    if (keepalive) init.keepalive = true;
+    res = await fetch(path, init);
   } catch (err) {
     if (isAbort(err)) throw err;
     throw new ApiError(NETWORK_MESSAGE, { code: 'network' });

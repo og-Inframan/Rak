@@ -1,0 +1,111 @@
+/* Notifications (docs/plans/live-build/R4.md): the offer of pings as a build
+   starts, and the account page's switches. */
+
+.push-offer {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  border-color: var(--accent-line);
+  background: linear-gradient(160deg, var(--accent-soft), var(--surface) 70%);
+}
+
+.push-offer-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  color: var(--accent-text);
+  background: var(--accent);
+  box-shadow: 0 0 18px var(--glow-faint);
+}
+
+.push-offer-words {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.push-offer-title {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+
+.push-offer-note {
+  margin: 0;
+  color: var(--accent-soft-text);
+}
+
+.push-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.notify-card {
+  display: grid;
+  gap: 12px;
+}
+
+.notify-row {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.notify-label {
+  display: grid;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.notify-name {
+  font-weight: 650;
+}
+
+.notify-hint {
+  color: var(--text-2);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+/* A switch from a checkbox: the track, and its knob drawn by a gradient. */
+.switch {
+  flex: none;
+  appearance: none;
+  width: 46px;
+  height: 28px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: radial-gradient(circle at 13px 50%, var(--text) 9px, transparent 10px) var(--surface);
+  transition: background-color 0.15s ease, background-position 0.15s ease;
+  cursor: pointer;
+}
+
+.switch:checked {
+  border-color: var(--accent-line);
+  background: radial-gradient(circle at 31px 50%, var(--accent-text) 9px, transparent 10px) var(--accent);
+}
+
+.switch:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch {
+    transition: none;
+  }
+}

@@ -75,6 +75,19 @@ services:
       # named rak and the GitHub App of RAK_GITHUB_ORG.
       RAK_INFRAMAN_PIPELINE_ID: d65934f8-3876-4dab-9c4c-c1e4c94341cb
       RAK_INFRAMAN_GITHUB_APP_ID: "5"
+      # Notifications (docs/plans/live-build/R4.md). Pings to a customer's
+      # phone (Web Push) are on once RAK_VAPID_PRIVATE_KEY is set, below; who
+      # push services write to about RAK's pings:
+      RAK_VAPID_SUBJECT: https://rak.inframan.live
+      # Emails of a build's moments, sent through Gmail with an app password
+      # (RAK_SMTP_PASSWORD, below): STARTTLS on 587 (465 is TLS from the first
+      # byte). Off while RAK_SMTP_USERNAME is "": the address signed in as, and
+      # RAK_SMTP_FROM the one emails come from ("" is the username's).
+      RAK_SMTP_HOST: smtp.gmail.com
+      RAK_SMTP_PORT: "587"
+      RAK_SMTP_USERNAME: ""
+      RAK_SMTP_FROM: ""
+      RAK_SMTP_FROM_NAME: RAK
     connections:
       DATABASE_URL: postgres/rak-db
       PLANNER_URL: service/rak/planner
@@ -83,6 +96,14 @@ services:
       RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
       RAK_SESSION_SECRET: rak-session-secret
+      # The Gmail app password RAK's emails are sent with: keep it as the
+      # infrastructure secret rak-smtp-app-password, then uncomment (a release
+      # naming a secret Prod does not hold fails).
+      # RAK_SMTP_PASSWORD: rak-smtp-app-password
+      # The private key RAK signs its pings with (make it with
+      # `cd api && GOWORK=off go run ./cmd/vapid-keygen -private`, keep it as
+      # the infrastructure secret rak-vapid-private-key, then uncomment).
+      # RAK_VAPID_PRIVATE_KEY: rak-vapid-private-key
 
   # The MCP server the planners call through their agent gateway (C3), and each
   # project's builders, in this namespace, for their next task

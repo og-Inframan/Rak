@@ -52,6 +52,9 @@ type Store struct {
 
 	// billing is plans, credits, payments and test numbers (billing.go).
 	billing *billing
+
+	// notify is push subscriptions, presence and moments (notify.go).
+	notify *notifyFake
 }
 
 type leased struct {
