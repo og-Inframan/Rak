@@ -119,19 +119,32 @@ describe('a design on Free', () => {
   ];
   const proposed = json({ project: project({ status: 'spec_proposed' }), spec: spec({ palette: PALETTES[1] }), builds: [] });
 
-  it('says under the one design that Pro shows three', async () => {
+  it('shows the one design beside two locked Pro designs, each with Go Pro', async () => {
     mockFetch(routes({ 'GET /api/projects/p1': proposed, 'GET /api/projects/p1/messages': json({ messages: drawn }) }));
     renderApp('/projects/p1');
     const log = await screen.findByRole('log');
     await within(log).findByText('Your design.');
-    const note = await within(log).findByText((_, el) => el?.classList?.contains('locked-note') && el.textContent === 'Free shows one design. Go Pro for three.');
-    expect(within(note).getByRole('link', { name: 'Go Pro for three.' })).toHaveAttribute('href', '/pricing');
+    const row = within(log).getByRole('list', { name: 'Designs for your home screen' });
+
+    // The one free design, still with Build with this design.
+    const crust = within(row).getByRole('listitem', { name: 'Crust' });
+    expect(within(crust).getByRole('button', { name: 'Build with this design' })).toBeInTheDocument();
+
+    // The two Pro designs are placeholders: no preview to look at, no build.
+    const locked = within(row).getAllByRole('listitem', { name: 'Pro design' });
+    expect(locked).toHaveLength(2);
+    for (const card of locked) {
+      expect(card.querySelector('iframe')).not.toBeInTheDocument();
+      expect(within(card).queryByRole('button', { name: 'Build with this design' })).not.toBeInTheDocument();
+      expect(within(card).getByRole('link', { name: 'Go Pro' })).toHaveAttribute('href', '/pricing');
+    }
+
     // The plan card says one design, not three.
     const state = await stateOf();
     expect(within(state).getByText('Build with the design in the chat')).toBeInTheDocument();
   });
 
-  it('says nothing of it on Pro', async () => {
+  it('shows no locked Pro designs on Pro', async () => {
     mockFetch(
       routes({
         'GET /api/account': json(accountBody({ plan: PRO })),
@@ -143,7 +156,7 @@ describe('a design on Free', () => {
     const log = await screen.findByRole('log');
     await within(log).findByText('Your design.');
     await screen.findByRole('link', { name: /credits/ });
-    expect(within(log).queryByText(/shows one design/)).not.toBeInTheDocument();
+    expect(within(log).queryByRole('listitem', { name: 'Pro design' })).not.toBeInTheDocument();
   });
 
   it('a build refused for credits says so under the design, with Go Pro', async () => {

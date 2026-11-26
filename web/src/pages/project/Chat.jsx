@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAccount } from '../../account/AccountContext.jsx';
 import { buildWithDesign, choosePalette, getMessages, getMessagesAfter, sendAnswers, sendMessage } from '../../api/rak.js';
 import { isAbort } from '../../api/client.js';
@@ -7,7 +7,7 @@ import Icon from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Button, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { humanize } from '../../lib/words.js';
-import { DesignCard, DesignRow, DesignViewer } from './cards/DesignCards.jsx';
+import { DesignCard, DesignRow, DesignViewer, LockedDesignCard } from './cards/DesignCards.jsx';
 import GalleryNotice from '../gallery/GalleryNotice.jsx';
 import PalettesCard from './cards/PalettesCard.jsx';
 import QuestionsCard from './cards/QuestionsCard.jsx';
@@ -562,39 +562,47 @@ export default function Chat({
     return null;
   };
 
-  const renderDesigns = (group) => (
-    <CardSlot key={group.key} kind="designs" label="The planner's designs">
-      <DesignRow>
-        {group.designs.map((item) => (
-          <DesignCard
-            key={item.key}
-            projectId={projectId}
-            item={item}
-            state={designState(item)}
-            canBuild={canBuild(item)}
-            busy={building === item.id}
-            disabled={sending || (building != null && building !== item.id)}
-            error={cardErrors[`design-${item.id}`]}
-            onBuild={() => buildWith(item)}
-            onView={() => setViewing({ item, designs: group.designs })}
-          />
-        ))}
-      </DesignRow>
-      {group.designs.some(canBuild) ? (
-        <p className="muted small drow-hint">Building with a design starts your app. You can keep chatting while it’s built.</p>
-      ) : null}
-      {plan?.designs === 1 && group.designs.length === 1 ? (
-        <p className="locked-note drow-locked">
-          {plan.name} shows one design. <Link to="/pricing">Go Pro for three.</Link>
-        </p>
-      ) : null}
-      {plan?.gallery && group.designs.some(canBuild) ? (
-        <p className="locked-note drow-gallery">
-          <GalleryNotice plan={plan} />
-        </p>
-      ) : null}
-    </CardSlot>
-  );
+  const renderDesigns = (group) => {
+    const buildable = group.designs.find(canBuild);
+    // Free draws one design; beside it, two locked placeholders stand for the
+    // two more Pro would draw in the same palette (docs/plans/plans-and-credits.md).
+    const showLocked = plan?.designs === 1 && Boolean(buildable);
+    const lockedPalette = buildable?.data?.palette ?? spec?.palette ?? null;
+    return (
+      <CardSlot key={group.key} kind="designs" label="The planner's designs">
+        <DesignRow>
+          {group.designs.map((item) => (
+            <DesignCard
+              key={item.key}
+              projectId={projectId}
+              item={item}
+              state={designState(item)}
+              canBuild={canBuild(item)}
+              busy={building === item.id}
+              disabled={sending || (building != null && building !== item.id)}
+              error={cardErrors[`design-${item.id}`]}
+              onBuild={() => buildWith(item)}
+              onView={() => setViewing({ item, designs: group.designs })}
+            />
+          ))}
+          {showLocked ? (
+            <>
+              <LockedDesignCard palette={lockedPalette} />
+              <LockedDesignCard palette={lockedPalette} />
+            </>
+          ) : null}
+        </DesignRow>
+        {group.designs.some(canBuild) ? (
+          <p className="muted small drow-hint">Building with a design starts your app. You can keep chatting while it’s built.</p>
+        ) : null}
+        {plan?.gallery && group.designs.some(canBuild) ? (
+          <p className="locked-note drow-gallery">
+            <GalleryNotice plan={plan} />
+          </p>
+        ) : null}
+      </CardSlot>
+    );
+  };
 
   const renderItem = (item) => {
     if (item.designs) return renderDesigns(item);

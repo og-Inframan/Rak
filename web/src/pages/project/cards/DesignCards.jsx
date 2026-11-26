@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { designURL } from '../../../api/rak.js';
 import Dialog from '../../../components/Dialog.jsx';
-import { Badge, Button, ErrorNote } from '../../../components/ui.jsx';
-import { PaletteStrip } from './palette.jsx';
+import Icon from '../../../components/Icon.jsx';
+import { Badge, Button, ButtonLink, ErrorNote } from '../../../components/ui.jsx';
+import { PaletteStrip, safeColor } from './palette.jsx';
 
 /** The sizes a design is drawn at: a phone's screen, and a computer's. */
 export const PHONE = { width: 390, height: 844 };
@@ -186,6 +187,44 @@ export function DesignCard({ projectId, item, state, canBuild, busy, disabled, e
         ) : null}
       </div>
       <ErrorNote error={error} compact />
+    </li>
+  );
+}
+
+/**
+ * A design the customer can't have on their plan, shown where it would be:
+ * a phone in the palette's colours under a lock, and a Go Pro button to buy
+ * it. Free draws one design; these two placeholders stand for the two more
+ * Pro would draw in the same palette.
+ */
+export function LockedDesignCard({ palette = null }) {
+  const colors = palette?.colors ?? {};
+  const background = safeColor(colors.background);
+  const text = safeColor(colors.text);
+  const titleId = useId();
+  return (
+    <li className="dcard dcard-locked" aria-labelledby={titleId}>
+      <div className="dcard-phone dcard-phone-locked" style={background ? { background } : undefined}>
+        <span className="dcard-lock" style={text ? { color: text } : undefined}>
+          <Icon name="lock" size={22} />
+          <span>Locked</span>
+        </span>
+      </div>
+      <div className="dcard-words">
+        <div className="dcard-name-row">
+          <h3 id={titleId} className="dcard-name">
+            Pro design
+          </h3>
+          <Badge tone="accent">Pro</Badge>
+        </div>
+        <p className="dcard-idea">Another way your home screen could look.</p>
+        <PaletteStrip colors={colors} small />
+      </div>
+      <div className="dcard-actions">
+        <ButtonLink variant="secondary" size="sm" href="/pricing" aria-describedby={titleId}>
+          Go Pro
+        </ButtonLink>
+      </div>
     </li>
   );
 }

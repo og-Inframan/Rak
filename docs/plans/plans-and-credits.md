@@ -370,7 +370,8 @@ naming a secret Prod lacks fails.
   - `rak_busy` and `plan_limit` say their sentence;
   - New project at the plan's limit is disabled, saying why.
 - **Locked features said where they would be:**
-  - under the single design: "Free shows one design. Go Pro for three.";
+  - beside the single design: two locked Pro design placeholders in the same
+    palette, each under a lock with **Go Pro**;
   - on the plan card, its one step.
 - **Test phone numbers:** a panel on the project page while the plan has no
   phone codes. It adds a number and shows its code once, and removes numbers.

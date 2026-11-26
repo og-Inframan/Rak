@@ -6213,6 +6213,36 @@ span.project-card-live {
   line-height: 1.2;
 }
 
+/* A Pro design shown locked, where it would be on a plan that builds one:
+   a dashed card, its phone the palette's background under a lock, and Go Pro
+   instead of Build with this design. */
+.dcard-locked {
+  border-style: dashed;
+}
+
+.dcard-locked .dcard-phone {
+  display: grid;
+  place-items: center;
+}
+
+.dcard-lock {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.dcard-locked .dcard-name {
+  color: var(--text-2);
+}
+
+.dcard-locked .dcard-idea {
+  color: var(--text-3);
+}
+
 @media (max-width: 559px) {
   .drow {
     margin: 0 calc(-1 * var(--gutter));
