@@ -28,6 +28,9 @@ const liveTail = 30
 type buildPace struct {
 	StepSeconds   int        `json:"step_seconds,omitempty"`
 	StepStartedAt *time.Time `json:"step_started_at,omitempty"`
+	// Typical says StepSeconds is how long first steps usually take across
+	// RAK, for a project's first step, which has none of its own before it.
+	Typical bool `json:"typical,omitempty"`
 }
 
 // liveView is what handleBuildEvents answers beside the build's events.
@@ -78,28 +81,20 @@ func (s *Server) liveViewOf(r *http.Request, pr store.Project, b store.Build) (l
 const paceSamples = 6
 
 // paceOf is how long the project's steps took, and when the build's step
-// began.
+// began. What the project's builds before this one took is kept a while
+// (paceCache): only the build's own spans are read again at each look.
 func (s *Server) paceOf(ctx context.Context, b store.Build) (buildPace, error) {
 	var p buildPace
-	builds, err := s.store.BuildsOf(ctx, b.ProjectID)
+	took, err := s.paces.before(b, func() ([]time.Duration, error) { return s.spansBefore(ctx, b) })
 	if err != nil {
 		return p, err
 	}
-	sort.Slice(builds, func(i, j int) bool { return builds[i].CreatedAt.Before(builds[j].CreatedAt) })
-	var took []time.Duration
-	for _, bb := range builds {
-		if bb.ID == b.ID {
-			bb = b
-		}
-		spans, start, err := s.stepSpans(ctx, bb)
-		if err != nil {
-			return p, err
-		}
-		took = append(took, spans...)
-		if bb.ID == b.ID {
-			p.StepStartedAt = start
-		}
+	own, start, err := s.stepSpans(ctx, b)
+	if err != nil {
+		return p, err
 	}
+	p.StepStartedAt = start
+	took = append(append([]time.Duration{}, took...), own...)
 	if len(took) > paceSamples {
 		took = took[len(took)-paceSamples:]
 	}
@@ -110,7 +105,125 @@ func (s *Server) paceOf(ctx context.Context, b store.Build) (buildPace, error) {
 		}
 		p.StepSeconds = int((sum / time.Duration(len(took))).Seconds())
 	}
+	if p.StepSeconds == 0 && p.StepStartedAt != nil && b.Kind == store.BuildInitial {
+		// The project's first step: how long first steps take across RAK.
+		if typical := s.paces.firstStep(ctx, s.store); typical > 0 {
+			p.StepSeconds, p.Typical = int(typical.Seconds()), true
+		}
+	}
 	return p, nil
+}
+
+// spansBefore is how long each step the project's builds before b put live
+// took, oldest first.
+func (s *Server) spansBefore(ctx context.Context, b store.Build) ([]time.Duration, error) {
+	builds, err := s.store.BuildsOf(ctx, b.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(builds, func(i, j int) bool { return builds[i].CreatedAt.Before(builds[j].CreatedAt) })
+	var took []time.Duration
+	for _, bb := range builds {
+		if bb.ID == b.ID || !bb.CreatedAt.Before(b.CreatedAt) {
+			continue
+		}
+		spans, _, err := s.stepSpans(ctx, bb)
+		if err != nil {
+			return nil, err
+		}
+		took = append(took, spans...)
+	}
+	return took, nil
+}
+
+// paceRecheck is how long what a project's earlier builds took is kept
+// before it is read again: every viewer polls every few seconds, and it
+// changes only as builds end. firstStepRecheck is how long RAK's typical
+// first step is kept, and firstStepSamples how many of the newest first
+// steps make it (at least firstStepLeast, else there is none).
+const (
+	paceRecheck      = 30 * time.Second
+	firstStepRecheck = 10 * time.Minute
+	firstStepSamples = 20
+	firstStepLeast   = 3
+)
+
+// paceCache keeps, a while, what the builds before a build took, by the
+// build; and RAK's typical first step.
+type paceCache struct {
+	now  func() time.Time
+	mu   sync.Mutex
+	seen map[string]paceEntry
+	// first is RAK's typical first step, and firstAt when it was read.
+	first   time.Duration
+	firstAt time.Time
+}
+
+type paceEntry struct {
+	took []time.Duration
+	at   time.Time
+}
+
+func newPaceCache(now func() time.Time) *paceCache {
+	return &paceCache{now: now, seen: map[string]paceEntry{}}
+}
+
+// before is what the builds before b took, as last read, or read now where
+// that is old.
+func (c *paceCache) before(b store.Build, read func() ([]time.Duration, error)) ([]time.Duration, error) {
+	now := c.now()
+	c.mu.Lock()
+	e, ok := c.seen[b.ID]
+	c.mu.Unlock()
+	if ok && now.Sub(e.at) < paceRecheck {
+		return e.took, nil
+	}
+	took, err := read()
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.seen) > 1000 {
+		for k, e := range c.seen {
+			if now.Sub(e.at) >= paceRecheck {
+				delete(c.seen, k)
+			}
+		}
+	}
+	c.seen[b.ID] = paceEntry{took: took, at: now}
+	return took, nil
+}
+
+// firstStep is how long RAK's first steps usually take: the median of the
+// newest, read once every firstStepRecheck; 0 where too few have been
+// built, or the store keeps no such times.
+func (c *paceCache) firstStep(ctx context.Context, st store.Store) time.Duration {
+	ps, ok := st.(store.PaceStore)
+	if !ok {
+		return 0
+	}
+	now := c.now()
+	c.mu.Lock()
+	if !c.firstAt.IsZero() && now.Sub(c.firstAt) < firstStepRecheck {
+		d := c.first
+		c.mu.Unlock()
+		return d
+	}
+	c.mu.Unlock()
+	times, err := ps.FirstStepTimes(ctx, firstStepSamples)
+	if err != nil {
+		return 0
+	}
+	var d time.Duration
+	if len(times) >= firstStepLeast {
+		sort.Slice(times, func(i, j int) bool { return times[i] < times[j] })
+		d = times[len(times)/2]
+	}
+	c.mu.Lock()
+	c.first, c.firstAt = d, now
+	c.mu.Unlock()
+	return d
 }
 
 // stepSpans is how long each step a build put live took, and when its step

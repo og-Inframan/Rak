@@ -95,3 +95,35 @@ func (p *Postgres) LastActivity(ctx context.Context, buildID, runID string) (Act
 	}
 	return a, true, nil
 }
+
+var _ PaceStore = (*Postgres)(nil)
+
+// FirstStepTimes is how long the newest first builds that went live took
+// from their go stage's "Wrote …" line (where the step begins) to their end.
+func (p *Postgres) FirstStepTimes(ctx context.Context, limit int) ([]time.Duration, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := p.pool.Query(ctx, `SELECT EXTRACT(EPOCH FROM b.finished_at - e.at)::bigint
+		FROM builds b
+		JOIN LATERAL (SELECT at FROM build_events
+			WHERE build_id = b.id AND stage = 'go' AND message LIKE 'Wrote %'
+			ORDER BY id DESC LIMIT 1) e ON true
+		WHERE b.kind = 'initial' AND b.status = 'succeeded' AND b.spec_id IS NOT NULL
+			AND b.change_id IS NULL AND b.finished_at > e.at
+		ORDER BY b.finished_at DESC
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []time.Duration
+	for rows.Next() {
+		var s int64
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, time.Duration(s)*time.Second)
+	}
+	return out, rows.Err()
+}

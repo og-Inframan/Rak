@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildStepsMeter,
+  liveMomentWords,
+  stageNowWords,
+  timeLeft,
+  timeLeftWords,
   buildTitle,
   buildsChange,
   isBackgroundBuild,
@@ -122,5 +127,69 @@ describe('the steps after the first in one run', () => {
     expect(stepsProgress(stepped, [ended, first], null).map((s) => s.state)).toEqual(['live', 'live', 'failed']);
     const short = run({ live_through: 2, step: 3, status: 'succeeded', stage: 'done', created_at: '2026-11-25T09:00:00Z' });
     expect(stepsProgress(stepped, [short, first], null).map((s) => s.state)).toEqual(['live', 'live', 'later']);
+  });
+});
+
+describe('the live view in words', () => {
+  const NOW = Date.parse('2026-11-26T09:00:00Z');
+  const ago = (minutes) => new Date(NOW - minutes * 60000).toISOString();
+
+  it('says how long is left roughly, never more exactly than it can', () => {
+    expect(timeLeftWords(null)).toBe('');
+    expect(timeLeftWords(40)).toBe('Nearly there');
+    expect(timeLeftWords(4 * 60 + 10)).toBe('About 4 minutes left');
+    expect(timeLeftWords(9.4 * 60)).toBe('About 9 minutes left');
+    expect(timeLeftWords(13 * 60)).toBe('About 15 minutes left');
+    expect(timeLeftWords(22 * 60)).toBe('About 20 minutes left');
+    expect(timeLeftWords(58 * 60)).toBe('About an hour left');
+    expect(timeLeftWords(95 * 60)).toBe('About an hour and a half left');
+    expect(timeLeftWords(130 * 60)).toBe('About 2 hours left');
+    expect(timeLeftWords(150 * 60)).toBe('About 2½ hours left');
+  });
+
+  it("works out what is left from what a step took here", () => {
+    const pace = (minutes, startedMinutesAgo) => ({ step_seconds: minutes * 60, step_started_at: ago(startedMinutesAgo) });
+    const running = (o) => build({ status: 'running', stage: 'run', ...o });
+    // One step, four minutes into ten.
+    expect(timeLeft(running({ step: 1 }), stepped, pace(10, 4), NOW)).toBe(360);
+    // A steps run at step 2 of 3: what is left of it, and step 3.
+    expect(timeLeft(running({ kind: 'steps', first_step: 2, step: 2, task: 'step' }), stepped, pace(10, 4), NOW)).toBe(960);
+    // Past what a step takes, a little: nearly there; by half again, it cannot tell.
+    expect(timeLeft(running({ step: 1 }), stepped, pace(10, 12), NOW)).toBe(0);
+    expect(timeLeft(running({ step: 1 }), stepped, pace(10, 16), NOW)).toBe(null);
+    // Nothing to go by, nothing begun, a change, a build that ended: nothing.
+    expect(timeLeft(running({ step: 1 }), stepped, { step_started_at: ago(1) }, NOW)).toBe(null);
+    expect(timeLeft(running({ step: 1 }), stepped, { step_seconds: 600 }, NOW)).toBe(null);
+    expect(timeLeft(running({ kind: 'change', step: 0, change_id: 'c1' }), stepped, pace(10, 1), NOW)).toBe(null);
+    expect(timeLeft(build({ status: 'succeeded', step: 1 }), stepped, pace(10, 1), NOW)).toBe(null);
+    expect(timeLeft(running({ kind: 'steps', first_step: 2, step: 3, live_through: 3, task: '' }), stepped, pace(10, 1), NOW)).toBe(null);
+  });
+
+  it("lights the plan's steps: live, being built, later", () => {
+    const states = (b) => buildStepsMeter(b, stepped)?.map((s) => s.state);
+    expect(states(build({ status: 'running', stage: 'run', step: 1 }))).toEqual(['building', 'later', 'later']);
+    expect(states(build({ kind: 'step', status: 'running', stage: 'run', step: 2 }))).toEqual(['live', 'building', 'later']);
+    expect(states(build({ kind: 'steps', first_step: 2, step: 3, live_through: 2, task: 'step', status: 'running', stage: 'run' }))).toEqual([
+      'live',
+      'live',
+      'building',
+    ]);
+    expect(states(build({ kind: 'change', status: 'running', change_id: 'c1' }))).toBe(undefined);
+    expect(buildStepsMeter(build({ status: 'running', step: 1 }), spec())).toBe(null);
+  });
+
+  it('names what went live', () => {
+    expect(liveMomentWords({ step: 2, spec: stepped })).toBe('Step 2 is live');
+    expect(liveMomentWords({ step: 1, spec: spec() })).toBe('Your app is live');
+    expect(liveMomentWords({ change: true, spec: stepped })).toBe('Your change is live');
+  });
+
+  it("says the build's stage where the builder is not writing", () => {
+    expect(stageNowWords(build({ status: 'queued', stage: 'repo' }))).toBe('Waiting for a builder');
+    expect(stageNowWords(build({ status: 'running', stage: 'builder' }))).toBe('Getting the builder ready');
+    expect(stageNowWords(build({ status: 'running', stage: 'run' }))).toBe('The builder is starting');
+    expect(stageNowWords(build({ status: 'running', stage: 'merge' }))).toBe('Checking what it built');
+    expect(stageNowWords(build({ status: 'running', stage: 'smoke' }))).toBe('Testing it live');
+    expect(stageNowWords(build({ status: 'succeeded', stage: 'done' }))).toBe('');
   });
 });

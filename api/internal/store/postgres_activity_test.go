@@ -81,3 +81,53 @@ func TestABuildsLiveFeed(t *testing.T) {
 		t.Fatal("a line of a build that is not there")
 	}
 }
+
+func TestFirstStepTimesAreWhatRAKsFirstStepsTook(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	u := newUser(t, st, "pace@example.com")
+	if got := must(st.FirstStepTimes(ctx, 20)); len(got) != 0 {
+		t.Fatalf("none built: %v", got)
+	}
+	// A first build that went live took from its plan written (the go
+	// stage's line) to its end.
+	base := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	first := func(name string, took time.Duration, status BuildStatus, wrote bool) {
+		pr := newProject(t, st, u, name)
+		spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", nil))
+		b := must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildInitial, SpecID: spec.ID, Step: 1}))
+		if wrote {
+			if err := st.AddBuildEvent(ctx, b.ID, StageGo, "Wrote SPEC.md, the design and the plan to rak-apps/"+name+"."); err != nil {
+				t.Fatal(err)
+			}
+			// Its time is the event's own: set to base for the test.
+			if _, err := st.pool.Exec(ctx, "UPDATE build_events SET at = $2 WHERE build_id = $1", b.ID, base); err != nil {
+				t.Fatal(err)
+			}
+		}
+		started, done := base.Add(-time.Minute), base.Add(took)
+		b.Status, b.Stage, b.StartedAt, b.FinishedAt = status, StageDone, &started, &done
+		if status == BuildFailed {
+			b.Stage, b.Error = StageRelease, "it failed"
+		}
+		if err := st.UpdateBuild(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first("a", 12*time.Minute, BuildSucceeded, true)
+	first("b", 9*time.Minute, BuildSucceeded, true)
+	first("c", 30*time.Minute, BuildFailed, true)    // did not go live
+	first("d", 7*time.Minute, BuildSucceeded, false) // no plan written: not known
+	first("e", 15*time.Minute, BuildSucceeded, true)
+	got := must(st.FirstStepTimes(ctx, 20))
+	var mins []int
+	for _, d := range got {
+		mins = append(mins, int(d.Minutes()))
+	}
+	if fmt.Sprint(mins) != "[15 12 9]" { // newest end first
+		t.Fatalf("first steps took %v minutes", mins)
+	}
+	if got := must(st.FirstStepTimes(ctx, 2)); len(got) != 2 {
+		t.Fatalf("limited to %d", len(got))
+	}
+}

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, within } from '@testing-library/react';
-import BuildProgress, { POLL_MS } from './BuildProgress.jsx';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import BuildProgress, { MOMENT_MS, POLL_MS } from './BuildProgress.jsx';
 import { STEPS, build, json, mockFetch, spec } from '../../test/helpers.jsx';
 
 afterEach(() => {
@@ -213,5 +213,200 @@ describe('the build timeline', () => {
     expect(step('Making your repository')).toHaveClass('is-done');
     expect(step('Getting the builder ready')).toHaveClass('is-done');
     expect(step('Writing your app')).toHaveClass('is-active');
+  });
+});
+
+describe('the live view', () => {
+  const LIVE = 'https://web-rosies-bakery.prod-802407c6.inframan.live';
+  const designed = (o = {}) => spec({ status: 'accepted', steps: STEPS, design: { message_id: 42 }, ...o });
+  const act_ = (id, words, o = {}) => ({ id, build_id: 'b1', at: '2026-11-26T08:00:00Z', step: 1, words, ...o });
+  const feedWords = () =>
+    within(screen.getByRole('list', { name: 'What the builder is doing' }))
+      .getAllByRole('listitem')
+      .map((li) => li.textContent);
+  const frames = () => [...document.querySelectorAll('.lb-screen iframe')];
+
+  it("shows what the builder does beside the design being built, and asks for the feed after what it read", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const running = build({ step: 1, status: 'running', stage: 'run' });
+    const answers = [
+      { build: running, events: [], activity: [act_(7, 'Reading your plan'), act_(8, 'Designing the Menu page')] },
+      { build: running, events: [], activity: [act_(9, 'Running the tests', { done: true })] },
+      { build: running, events: [], activity: [] },
+    ];
+    let n = 0;
+    const { calls } = mockFetch({
+      'GET /api/projects/p1/builds/b1/events': () => json(answers[Math.min(n++, answers.length - 1)]),
+    });
+    render(<BuildProgress projectId="p1" build={running} spec={designed()} />);
+    await settle();
+    expect(feedWords()).toEqual(['Reading your plan', 'Designing the Menu page']);
+    // The design being built, in the phone beside it.
+    expect(frames()).toHaveLength(1);
+    expect(frames()[0]).toHaveAttribute('src', '/api/projects/p1/designs/42');
+    expect(screen.getByText('The design being built')).toBeInTheDocument();
+
+    await advance(POLL_MS);
+    expect(calls[1].url).toBe('/api/projects/p1/builds/b1/events?after=0&activity_after=8');
+    // The new line comes in as the feed plays it out.
+    await advance(0);
+    expect(feedWords().slice(-1)).toEqual(['Running the tests: done']);
+    await advance(POLL_MS);
+    expect(calls[2].url).toBe('/api/projects/p1/builds/b1/events?after=0&activity_after=9');
+  });
+
+  it("says the build's own stage where the builder is not writing", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const releasing = build({ step: 1, status: 'running', stage: 'release' });
+    mockFetch({
+      'GET /api/projects/p1/builds/b1/events': json({ build: releasing, events: [], activity: [act_(1, 'Handing over what it built')] }),
+    });
+    render(<BuildProgress projectId="p1" build={releasing} spec={designed()} />);
+    await settle();
+    expect(feedWords()).toEqual(['Handing over what it built', 'Putting it live']);
+  });
+
+  it('says how far through the plan it is, and roughly how long is left, from what a step took', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const began = new Date(Date.now() - 4 * 60000).toISOString();
+    const second = build({ kind: 'step', step: 2, status: 'running', stage: 'run' });
+    let pace = { step_seconds: 600, step_started_at: began };
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': () => json({ build: second, events: [], pace }) });
+    const { unmount } = render(<BuildProgress projectId="p1" build={second} spec={designed()} />);
+    await settle();
+    expect(screen.getByRole('list', { name: "Your plan's steps: 1 of 3 live" })).toBeInTheDocument();
+    expect(screen.getByText('Step 2 of 3')).toBeInTheDocument();
+    expect(screen.getByText('About 6 minutes left')).toBeInTheDocument();
+    unmount();
+
+    // With no step built before to go by, it says nothing of time.
+    pace = { step_started_at: began };
+    render(<BuildProgress projectId="p1" build={second} spec={designed()} />);
+    await settle();
+    expect(screen.queryByText(/left$/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Nearly there')).not.toBeInTheDocument();
+  });
+
+  it('shows the live app once a version is live, loads it again as each step goes live, and says so for a moment', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const stepped = designed();
+    const at = (o) => build({ kind: 'steps', first_step: 2, step: 2, task: 'step', status: 'running', stage: 'run', ...o });
+    const answers = [
+      { build: at({}), events: [], live_url: LIVE, live_frame: true },
+      { build: at({ step: 3, live_through: 2 }), events: [{ id: 5, stage: 'smoke', message: `Step 2 of 3, List your shop, is live at ${LIVE}.` }], live_url: LIVE, live_frame: true },
+      { build: at({ step: 3, live_through: 2 }), events: [], live_url: LIVE, live_frame: true },
+    ];
+    let n = 0;
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': () => json(answers[Math.min(n++, answers.length - 1)]) });
+    render(<BuildProgress projectId="p1" build={answers[0].build} spec={stepped} />);
+    await settle();
+    expect(frames()).toHaveLength(1);
+    expect(frames()[0]).toHaveAttribute('src', `${LIVE}/`);
+    expect(screen.getByText('Your app, live')).toBeInTheDocument();
+    fireEvent.load(frames()[0]);
+    expect(within(document.querySelector('.lb-moment-slot')).queryByText(/is live/)).not.toBeInTheDocument();
+
+    await advance(POLL_MS);
+    // Step 2 went live: said over the phone, and the app is loaded again.
+    expect(document.querySelector('.lb-moment-slot')).toHaveTextContent('Step 2 is live');
+    expect(frames()).toHaveLength(2);
+    fireEvent.load(frames()[1]);
+    expect(frames()).toHaveLength(1);
+
+    // Said once, for a while.
+    await advance(POLL_MS);
+    expect(document.querySelector('.lb-moment-slot')).toHaveTextContent('Step 2 is live');
+    await advance(MOMENT_MS);
+    expect(document.querySelector('.lb-moment-slot')).toBeEmptyDOMElement();
+    expect(frames()).toHaveLength(1);
+  });
+
+  it("says the first version is live when the app's address comes, and a change when it goes live", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const first = build({ step: 1, status: 'running', stage: 'smoke' });
+    const answers = [
+      { build: first, events: [] },
+      { build: first, events: [], live_url: LIVE, live_frame: false },
+    ];
+    let n = 0;
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': () => json(answers[Math.min(n++, answers.length - 1)]) });
+    const { unmount } = render(<BuildProgress projectId="p1" build={first} spec={designed()} />);
+    await settle();
+    expect(screen.getByText('The design being built')).toBeInTheDocument();
+    await advance(POLL_MS);
+    expect(document.querySelector('.lb-moment-slot')).toHaveTextContent('Step 1 is live');
+    // An app that does not let RAK show it: the design stays, with a link to the app.
+    expect(frames()[0]).toHaveAttribute('src', '/api/projects/p1/designs/42');
+    expect(screen.getByRole('link', { name: /Open your app/ })).toHaveAttribute('href', `${LIVE}/`);
+    unmount();
+
+    const changing = build({ kind: 'steps', first_step: 2, step: 3, live_through: 2, task: 'change', task_change_id: 'c1', status: 'running', stage: 'smoke' });
+    const changed = [
+      { build: changing, events: [], live_url: LIVE, live_frame: true },
+      { build: changing, events: [{ id: 9, stage: 'smoke', message: `The change is live at ${LIVE}.` }], live_url: LIVE, live_frame: true },
+    ];
+    n = 0;
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': () => json(changed[Math.min(n++, changed.length - 1)]) });
+    render(<BuildProgress projectId="p1" build={changing} spec={designed()} />);
+    await settle();
+    await advance(POLL_MS);
+    expect(document.querySelector('.lb-moment-slot')).toHaveTextContent('Your change is live');
+  });
+
+  it('tells each going-live once, however many reads say it, and a step by what the run put live', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const at = (o) => build({ kind: 'steps', first_step: 2, step: 2, task: 'step', status: 'running', stage: 'run', ...o });
+    // Step 2 is put live; its event is read a poll later, when the run is at a change.
+    const answers = [
+      { build: at({}), events: [], live_url: LIVE, live_frame: true },
+      { build: at({ step: 3, live_through: 2, task: 'change', task_change_id: 'c1' }), events: [], live_url: LIVE, live_frame: true },
+      {
+        build: at({ step: 3, live_through: 2, task: 'change', task_change_id: 'c1' }),
+        events: [{ id: 5, stage: 'smoke', message: `Step 2 of 3, List your shop, is live at ${LIVE}.` }],
+        live_url: LIVE,
+        live_frame: true,
+      },
+    ];
+    let n = 0;
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': () => json(answers[Math.min(n++, answers.length - 1)]) });
+    render(<BuildProgress projectId="p1" build={answers[0].build} spec={designed()} />);
+    await settle();
+    fireEvent.load(frames()[0]);
+    await advance(POLL_MS);
+    expect(document.querySelector('.lb-moment-slot')).toHaveTextContent('Step 2 is live');
+    fireEvent.load(frames()[1]);
+    await advance(MOMENT_MS);
+    expect(document.querySelector('.lb-moment-slot')).toBeEmptyDOMElement();
+    expect(frames()).toHaveLength(1);
+  });
+
+  it("tells the first version once, whether its address or its line is read first", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const first = build({ step: 1, status: 'running', stage: 'smoke' });
+    const answers = [
+      { build: first, events: [] },
+      { build: first, events: [], live_url: LIVE },
+      { build: first, events: [{ id: 3, stage: 'done', message: `Step 1 of 3, Browse shops, is live at ${LIVE}.` }], live_url: LIVE },
+    ];
+    let n = 0;
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': () => json(answers[Math.min(n++, answers.length - 1)]) });
+    render(<BuildProgress projectId="p1" build={first} spec={designed()} />);
+    await settle();
+    await advance(POLL_MS);
+    expect(document.querySelector('.lb-moment-slot')).toHaveTextContent('Step 1 is live');
+    await advance(MOMENT_MS - POLL_MS);
+    await advance(POLL_MS);
+    // The line came: no second moment.
+    expect(document.querySelector('.lb-moment-slot')).toBeEmptyDOMElement();
+  });
+
+  it("keeps what the builder did, without the phone, once the build has ended", async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const done = build({ status: 'succeeded', stage: 'done' });
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': json({ build: done, events: [], activity: [act_(1, 'Designing the Menu page')] }) });
+    render(<BuildProgress projectId="p1" build={done} spec={designed()} />);
+    await settle();
+    expect(within(screen.getByRole('list', { name: 'What the builder did' })).getByText('Designing the Menu page')).toBeInTheDocument();
+    expect(frames()).toHaveLength(0);
   });
 });

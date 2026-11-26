@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -226,4 +227,84 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// A project's first step has none of its own before it: it goes by how
+// long RAK's first steps take, once there are a few to go by.
+func TestAFirstStepGoesByWhatRAKsFirstStepsTake(t *testing.T) {
+	var mu sync.Mutex
+	later := time.Duration(0)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return time.Now().Add(later) }
+	r := newRig(t, options{plan: plans.Pro, now: clock})
+	ctx := context.Background()
+	c := r.customer("first@example.com")
+	other := r.customer("other@example.com")
+	base := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
+	built := func(name string, took time.Duration) {
+		pr := other.project(name)
+		spec := must(r.pg.ProposeSpec(ctx, pr.ID, "t", "s", "m", nil))
+		b := must(r.store.CreateBuild(ctx, store.Build{ProjectID: pr.ID, Kind: store.BuildInitial, SpecID: spec.ID, Step: 1}))
+		_ = r.store.AddBuildEvent(ctx, b.ID, store.StageGo, "Wrote SPEC.md, the design and the plan to rak-apps/"+name+".")
+		events := must(r.store.BuildEvents(ctx, b.ID, 0))
+		began := events[0].At
+		done := began.Add(took)
+		b.Status, b.Stage, b.StartedAt, b.FinishedAt = store.BuildSucceeded, store.StageDone, &base, &done
+		if err := r.store.UpdateBuild(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pr := c.project("mine")
+	spec := must(r.pg.ProposeSpec(ctx, pr.ID, "t", "s", "m", []store.Step{{Title: "A"}, {Title: "B"}}))
+	read := func() buildPace {
+		b := must(r.store.CreateBuild(ctx, store.Build{ProjectID: pr.ID, Kind: store.BuildInitial, SpecID: spec.ID, Step: 1}))
+		started := time.Now().UTC().Add(-time.Minute)
+		b.Status, b.StartedAt = store.BuildRunning, &started
+		_ = r.store.UpdateBuild(ctx, b)
+		_ = r.store.AddBuildEvent(ctx, b.ID, store.StageGo, "Wrote SPEC.md, the design and the plan to rak-apps/mine.")
+		var out liveAnswer
+		c.do("GET", "/api/projects/"+pr.ID+"/builds/"+b.ID+"/events", nil, &out)
+		b.Status, b.Stage, b.Error = store.BuildFailed, store.StageRun, "stopped"
+		_ = r.store.UpdateBuild(ctx, b)
+		return out.Pace
+	}
+	// Two first steps built across RAK are too few to go by.
+	built("a", 10*time.Minute)
+	built("b", 20*time.Minute)
+	if p := read(); p.StepSeconds != 0 || p.Typical || p.StepStartedAt == nil {
+		t.Fatalf("with two to go by: %+v", p)
+	}
+	// With three, it is their median, and says so: RAK's first steps are
+	// read again once a while has passed.
+	built("c", 14*time.Minute)
+	if p := read(); p.StepSeconds != 0 {
+		t.Fatalf("read again too soon: %+v", p)
+	}
+	mu.Lock()
+	later = firstStepRecheck
+	mu.Unlock()
+	if p := read(); p.StepSeconds != 14*60 || !p.Typical || p.StepStartedAt == nil {
+		t.Fatalf("with three to go by: %+v", p)
+	}
+}
+
+func TestThePaceOfEarlierBuildsIsReadOnceAWhile(t *testing.T) {
+	now := time.Date(2026, 11, 26, 9, 0, 0, 0, time.UTC)
+	c := newPaceCache(func() time.Time { return now })
+	reads := 0
+	read := func() ([]time.Duration, error) { reads++; return []time.Duration{time.Minute}, nil }
+	b := store.Build{ID: "b1"}
+	for i := 0; i < 10; i++ {
+		if took, err := c.before(b, read); err != nil || len(took) != 1 {
+			t.Fatalf("%v %v", took, err)
+		}
+		now = now.Add(2 * time.Second)
+	}
+	if reads != 1 {
+		t.Fatalf("read %d times over 20 s", reads)
+	}
+	now = now.Add(paceRecheck)
+	_, _ = c.before(b, read)
+	if reads != 2 {
+		t.Fatalf("read %d times once it was old", reads)
+	}
 }

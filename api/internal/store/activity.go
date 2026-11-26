@@ -48,3 +48,14 @@ type ActivityStore interface {
 	// run runID; ok is false where there is none.
 	LastActivity(ctx context.Context, buildID, runID string) (a Activity, ok bool, err error)
 }
+
+// PaceStore says how long RAK's first steps take: what a build of a
+// project's first step tells its customer of the time left, before the
+// project has a step of its own to go by. Postgres is one.
+type PaceStore interface {
+	// FirstStepTimes is how long RAK's newest first steps took, newest
+	// first, at most limit of them: from the step's beginning (the design
+	// chosen, its plan written to the repository) to the build's end, for
+	// the first builds that put their app live.
+	FirstStepTimes(ctx context.Context, limit int) ([]time.Duration, error)
+}

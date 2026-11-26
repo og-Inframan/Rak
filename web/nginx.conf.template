@@ -9,12 +9,16 @@ map $http_x_forwarded_proto $rak_forwarded_proto {
     ''      $scheme;
 }
 
-# Framing. RAK's page frames one thing, a design's page, which the api serves
+# Framing. RAK's page frames a design's page, which the api serves
 # (/api/projects/:id/designs/:messageId) with its own Content-Security-Policy
 # (sandbox; frame-ancestors 'self') and X-Frame-Options: SAMEORIGIN. What the
 # api sends of these two stands: nginx adds its own only to a response that
 # has none (an empty value is a header nginx does not add). The page's own
 # are DENY and frame-ancestors 'none'; the api's other answers say SAMEORIGIN.
+# A build's live view (docs/plans/live-build.md, R2) also frames the
+# customer's live app, at https://web-<app>.prod-<id>.inframan.live, where the
+# api has found that the app lets RAK's page frame it (live_frame): frame-src
+# names those addresses, and the app's own frame-ancestors still decides.
 map $uri $rak_frame_default {
     ~^/api/ "SAMEORIGIN";
     default "DENY";
@@ -39,7 +43,7 @@ map $upstream_http_x_frame_options $rak_frame_options {
 # 'unsafe-inline' is allowed for styles alone (never scripts), so the window
 # is laid out as Razorpay draws it.
 map $upstream_http_content_security_policy $rak_csp {
-    ''      "default-src 'self'; script-src 'self' https://checkout.razorpay.com https://cdn.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.razorpay.com; font-src 'self'; connect-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://lumberjack.razorpay.com https://lumberjack-cx.razorpay.com https://lumberjack-metrics.razorpay.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+    ''      "default-src 'self'; script-src 'self' https://checkout.razorpay.com https://cdn.razorpay.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://cdn.razorpay.com; font-src 'self'; connect-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://lumberjack.razorpay.com https://lumberjack-cx.razorpay.com https://lumberjack-metrics.razorpay.com; frame-src 'self' https://*.inframan.live https://api.razorpay.com https://checkout.razorpay.com; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
     default "";
 }
 

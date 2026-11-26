@@ -91,6 +91,7 @@ type Server struct {
 	log     *slog.Logger
 	limit   *messageLimit
 	frames  *frameChecks
+	paces   *paceCache
 	mux     *http.ServeMux
 	handler http.Handler
 }
@@ -127,6 +128,7 @@ func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
 	s := &Server{cfg: cfg, store: st, planner: pl, auth: au, log: cfg.Logger, mux: http.NewServeMux()}
 	s.limit = newMessageLimit(st, cfg.MessagesPerHour, cfg.Now)
 	s.frames = newFrameChecks(cfg.PreviewClient, cfg.Now)
+	s.paces = newPaceCache(cfg.Now)
 	s.routes()
 	s.handler = s.withCSRF(s.mux)
 	return s

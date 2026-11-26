@@ -206,3 +206,103 @@ export function stepsProgress(spec, builds = [], active = null) {
     return { n, title: s.title ?? '', description: s.description ?? '', state };
   });
 }
+
+// --- The live view of a build (docs/plans/live-build.md, R2) ---------------
+
+/**
+ * The plan's steps as a build sees them: those before the one it builds are
+ * live, the one it builds is building, the rest come later. A steps run's
+ * live steps are those it has put live. Null for a plan of one step, or a
+ * build that builds no step (a change).
+ * @returns {Array<{n: number, title: string, state: 'live' | 'building' | 'later'}> | null}
+ */
+export function buildStepsMeter(build, spec) {
+  const steps = specSteps(spec);
+  if (!steps.length || !build || buildsChange(build)) return null;
+  const n = stepOfBuild(build);
+  if (n < 1) return null;
+  const live = isStepsRun(build) ? liveStepsOf(build) : n - 1;
+  const done = build.status === 'succeeded';
+  return steps.map((s, i) => {
+    const k = i + 1;
+    let state = 'later';
+    if (k <= live || (done && k <= n)) state = 'live';
+    else if (k === n && isActiveBuild(build) && (!isStepsRun(build) || build.task)) state = 'building';
+    return { n: k, title: s.title ?? '', state };
+  });
+}
+
+/**
+ * How long a build has left, in seconds, roughly: what is left of the step it
+ * builds, from what the project's steps took (pace, the events API's
+ * {step_seconds, step_started_at}), and for a steps run the steps after it.
+ * Null where it cannot tell: no step built yet to go by, a change, a step not
+ * begun, or a last step already well past what a step takes.
+ */
+export function timeLeft(build, spec, pace, now = Date.now()) {
+  const avg = Number(pace?.step_seconds) || 0;
+  const started = pace?.step_started_at ? new Date(pace.step_started_at).getTime() : NaN;
+  if (!isActiveBuild(build) || avg <= 0 || !Number.isFinite(started) || buildsChange(build)) return null;
+  const n = stepOfBuild(build);
+  if (n < 1) return null;
+  let after = 0;
+  if (isStepsRun(build)) {
+    if (!build.task) return null;
+    after = Math.max(0, specSteps(spec).length - n);
+  }
+  const elapsed = Math.max(0, (now - started) / 1000);
+  const left = avg - elapsed;
+  // Over by half a step and more, with nothing after it: it cannot tell.
+  if (after === 0 && left < -avg / 2) return null;
+  return Math.max(0, left) + after * avg;
+}
+
+/** Seconds left in words, never more exact than it can be: "About 15 minutes left". */
+export function timeLeftWords(seconds) {
+  if (seconds == null || !Number.isFinite(seconds)) return '';
+  if (seconds < 90) return 'Nearly there';
+  const minutes = seconds / 60;
+  if (minutes < 10) return `About ${Math.round(minutes)} minutes left`;
+  if (minutes < 55) return `About ${Math.round(minutes / 5) * 5} minutes left`;
+  const halves = Math.max(2, Math.round(minutes / 30));
+  if (halves === 2) return 'About an hour left';
+  if (halves === 3) return 'About an hour and a half left';
+  if (halves % 2) return `About ${(halves - 1) / 2}½ hours left`;
+  return `About ${halves / 2} hours left`;
+}
+
+/**
+ * What going live is called, for the moment the preview says so: "Step 2 is
+ * live", "Your change is live", "Your app is live".
+ */
+export function liveMomentWords({ step = 0, change = false, spec = null } = {}) {
+  if (change) return 'Your change is live';
+  if (step > 0 && specSteps(spec).length) return `Step ${step} is live`;
+  return 'Your app is live';
+}
+
+/** What the build does now, for the feed's line when the builder says nothing. */
+export function stageNowWords(build) {
+  if (!isActiveBuild(build)) return '';
+  if (build.status === 'queued' && (!build.stage || build.stage === 'repo')) return 'Waiting for a builder';
+  switch (build.stage) {
+    case 'repo':
+      return 'Making your repository';
+    case 'app':
+    case 'builder':
+      return 'Getting the builder ready';
+    case 'go':
+      return 'Handing your plan to the builder';
+    case 'run':
+      return 'The builder is starting';
+    case 'pull_request':
+    case 'merge':
+      return 'Checking what it built';
+    case 'release':
+      return 'Putting it live';
+    case 'smoke':
+      return 'Testing it live';
+    default:
+      return '';
+  }
+}
