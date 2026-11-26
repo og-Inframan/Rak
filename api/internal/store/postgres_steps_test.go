@@ -114,7 +114,7 @@ func TestStepsBuilds(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "s@example.com"), "s")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", []Step{{Title: "a"}, {Title: "b"}, {Title: "c"}}))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", []Step{{Title: "a"}, {Title: "b"}, {Title: "c"}}))
 
 	if _, err := st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildSteps, SpecID: spec.ID, Step: 1}); err == nil {
 		t.Fatal("a steps build of step 1: step 1 is the first builder's")
@@ -233,7 +233,7 @@ func TestOnlyAStepsBuildHasATask(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "t@example.com"), "t")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", []Step{{Title: "a"}, {Title: "b"}}))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", []Step{{Title: "a"}, {Title: "b"}}))
 	b := must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildStep, SpecID: spec.ID, Step: 2}))
 	b.Task, b.TaskSeq = TaskStep, 1
 	if err := st.UpdateBuild(ctx, b); err == nil {
@@ -251,7 +251,7 @@ func TestAChangeAStepsBuildFailedAtIsNotMadeAgain(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "f@example.com"), "f")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", []Step{{Title: "a"}, {Title: "b"}, {Title: "c"}}))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", []Step{{Title: "a"}, {Title: "b"}, {Title: "c"}}))
 	for _, ended := range []BuildStatus{BuildFailed, BuildSucceeded} {
 		ch := must(st.AcceptChange(ctx, must(st.ProposeChange(ctx, pr.ID, "Change "+string(ended)+".")).ID))
 		must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildSteps, SpecID: spec.ID, Step: 2}))

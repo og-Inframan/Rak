@@ -222,15 +222,55 @@ const (
 	SpecSuperseded SpecStatus = "superseded" // a later proposal took its place
 )
 
+// SpecKind is what a spec builds, which decides how it is designed: a
+// landing page with the landing-page-design skill (Persuade), a web app with
+// Impeccable (Operate).
+type SpecKind string
+
+const (
+	// SpecWebApp is an app people come to to get something done: they sign
+	// in, order, book, search or keep and manage things. A spec saved
+	// before kinds is one.
+	SpecWebApp SpecKind = "web_app"
+	// SpecLandingPage is one page that presents a business and leads each
+	// visitor to one action: to call, message, visit or sign up.
+	SpecLandingPage SpecKind = "landing_page"
+)
+
+// SpecKinds are the kinds, in the order the planner is offered them.
+var SpecKinds = []SpecKind{SpecLandingPage, SpecWebApp}
+
+// OrDefault is the kind, or a web app where it is none (a spec saved
+// before kinds).
+func (k SpecKind) OrDefault() SpecKind {
+	if k == "" {
+		return SpecWebApp
+	}
+	return k
+}
+
+// Valid says the kind is one of SpecKinds.
+func (k SpecKind) Valid() bool {
+	for _, known := range SpecKinds {
+		if k == known {
+			return true
+		}
+	}
+	return false
+}
+
 // Spec is what to build, written by the planner in Markdown. Accepted, it is
 // committed to the project's repository as SPEC.md.
 type Spec struct {
 	ID        string `json:"id"`
 	ProjectID string `json:"project_id"`
 	Version   int    `json:"version"`
-	Title     string `json:"title"`
-	Summary   string `json:"summary"`
-	Markdown  string `json:"markdown"`
+	// Kind is a landing page or a web app; a spec saved before kinds reads
+	// as a web app.
+	Kind     SpecKind `json:"kind"`
+	Title    string   `json:"title"`
+	Summary  string   `json:"summary"`
+	Markdown string   `json:"markdown"`
 	// Steps are the app in the order it is built, step 1 the first live
 	// version. A spec from before steps has none, and is built as one step.
 	Steps []Step `json:"steps"`
@@ -254,6 +294,9 @@ type Step struct {
 	// content in the frontend's own files (docs/plans/live-build.md).
 	Backend bool `json:"backend,omitempty"`
 }
+
+// IsLandingPage says the spec builds a landing page.
+func (s Spec) IsLandingPage() bool { return s.Kind.OrDefault() == SpecLandingPage }
 
 // StepCount is how many steps the spec is built in: its steps, or one.
 func (s Spec) StepCount() int {
@@ -471,10 +514,11 @@ type Store interface {
 	AddNotice(ctx context.Context, n Notice) (m Message, made bool, err error)
 
 	// Specs. ProposeSpec supersedes the project's earlier proposed spec and
-	// moves a chatting project to spec_proposed. AcceptSpec is kept for specs
+	// moves a chatting project to spec_proposed; a kind of "" is a web app,
+	// and one not of SpecKinds is refused. AcceptSpec is kept for specs
 	// accepted with no design (tests, and builds from before designs):
 	// ErrConflict where the spec is not the project's newest proposed.
-	ProposeSpec(ctx context.Context, projectID, title, summary, markdown string, steps []Step) (Spec, error)
+	ProposeSpec(ctx context.Context, projectID string, kind SpecKind, title, summary, markdown string, steps []Step) (Spec, error)
 	// Spec is a spec, its design's HTML included; LatestSpec leaves it out.
 	Spec(ctx context.Context, id string) (Spec, error)
 	LatestSpec(ctx context.Context, projectID string) (Spec, error)

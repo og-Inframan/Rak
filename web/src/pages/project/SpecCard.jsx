@@ -4,7 +4,7 @@ import { usePlan } from '../../account/AccountContext.jsx';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Badge, Card } from '../../components/ui.jsx';
-import { buildsChange, isActiveBuild, isBackgroundBuild, specSteps, stepOfBuild } from '../../lib/words.js';
+import { buildsChange, isActiveBuild, isBackgroundBuild, specKindLabel, specSteps, stepOfBuild } from '../../lib/words.js';
 import { PaletteStrip } from './cards/palette.jsx';
 
 const SPEC_STATUS = {
@@ -138,25 +138,27 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
         </div>
       ) : null}
 
-      {spec.palette || spec.design ? (
-        <dl className="spec-look">
-          {spec.palette ? (
-            <div>
-              <dt>Palette</dt>
-              <dd>
-                <PaletteStrip colors={spec.palette.colors} small label={`${spec.palette.name ?? 'The palette'}'s colours`} />
-                <span>{spec.palette.name}</span>
-              </dd>
-            </div>
-          ) : null}
-          {spec.design ? (
-            <div>
-              <dt>Design</dt>
-              <dd>{spec.design.name}</dd>
-            </div>
-          ) : null}
-        </dl>
-      ) : null}
+      <dl className="spec-look">
+        <div>
+          <dt>What it is</dt>
+          <dd>{specKindLabel(spec)}</dd>
+        </div>
+        {spec.palette ? (
+          <div>
+            <dt>Palette</dt>
+            <dd>
+              <PaletteStrip colors={spec.palette.colors} small label={`${spec.palette.name ?? 'The palette'}'s colours`} />
+              <span>{spec.palette.name}</span>
+            </dd>
+          </div>
+        ) : null}
+        {spec.design ? (
+          <div>
+            <dt>Design</dt>
+            <dd>{spec.design.name}</dd>
+          </div>
+        ) : null}
+      </dl>
 
       {spec.markdown ? (
         <>

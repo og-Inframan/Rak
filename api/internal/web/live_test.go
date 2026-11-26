@@ -71,7 +71,7 @@ func TestAStepsPaceIsWhatTheStepsBeforeTook(t *testing.T) {
 	ctx := context.Background()
 	c := r.customer("pace@example.com")
 	pr := c.project("p")
-	spec := must(r.pg.ProposeSpec(ctx, pr.ID, "t", "s", "m", []store.Step{{Title: "A"}, {Title: "B"}, {Title: "C"}}))
+	spec := must(r.pg.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "t", "s", "m", []store.Step{{Title: "A"}, {Title: "B"}, {Title: "C"}}))
 	path := func(b store.Build) string { return "/api/projects/" + pr.ID + "/builds/" + b.ID + "/events" }
 
 	// The first step's build: a background build that waited for a design,
@@ -124,7 +124,7 @@ func TestAStepsRunsStepsAreTimedByTheirGoingLive(t *testing.T) {
 	ctx := context.Background()
 	c := r.customer("run@example.com")
 	pr := c.project("p")
-	spec := must(r.pg.ProposeSpec(ctx, pr.ID, "t", "s", "m", []store.Step{{Title: "A"}, {Title: "B"}, {Title: "C"}}))
+	spec := must(r.pg.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "t", "s", "m", []store.Step{{Title: "A"}, {Title: "B"}, {Title: "C"}}))
 	b := must(r.store.CreateBuild(ctx, store.Build{ProjectID: pr.ID, Kind: store.BuildSteps, SpecID: spec.ID, Step: 2, FirstStep: 2}))
 	began := time.Now().UTC().Add(-20 * time.Minute).Truncate(time.Second)
 	b.Status, b.StartedAt = store.BuildRunning, &began
@@ -242,7 +242,7 @@ func TestAFirstStepGoesByWhatRAKsFirstStepsTake(t *testing.T) {
 	base := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
 	built := func(name string, took time.Duration) {
 		pr := other.project(name)
-		spec := must(r.pg.ProposeSpec(ctx, pr.ID, "t", "s", "m", nil))
+		spec := must(r.pg.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "t", "s", "m", nil))
 		b := must(r.store.CreateBuild(ctx, store.Build{ProjectID: pr.ID, Kind: store.BuildInitial, SpecID: spec.ID, Step: 1}))
 		_ = r.store.AddBuildEvent(ctx, b.ID, store.StageGo, "Wrote SPEC.md, the design and the plan to rak-apps/"+name+".")
 		events := must(r.store.BuildEvents(ctx, b.ID, 0))
@@ -254,7 +254,7 @@ func TestAFirstStepGoesByWhatRAKsFirstStepsTake(t *testing.T) {
 		}
 	}
 	pr := c.project("mine")
-	spec := must(r.pg.ProposeSpec(ctx, pr.ID, "t", "s", "m", []store.Step{{Title: "A"}, {Title: "B"}}))
+	spec := must(r.pg.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "t", "s", "m", []store.Step{{Title: "A"}, {Title: "B"}}))
 	read := func() buildPace {
 		b := must(r.store.CreateBuild(ctx, store.Build{ProjectID: pr.ID, Kind: store.BuildInitial, SpecID: spec.ID, Step: 1}))
 		started := time.Now().UTC().Add(-time.Minute)

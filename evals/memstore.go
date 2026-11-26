@@ -397,12 +397,15 @@ func (s *memStore) DesignHTML(_ context.Context, projectID string, messageID int
 
 // Specs.
 
-func (s *memStore) ProposeSpec(_ context.Context, projectID, title, summary, markdown string, steps []store.Step) (store.Spec, error) {
+func (s *memStore) ProposeSpec(_ context.Context, projectID string, kind store.SpecKind, title, summary, markdown string, steps []store.Step) (store.Spec, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.projects[projectID]
 	if !ok {
 		return store.Spec{}, store.ErrNotFound
+	}
+	if kind = kind.OrDefault(); !kind.Valid() {
+		return store.Spec{}, fmt.Errorf("%q is no kind of spec", kind)
 	}
 	version := 1
 	for id, sp := range s.specs {
@@ -417,7 +420,7 @@ func (s *memStore) ProposeSpec(_ context.Context, projectID, title, summary, mar
 			s.specs[id] = sp
 		}
 	}
-	sp := store.Spec{ID: s.id("spec"), ProjectID: projectID, Version: version, Title: title, Summary: summary,
+	sp := store.Spec{ID: s.id("spec"), ProjectID: projectID, Version: version, Kind: kind, Title: title, Summary: summary,
 		Markdown: markdown, Steps: append([]store.Step(nil), steps...), Status: store.SpecProposed, CreatedAt: s.now()}
 	s.specs[sp.ID] = sp
 	if p.Status == store.ProjectChatting || p.Status == store.ProjectFailed {

@@ -1,11 +1,11 @@
 # RAK's evals
 
-Fifteen briefs, and a runner that builds each one the way RAK does once a
+Sixteen briefs, and a runner that builds each one the way RAK does once a
 customer presses **Build it**, against the real Inframan and GitHub, and
 records what each came to.
 
 **Every run spends money.** A brief cost $2.92 by hand (site-builder-test: a
-bakery, 19 minutes), so the fifteen cost about $45, and one whose release
+bakery, 19 minutes), so the sixteen cost about $48, and one whose release
 fails costs more: the builder's runs may spend up to $15 each, and each
 eval's builder up to $60 in a month. A run needs a person's approval first,
 given on the command line as `--approve-spend`.
@@ -18,7 +18,10 @@ Admin, Look and feel, Sample content, Out of scope): a bakery, a salon's
 bookings, a gym's classes, a clinic's appointments, a restaurant's menu and
 orders (in Portuguese), a tutor's sessions, a real-estate agent's listings, a
 florist, a car wash, a yoga studio (in German), a print shop, a cleaning
-service, a food truck (in Spanish), a dentist and a pet groomer.
+service, a food truck (in Spanish), a dentist, a pet groomer, and a
+photographer's landing page. A brief is a web app unless its folder's
+`KIND` says `landing_page`, the planner's other kind, which RAK designs with
+the landing-page-design skill.
 
 Check them, calling nothing:
 
@@ -73,7 +76,7 @@ export RAK_GITHUB_ORG=… RAK_GITHUB_APP_ID=… RAK_GITHUB_INSTALLATION_ID=…
 export RAK_GITHUB_APP_PRIVATE_KEY_FILE=path/to/rak-app.pem
 export RAK_SESSION_SECRET=…   # rak-session-secret: each eval's app's RAK Kit key is made from it
 
-GOWORK=off go run . --approve-spend                      # all fifteen, one at a time
+GOWORK=off go run . --approve-spend                      # all sixteen, one at a time
 GOWORK=off go run . --approve-spend --only bakery,salon  # some
 ```
 

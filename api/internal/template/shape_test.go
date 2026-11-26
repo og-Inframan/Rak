@@ -51,7 +51,7 @@ func expectedIn(t *testing.T, shape plans.Shape) string {
 		s = strings.ReplaceAll(s, old, new)
 	}
 	if shape.Agents == plans.AgentsLite {
-		lite := "          model: anthropic/claude-haiku-5-5\n          effort: low\n"
+		lite := "          model: openrouter/deepseek/deepseek-v4.1-flash\n"
 		replace("          model: anthropic/claude-opus-5-5\n          effort: medium\n", lite, 1)
 		replace("          model: anthropic/claude-sonnet-5-5\n          effort: medium\n", lite, 1)
 		budget := "          budget:\n            run: \"$0.60\"\n"
@@ -98,7 +98,7 @@ func readShaped(t *testing.T, raw []byte, app string) shaped {
 }
 
 const (
-	liteRead        = "anthropic/claude-haiku-5-5 low map[run:$0.60]"
+	liteRead        = "openrouter/deepseek/deepseek-v4.1-flash <none> map[run:$0.60]"
 	fullFirstRead   = "anthropic/claude-opus-5-5 medium map[month:$40 run:$8]"
 	fullStepsRead   = "anthropic/claude-sonnet-5-5 medium map[month:$40 run:$20]"
 	alwaysOnRead    = "map[min_replicas:1 type:off]"
@@ -387,8 +387,7 @@ services:
     type: agent
     agent:
       run: on_demand
-      model: anthropic/claude-haiku-5-5
-      effort: low
+      model: openrouter/deepseek/deepseek-v4.1-flash
       repository: true
       tools: [read, grep, glob, edit, write, bash, todo]
       budget:
@@ -549,16 +548,16 @@ services:
     type: agent
     agent:
       run: on_demand
-      model: "anthropic/claude-haiku-5-5"
-      effort: 'low'
+      model: "openrouter/deepseek/deepseek-v4.1-flash"
       budget: {run: $0.60}
 `
 	if out, changed := applied(t, []byte(file), liteScaleToZero); changed || string(out) != file {
 		t.Errorf("a file in the shape was changed:\n%s", lineDiff(file, string(out)))
 	}
-	// Changed, each keeps its quoting.
+	// Changed, each keeps its quoting, and the effort the light agents have
+	// none of comes back after the model.
 	out, _ := applied(t, []byte(file), fullAlwaysOn)
-	for _, want := range []string{`model: "anthropic/claude-opus-5-5"`, `effort: 'medium'`, `budget: {run: "$8", month: "$40"}`,
+	for _, want := range []string{"model: \"anthropic/claude-opus-5-5\"\n      effort: medium\n", `budget: {run: "$8", month: "$40"}`,
 		"    scaling:\n      type: \"off\"\n      min_replicas: 1\n  builder:"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the rewrite does not say %q:\n%s", want, out)
@@ -609,8 +608,7 @@ services:
     type: agent
     agent:
       run: on_demand
-      model: anthropic/claude-haiku-5-5
-      effort: low
+      model: openrouter/deepseek/deepseek-v4.1-flash
       budget:
         run: "$0.60"
       repository: true
@@ -618,8 +616,7 @@ services:
     type: agent
     agent:
       run: on_demand
-      model: anthropic/claude-haiku-5-5
-      effort: low
+      model: openrouter/deepseek/deepseek-v4.1-flash
       budget: {run: "$0.60"}`
 	out, changed := applied(t, []byte(file), liteScaleToZero)
 	if !changed || string(out) != want {
@@ -699,4 +696,72 @@ func lineDiff(want, got string) string {
 		}
 	}
 	return b.String()
+}
+
+// The light agents have no effort: a file's effort is taken out, its line
+// alone, the comment after it with it and the comment above it kept; and the
+// full agents' comes back after the model. An effort a line cannot be taken
+// out of is refused.
+func TestTheLightShapeTakesTheEffortOut(t *testing.T) {
+	file := `application: sunrise-bakery
+services:
+  builder:
+    type: agent
+    agent:
+      run: on_demand
+      model: anthropic/claude-haiku-5-5
+      # How hard it thinks.
+      effort: low   # the small model's
+      repository: true
+      budget: {run: "$0.60"}
+  steps-sunrise-bakery:
+    type: agent
+    agent:
+      run: on_demand
+      model: anthropic/claude-haiku-5-5
+      effort:
+      budget: {run: "$0.60"}
+`
+	want := `application: sunrise-bakery
+services:
+  builder:
+    type: agent
+    agent:
+      run: on_demand
+      model: openrouter/deepseek/deepseek-v4.1-flash
+      # How hard it thinks.
+      repository: true
+      budget: {run: "$0.60"}
+  steps-sunrise-bakery:
+    type: agent
+    agent:
+      run: on_demand
+      model: openrouter/deepseek/deepseek-v4.1-flash
+      budget: {run: "$0.60"}
+`
+	out, changed := applied(t, []byte(file), liteAlwaysOn)
+	if !changed || string(out) != want {
+		t.Fatalf("the rewrite:\n%s", lineDiff(want, string(out)))
+	}
+	if again, changed := applied(t, out, liteAlwaysOn); changed || !bytes.Equal(again, out) {
+		t.Error("applying the light shape again changes it")
+	}
+	full, _ := applied(t, out, fullAlwaysOn)
+	for _, w := range []string{"      model: anthropic/claude-opus-5-5\n      effort: medium\n      # How hard it thinks.\n",
+		"      model: anthropic/claude-sonnet-5-5\n      effort: medium\n      budget: {run: \"$20\", month: \"$40\"}\n"} {
+		if !strings.Contains(string(full), w) {
+			t.Errorf("the full shape does not say %q:\n%s", w, full)
+		}
+	}
+
+	agent := "application: sunrise-bakery\nservices:\n  builder:\n    type: agent\n"
+	for _, c := range []struct{ name, file, says string }{
+		{"a block", agent + "    agent:\n      run: on_demand\n      model: m\n      effort: |\n        low\n", "builder's effort is not written as one value on its line"},
+		{"a flow mapping", agent + "    agent: {run: on_demand, model: m, effort: low}\n", "is written on one line"},
+		{"an anchor", agent + "    agent:\n      run: on_demand\n      model: m\n      effort: &e low\n", "builder's effort is not written as one value on its line"},
+	} {
+		if _, _, err := ApplyShape([]byte(c.file), slug, liteAlwaysOn); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
 }

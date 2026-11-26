@@ -54,7 +54,7 @@ const designHTML = "<!doctype html><html><head><title>Home</title></head><body><
 func (e *env) proposeWithSteps(steps []store.Step) store.Spec {
 	e.t.Helper()
 	ctx := context.Background()
-	sp, err := e.st.ProposeSpec(ctx, e.project.ID, "Bakery", "Cakes, ordered online.", stepsMarkdown, steps)
+	sp, err := e.st.ProposeSpec(ctx, e.project.ID, store.SpecWebApp, "Bakery", "Cakes, ordered online.", stepsMarkdown, steps)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestTheGoCommitsFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	spec := e.gh.file(bakeryRepo, "SPEC.md")
-	if !strings.HasPrefix(spec, strings.TrimSpace(stepsMarkdown)+"\n\n## Steps\n") ||
+	if !strings.HasPrefix(spec, strings.TrimSpace(stepsMarkdown)+"\n\n## Kind\n\nA web app: ") || !strings.Contains(spec, "(.rak/skills/impeccable/SKILL.md).\n\n## Steps\n") ||
 		!strings.Contains(spec, "1. **Browse cakes** The home page with the cakes and their prices.\n2. **Order a cake**") ||
 		!strings.Contains(spec, "3. **See the orders** The admin page, behind the PIN.\n") {
 		t.Fatalf("SPEC.md:\n%s", spec)
@@ -530,7 +530,7 @@ func TestAnOldSpecWithNoStepsIsOneStep(t *testing.T) {
 	if !strings.HasPrefix(e.pf.inputs()[0], "Build the app SPEC.md describes.\n") {
 		t.Fatalf("the builder was asked %q", e.pf.inputs()[0])
 	}
-	if got := e.gh.file(bakeryRepo, "SPEC.md"); got != specMarkdown || e.gh.file(bakeryRepo, "DESIGN.md") != "" {
+	if got := e.gh.file(bakeryRepo, "SPEC.md"); got != strings.TrimSpace(specMarkdown)+"\n\n"+kindSection(store.Spec{}) || e.gh.file(bakeryRepo, "DESIGN.md") != "" {
 		t.Fatalf("SPEC.md %q, and a DESIGN.md of no palette", got)
 	}
 	if !hasLine(e.messages(b.ID), "done: The app is live at") {

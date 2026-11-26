@@ -136,7 +136,7 @@ func (g *galleryRig) liveApp(u store.User, name, summary, html string, at time.T
 	}
 	pr, err := pg.CreateProject(ctx, u.ID, name)
 	fatal(err)
-	spec, err := pg.ProposeSpec(ctx, pr.ID, name, summary, "# "+name, []store.Step{{Title: "One"}})
+	spec, err := pg.ProposeSpec(ctx, pr.ID, store.SpecWebApp, name, summary, "# "+name, []store.Step{{Title: "One"}})
 	fatal(err)
 	var b store.Build
 	if html != "" {

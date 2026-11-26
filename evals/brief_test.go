@@ -7,13 +7,18 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/og-inframan/rak/api/internal/store"
 )
 
-// The fifteen briefs the evals run.
+// The sixteen briefs the evals run, one of them a landing page.
 var wantBriefs = []string{
 	"bakery", "car-wash", "cleaning-service", "clinic", "dentist", "florist", "food-truck", "gym",
-	"pet-groomer", "print-shop", "real-estate", "restaurant", "salon", "tutor", "yoga-studio",
+	"pet-groomer", "photographer", "print-shop", "real-estate", "restaurant", "salon", "tutor", "yoga-studio",
 }
+
+// The briefs that are landing pages; every other is a web app.
+var wantLandingPages = map[string]bool{"photographer": true}
 
 func TestEveryBriefIsASpecThePlannerWouldPropose(t *testing.T) {
 	briefs, problems, err := LoadBriefs("briefs")
@@ -29,6 +34,21 @@ func TestEveryBriefIsASpecThePlannerWouldPropose(t *testing.T) {
 	}
 	if !reflect.DeepEqual(names, wantBriefs) {
 		t.Errorf("the briefs are %v, not %v", names, wantBriefs)
+	}
+	for _, b := range briefs {
+		want := store.SpecWebApp
+		if wantLandingPages[b.Name] {
+			want = store.SpecLandingPage
+		}
+		if b.Kind != want {
+			t.Errorf("%s is of kind %q, not %q", b.Name, b.Kind, want)
+		}
+		// A landing page is the home page alone.
+		if b.Kind == store.SpecLandingPage {
+			if pages := subsections(b.Sections["Pages"]); len(pages) != 1 || !strings.Contains(pages[0].heading, "(`/`)") {
+				t.Errorf("%s is a landing page of %d pages", b.Name, len(pages))
+			}
+		}
 	}
 	for name, p := range problems {
 		for _, problem := range p {
@@ -138,5 +158,34 @@ func TestABriefThatIsNoSpecIsRefused(t *testing.T) {
 		if _, p := ParseBrief("bakery", mutate(string(good))); len(p) == 0 {
 			t.Errorf("a brief with %s was taken", name)
 		}
+	}
+}
+
+// A brief's KIND is the planner's kind: a web app where there is none, and
+// refused where it is neither.
+func TestABriefsKind(t *testing.T) {
+	for raw, want := range map[string]store.SpecKind{"": store.SpecWebApp, "web_app\n": store.SpecWebApp,
+		" landing_page \n": store.SpecLandingPage} {
+		if got, err := BriefKind(raw); err != nil || got != want {
+			t.Errorf("KIND %q is %q, %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{"landing page", "website", "Landing_Page"} {
+		if _, err := BriefKind(raw); err == nil {
+			t.Errorf("KIND %q was taken", raw)
+		}
+	}
+	dir := t.TempDir()
+	good, err := os.ReadFile(filepath.Join("briefs", "bakery", "SPEC.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "bakery"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "bakery", "SPEC.md"), good, 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "bakery", "KIND"), []byte("shop\n"), 0o644)
+	if _, problems, err := LoadBriefs(dir); err != nil || len(problems["bakery"]) != 1 || !strings.Contains(problems["bakery"][0], `its KIND is "shop"`) {
+		t.Errorf("a brief of no kind: %v, %v", problems, err)
 	}
 }

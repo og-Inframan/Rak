@@ -190,7 +190,7 @@ func TestSpecStepsAndPalette(t *testing.T) {
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "steps@example.com"), "s")
 	steps := []Step{{Title: "Browse shops", Description: "The home page lists the shops."}, {Title: "List your shop", Description: "A form."}}
-	s1 := must(st.ProposeSpec(ctx, pr.ID, "Shops", "s", "# Shops", steps))
+	s1 := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "Shops", "s", "# Shops", steps))
 	if len(s1.Steps) != 2 || s1.Steps[1] != steps[1] || s1.StepCount() != 2 || s1.Palette != nil {
 		t.Fatalf("proposed %+v", s1)
 	}
@@ -208,7 +208,7 @@ func TestSpecStepsAndPalette(t *testing.T) {
 	if again.Palette.Name != "Night" || must(st.LatestSpec(ctx, pr.ID)).Palette.Name != "Night" {
 		t.Fatalf("chosen again %+v", again)
 	}
-	s2 := must(st.ProposeSpec(ctx, pr.ID, "Shops 2", "s", "# Shops", steps))
+	s2 := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "Shops 2", "s", "# Shops", steps))
 	if s2.Palette != nil {
 		t.Fatal("a new spec comes with a palette")
 	}
@@ -241,7 +241,7 @@ func TestQueueDesignBuildGivesTheBackgroundBuildItsSpec(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "bg@example.com"), "bg")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "Shops", "s", "# Shops", []Step{{Title: "One"}, {Title: "Two"}}))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "Shops", "s", "# Shops", []Step{{Title: "One"}, {Title: "Two"}}))
 	must(st.ChooseSpecPalette(ctx, spec.ID, testPalette))
 	bg, made := must2(st.PrewarmBuild(ctx, pr.ID))
 	if !made || bg.Kind != BuildInitial || bg.Step != 1 || bg.SpecID != "" || bg.Status != BuildQueued || bg.Stage != StageRepo {
@@ -314,8 +314,8 @@ func TestQueueDesignBuildWithNoBackgroundBuild(t *testing.T) {
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "nobg@example.com"), "nobg")
 	other := newProject(t, st, newUser(t, st, "nobg2@example.com"), "other")
-	old := must(st.ProposeSpec(ctx, pr.ID, "Old", "s", "m", nil))
-	spec := must(st.ProposeSpec(ctx, pr.ID, "Shops", "s", "m", []Step{{Title: "One"}, {Title: "Two"}}))
+	old := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "Old", "s", "m", nil))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "Shops", "s", "m", []Step{{Title: "One"}, {Title: "Two"}}))
 	must(st.ChooseSpecPalette(ctx, spec.ID, testPalette))
 	d := designOf(t, st, pr.ID, "Cards", "<!doctype html><html>cards</html>")
 
@@ -511,7 +511,7 @@ func TestFinishingAStepQueuesWhatComesNext(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "after@example.com"), "after")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", []Step{{Title: "One"}, {Title: "Two"}, {Title: "Three"}}))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", []Step{{Title: "One"}, {Title: "Two"}, {Title: "Three"}}))
 	must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildInitial, SpecID: spec.ID}))
 	finish := func(worker string, next Build) Build {
 		t.Helper()

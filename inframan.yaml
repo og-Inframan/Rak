@@ -219,16 +219,17 @@ services:
     scaling: {type: "off", min_replicas: 1}
 
   # RAK's planner for the plans with the light agents (Free and Go Live):
-  # planner/AGENT-lite.md on the small model at low effort, for one round of
-  # questions, a plan of one step and one design, which RAK's tools hold it
-  # to. Its tools, knowledge, limits and replicas are the planner's.
+  # planner/AGENT-lite.md on DeepSeek, through Prod's OpenRouter model
+  # connection, with no effort (an effort is an OpenCode variant, which this
+  # model does not have), for one round of questions, a plan of one step and
+  # one design, which RAK's tools hold it to. Its tools, knowledge, limits
+  # and replicas are the planner's.
   planner-lite:
     type: agent
     agent:
       run: always
       instructions: planner/AGENT-lite.md
-      model: anthropic/claude-haiku-5-5
-      effort: low
+      model: openrouter/deepseek/deepseek-v4-pro-0813
       tools: [read, grep, glob]
       knowledge:
         - path: api/internal/template/files/.rak/skills

@@ -12,7 +12,7 @@ import (
 
 // goFiles is what a first build commits at go, worked out from the spec
 // alone, so a commit made again is the same commit: SPEC.md (the spec's
-// Markdown, then its steps), PRODUCT.md (Impeccable's product brief, from the
+// Markdown, its kind, then its steps), PRODUCT.md (Impeccable's product brief, from the
 // spec's Overview and Users), and, where the customer chose them, DESIGN.md
 // (the palette as tokens, the fonts, the design), frontend/src/theme.css (the
 // palette and fonts as CSS custom properties, in place of the starter's
@@ -39,10 +39,10 @@ func goFiles(sp store.Spec) map[string][]byte {
 // oneLine is s with its runs of white space one space.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// specFile is SPEC.md: the spec, then its steps, numbered. A spec from
-// before steps is its Markdown alone.
+// specFile is SPEC.md: the spec, its kind, then its steps, numbered. A spec
+// from before steps is its Markdown and its kind.
 func specFile(sp store.Spec) string {
-	md := strings.TrimSpace(sp.Markdown) + "\n"
+	md := strings.TrimSpace(sp.Markdown) + "\n\n" + kindSection(sp)
 	steps := stepsOf(sp)
 	if len(steps) == 0 {
 		return md
@@ -58,6 +58,20 @@ func specFile(sp store.Spec) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// kindSection is SPEC.md's Kind: what the app is, which decides the skills
+// it is designed with (DESIGN.md, from goFiles, names them too, with the
+// palette; a build with no palette chosen has SPEC.md alone).
+func kindSection(sp store.Spec) string {
+	if sp.IsLandingPage() {
+		return "## Kind\n\nA landing page: one page, the home page, that presents the business and leads each visitor to " +
+			"its one action, as Pages says. Its sections are the home page's, in the order Pages gives them. It is " +
+			"designed with landing-page-design (.rak/skills/landing-page-design/SKILL.md, as DESIGN.md adapts it), " +
+			"and it is the frontend alone but where a step needs the server to keep what visitors send.\n"
+	}
+	return "## Kind\n\nA web app: people come to it to get something done (find, order, book, sign in, look something " +
+		"up) on the pages Pages lists. It is designed with Impeccable (.rak/skills/impeccable/SKILL.md).\n"
 }
 
 // specSection is the body of the spec's "## name" section, "" where it has
@@ -134,9 +148,17 @@ func designFile(sp store.Spec, pal store.Palette) string {
 	if d := sp.Design; d != nil {
 		fmt.Fprintf(&b, "And the design **%s**: %s\n\n", oneLine(d.Name), sentence(oneLine(d.Idea)))
 		b.WriteString("The home screen follows design/home.html, the page the owner picked it by: build it as that page shows it (its layout, its hierarchy, its components and its words), in React, with the app's real data and routes and the tokens below. It is a picture of the screen, not a file the app serves. Every other screen speaks the same language.\n\n")
+		if sp.IsLandingPage() {
+			b.WriteString("It shows the top of the page: build the sections below it in the same language, as SPEC.md's home page lists them.\n\n")
+		}
 	}
 	b.WriteString("Where SPEC.md's Look and feel and this file differ, this file wins: it is the owner's later choice.\n\n")
-	b.WriteString("Surface mode (Impeccable): **Operate** for every screen. The visitor comes to get something done (find, order, book, look up), and the home screen orients them and leads to it; the admin page is Operate too. Persuade is for marketing pages, which this app is not.\n\n")
+	if sp.IsLandingPage() {
+		b.WriteString("Surface mode (Impeccable's word for it): **Persuade**. This is a landing page (SPEC.md's Kind): one page that presents the business and leads each visitor to its one action, and the page is what persuades them. It is designed with landing-page-design, not with Impeccable's skill.\n\n")
+	} else {
+		b.WriteString("Surface mode (Impeccable): **Operate** for every screen. The visitor comes to get something done (find, order, book, look up), and the home screen orients them and leads to it; the admin page is Operate too. Persuade is for marketing pages, which this app is not.\n\n")
+	}
+	b.WriteString(skillsSection(sp))
 	b.WriteString("## Colors\n\nfrontend/src/theme.css defines each as a CSS custom property. Take every colour from them; add none of your own.\n\n")
 	b.WriteString("| Token | Custom property | Value | Use |\n|---|---|---|---|\n")
 	uses := map[string]string{
@@ -158,12 +180,41 @@ func designFile(sp store.Spec, pal store.Palette) string {
 	b.WriteString("theme.css loads both at their regular weight. To use another weight, add it to theme.css's @import (`family=Name:wght@400;700`), after checking on fonts.google.com that the family has it: a weight it lacks fails the whole stylesheet.\n\n")
 	b.WriteString("## Do's and Don'ts\n\n")
 	b.WriteString("- Do design for a phone first, then let it grow.\n")
+	if sp.IsLandingPage() {
+		b.WriteString("- Do give the page one primary action, the same at its top and its bottom.\n")
+	}
 	if sp.Design != nil {
 		b.WriteString("- Do build the home screen as design/home.html shows it.\n")
 	}
 	b.WriteString("- Do take every colour and font from theme.css.\n")
 	b.WriteString("- Don't add colours, gradients or fonts the palette does not have.\n")
 	b.WriteString("- Don't change theme.css's values: they are the owner's choice.\n")
+	return b.String()
+}
+
+// skillsSection is DESIGN.md's Skills: the design skills the app is built
+// with, by its kind, and for a landing page where landing-page-design gives
+// way to the owner's choices and to what RAK's apps are.
+func skillsSection(sp store.Spec) string {
+	if !sp.IsLandingPage() {
+		return "## Skills\n\nRead .rak/skills/frontend-design/SKILL.md, then .rak/skills/impeccable/SKILL.md and its reference/craft-floor.md, and follow them.\n\n"
+	}
+	var b strings.Builder
+	b.WriteString("## Skills\n\n")
+	b.WriteString("Read .rak/skills/frontend-design/SKILL.md, then .rak/skills/landing-page-design/SKILL.md, and follow landing-page-design where the two differ: its Part A for the page's sections, their order and their words, its Part B for type, spacing, radius, icons, motion and states, and its checklist before the pull request. Impeccable's skill is not this page's; its detector still runs, as the builder's prompt says.\n\n")
+	b.WriteString("Where landing-page-design and this app differ, this file and SPEC.md win:\n\n")
+	for _, rule := range []string{
+		"Colours and fonts are theme.css's, the owner's choice: they replace the skill's font list (B1), its dark backgrounds (B4) and its hero heading's gradient (B5). Headings are one solid colour, in the heading font.",
+		"The content is SPEC.md's (its Sample content and Words) and PRODUCT.md's evidence. Where the skill asks for proof, a number, a price or a testimonial that SPEC.md does not give, leave that part out: never invent it, and never show a placeholder such as {{testimonial}}.",
+		"Its intake (A1) and its output format are done: SPEC.md is the brief, design/home.html the page's top. Build section by section (A6), to match them.",
+		"There is no Tailwind: write its sizes, spacing and radii as CSS values in styles.css's custom properties, which they may replace.",
+		"Its scroll reveals and tagline reveal (B7, B11) use IntersectionObserver where the browser has one, and show their final state where it has none (the tests' jsdom) and under prefers-reduced-motion.",
+		"Its ship requirements (B10) hold, but for pages SPEC.md does not have: a privacy policy, terms or cookie consent only where SPEC.md lists them, and never a link to a page that does not exist.",
+		"The page's one action is SPEC.md's: a call, a WhatsApp message, a map or a link while the app has no server; a form that saves only once a step gives it one.",
+	} {
+		b.WriteString("- " + rule + "\n")
+	}
+	b.WriteString("\n")
 	return b.String()
 }
 

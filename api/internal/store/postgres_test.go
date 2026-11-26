@@ -514,14 +514,14 @@ func TestSpecs(t *testing.T) {
 	if _, err := st.LatestSpec(ctx, pr.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("no spec yet: %v", err)
 	}
-	s1 := must(st.ProposeSpec(ctx, pr.ID, "T1", "S1", "# One", nil))
+	s1 := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "T1", "S1", "# One", nil))
 	if s1.Version != 1 || s1.Status != SpecProposed || s1.Markdown != "# One" {
 		t.Fatalf("proposed %+v", s1)
 	}
 	if got := must(st.Project(ctx, pr.ID)); got.Status != ProjectSpecProposed {
 		t.Fatalf("a chatting project with a spec proposed is %s", got.Status)
 	}
-	s2 := must(st.ProposeSpec(ctx, pr.ID, "T2", "S2", "# Two", nil))
+	s2 := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "T2", "S2", "# Two", nil))
 	if s2.Version != 2 {
 		t.Fatalf("version %d", s2.Version)
 	}
@@ -546,7 +546,7 @@ func TestSpecs(t *testing.T) {
 	}
 	// A spec proposed after one was accepted is the newest; the accepted one
 	// stays accepted.
-	s3 := must(st.ProposeSpec(ctx, pr.ID, "T3", "S3", "# Three", nil))
+	s3 := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "T3", "S3", "# Three", nil))
 	if got := must(st.Spec(ctx, s2.ID)); got.Status != SpecAccepted {
 		t.Fatalf("the accepted spec became %s", got.Status)
 	}
@@ -556,7 +556,7 @@ func TestSpecs(t *testing.T) {
 	if err := st.UpdateProject(ctx, pr); err != nil {
 		t.Fatal(err)
 	}
-	must(st.ProposeSpec(ctx, pr.ID, "T4", "S4", "# Four", nil))
+	must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "T4", "S4", "# Four", nil))
 	if got := must(st.Project(ctx, pr.ID)); got.Status != ProjectBuilding {
 		t.Fatalf("a building project became %s", got.Status)
 	}
@@ -564,14 +564,14 @@ func TestSpecs(t *testing.T) {
 	if err := st.UpdateProject(ctx, pr); err != nil {
 		t.Fatal(err)
 	}
-	must(st.ProposeSpec(ctx, pr.ID, "T5", "S5", "# Five", nil))
+	must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "T5", "S5", "# Five", nil))
 	if got := must(st.Project(ctx, pr.ID)); got.Status != ProjectSpecProposed || got.Error != "" {
 		t.Fatalf("a failed project with a new spec is %s (%q)", got.Status, got.Error)
 	}
 	if _, err := st.AcceptSpec(ctx, s3.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("accepting a spec superseded since: %v", err)
 	}
-	if _, err := st.ProposeSpec(ctx, newID(), "x", "x", "x", nil); !errors.Is(err, ErrNotFound) {
+	if _, err := st.ProposeSpec(ctx, newID(), SpecWebApp, "x", "x", "x", nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a spec of no project: %v", err)
 	}
 }
@@ -585,7 +585,7 @@ func TestSpecsProposedAtOnce(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if _, err := st.ProposeSpec(ctx, pr.ID, fmt.Sprint(i), "", "", nil); err != nil {
+			if _, err := st.ProposeSpec(ctx, pr.ID, SpecWebApp, fmt.Sprint(i), "", "", nil); err != nil {
 				t.Error(err)
 			}
 		}(i)
@@ -653,7 +653,7 @@ func TestBuilds(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "b@example.com"), "b")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", nil))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", nil))
 
 	if _, err := st.ActiveBuild(ctx, pr.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("no build yet: %v", err)
@@ -895,7 +895,7 @@ func TestQueueingABuildAcceptsAndQueuesTogether(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
 	pr := newProject(t, st, newUser(t, st, "q@example.com"), "q")
-	spec := must(st.ProposeSpec(ctx, pr.ID, "t", "s", "m", nil))
+	spec := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t", "s", "m", nil))
 
 	s, b, err := st.QueueSpecBuild(ctx, spec.ID)
 	if err != nil {
@@ -909,7 +909,7 @@ func TestQueueingABuildAcceptsAndQueuesTogether(t *testing.T) {
 	}
 	// While it is active, Build it on a newer spec is refused whole: that spec
 	// stays proposed.
-	newer := must(st.ProposeSpec(ctx, pr.ID, "t2", "s2", "m2", nil))
+	newer := must(st.ProposeSpec(ctx, pr.ID, SpecWebApp, "t2", "s2", "m2", nil))
 	if _, _, err := st.QueueSpecBuild(ctx, newer.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second build at once: %v", err)
 	}

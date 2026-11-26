@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -270,7 +271,7 @@ var twoSteps = []any{
 
 // specArgs are propose_spec's arguments, with steps.
 func specArgs(title, summary, markdown string) map[string]any {
-	return map[string]any{"title": title, "summary": summary, "markdown": markdown, "steps": twoSteps}
+	return map[string]any{"kind": "web_app", "title": title, "summary": summary, "markdown": markdown, "steps": twoSteps}
 }
 
 func TestProposeSpec(t *testing.T) {
@@ -356,7 +357,7 @@ func TestProposeSpecsRefusals(t *testing.T) {
 	}
 	// At its limits it is taken.
 	six := []any{step(long(80), long(600)), step("b", "b"), step("c", "c"), step("d", "d"), step("e", "e"), step("f", "f")}
-	if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", map[string]any{"title": long(120), "summary": long(600),
+	if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", map[string]any{"kind": "landing_page", "title": long(120), "summary": long(600),
 		"markdown": long(20000), "steps": six}), nil)); isErr {
 		t.Fatalf("at the limits: %s", text)
 	}
@@ -411,7 +412,7 @@ func TestGetProject(t *testing.T) {
 	if proj["name"] != "Ana's Bakery" || proj["status"] != "chatting" || res["spec"] != nil || res["build"] != nil || res["change"] != nil {
 		t.Fatalf("a new project: %v", res)
 	}
-	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Orders", "Cakes", "# Spec",
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, store.SpecWebApp, "Orders", "Cakes", "# Spec",
 		[]store.Step{{Title: "Order a cake", Description: "d1"}, {Title: "Ana's orders", Description: "d2"}, {Title: "Gallery", Description: "d3"}})
 	_, _ = f.st.AcceptSpec(ctx, sp.ID)
 	b, _ := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: store.BuildStep, Step: 2, SpecID: sp.ID, Stage: store.StageRun, PRURL: "https://github.com/x/y/pull/1"})
@@ -449,7 +450,7 @@ func TestGetBuildStatus(t *testing.T) {
 	if step, _ := res["step"].(string); !strings.Contains(step, "chooses a design") {
 		t.Fatalf("the background build's step %q", step)
 	}
-	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Orders", "Cakes", "# Spec", nil)
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, store.SpecWebApp, "Orders", "Cakes", "# Spec", nil)
 	b.SpecID, b.Step = sp.ID, 1
 	b.Status, b.Stage = store.BuildRunning, store.StageRun
 	_ = f.st.UpdateBuild(ctx, b)
@@ -625,5 +626,98 @@ func TestProposeSpecEditsAndKeepsTheLook(t *testing.T) {
 	text, isErr, _ = toolResult(t, g.post(t, call("propose_spec", map[string]any{"edits": []any{edit("a", "b")}}), nil))
 	if !isErr || !strings.Contains(text, "no spec proposed to edit") {
 		t.Fatalf("no spec: %v %q", isErr, text)
+	}
+}
+
+// A spec is a landing page or a web app: a whole spec says which, an edit
+// keeps it unless it says otherwise, get_project reads it, and a change of
+// kind keeps no look, since a landing page's designs are no web app's.
+func TestProposeSpecsKind(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+
+	// The schema offers the store's kinds, and nothing else.
+	for _, raw := range f.post(t, rpc("tools/list", map[string]any{}), nil).body["result"].(map[string]any)["tools"].([]any) {
+		tl := raw.(map[string]any)
+		if tl["name"] != "propose_spec" {
+			continue
+		}
+		kind := tl["inputSchema"].(map[string]any)["properties"].(map[string]any)["kind"].(map[string]any)
+		var enum []store.SpecKind
+		for _, v := range kind["enum"].([]any) {
+			enum = append(enum, store.SpecKind(v.(string)))
+		}
+		if !reflect.DeepEqual(enum, store.SpecKinds) || !strings.Contains(kind["description"].(string), "landing_page: one page") {
+			t.Errorf("propose_spec.kind is %v", kind)
+		}
+	}
+
+	args := specArgs("Crumb & Co.", "The bakery on one page.", "# Crumb & Co.\n\n## Pages\n- Home")
+	for name, c := range map[string]struct {
+		kind any
+		want string
+	}{
+		"no kind":      {nil, "kind is required: landing_page, for one page"},
+		"blank kind":   {" ", "kind is required"},
+		"a word":       {"website", "kind is required"},
+		"not text":     {true, "kind is required"},
+		"an upper one": {"LANDING_PAGE", "kind is required"},
+	} {
+		a := map[string]any{}
+		for k, v := range args {
+			a[k] = v
+		}
+		if c.kind == nil {
+			delete(a, "kind")
+		} else {
+			a["kind"] = c.kind
+		}
+		text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", a), nil))
+		if !isErr || !strings.Contains(text, c.want) {
+			t.Errorf("%s: %v %q", name, isErr, text)
+		}
+	}
+	if _, err := f.st.LatestSpec(ctx, f.project.ID); err == nil {
+		t.Fatal("a spec of no kind was kept")
+	}
+
+	args["kind"] = "landing_page"
+	text, isErr, res := toolResult(t, f.post(t, call("propose_spec", args), nil))
+	if isErr || res["kind"] != "landing_page" {
+		t.Fatalf("a landing page: %v %q %v", isErr, text, res)
+	}
+	sp, _ := f.st.LatestSpec(ctx, f.project.ID)
+	if sp.Kind != store.SpecLandingPage || !sp.IsLandingPage() {
+		t.Fatalf("spec %+v", sp)
+	}
+	_, _, res = toolResult(t, f.post(t, call("get_project", nil), nil))
+	if got := res["spec"].(map[string]any)["kind"]; got != "landing_page" {
+		t.Fatalf("get_project's spec is of kind %v", got)
+	}
+
+	// An edit keeps the kind, and the look with keep_look.
+	edit := func(find, replace string) map[string]any { return map[string]any{"find": find, "replace": replace} }
+	if _, err := f.st.ChooseSpecPalette(ctx, sp.ID, store.Palette{Name: "Warm crust", Mood: "Warm"}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, res = toolResult(t, f.post(t, call("propose_spec", map[string]any{"edits": []any{edit("Home", "Home, and the menu")},
+		"keep_look": true}), nil))
+	if sp, _ = f.st.LatestSpec(ctx, f.project.ID); sp.Kind != store.SpecLandingPage || sp.Palette == nil || res["kind"] != "landing_page" {
+		t.Fatalf("an edit of a landing page: %v, %+v", res, sp)
+	}
+
+	// An edit that makes it a web app keeps no look, keep_look or not.
+	_, _, res = toolResult(t, f.post(t, call("propose_spec", map[string]any{"kind": "web_app",
+		"edits": []any{edit("the menu", "orders")}, "keep_look": true}), nil))
+	sp, _ = f.st.LatestSpec(ctx, f.project.ID)
+	note, _ := res["note"].(string)
+	if sp.Kind != store.SpecWebApp || sp.Palette != nil || !strings.Contains(note, "The spec is now a web app, and the designs were made for a landing page") ||
+		!strings.Contains(note, "propose_palettes") {
+		t.Fatalf("a landing page made a web app: %q, %+v", note, sp)
+	}
+	// And an edit's kind is refused as a whole spec's is.
+	text, isErr, _ = toolResult(t, f.post(t, call("propose_spec", map[string]any{"kind": "shop", "edits": []any{edit("orders", "pickups")}}), nil))
+	if !isErr || !strings.Contains(text, "kind is required") {
+		t.Fatalf("an edit of no kind: %v %q", isErr, text)
 	}
 }

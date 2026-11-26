@@ -378,7 +378,7 @@ var tools = []tool{
 		Description: "Reads the project this conversation is about: its name and status (chatting, spec_proposed, " +
 			"building, live, changing or failed), its live address and any error, the customer's plan (its name, " +
 			"how many designs it shows a palette and how many of a spec's steps it builds), the newest spec you proposed " +
-			"(version, title, summary, status, its steps and which need the server, the palette the customer chose and the design they built " +
+			"(version, kind: landing_page or web_app, title, summary, status, its steps and which need the server, the palette the customer chose and the design they built " +
 			"with), the newest build (status, stage, the step it builds as step 2 of 4, pull request, error) and the " +
 			"newest change request. Call it first in a conversation, and whenever the customer asks how things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -396,8 +396,9 @@ var tools = []tool{
 	},
 	{
 		Name: "propose_spec",
-		Description: "Proposes what to build: a title, a summary of a few sentences, the full spec in Markdown, which " +
-			"the builder reads as SPEC.md, and the steps it is built in: the whole app, frontend first, one to six " +
+		Description: "Proposes what to build: its kind (a landing page, or a web app), a title, a summary of a few " +
+			"sentences, the full spec in Markdown, which the builder reads as SPEC.md, and the steps it is built in: " +
+			"the whole app, frontend first, one to six " +
 			"steps on every plan. Step 1 is the fastest working version, the main page or two with their sample " +
 			"content in the pages themselves (backend false); each later step a slice the customer can see (a form, " +
 			"the admin page), backend true where it needs the app's server: it saves or reads data there, signs " +
@@ -406,9 +407,9 @@ var tools = []tool{
 			"version must save what people send (a booking, an order, a sign-up, a form), and the later steps wait " +
 			"for a paid plan. It replaces the spec you proposed before, and builds nothing. To change the " +
 			"spec proposed now, send edits in place of markdown (each a piece of it, found once, and what replaces " +
-			"it), and only the title, summary or steps that change: what you leave out stays as it was. With " +
+			"it), and only the kind, title, summary or steps that change: what you leave out stays as it was. With " +
 			"keep_look, a change that leaves the look and the home screen as they were keeps the palette the customer " +
-			"chose and the designs made in it; otherwise, in the same turn, call propose_palettes. Not for a live " +
+			"chose and the designs made in it (never a change of kind); otherwise, in the same turn, call propose_palettes. Not for a live " +
 			"app: propose a change with propose_change.",
 		InputSchema: json.RawMessage(proposeSpecSchema),
 	},
@@ -468,6 +469,7 @@ const askQuestionsSchema = `{"type":"object","properties":{
 "required":["questions"],"additionalProperties":false}`
 
 const proposeSpecSchema = `{"type":"object","properties":{
+"kind":{"type":"string","enum":["landing_page","web_app"],"description":"What it is, which decides how it is designed. landing_page: one page that presents the business and leads each visitor to one action (call, message on WhatsApp, visit, leave their name to sign up), with links out. web_app: anything where visitors sign in, order, book, search, or keep and manage things. Required with markdown; with edits, the spec's kind stays unless given."},
 "title":{"type":"string","minLength":1,"maxLength":120,"description":"The app's name and what it is, on one line."},
 "summary":{"type":"string","minLength":1,"maxLength":600,"description":"What the app does, in a few sentences the customer reads."},
 "markdown":{"type":"string","minLength":1,"maxLength":20000,"description":"The whole spec, in Markdown: pages, data, who uses it and how. Leave it out to send edits instead."},
@@ -688,6 +690,7 @@ type projectView struct {
 
 type specView struct {
 	Version int        `json:"version"`
+	Kind    string     `json:"kind"` // landing_page or web_app
 	Title   string     `json:"title"`
 	Summary string     `json:"summary"`
 	Status  string     `json:"status"`
@@ -776,7 +779,7 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 	spec, err := s.store.LatestSpec(ctx, p.ID)
 	switch {
 	case err == nil:
-		view := specView{Version: spec.Version, Title: spec.Title, Summary: spec.Summary, Status: string(spec.Status),
+		view := specView{Version: spec.Version, Kind: string(spec.Kind.OrDefault()), Title: spec.Title, Summary: spec.Summary, Status: string(spec.Status),
 			Steps: make([]stepView, 0, len(spec.Steps))}
 		for _, st := range spec.Steps {
 			view.Steps = append(view.Steps, stepView{Title: st.Title, Description: st.Description, Backend: st.Backend})
@@ -929,7 +932,7 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 }
 
 func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Plan, args map[string]any) map[string]any {
-	if why := unexpected(args, "title", "summary", "markdown", "edits", "steps", "keep_look"); why != "" {
+	if why := unexpected(args, "kind", "title", "summary", "markdown", "edits", "steps", "keep_look"); why != "" {
 		return refusal(why)
 	}
 	switch p.Status {
@@ -961,9 +964,10 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 	}
 
 	title, summary, markdown := "", "", ""
+	var kind store.SpecKind
 	var planned []store.Step
 	if editing {
-		title, summary, markdown, planned = prev.Title, prev.Summary, prev.Markdown, prev.Steps
+		kind, title, summary, markdown, planned = prev.Kind.OrDefault(), prev.Title, prev.Summary, prev.Markdown, prev.Steps
 	}
 	if !editing || args["title"] != nil {
 		if title, why = text(args, "title", MaxTitle); why != "" {
@@ -990,8 +994,13 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 		// The spec proposed now was made on a plan of one step.
 		return refusal(why)
 	}
+	if !editing || args["kind"] != nil {
+		if kind, why = specKind(args); why != "" {
+			return refusal(why)
+		}
+	}
 
-	spec, err := s.store.ProposeSpec(ctx, p.ID, title, summary, markdown, planned)
+	spec, err := s.store.ProposeSpec(ctx, p.ID, kind, title, summary, markdown, planned)
 	if errors.Is(err, store.ErrConflict) {
 		return refusal("The spec could not be proposed while the project is " + string(p.Status) + ".")
 	}
@@ -999,8 +1008,11 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 		s.log.Error("mcp: propose_spec", "err", err)
 		return refusal("RAK could not keep the spec just now. Try again in a moment.")
 	}
-	out := map[string]any{"spec_version": spec.Version}
-	if keepLook && prev != nil && prev.Palette != nil {
+	out := map[string]any{"spec_version": spec.Version, "kind": string(spec.Kind)}
+	// A landing page is designed as a landing page, a web app as a web app:
+	// the designs made for the one are not the other's.
+	kindChanged := prev != nil && prev.Kind.OrDefault() != spec.Kind
+	if keepLook && prev != nil && prev.Palette != nil && !kindChanged {
 		// The look is the customer's choice already: the palette carried over
 		// keeps it, and the designs made in it can still be built with.
 		if _, err := s.store.ChooseSpecPalette(ctx, spec.ID, *prev.Palette); err == nil {
@@ -1015,11 +1027,36 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 	note := fmt.Sprintf("The spec and %s are shown to the customer. Nothing is built yet. Now call "+
 		"propose_palettes with three palettes, in this turn: the customer chooses one, then a design in it, and "+
 		"choosing the design starts the build.", itsSteps(len(spec.Steps)))
-	if keepLook {
+	switch {
+	case keepLook && kindChanged:
+		note = "The spec is now " + kindWords(spec.Kind) + ", and the designs were made for " + kindWords(prev.Kind.OrDefault()) +
+			", so the look is not kept. " + note
+	case keepLook:
 		note = "No palette had been chosen to keep, so the look could not be kept. " + note
 	}
 	out["note"] = note
 	return result(out)
+}
+
+// specKind is propose_spec's kind, or why it is refused.
+func specKind(args map[string]any) (store.SpecKind, string) {
+	const why = "kind is required: landing_page, for one page that presents the business and leads each visitor to one " +
+		"action (call, message, visit, sign up), or web_app, for anything where visitors sign in, order, book, search, " +
+		"or keep and manage things."
+	v, _ := args["kind"].(string)
+	k := store.SpecKind(strings.TrimSpace(v))
+	if !k.Valid() {
+		return "", why
+	}
+	return k, ""
+}
+
+// kindWords is a kind as a sentence says it: "a landing page", "a web app".
+func kindWords(k store.SpecKind) string {
+	if k == store.SpecLandingPage {
+		return "a landing page"
+	}
+	return "a web app"
 }
 
 // itsSteps is a spec's steps in words: "its 2 steps", "its one step".

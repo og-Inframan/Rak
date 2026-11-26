@@ -147,7 +147,7 @@ func TestProposePalettes(t *testing.T) {
 		!strings.Contains(text, "propose_spec") {
 		t.Fatalf("with no spec: %v %q", isErr, text)
 	}
-	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Shops", "s", "m", nil)
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, store.SpecWebApp, "Shops", "s", "m", nil)
 	text, isErr, res := toolResult(t, f.post(t, call("propose_palettes", map[string]any{"palettes": threePalettes()}), nil))
 	if isErr {
 		t.Fatal(text)
@@ -342,7 +342,7 @@ func TestProposeDesign(t *testing.T) {
 	if text, isErr, _ := toolResult(t, f.post(t, call("propose_design", design("One")), nil)); !isErr || !strings.Contains(text, "no spec yet") {
 		t.Fatalf("with no spec: %q", text)
 	}
-	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Shops", "s", "m", nil)
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, store.SpecWebApp, "Shops", "s", "m", nil)
 	if text, isErr, _ := toolResult(t, f.post(t, call("propose_design", design("One")), nil)); !isErr || !strings.Contains(text, "has not chosen a palette") {
 		t.Fatalf("with no palette: %q", text)
 	}
@@ -410,7 +410,7 @@ func TestProposeDesign(t *testing.T) {
 func TestProposeChangeWhileAStepBuilds(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Shops", "s", "m", []store.Step{{Title: "Browse shops"}, {Title: "List your shop"}})
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, store.SpecWebApp, "Shops", "s", "m", []store.Step{{Title: "Browse shops"}, {Title: "List your shop"}})
 	_, _ = f.st.AcceptSpec(ctx, sp.ID)
 	setStatus(t, f, store.ProjectChanging)
 	b, _ := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: store.BuildStep, SpecID: sp.ID, Step: 2})
@@ -437,7 +437,7 @@ func TestProposeChangeWhileAStepBuilds(t *testing.T) {
 func TestProposeChangeWhileTheNextStepWaits(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, "Shops", "s", "m",
+	sp, _ := f.st.ProposeSpec(ctx, f.project.ID, store.SpecWebApp, "Shops", "s", "m",
 		[]store.Step{{Title: "Browse shops"}, {Title: "List your shop"}, {Title: "Admin"}})
 	_, _ = f.st.AcceptSpec(ctx, sp.ID)
 	setStatus(t, f, store.ProjectLive)

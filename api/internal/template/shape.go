@@ -68,7 +68,8 @@ func fields(kv ...string) []field {
 	return out
 }
 
-// agentShape is what a builder agent runs with.
+// agentShape is what a builder agent runs with. An effort of "" is none:
+// the agent has no effort key, which ApplyShape takes out where it is.
 type agentShape struct {
 	model, effort string
 	budget        []field
@@ -81,9 +82,10 @@ var (
 	// step: in the full shape it is the first builder.
 	fullFirst = agentShape{model: "anthropic/claude-opus-5-5", effort: "medium", budget: fields("run", `"$8"`, "month", `"$40"`)}
 	fullSteps = agentShape{model: "anthropic/claude-sonnet-5-5", effort: "medium", budget: fields("run", `"$20"`, "month", `"$40"`)}
-	// The light builders are both the small model at low effort, held to a
-	// run's budget.
-	liteAgent = agentShape{model: "anthropic/claude-haiku-5-5", effort: "low", budget: fields("run", `"$0.60"`)}
+	// The light builders are both DeepSeek's flash model, through Prod's
+	// OpenRouter connection, held to a run's budget. It has no effort: an
+	// effort is an OpenCode variant, which this model does not have.
+	liteAgent = agentShape{model: "openrouter/deepseek/deepseek-v4.1-flash", budget: fields("run", `"$0.60"`)}
 
 	// An always-on web service runs one copy; one that scales to zero runs
 	// on Knative with at most one, and none while nobody visits.
@@ -103,7 +105,12 @@ const (
 	roleSteps
 )
 
-func (s agentShape) String() string { return s.model + " at " + s.effort }
+func (s agentShape) String() string {
+	if s.effort == "" {
+		return s.model + " with no effort"
+	}
+	return s.model + " at " + s.effort
+}
 
 func agentsFor(a plans.Agents, r role) agentShape {
 	switch {
@@ -159,7 +166,11 @@ func ApplyShape(file []byte, app string, shape plans.Shape) (out []byte, changed
 		if err := e.setScalar(b.agent, "model", want.model, what, []string{"run"}); err != nil {
 			return nil, false, err
 		}
-		if err := e.setScalar(b.agent, "effort", want.effort, what, []string{"model", "run"}); err != nil {
+		if want.effort == "" {
+			if err := e.removeScalar(b.agent, "effort", what); err != nil {
+				return nil, false, err
+			}
+		} else if err := e.setScalar(b.agent, "effort", want.effort, what, []string{"model", "run"}); err != nil {
 			return nil, false, err
 		}
 		if err := e.setMapping(b.agent, "budget", want.budget, true, what, []string{"effort", "model", "run"}); err != nil {
@@ -490,6 +501,44 @@ func (e *editor) breakBefore(at int) string {
 	return ""
 }
 
+// removeScalar takes key out of the block mapping m, where m has it: the
+// line it is written on, which must hold that key and its one value alone
+// (a comment after it goes with it). A comment on the lines above it stays.
+func (e *editor) removeScalar(m *yaml.Node, key, what string) error {
+	k, v := pairOf(m, key)
+	if k == nil {
+		return nil
+	}
+	name := what + "'s " + key
+	if m.Style&yaml.FlowStyle != 0 || v.Kind != yaml.ScalarNode || v.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 ||
+		v.Anchor != "" || k.Line != v.Line {
+		return fmt.Errorf("template: cannot rewrite inframan.yaml: %s is not written as one value on its line", name)
+	}
+	start, err := e.offset(k)
+	if err != nil {
+		return fmt.Errorf("template: cannot rewrite inframan.yaml: %s: %v", name, err)
+	}
+	line := e.text(k.Line - 1)
+	// The line's text after the key's value: after its colon where it is
+	// written as nothing.
+	end := strings.Index(line[start-e.lines[k.Line-1]:], ":") + start - e.lines[k.Line-1] + 1
+	if v.Value != "" || v.ShortTag() != "!!null" {
+		from, err := e.offset(v)
+		if err != nil {
+			return fmt.Errorf("template: cannot rewrite inframan.yaml: %s: %v", name, err)
+		}
+		end = scalarEnd(line, from-e.lines[k.Line-1])
+	}
+	if end < 0 || strings.TrimSpace(line[:start-e.lines[k.Line-1]]) != "" {
+		return fmt.Errorf("template: cannot rewrite inframan.yaml: %s is not written on a line of its own", name)
+	}
+	if rest := strings.TrimSpace(line[end:]); rest != "" && !strings.HasPrefix(rest, "#") {
+		return fmt.Errorf("template: cannot rewrite inframan.yaml: %s shares its line", name)
+	}
+	e.edits = append(e.edits, edit{start: e.lines[k.Line-1], end: e.lines[k.Line]})
+	return nil
+}
+
 // insert adds lines (indented as m's keys, each ending in a break) after
 // the line that ends whichever of after's keys in m comes last.
 func (e *editor) insert(m *yaml.Node, after []string, lines, what, key string) error {
@@ -686,7 +735,8 @@ func checkApplied(file, out []byte, app string, shape plans.Shape, before locate
 			return fmt.Errorf("its builder %s became %s", before.builders[i].name, b.name)
 		}
 		model, effort := valueOf(b.agent, "model"), valueOf(b.agent, "effort")
-		if model == nil || model.Value != want.model || effort == nil || effort.Value != want.effort || !equal(valueOf(b.agent, "budget"), want.budget) {
+		effortOK := effort == nil && want.effort == "" || effort != nil && want.effort != "" && effort.Value == want.effort
+		if model == nil || model.Value != want.model || !effortOK || !equal(valueOf(b.agent, "budget"), want.budget) {
 			return fmt.Errorf("the agent %s did not become %s", b.name, want)
 		}
 	}

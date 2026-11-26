@@ -187,9 +187,12 @@ Stages, in order: `repo` → `app` → `builder` → **`go`** → `run` →
   worker, and cancels it after 24 hours (`cancelled`, an event saying so;
   the project stays as it is). Once there is a spec, it commits in one
   commit with `[skip ci]` in its message (so the commit releases nothing):
-  `SPEC.md` (the spec's Markdown, then `## Steps`, numbered), `DESIGN.md`
-  (the palette as tokens, the fonts, the design's name and idea, the
-  Impeccable surface mode, and "the home screen follows design/home.html"),
+  `SPEC.md` (the spec's Markdown, then `## Kind`, a landing page or a web
+  app, then `## Steps`, numbered), `DESIGN.md` (the palette as tokens, the
+  fonts, the design's name and idea, the Impeccable surface mode, Persuade
+  for a landing page and Operate for a web app, the skills it is designed
+  with, landing-page-design or Impeccable, and "the home screen follows
+  design/home.html"),
   `PRODUCT.md` (Impeccable's product brief, from the spec's Overview and
   Users), `design/home.html` (the chosen design's HTML) and
   `frontend/src/theme.css` (the palette and fonts as CSS custom properties).

@@ -177,7 +177,7 @@ func TestFreeWorkWaitsWhileRAKsCapIsReached(t *testing.T) {
 		t.Fatalf("Free past RAK's cap: %d %v", status, out)
 	}
 	// Build is held the same way.
-	spec, _ := r.store.ProposeSpec(context.Background(), pr.ID, "Bakery", "s", "m", nil)
+	spec, _ := r.store.ProposeSpec(context.Background(), pr.ID, store.SpecWebApp, "Bakery", "s", "m", nil)
 	if status, out := other.refusedWith("POST", "/api/projects/"+pr.ID+"/build", map[string]any{"spec_id": spec.ID, "design_id": designable(t, r, pr.ID, spec.ID)}); status != 503 || out["code"] != "rak_busy" {
 		t.Fatalf("Build past RAK's cap: %d %v", status, out)
 	}
@@ -212,7 +212,7 @@ func TestBuildNeedsThePlansCreditsToBuild(t *testing.T) {
 			c.onPlan(tc.plan)
 			pr := c.project("p")
 			c.spend(c.balance() - tc.left)
-			spec, _ := r.store.ProposeSpec(ctx, pr.ID, "Bakery", "s", "m", nil)
+			spec, _ := r.store.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "Bakery", "s", "m", nil)
 			design := designable(t, r, pr.ID, spec.ID)
 			status, out := buildIt(c, pr.ID, spec.ID, design)
 			if status != 402 || out["code"] != "out_of_credits" {
@@ -357,7 +357,7 @@ func TestAFreeChoiceAsksForOneDesign(t *testing.T) {
 	ctx := context.Background()
 	c := r.customer("onedesign@example.com")
 	pr := c.project("bakery")
-	_, _ = r.store.ProposeSpec(ctx, pr.ID, "Bakery", "s", "m", nil)
+	_, _ = r.store.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "Bakery", "s", "m", nil)
 	pc := palettesCard(t, r, pr.ID)
 	c.send(pr.ID, map[string]any{"choose": map[string]any{"message_id": pc.ID, "index": 0}})
 	sent := r.planner.sentMessages()

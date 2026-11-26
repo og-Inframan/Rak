@@ -2,6 +2,8 @@ package template
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"go/format"
 	"io/fs"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -88,6 +91,8 @@ func TestEveryFileRenders(t *testing.T) {
 		".rak/skills/impeccable/SKILL.md", ".rak/skills/impeccable/LICENSE", ".rak/skills/impeccable/NOTICE.md",
 		".rak/skills/impeccable/reference/craft-floor.md", ".rak/skills/impeccable/scripts/impeccable",
 		".rak/skills/impeccable/scripts/VERSION", ".rak/skills/impeccable/scripts/engine-checksums.txt",
+		".rak/skills/landing-page-design/SKILL.md", ".rak/skills/landing-page-design/LICENSE",
+		".rak/skills/landing-page-design/NOTICE.md",
 		".rak/tc.sh",
 	} {
 		if _, ok := out[want]; !ok {
@@ -133,6 +138,42 @@ func TestTheSkillsAreVendoredWhole(t *testing.T) {
 		if !strings.Contains(string(out[name]), "Apache License") {
 			t.Errorf("%s is not the Apache License", name)
 		}
+	}
+	// Elaya's landing-page-design, the skill a landing page is designed
+	// with: its one file as published, under the MIT License, whose notice
+	// it keeps beside it.
+	landing := string(out[".rak/skills/landing-page-design/SKILL.md"])
+	if !strings.HasPrefix(landing, "---\nname: landing-page-design\n") || !strings.Contains(landing, "# PART A — Strategy and structure") ||
+		!strings.Contains(landing, "## B11. Tagline reveal section (mandatory)") || strings.Contains(landing, "Changed by RAK") {
+		t.Error("landing-page-design's SKILL.md is not the skill as published")
+	}
+	if sum := sha256.Sum256(out[".rak/skills/landing-page-design/SKILL.md"]); hex.EncodeToString(sum[:]) !=
+		"0c0ad9323121c0cc4f52b637f64a3a446016f065ae9ebf012dab210559f03d5f" {
+		t.Error("landing-page-design's SKILL.md is not the one its NOTICE.md names")
+	}
+	if l := string(out[".rak/skills/landing-page-design/LICENSE"]); !strings.HasPrefix(l, "MIT License\n\nCopyright (c) 2026 Elaya\n") ||
+		!strings.Contains(l, "The above copyright notice and this permission notice shall be included") {
+		t.Error("landing-page-design's LICENSE is not its MIT License")
+	}
+	if n := string(out[".rak/skills/landing-page-design/NOTICE.md"]); !strings.Contains(n, "https://github.com/elayadesign/ai-design-skills") ||
+		!strings.Contains(n, "456d9e0d3e2d84c748bb143c6ca3d90c45e16213") || !strings.Contains(n, "**Original license:** MIT") {
+		t.Error("landing-page-design's NOTICE.md does not say where it is from")
+	}
+
+	// The planners read the skills as their knowledge, which an agent holds
+	// to 1,000 files and 8 MiB in all, every one of them text.
+	files := 0
+	for name, b := range out {
+		if !strings.HasPrefix(name, ".rak/skills/") {
+			continue
+		}
+		files++
+		if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+			t.Errorf("%s is not text, and a planner's knowledge is text alone", name)
+		}
+	}
+	if files > 1000 || size > 8<<20 {
+		t.Errorf("the skills are %d files and %d bytes: more than a planner's knowledge holds", files, size)
 	}
 	for name := range out {
 		if strings.HasPrefix(name, ".rak/skills/impeccable/") &&
@@ -323,8 +364,12 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		"rak_next_task with {\"published\": {\"pr\": <its number>",
 		// The starter, extended.
 		"never start over or replace its structure",
-		// The detector after UI changes.
+		// The detector after UI changes, what a landing page's skill asks for
+		// kept.
 		"sh .rak/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src",
+		"On a landing page, a finding against what landing-page-design asks for and DESIGN.md keeps is kept too",
+		// The spec's kind, which decides the design.
+		"Kind (a web app or a landing page: Design, below)",
 		// RAK Kit, for sign-in and photos.
 		"## RAK Kit", "Google sign-in", "one-time code by SMS", "photo uploads", "internal/rakkit", "src/rak/",
 		"RAK_KIT_URL and RAK_KIT_KEY",
@@ -361,8 +406,12 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		wants []string
 	}{
 		{first, []string{"You are RAK's first builder", "Build step 1 of 4: …", "Keep step 1 small and fast",
-			// The skills read whole, the notes written for the later steps.
+			// The skills read whole, the notes written for the later steps:
+			// a web app's Impeccable, a landing page's landing-page-design.
 			".rak/skills/frontend-design/SKILL.md", ".rak/skills/impeccable/SKILL.md", "reference/craft-floor.md",
+			"SPEC.md's Kind says what the app is (a SPEC.md with none is a web app)", "DESIGN.md's Skills section",
+			"for a landing page, .rak/skills/landing-page-design/SKILL.md, which DESIGN.md adapts",
+			"(from landing-page-design, on a landing page)",
 			"DESIGN.md, PRODUCT.md and design/home.html", "follows design/home.html", "impeccable context",
 			"Write /workspace/.rak/design-notes.md as part of step 1", "4 KB at most", "a code map",
 			`titled "Step 1: <what it built>"`, "it answers done"}},
@@ -371,6 +420,7 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 			"`step`, `change`, `fix`", "`wait`", "`done`", "Repeat until it answers done",
 			// The notes, in place of the skills.
 			"read .rak/design-notes.md", "DESIGN.md and design/home.html", "Do not read .rak/skills/ whole", "add its line to design-notes.md", "to its code map",
+			"(on a landing page, as SPEC.md's Kind says, .rak/skills/landing-page-design/SKILL.md)",
 			"Never reinstall"}},
 	} {
 		prompt := strings.Join(strings.Fields(builders.Services[a.name].Agent.Prompt), " ")

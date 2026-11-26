@@ -21,7 +21,7 @@ The money: RAK has ₹10,000 for AI. Hosting is taken as free.
 | Price | ₹0 | ₹499 + GST a month, or ₹4,999 + GST a year | ₹1,760 + GST a month |
 | Credits a month | 8 | 30 | 100 |
 | Projects | 1 | 1 | 5 |
-| Agents | light: the small model at low effort | light | full: as RAK had before plans |
+| Agents | light: DeepSeek through Prod's OpenRouter connection, no effort | light | full: as RAK had before plans |
 | Designs per palette | 1 | 1 | 3 |
 | Steps in a plan | 1 | 1 | up to 6 |
 | Hosting | scales to zero: Knative, at most one copy | always on, one copy | always on |
@@ -209,7 +209,8 @@ are numbers of credits (`plans.CreditsFloat`).
 ## The planners (track C writes them, track B routes to them)
 
 **`planner-lite`** is a second always-on agent in RAK's `inframan.yaml`:
-- model `anthropic/claude-haiku-5-5`, `effort: low`;
+- model `openrouter/deepseek/deepseek-v4-pro-0813`, with no `effort` (an
+  effort is an OpenCode variant, which DeepSeek does not have);
 - its instructions are `planner/AGENT-lite.md`;
 - it has the same RAK MCP tools, knowledge and limits;
 - budgets: a conversation `$0.15`, a day `$5`, a month `$25`.
@@ -245,8 +246,10 @@ plan:
 
 Agents, in the `__APP__-builder` section:
 - **light:** both agents (`builder-__APP__` and `steps-__APP__`) on
-  `anthropic/claude-haiku-5-5`, `effort: low`, `budget: {run: "$0.60"}`. The
-  prompts are unchanged.
+  `openrouter/deepseek/deepseek-v4.1-flash`, with no `effort` (the shape
+  takes a file's `effort` line out), `budget: {run: "$0.60"}`. The prompts
+  are unchanged. Until 2026-11-26 they were `anthropic/claude-haiku-5-5` at
+  `effort: low`, as the light planner was.
 - **full:** as today.
 
 Hosting, for every web service of the `__APP__` section (api and web):

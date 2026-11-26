@@ -77,8 +77,8 @@ func (r *runner) queue(ctx context.Context, b Brief) (store.Project, store.Build
 	if err != nil {
 		return store.Project{}, store.Build{}, fmt.Errorf("project: %w", err)
 	}
-	// A brief is a spec from before steps: built in one.
-	spec, err := r.st.ProposeSpec(ctx, p.ID, b.Title, b.Summary, b.Markdown, nil)
+	// A brief is a spec from before steps: built in one, of its kind.
+	spec, err := r.st.ProposeSpec(ctx, p.ID, b.Kind, b.Title, b.Summary, b.Markdown, nil)
 	if err != nil {
 		return p, store.Build{}, fmt.Errorf("spec: %w", err)
 	}

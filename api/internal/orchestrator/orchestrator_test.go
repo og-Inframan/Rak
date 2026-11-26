@@ -61,8 +61,9 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 	}
 	// The repository: the template with its starter app, which releases;
 	// then, at go, SPEC.md from the accepted spec (from before steps, so as
-	// it is) and the product brief, in a commit that releases nothing.
-	if e.gh.commits != 2 || e.gh.file("rak-apps/bakery", "SPEC.md") != specMarkdown {
+	// it is, with its kind: a spec from before kinds is a web app) and the
+	// product brief, in a commit that releases nothing.
+	if e.gh.commits != 2 || e.gh.file("rak-apps/bakery", "SPEC.md") != strings.TrimSpace(specMarkdown)+"\n\n"+kindSection(store.Spec{}) {
 		t.Fatalf("commits %d, SPEC.md %q", e.gh.commits, e.gh.file("rak-apps/bakery", "SPEC.md"))
 	}
 	if !strings.Contains(e.gh.file("rak-apps/bakery", "inframan.yaml"), "application: bakery") ||
@@ -602,7 +603,7 @@ func TestAFirstBuildAgainWritesOnlyTheSpec(t *testing.T) {
 	e.gh.repos["rak-apps/bakery"].files["inframan.yaml"] = []byte("application: bakery\nservices:\n  builder: {}\n  web: {}\n")
 	e.gh.mu.Unlock()
 	ctx := context.Background()
-	sp, _ := e.st.ProposeSpec(ctx, e.project.ID, "Bakery", "Cakes.", "# Ana's Bakery, again\n", nil)
+	sp, _ := e.st.ProposeSpec(ctx, e.project.ID, store.SpecWebApp, "Bakery", "Cakes.", "# Ana's Bakery, again\n", nil)
 	sp, _ = e.st.AcceptSpec(ctx, sp.ID)
 	b, err := e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildInitial, SpecID: sp.ID})
 	if err != nil {
@@ -614,7 +615,7 @@ func TestAFirstBuildAgainWritesOnlyTheSpec(t *testing.T) {
 	if b.Status != store.BuildSucceeded || p.Status != store.ProjectLive {
 		t.Fatalf("build %+v, project %+v", b, p)
 	}
-	if e.gh.file("rak-apps/bakery", "SPEC.md") != "# Ana's Bakery, again\n" || !strings.Contains(e.gh.file("rak-apps/bakery", "inframan.yaml"), "web: {}") {
+	if e.gh.file("rak-apps/bakery", "SPEC.md") != "# Ana's Bakery, again\n\n"+kindSection(sp) || !strings.Contains(e.gh.file("rak-apps/bakery", "inframan.yaml"), "web: {}") {
 		t.Fatal("the template was written over the builder's inframan.yaml")
 	}
 	if last := e.gh.committed[len(e.gh.committed)-1]; strings.Join(last, " ") != "PRODUCT.md SPEC.md" {
@@ -635,7 +636,7 @@ func TestTwoEnginesClaimingAtOnce(t *testing.T) {
 	ids = append(ids, e.build.ID)
 	for _, name := range []string{"Florist", "Garage", "Tailor"} {
 		p, _ := e.st.CreateProject(ctx, u.ID, name)
-		sp, _ := e.st.ProposeSpec(ctx, p.ID, name, "s", "# "+name, nil)
+		sp, _ := e.st.ProposeSpec(ctx, p.ID, store.SpecWebApp, name, "s", "# "+name, nil)
 		_, _ = e.st.AcceptSpec(ctx, sp.ID)
 		b, err := e.st.CreateBuild(ctx, store.Build{ProjectID: p.ID, Kind: store.BuildInitial, SpecID: sp.ID})
 		if err != nil {

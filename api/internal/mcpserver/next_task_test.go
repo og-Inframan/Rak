@@ -42,7 +42,7 @@ func newBuilderFixture(t *testing.T) *builderFixture {
 	if _, err := st.AddConversation(ctx, p.ID, "conv-1"); err != nil {
 		t.Fatal(err)
 	}
-	sp, err := st.ProposeSpec(ctx, p.ID, "Ana's Bakery", "Cakes", "# Ana's Bakery",
+	sp, err := st.ProposeSpec(ctx, p.ID, store.SpecWebApp, "Ana's Bakery", "Cakes", "# Ana's Bakery",
 		[]store.Step{{Title: "Order a cake", Description: "The home page and the order form."},
 			{Title: "Ana's orders", Description: "The orders page."}, {Title: "Gallery", Description: "The cakes she made."}})
 	if err != nil {

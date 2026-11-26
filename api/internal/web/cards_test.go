@@ -198,7 +198,7 @@ func TestChoosingAPalette(t *testing.T) {
 	}
 	early := palettesCard(t, r, pr.ID)
 	time.Sleep(5 * time.Millisecond)
-	spec, _ := r.store.ProposeSpec(ctx, pr.ID, "Bakery", "s", "m", twoSteps)
+	spec, _ := r.store.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "Bakery", "s", "m", twoSteps)
 	time.Sleep(5 * time.Millisecond)
 	pc := palettesCard(t, r, pr.ID)
 	q := card(t, r, pr.ID, store.KindQuestions, "Questions", questionsCard())
@@ -274,7 +274,7 @@ func TestChoosingAPalette(t *testing.T) {
 
 	// A newer spec: the palettes before it are not its.
 	time.Sleep(5 * time.Millisecond)
-	_, _ = r.store.ProposeSpec(ctx, pr.ID, "Bakery 2", "s", "m", twoSteps)
+	_, _ = r.store.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "Bakery 2", "s", "m", twoSteps)
 	if status, code := c.refused("POST", "/api/projects/"+pr.ID+"/messages", choose(pc.ID, 0)); status != 409 || code != "not_current" {
 		t.Fatalf("palettes of an older spec: %d %s", status, code)
 	}
@@ -282,7 +282,7 @@ func TestChoosingAPalette(t *testing.T) {
 	// A newer spec that kept the look: the newest palettes are still its, so
 	// the customer may change their mind among them; older ones are not.
 	time.Sleep(5 * time.Millisecond)
-	kept, _ := r.store.ProposeSpec(ctx, pr.ID, "Bakery 3", "s", "m", twoSteps)
+	kept, _ := r.store.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "Bakery 3", "s", "m", twoSteps)
 	if _, err := r.store.ChooseSpecPalette(ctx, kept.ID, sunrise); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestAChoiceOfAProjectWithAHomeStartsNoBuild(t *testing.T) {
 	p, _ := r.store.Project(ctx, pr.ID)
 	p.RepoFullName = "og/bakery"
 	_ = r.store.UpdateProject(ctx, p)
-	_, _ = r.store.ProposeSpec(ctx, pr.ID, "Bakery", "s", "m", twoSteps)
+	_, _ = r.store.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "Bakery", "s", "m", twoSteps)
 	time.Sleep(5 * time.Millisecond)
 	pc := palettesCard(t, r, pr.ID)
 	if events := c.send(pr.ID, map[string]any{"choose": map[string]any{"message_id": pc.ID, "index": 0}}); names(events) != "message,text,done" {
@@ -423,7 +423,7 @@ func TestBuildWithADesign(t *testing.T) {
 			ctx := context.Background()
 			c := r.customer("design@example.com")
 			pr := c.project("bakery")
-			spec, _ := r.store.ProposeSpec(ctx, pr.ID, "Bakery", "s", "m", twoSteps)
+			spec, _ := r.store.ProposeSpec(ctx, pr.ID, store.SpecWebApp, "Bakery", "s", "m", twoSteps)
 			time.Sleep(5 * time.Millisecond)
 			pc := palettesCard(t, r, pr.ID)
 			// A design before any palette was chosen is no design of the spec's.
@@ -480,7 +480,7 @@ func TestBuildWithADesign(t *testing.T) {
 			// With no background build (it failed), a new initial build is
 			// queued.
 			pr2 := c.project("second")
-			spec2, _ := r.store.ProposeSpec(ctx, pr2.ID, "Second", "s", "m", twoSteps)
+			spec2, _ := r.store.ProposeSpec(ctx, pr2.ID, store.SpecWebApp, "Second", "s", "m", twoSteps)
 			chosen(t, r, pr2.ID, spec2.ID, sunrise)
 			d2 := designCard(t, r, pr2.ID, "Plain", sunrise)
 			status, out = buildIt(c, pr2.ID, spec2.ID, d2.ID)
@@ -489,7 +489,7 @@ func TestBuildWithADesign(t *testing.T) {
 			}
 			// A build of another kind running is one to wait for.
 			pr3 := c.project("third")
-			spec3, _ := r.store.ProposeSpec(ctx, pr3.ID, "Third", "s", "m", twoSteps)
+			spec3, _ := r.store.ProposeSpec(ctx, pr3.ID, store.SpecWebApp, "Third", "s", "m", twoSteps)
 			chosen(t, r, pr3.ID, spec3.ID, sunrise)
 			d3 := designCard(t, r, pr3.ID, "Third", sunrise)
 			_, _ = r.store.CreateBuild(ctx, store.Build{ProjectID: pr3.ID, Kind: store.BuildFix, Step: 1})

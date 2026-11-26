@@ -57,11 +57,11 @@ func TestTheMemoryStoreKeepsTheStoresRules(t *testing.T) {
 	}
 
 	// Specs: a later proposal supersedes; only the newest is accepted, once.
-	s1, _ := st.ProposeSpec(ctx, p1.ID, "One", "s", "m", nil)
+	s1, _ := st.ProposeSpec(ctx, p1.ID, store.SpecWebApp, "One", "s", "m", nil)
 	if p, _ := st.Project(ctx, p1.ID); p.Status != store.ProjectSpecProposed {
 		t.Errorf("a project with a spec proposed is %s", p.Status)
 	}
-	s2, _ := st.ProposeSpec(ctx, p1.ID, "Two", "s", "m", nil)
+	s2, _ := st.ProposeSpec(ctx, p1.ID, store.SpecWebApp, "Two", "s", "m", nil)
 	if s2.Version != 2 {
 		t.Errorf("the second spec is version %d", s2.Version)
 	}
@@ -156,8 +156,8 @@ func TestTheMemoryStoreKeepsTheDesignFlowsRules(t *testing.T) {
 	}
 
 	// Steps and a palette; a palette of an older spec refused.
-	old, _ := st.ProposeSpec(ctx, p.ID, "One", "s", "m", nil)
-	sp, _ := st.ProposeSpec(ctx, p.ID, "Two", "s", "m", []store.Step{{Title: "Browse"}, {Title: "Order"}})
+	old, _ := st.ProposeSpec(ctx, p.ID, store.SpecWebApp, "One", "s", "m", nil)
+	sp, _ := st.ProposeSpec(ctx, p.ID, store.SpecWebApp, "Two", "s", "m", []store.Step{{Title: "Browse"}, {Title: "Order"}})
 	if sp.StepCount() != 2 {
 		t.Errorf("the spec has %d steps", sp.StepCount())
 	}

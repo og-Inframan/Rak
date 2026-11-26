@@ -35,8 +35,9 @@ const (
 type Agents string
 
 const (
-	// AgentsLite is the small model at low effort, for the planner and both
-	// builders.
+	// AgentsLite is DeepSeek through Prod's OpenRouter model connection,
+	// with no effort, for the planner and both builders: its pro model
+	// plans, its flash model builds.
 	AgentsLite Agents = "lite"
 	// AgentsFull is the planner and builders RAK had before plans.
 	AgentsFull Agents = "full"
