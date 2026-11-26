@@ -36,6 +36,8 @@ type work struct {
 	offset       int
 	lastProgress time.Time
 	pending      string
+	// feed is the live feed of the run being followed (feed.go).
+	feed *feed
 }
 
 // failure is a build that cannot go on: its sentence is the customer's.

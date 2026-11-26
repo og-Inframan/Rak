@@ -43,6 +43,7 @@ type Store struct {
 	changes  map[string]*store.ChangeRequest
 	builds   map[string]*leased
 	events   []store.BuildEvent
+	activity []store.Activity
 	seq      int64
 	order    int64
 

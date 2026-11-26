@@ -448,5 +448,11 @@ func (s *Server) handleBuildEvents(w http.ResponseWriter, r *http.Request) {
 	if events == nil {
 		events = []store.BuildEvent{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"build": build, "events": events})
+	live, ok := s.liveViewOf(r, pr, build)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_activity_after", "activity_after is the ID of the last line of the feed read, a whole number.")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"build": build, "events": events,
+		"activity": live.Activity, "pace": live.Pace, "live_url": live.LiveURL, "live_frame": live.LiveFrame})
 }

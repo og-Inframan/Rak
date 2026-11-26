@@ -77,8 +77,12 @@ type Config struct {
 	ReleaseWait time.Duration
 	SmokeWait   time.Duration
 	// ProgressEvery is the least time between two progress lines of a run
-	// (5 s).
+	// (5 s), where the store keeps no live feed.
 	ProgressEvery time.Duration
+	// FeedEvery is how often a run's transcript is read for the build's
+	// live feed while the run is followed (2 s): the runtime reports it
+	// every two seconds. A poll of the run's state is still every Poll.
+	FeedEvery time.Duration
 	// Fixes is how many fix builds a failed release may start, in a row (2);
 	// a steps build's run makes as many fixes of one task in itself.
 	Fixes int
@@ -158,6 +162,9 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 	}
 	if cfg.ProgressEvery <= 0 {
 		cfg.ProgressEvery = 5 * time.Second
+	}
+	if cfg.FeedEvery <= 0 {
+		cfg.FeedEvery = 2 * time.Second
 	}
 	if cfg.Fixes <= 0 {
 		cfg.Fixes = 2

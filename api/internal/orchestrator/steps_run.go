@@ -294,7 +294,7 @@ func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullReques
 				return run, nil, nil
 			}
 		}
-		if err := w.wait(ctx); err != nil {
+		if err := w.watch(ctx); err != nil {
 			return inframan.Run{}, nil, err
 		}
 	}
