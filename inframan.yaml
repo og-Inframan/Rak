@@ -286,7 +286,7 @@ services:
         - sum.golang.org
         - storage.googleapis.com
       budget: {run: "$30", month: "$60"}
-      timeout_minutes: 120
+      timeout_minutes: 60               # Inframan's most for a run
       max_turns: 400
     # A Go build and its tests, as the template's builders run them.
     resources: {cpu_request: "500m", memory_request: "1Gi", memory_limit: "3Gi"}
