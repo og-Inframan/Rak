@@ -1,21 +1,7 @@
-# The app's web server. nginx's image fills ${API_URL} in as it starts (the
-# Dockerfile limits its envsubst to that one variable, so nginx's own
-# $variables stay). API_URL is the api's address, a scheme and a host with no
-# path: proxy_pass with no URI part sends each /api/ request on with its path
-# unchanged.
-
-map $http_x_forwarded_proto $app_forwarded_proto {
-    default $http_x_forwarded_proto;
-    ''      $scheme;
-}
-
-# The visitor's address is the last one in X-Forwarded-For, written by the
-# platform's ingress: it is passed on as it came, so the api reads the
-# visitor there, not this server.
-map $http_x_forwarded_for $app_forwarded_for {
-    default $http_x_forwarded_for;
-    ''      $remote_addr;
-}
+# The app's web server while the app is the frontend alone: the built pages,
+# with React's router reading any path that is no file. The app has no server
+# yet, so /api/ answers 404 here; once a step needs one, the app becomes one
+# server (the Dockerfile at the repository's root), and this file is not used.
 
 server {
     listen 8080;
@@ -46,16 +32,10 @@ server {
         return 200 "ok";
     }
 
-    # The api, path and all.
+    # No server yet: an API call is the API's 404, never the app's page.
     location /api/ {
-        proxy_pass ${API_URL};
-        proxy_http_version 1.1;
-        proxy_set_header Connection "";
-        proxy_set_header X-Forwarded-For $app_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $app_forwarded_proto;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_read_timeout 60s;
-        client_max_body_size 1m;
+        default_type application/json;
+        return 404 '{"error":"This app has no server yet."}';
     }
 
     # Built files are named for their content: kept a year, never served as
