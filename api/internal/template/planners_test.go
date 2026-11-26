@@ -321,8 +321,8 @@ func TestRAKsOwnBuilder(t *testing.T) {
 		t.Fatalf("RAK's inframan.yaml has no builder agent: %+v", b)
 	}
 	a := b.Agent
-	if a.Run != "on_demand" || a.Instructions != "builder/AGENT.md" || a.Model != "openrouter/deepseek/deepseek-v4-pro-0813" ||
-		a.Effort != "" || !a.Repository || a.Inframan != "none" || len(a.MCP) != 0 || len(a.Knowledge) != 0 {
+	if a.Run != "on_demand" || a.Instructions != "builder/AGENT.md" || a.Model != "anthropic/claude-opus-5-5" ||
+		a.Effort != "high" || !a.Repository || a.Inframan != "none" || len(a.MCP) != 0 || len(a.Knowledge) != 0 {
 		t.Errorf("RAK's builder is %+v", a)
 	}
 	if len(a.Approve) != 0 || len(a.On) != 0 {
@@ -331,7 +331,7 @@ func TestRAKsOwnBuilder(t *testing.T) {
 	if want := []string{"read", "grep", "glob", "edit", "write", "bash", "todo"}; !reflect.DeepEqual(a.Tools, want) {
 		t.Errorf("RAK's builder has the tools %v", a.Tools)
 	}
-	if want := map[string]string{"run": "$3", "month": "$60"}; !reflect.DeepEqual(a.Budget, want) || a.TimeoutMinutes != 60 || a.MaxTurns != 200 {
+	if want := map[string]string{"run": "$10", "month": "$60"}; !reflect.DeepEqual(a.Budget, want) || a.TimeoutMinutes != 60 || a.MaxTurns != 200 {
 		t.Errorf("RAK's builder's budget %v, timeout %d, turns %d", a.Budget, a.TimeoutMinutes, a.MaxTurns)
 	}
 	if b.Resources["memory_limit"] == "" {

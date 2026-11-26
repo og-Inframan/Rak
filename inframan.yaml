@@ -273,7 +273,8 @@ services:
     agent:
       run: on_demand
       instructions: builder/AGENT.md
-      model: openrouter/deepseek/deepseek-v4-pro-0813
+      model: anthropic/claude-opus-5-5
+      effort: high
       tools: [read, grep, glob, edit, write, bash, todo]
       repository: true
       inframan: none
@@ -284,7 +285,7 @@ services:
         - proxy.golang.org               # Go modules
         - sum.golang.org
         - storage.googleapis.com
-      budget: {run: "$3", month: "$60"}
+      budget: {run: "$10", month: "$60"}
       timeout_minutes: 60
       max_turns: 200
     # A Go build and its tests, as the template's builders run them.
