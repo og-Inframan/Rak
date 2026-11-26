@@ -52,12 +52,15 @@ func TestAProjectsProPreviewIsClaimedOnceWithinTheCap(t *testing.T) {
 	if _, err := st.ProPreviewOf(ctx, c.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a capped project has a preview: %v", err)
 	}
+	if n, err := st.ProPreviewCount(ctx); err != nil || n != 2 {
+		t.Fatalf("%d previews counted, %v", n, err)
+	}
 	if _, _, err := st.ClaimProPreview(ctx, ProPreview{ProjectID: newID(), Palette: previewPalette}, 5); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a project that is not there: %v", err)
 	}
 }
 
-// Projects going live at once: the cap's count and the claim are one, so
+// Customers asking at once: the cap's count and the claim are one, so
 // exactly as many get a preview as the cap has places.
 func TestProPreviewClaimsAtOnceNeverPassTheCap(t *testing.T) {
 	st := testStore(t)
@@ -93,6 +96,9 @@ func TestProPreviewClaimsAtOnceNeverPassTheCap(t *testing.T) {
 	var rows int
 	if err := st.pool.QueryRow(ctx, "SELECT count(*) FROM pro_previews").Scan(&rows); err != nil {
 		t.Fatal(err)
+	}
+	if n, err := st.ProPreviewCount(ctx); err != nil || n != limit {
+		t.Fatalf("%d counted, %v", n, err)
 	}
 	if count[PreviewMade] != limit || rows != limit {
 		t.Fatalf("%d made, %d rows, under a cap of %d: %v", count[PreviewMade], rows, limit, count)

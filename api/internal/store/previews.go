@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-// Pro previews (docs/plans/design-flow.md, Pro previews): once a Free
-// project's first version is live, RAK asks the Pro planner, in a
-// conversation of RAK's own, for two designs of the app's home screen in the
+// Pro previews (docs/plans/design-flow.md, Pro previews): when the customer
+// of a Free project whose first version is live asks for it, RAK asks the
+// Pro planner, in a conversation of RAK's own, for two designs of the app's home screen in the
 // palette and spec it was built with, and shows them to the customer locked
 // in "What Go Pro builds next": never chosen, never built with. They are not
 // the customer's conversation's, so they are kept here, apart from the
@@ -21,6 +21,12 @@ const PreviewPro = "pro"
 
 // PreviewDesigns is how many designs a project's preview asks for.
 const PreviewDesigns = 2
+
+// MaxPreviewDesignHTML is the most HTML a preview's design may be, in
+// characters: half what a customer's design may be (the MCP server's
+// MaxDesignHTML, 30,000), as a preview is shown, never built from. The MCP
+// server holds a preview's designs to it, and RAK's request says it.
+const MaxPreviewDesignHTML = 15000
 
 // PreviewStale is how long a preview making goes with nothing written to it
 // before its conversation is taken for lost (the process that ran it
@@ -148,4 +154,9 @@ type ProPreviews interface {
 	// ProPreviewDesignHTML is a design of the project's preview, by its
 	// place (from 0); ErrNotFound for none.
 	ProPreviewDesignHTML(ctx context.Context, projectID string, index int) (string, error)
+	// ProPreviewCount is how many projects have a preview, every customer's
+	// together: the count ClaimProPreview holds to its limit, read with no
+	// lock, so a customer is offered a preview only while there is room
+	// (the claim is what decides).
+	ProPreviewCount(ctx context.Context) (int, error)
 }

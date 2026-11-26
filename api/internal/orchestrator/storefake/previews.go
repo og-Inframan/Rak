@@ -207,6 +207,12 @@ func (s *Store) ProPreviewOf(_ context.Context, projectID string) (store.ProPrev
 	return store.ProPreview{}, store.ErrNotFound
 }
 
+func (s *Store) ProPreviewCount(context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.previewsLocked().byID), nil
+}
+
 func (s *Store) ProPreviewDesignHTML(_ context.Context, projectID string, index int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

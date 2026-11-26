@@ -1381,16 +1381,7 @@ func (w *work) done(ctx context.Context) error {
 	if err := w.finish(ctx, next, notice); err != nil {
 		return err
 	}
-	if w.e.cfg.FirstLive != nil && firstVersion(w.b) {
-		w.e.cfg.FirstLive(w.b.ProjectID, w.b.SpecID)
-	}
 	return errDone
-}
-
-// firstVersion says a build that went live put the project's first version
-// live: it built step 1 (an initial build, or a fix of one), not a change.
-func firstVersion(b store.Build) bool {
-	return b.Kind != store.BuildSteps && b.ChangeID == "" && stepOf(b) == 1
 }
 
 // stepsDone ends a steps build whose run has ended with nothing left: each

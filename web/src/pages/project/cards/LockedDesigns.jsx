@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getProPreview, proPreviewDesignURL } from '../../../api/rak.js';
+import { getProPreview, makeProPreview, proPreviewDesignURL } from '../../../api/rak.js';
 import Dialog from '../../../components/Dialog.jsx';
 import Icon from '../../../components/Icon.jsx';
-import { Button, Skeleton } from '../../../components/ui.jsx';
+import { Button, ErrorNote, Skeleton } from '../../../components/ui.jsx';
 import { DesignFrame, DesignRow, PHONE } from './DesignCards.jsx';
 
 /** How often a preview being made is read again, until it is made. */
@@ -23,36 +23,59 @@ export const LOCKED_PAGE_HEIGHT = 2600;
  * The project's Pro preview (GET /api/projects/:id/pro-preview), read again
  * every PREVIEW_POLL_MS while it is made. `preview` is null for a project
  * with none, and for one that could not be read: the card is then as it
- * was.
+ * was. `canMake` says the customer may ask for one, which `make` does
+ * (POST): the api answers it making, and it is read again until it is made.
+ * `asking` is true while that is sent, and `error` is why it was refused.
  */
 export function useProPreview(projectId) {
-  const [preview, setPreview] = useState(null);
+  const [state, setState] = useState({ preview: null, canMake: false });
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState(null);
   const live = useRef(true);
   const load = useCallback(async () => {
-    if (!projectId) return null;
+    if (!projectId) return;
     try {
       const next = await getProPreview(projectId);
-      if (live.current) setPreview(next);
-      return next;
+      if (live.current) setState(next);
     } catch {
-      return null;
+      // As it was: the card shows what it showed.
     }
   }, [projectId]);
 
   useEffect(() => {
     live.current = true;
-    let timer = null;
-    const tick = async () => {
-      const next = await load();
-      if (live.current && next?.status === 'making') timer = setTimeout(tick, PREVIEW_POLL_MS);
-    };
-    tick();
+    load();
     return () => {
       live.current = false;
-      clearTimeout(timer);
     };
   }, [load]);
-  return preview;
+
+  const { preview } = state;
+  useEffect(() => {
+    if (preview?.status !== 'making') return undefined;
+    const timer = setTimeout(load, PREVIEW_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [preview, load]);
+
+  const make = useCallback(async () => {
+    if (!projectId) return;
+    setAsking(true);
+    setError(null);
+    try {
+      const next = await makeProPreview(projectId);
+      if (live.current) setState({ preview: next, canMake: false });
+    } catch (err) {
+      if (live.current) {
+        setError(err);
+        // Refused (the cap filled, the plan changed): no more asking.
+        if (err?.status === 409) setState((s) => ({ ...s, canMake: false }));
+      }
+    } finally {
+      if (live.current) setAsking(false);
+    }
+  }, [projectId]);
+
+  return { preview, canMake: state.canMake, make, asking, error };
 }
 
 /** The Pro badge, with its lock. */
@@ -185,10 +208,11 @@ export function LockedDesignViewer({ projectId, design, open, onClose }) {
  * designs made, and while they are made a place for each still to come.
  * Nothing for a project with none, or one whose preview made nothing.
  */
-export function ProPreviewDesigns({ projectId, preview }) {
+export function ProPreviewDesigns({ projectId, pro }) {
   const [viewing, setViewing] = useState(null);
   const headingId = useId();
-  if (!preview) return null;
+  const preview = pro?.preview ?? null;
+  if (!preview) return pro ? <AskForProDesigns pro={pro} /> : null;
   const designs = preview.designs.filter((d) => d && d.has_html !== false);
   const making = preview.status === 'making';
   const coming = making ? Math.max(0, (preview.wanted || 2) - designs.length) : 0;
@@ -216,6 +240,33 @@ export function ProPreviewDesigns({ projectId, preview }) {
         ))}
       </DesignRow>
       <LockedDesignViewer projectId={projectId} design={viewing} open={Boolean(viewing)} onClose={() => setViewing(null)} />
+    </section>
+  );
+}
+
+/**
+ * Where a project has no Pro preview: the button that asks for one, where
+ * the api says one can be made now (`pro.canMake`), and why it was refused
+ * where it was. Nothing otherwise.
+ */
+function AskForProDesigns({ pro }) {
+  const headingId = useId();
+  if (!pro.canMake && !pro.error) return null;
+  return (
+    <section className="go-pro-designs go-pro-ask" aria-labelledby={headingId}>
+      <h3 id={headingId} className="go-pro-better-title">
+        Designs Pro would make of your app
+      </h3>
+      <p className="muted small">
+        Pro’s planner draws your app’s home screen two ways, in the colours you chose. It takes a few minutes, and
+        they’re locked: Pro builds with designs like these.
+      </p>
+      {pro.canMake ? (
+        <Button variant="secondary" icon="spark" busy={pro.asking} onClick={pro.make}>
+          See what Pro would design for your app
+        </Button>
+      ) : null}
+      <ErrorNote error={pro.error} compact />
     </section>
   );
 }

@@ -1,7 +1,9 @@
 // Package previews makes the Pro previews (docs/plans/design-flow.md, Pro
-// previews): once a Free project's first version is live, two designs of the
-// app's home screen by the Pro planner, in the palette and spec it was built
-// with, which "What Go Pro builds next" shows its customer locked.
+// previews): for a Free project whose first version is live, two designs of
+// the app's home screen by the Pro planner, in the palette and spec it was
+// built with, which "What Go Pro builds next" shows its customer locked. One
+// is made only when the customer asks for it there (Make, from the web API's
+// POST /api/projects/{id}/pro-preview); going live makes none.
 //
 // Each is made in a conversation of RAK's own with the Pro planner, never the
 // customer's: the store keeps it as the preview's (store.ProPreviews), and
@@ -79,54 +81,121 @@ func New(cfg Config, st store.Store, pl planner.Client) *Runner {
 	return &Runner{cfg: cfg, store: st, planner: pl}
 }
 
-// FirstLive is told that a project's first version is live, built from
-// specID. For a project on Free, while RAK's cap has room, it claims the
-// project's preview and makes it, in the background: it never waits for the
-// conversation, and a project that has its preview already gets none again.
-func (r *Runner) FirstLive(projectID, specID string) {
-	if r == nil || r.cfg.Projects <= 0 || r.planner == nil {
-		return
+// Refusal is why a project's preview is not made now: Code for the web app,
+// Message a sentence for its customer.
+type Refusal struct{ Code, Message string }
+
+func (r *Refusal) Error() string { return r.Message }
+
+// The refusals, by what holds the preview back.
+var (
+	// RefusedFull: RAK makes previews for no more projects (the cap is
+	// reached, or is 0).
+	RefusedFull = &Refusal{"pro_previews_full", "RAK isn’t making Pro designs for more apps right now."}
+	// RefusedPlan: the project's owner is on a paid plan already.
+	RefusedPlan = &Refusal{"not_on_free", "Pro designs are shown to apps on the Free plan."}
+	// RefusedNotLive: the project's first version is not live yet.
+	RefusedNotLive = &Refusal{"not_live", "Pro designs can be made once your app’s first version is live."}
+	// RefusedNoPalette: the project was built with no palette, which Pro's
+	// designs are drawn in.
+	RefusedNoPalette = &Refusal{"no_palette", "Your app was built without a palette, so there are no Pro designs to make of it."}
+)
+
+// CanMake says the project's preview can be made now, by Make: it has none,
+// its owner is on Free, its first version is live, built from an accepted
+// spec with a palette, and RAK's cap has room. It claims nothing.
+func (r *Runner) CanMake(ctx context.Context, p store.Project) (bool, error) {
+	if !r.on() {
+		return false, nil
 	}
+	if _, err := r.store.ProPreviewOf(ctx, p.ID); err == nil || !errors.Is(err, store.ErrNotFound) {
+		return false, err
+	}
+	if _, err := r.eligible(ctx, p); err != nil {
+		var no *Refusal
+		if errors.As(err, &no) {
+			return false, nil
+		}
+		return false, err
+	}
+	n, err := r.store.ProPreviewCount(ctx)
+	if err != nil {
+		return false, err
+	}
+	return n < r.cfg.Projects, nil
+}
+
+// Make is the project's preview, made when its customer asks for it: one it
+// has already, as it is; else, where CanMake would say it can be, one
+// claimed under RAK's cap and made in the background, answered while it is
+// making. Anything else is a *Refusal. It never waits for the conversation.
+func (r *Runner) Make(ctx context.Context, p store.Project) (store.ProPreview, error) {
+	pv, err := r.store.ProPreviewOf(ctx, p.ID)
+	if err == nil {
+		return pv, nil
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return store.ProPreview{}, err
+	}
+	if !r.on() {
+		return store.ProPreview{}, RefusedFull
+	}
+	spec, err := r.eligible(ctx, p)
+	if err != nil {
+		return store.ProPreview{}, err
+	}
+	pv, claim, err := r.store.ClaimProPreview(ctx, store.ProPreview{ProjectID: p.ID, SpecID: spec.ID,
+		Palette: *spec.Palette, Wanted: store.PreviewDesigns}, r.cfg.Projects)
+	if err != nil {
+		return store.ProPreview{}, err
+	}
+	switch claim {
+	case store.PreviewKept:
+		return pv, nil
+	case store.PreviewCapped:
+		r.cfg.Log.Info("no Pro preview made: RAK's cap is reached", "project", p.ID, "projects", r.cfg.Projects)
+		return store.ProPreview{}, RefusedFull
+	}
+	r.cfg.Log.Info("making a Pro preview its customer asked for", "project", p.ID, "preview", pv.ID,
+		"palette", pv.Palette.Name)
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), r.cfg.Timeout+time.Minute)
+		cctx, cancel := context.WithTimeout(context.Background(), r.cfg.Timeout+time.Minute)
 		defer cancel()
-		if err := r.firstLive(ctx, projectID, specID); err != nil {
-			r.cfg.Log.Warn("a Pro preview was not made", "project", projectID, "error", err.Error())
-		}
+		r.converse(cctx, pv, spec)
 	}()
+	return pv, nil
 }
 
-func (r *Runner) firstLive(ctx context.Context, projectID, specID string) error {
-	p, err := r.store.Project(ctx, projectID)
-	if err != nil {
-		return err
-	}
+// on says previews are made at all: a cap above 0, and a planner to ask.
+func (r *Runner) on() bool { return r != nil && r.cfg.Projects > 0 && r.planner != nil }
+
+// eligible is the spec a project's preview would be made of, or the
+// *Refusal that holds it back: its owner on Free, its first version live,
+// built from an accepted spec with a palette.
+func (r *Runner) eligible(ctx context.Context, p store.Project) (store.Spec, error) {
 	free, err := r.onFree(ctx, p)
-	if err != nil || !free {
-		return err
-	}
-	spec, err := r.builtFrom(ctx, projectID, specID)
 	if err != nil {
-		return err
+		return store.Spec{}, err
+	}
+	if !free {
+		return store.Spec{}, RefusedPlan
+	}
+	if p.LiveURL == "" || (p.Status != store.ProjectLive && p.Status != store.ProjectChanging) {
+		return store.Spec{}, RefusedNotLive
+	}
+	spec, err := r.builtFrom(ctx, p.ID, "")
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, errNotAccepted) {
+		return store.Spec{}, RefusedNotLive
+	}
+	if err != nil {
+		return store.Spec{}, err
 	}
 	if spec.Palette == nil {
-		r.cfg.Log.Info("no Pro preview: the project was built with no palette", "project", projectID)
-		return nil
+		return store.Spec{}, RefusedNoPalette
 	}
-	pv, claim, err := r.store.ClaimProPreview(ctx, store.ProPreview{ProjectID: projectID, SpecID: spec.ID,
-		Palette: *spec.Palette, Wanted: store.PreviewDesigns}, r.cfg.Projects)
-	if err != nil {
-		return err
-	}
-	if claim != store.PreviewMade {
-		r.cfg.Log.Info("no Pro preview made", "project", projectID, "claim", string(claim), "projects", r.cfg.Projects)
-		return nil
-	}
-	r.cfg.Log.Info("making a Pro preview", "project", projectID, "preview", pv.ID, "palette", pv.Palette.Name)
-	r.converse(ctx, pv, spec)
-	return nil
+	return spec, nil
 }
 
 // onFree says the project's owner is on Free, the plan whose customers are
@@ -138,6 +207,9 @@ func (r *Runner) onFree(ctx context.Context, p store.Project) (bool, error) {
 	}
 	return plans.Of(a.Plan).ID == plans.Free, nil
 }
+
+// errNotAccepted is a project whose newest spec is not accepted: not built.
+var errNotAccepted = errors.New("not accepted")
 
 // builtFrom is the spec a project's first version was built from: specID,
 // else its newest accepted spec.
@@ -156,9 +228,11 @@ func (r *Runner) builtFrom(ctx context.Context, projectID, specID string) (store
 		return store.Spec{}, err
 	}
 	if sp.Status != store.SpecAccepted {
-		return store.Spec{}, fmt.Errorf("the project's newest spec is %s, not accepted", sp.Status)
+		return store.Spec{}, fmt.Errorf("%w: the project's newest spec is %s", errNotAccepted, sp.Status)
 	}
-	return r.store.Spec(ctx, sp.ID)
+	// Its design's HTML, which LatestSpec leaves out, is nothing a preview
+	// needs: get_project reads the spec itself.
+	return sp, nil
 }
 
 // converse makes the preview's designs in a conversation of its own with the
@@ -278,8 +352,24 @@ func (r *Runner) RetryOnce(ctx context.Context) {
 // Wait waits for every conversation started to end.
 func (r *Runner) Wait() { r.wg.Wait() }
 
+// Guides is where the design guides are in the Pro planner's knowledge: its
+// knowledge entry in inframan.yaml, laid out by each file's path from the
+// repository's root, under the planner's working directory.
+const Guides = "api/internal/template/files/.rak/skills"
+
+// Guide is the one design guide a preview's planner reads, by the spec's
+// kind, as a path in its knowledge: for a landing page the
+// landing-page-design skill, and for a web app Impeccable's craft floor.
+func Guide(kind store.SpecKind) string {
+	if kind.OrDefault() == store.SpecLandingPage {
+		return Guides + "/landing-page-design/SKILL.md"
+	}
+	return Guides + "/impeccable/reference/craft-floor.md"
+}
+
 // Request is the message a preview's conversation is sent: what RAK wants of
-// it, and the palette in full. The spec, in full, is get_project's.
+// it, the palette in full, and the one design guide to read, by its path, so
+// nothing is searched for. The spec, in full, is get_project's.
 func Request(pv store.ProPreview, spec store.Spec) string {
 	left := max(1, pv.Wanted-len(pv.Designs))
 	c := pv.Palette.Colors
@@ -299,10 +389,24 @@ func Request(pv store.ProPreview, spec store.Spec) string {
 		fmt.Fprintf(&b, "It has %s already (%s): make the rest, each a different idea.\n\n",
 			designsWords(len(pv.Designs)), strings.Join(names, ", "))
 	}
-	fmt.Fprintf(&b, "Call rak_get_project first: its preview says what to make, and its spec is the plan in full. Then "+
-		"call rak_propose_design %s, each a different idea from the others and from the design the app was built with. "+
-		"Ask nothing, propose no spec, palettes or change, and end your turn once the designs are kept.", timesWords(left))
+	fmt.Fprintf(&b, "Call rak_get_project first: its preview says what to make, and its spec is the plan in full. "+
+		"Then read one design guide, once, and nothing else: %s, a path from your knowledge directory, your working "+
+		"directory. Do not glob, grep or list your knowledge, and read no other file: this message, rak_get_project "+
+		"and that guide are all you need.\n\n", Guide(spec.Kind))
+	fmt.Fprintf(&b, "Then call rak_propose_design %s, each a different idea from the others and from the design the app "+
+		"was built with, and each at most %s characters of HTML: the home screen and what is just below it, its CSS "+
+		"short and in one <style>. Ask nothing, propose no spec, palettes or change, and end your turn once the "+
+		"designs are kept.", timesWords(left), thousands(store.MaxPreviewDesignHTML))
 	return b.String()
+}
+
+// thousands is n written with a comma between its thousands: 15,000.
+func thousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0 && s[i-1] != '-'; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 func designsWords(n int) string {

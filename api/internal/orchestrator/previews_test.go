@@ -2,78 +2,42 @@ package orchestrator
 
 import (
 	"context"
-	"sync"
+	"errors"
 	"testing"
 
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
-// The Pro previews (internal/previews) are begun as a project's first
-// version goes live: Config.FirstLive is told once step 1 is live and its
-// end written, with the spec it was built from, and never for a later step
-// or a change.
+// The Pro previews (internal/previews) are made only when a Free project's
+// customer asks for one in "What Go Pro builds next": a first version going
+// live, by its build or by a fix of it, makes none.
 
-type firstLives struct {
-	mu    sync.Mutex
-	calls [][2]string
-	// live is whether the project read as live, with its build's end
-	// written, as each call came.
-	live []bool
-}
-
-func (f *firstLives) hook(e *env) func(projectID, specID string) {
-	return func(projectID, specID string) {
-		p, _ := e.st.Project(context.Background(), projectID)
-		ended := false
-		for _, b := range e.builds() {
-			ended = ended || (b.Step <= 1 && b.Status == store.BuildSucceeded)
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.calls = append(f.calls, [2]string{projectID, specID})
-		f.live = append(f.live, p.LiveURL != "" && ended)
-	}
-}
-
-func TestTheFirstVersionGoingLiveIsToldOnce(t *testing.T) {
+func TestTheFirstVersionGoingLiveMakesNoProPreview(t *testing.T) {
+	ctx := context.Background()
 	e := newBareEnv(t)
-	var told firstLives
-	e.firstLive = told.hook(e)
 	e.proposeWithSteps(bakerySteps)
 	e.build = e.buildWithDesign()
 	e.runAll(e.engine("w1"))
-	if bs := e.builds(); len(bs) != 3 {
-		t.Fatalf("%d builds", len(bs))
+	if p, _ := e.reload(); p.LiveURL == "" {
+		t.Fatal("the project is not live")
 	}
-	if len(told.calls) != 1 || told.calls[0] != [2]string{e.project.ID, e.spec.ID} || !told.live[0] {
-		t.Fatalf("told %v (live %v)", told.calls, told.live)
+	if _, err := e.st.ProPreviewOf(ctx, e.project.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("going live made a preview: %v", err)
+	}
+	if n, err := e.st.ProPreviewCount(ctx); err != nil || n != 0 {
+		t.Fatalf("%d previews, %v", n, err)
 	}
 }
 
-func TestAFixOfStepOneGoingLiveIsTheFirstVersion(t *testing.T) {
+func TestAFixOfStepOneGoingLiveMakesNoProPreview(t *testing.T) {
+	ctx := context.Background()
 	e := newEnv(t)
-	var told firstLives
-	e.firstLive = told.hook(e)
 	e.pf.releases = []string{"failed", "succeeded"}
 	e.runAll(e.engine("w1"))
 	if bs := e.builds(); len(bs) != 2 || bs[1].Kind != store.BuildFix || bs[1].Status != store.BuildSucceeded {
 		t.Fatalf("builds %+v", bs)
 	}
-	if len(told.calls) != 1 || told.calls[0][0] != e.project.ID {
-		t.Fatalf("told %v", told.calls)
-	}
-}
-
-func TestAChangeGoingLiveIsNotTheFirstVersion(t *testing.T) {
-	e := newEnv(t)
-	e.liveProject("Add a gallery of cakes to the home page.")
-	var told firstLives
-	e.firstLive = told.hook(e)
-	e.runAll(e.engine("w1"))
-	if _, b := e.reload(); b.Kind != store.BuildChange || b.Status != store.BuildSucceeded {
-		t.Fatalf("the change's build %+v", b)
-	}
-	if len(told.calls) != 0 {
-		t.Fatalf("a change told %v", told.calls)
+	if n, err := e.st.ProPreviewCount(ctx); err != nil || n != 0 {
+		t.Fatalf("%d previews, %v", n, err)
 	}
 }

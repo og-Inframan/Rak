@@ -23,9 +23,9 @@ Their plan is the bare minimum, and RAK's tools hold you to it:
 `rak_get_project`'s `plan` says the same. If they ask for more, say in one
 sentence that their plan builds step 1 and makes one design, and RAK's Pro
 plan builds every step and makes three designs. Once their app is live, RAK
-may show them two designs Pro's planner made of it, locked: if they ask,
-they are a look at what Pro builds, and Pro is how to build with designs
-like them.
+lets them ask for two designs Pro's planner makes of it, shown locked: if
+they ask about them, they are a look at what Pro builds, and Pro is how to
+build with designs like them.
 
 ## The flow
 

@@ -114,17 +114,8 @@ export function designURL(projectId, messageId) {
   return `/api/projects/${p(projectId)}/designs/${p(messageId)}`;
 }
 
-/**
- * The project's Pro preview, or null: once a Free project's first version is
- * live, two designs of its home screen by the Pro planner, in the palette it
- * was built with, shown locked (never built with). Its status is making,
- * ready or failed; each design is {index, name, idea, palette, preview: 'pro',
- * locked: true, has_html}.
- * @returns {Promise<{status: string, wanted: number, palette: object, designs: object[]} | null>}
- */
-export async function getProPreview(projectId) {
-  const body = await request(`/api/projects/${p(projectId)}/pro-preview`);
-  const preview = body?.preview;
+/** A Pro preview as the api answers it, or null for none. */
+function proPreviewOf(preview) {
   if (!preview || typeof preview !== 'object') return null;
   return {
     status: typeof preview.status === 'string' ? preview.status : 'failed',
@@ -132,6 +123,31 @@ export async function getProPreview(projectId) {
     palette: preview.palette ?? null,
     designs: Array.isArray(preview.designs) ? preview.designs : [],
   };
+}
+
+/**
+ * The project's Pro preview: two designs of a live Free app's home screen by
+ * the Pro planner, in the palette it was built with, shown locked (never
+ * built with), made only when its customer asks (makeProPreview). `preview`
+ * is null for a project with none; its status is making, ready or failed,
+ * and each design is {index, name, idea, palette, preview: 'pro', locked:
+ * true, has_html}. `canMake` says the customer may ask for one now.
+ * @returns {Promise<{preview: {status: string, wanted: number, palette: object, designs: object[]} | null, canMake: boolean}>}
+ */
+export async function getProPreview(projectId) {
+  const body = await request(`/api/projects/${p(projectId)}/pro-preview`);
+  return { preview: proPreviewOf(body?.preview), canMake: body?.can_make === true };
+}
+
+/**
+ * Asks for the project's Pro preview: the api starts making it and answers
+ * it making (or the one it has already); a project that cannot have one is
+ * refused with a 409 and the reason's code.
+ * @returns {Promise<{status: string, wanted: number, palette: object, designs: object[]} | null>}
+ */
+export async function makeProPreview(projectId) {
+  const body = await request(`/api/projects/${p(projectId)}/pro-preview`, { method: 'POST' });
+  return proPreviewOf(body?.preview);
 }
 
 /** Where a design of the project's Pro preview is, for an iframe, by its place (from 0). */

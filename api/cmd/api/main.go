@@ -86,20 +86,21 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	wc := webConfig(cfg, log)
 	notifier := newNotifier(cfg, st, log.With("part", "notify"), &wc)
 	full := planner.NewClient(cfg.PlannerURL)
-	h := web.New(wc, st, full, au)
-	// A Free project's Pro previews are made by the full planner once its
-	// first version is live (internal/previews).
+	// A Free project's Pro preview is made by the full planner when its
+	// customer asks for it in "What Go Pro builds next" (internal/previews).
 	pro := previews.New(previews.Config{Projects: cfg.ProPreviewProjects, Log: log.With("part", "previews")}, st, full)
 	if cfg.ProPreviewProjects == 0 {
 		log.Warn("RAK_PRO_PREVIEW_PROJECTS is 0: no project is made Pro previews")
 	}
+	wc.ProPreviews = pro
+	h := web.New(wc, st, full, au)
 
 	engineCtx, stopEngine := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		runEngine(engineCtx, cfg, st, pro, log.With("part", "orchestrator"))
+		runEngine(engineCtx, cfg, st, log.With("part", "orchestrator"))
 	}()
 	go func() {
 		defer wg.Done()
@@ -231,7 +232,7 @@ func runNotifier(ctx context.Context, n *notify.Notifier, log *slog.Logger) {
 
 // runEngine runs the orchestrator until ctx ends: made where its settings
 // allow, started again when it stops, never the web API's to wait on.
-func runEngine(ctx context.Context, cfg config.Config, st store.Store, pro *previews.Runner, log *slog.Logger) {
+func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog.Logger) {
 	if !cfg.EngineReady() {
 		log.Warn("the orchestrator is not running: its settings are incomplete; the web API serves without it",
 			"problems", strings.Join(cfg.EngineProblems, "; "))
@@ -275,7 +276,6 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, pro *prev
 		KnativeReady:     cfg.KnativeReady,
 		PlanSyncEvery:    cfg.PlanSyncEvery,
 		FreeDBInstall:    cfg.FreeDBInstall,
-		FirstLive:        pro.FirstLive,
 	}, st, inframan.NewSDK(client), gh)
 
 	// The plan sync keeps every project's repository in its owner's plan's

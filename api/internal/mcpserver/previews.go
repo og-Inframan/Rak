@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
 // A Pro preview's conversation (store/previews.go): one RAK starts with the
-// Pro planner once a Free project's first version is live, for two designs
+// Pro planner when the customer of a Free project whose first version is live
+// asks for it, for two designs
 // of the app's home screen in the palette and spec it was built with, which
 // the customer is shown locked. Its tools are get_project, which says what
 // the preview asks for, and propose_design, which keeps a design as the
@@ -25,6 +29,25 @@ const PreviewOnly = "This conversation is RAK's own, not a customer's: it makes 
 // PreviewWhole is propose_design's answer once the preview has every design.
 const PreviewWhole = "The preview has both of Pro's designs already. End your turn now, saying nothing more: nobody " +
 	"reads this conversation."
+
+// PreviewTooLong is propose_design's answer to a preview's design of n
+// characters of HTML, past store.MaxPreviewDesignHTML: half what a
+// customer's design may be, as a preview is shown, never built from.
+func PreviewTooLong(n int) string {
+	return fmt.Sprintf("A Pro preview's design is at most %s characters of HTML; this one is %s. Make it shorter and "+
+		"call rak_propose_design again: the home screen and what is just below it, not every page, with its CSS short "+
+		"and in one <style>, and no block repeated where one shows the idea.",
+		thousands(store.MaxPreviewDesignHTML), thousands(n))
+}
+
+// thousands is n written with a comma between its thousands: 15,000.
+func thousands(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0 && s[i-1] != '-'; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
 
 // previewView is what a preview asks for, as get_project says it.
 type previewView struct {
@@ -101,8 +124,10 @@ func (s *server) previewProject(ctx context.Context, pv store.ProPreview, p stor
 	default:
 		view.Note = fmt.Sprintf("RAK shows the customer, locked, what Pro would make of their app: make %s of the "+
 			"app's home screen in this palette, for the whole app the spec plans (every step's, not only the first's), "+
-			"each a different idea from the others and from built_with: call propose_design %s. Ask nothing, propose "+
-			"nothing else, and end your turn once they are kept.", designWords(view.Left), timesWords(view.Left))
+			"each a different idea from the others and from built_with, and each at most %s characters of HTML: call "+
+			"propose_design %s. Read only the design guide RAK's request names, and search for nothing. Ask nothing, "+
+			"propose nothing else, and end your turn once they are kept.", designWords(view.Left),
+			thousands(store.MaxPreviewDesignHTML), timesWords(view.Left))
 	}
 	return result(out)
 }
@@ -124,6 +149,11 @@ func (s *server) proposePreviewDesign(ctx context.Context, pv store.ProPreview, 
 	}
 	if !pv.Short() {
 		return refusal(PreviewWhole)
+	}
+	if page, ok := args["html"].(string); ok {
+		if n := utf8.RuneCountInString(strings.TrimSpace(page)); n > store.MaxPreviewDesignHTML {
+			return refusal(PreviewTooLong(n))
+		}
 	}
 	card, why := designOf(args, pv.Palette)
 	if why != "" {

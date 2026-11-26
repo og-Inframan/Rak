@@ -61,11 +61,11 @@ services:
       # How often each project's repository is put in its owner's plan's
       # shape: its builders and its hosting.
       RAK_PLAN_SYNC_EVERY: "5m"
-      # Pro previews: once a Free project's first version is live, the
-      # planner makes two designs of its home screen, shown to its customer
-      # locked in "What Go Pro builds next", at RAK's cost (about $0.40 to
-      # $0.80 a project). At most this many projects get them, every
-      # customer's together; "0" makes none.
+      # Pro previews: when the customer of a Free project whose first
+      # version is live asks for them in "What Go Pro builds next", the
+      # planner makes two designs of its home screen, shown to them locked,
+      # at RAK's cost (logged, and kept on the preview). At most this many
+      # projects get them, every customer's together; "0" makes none.
       RAK_PRO_PREVIEW_PROJECTS: "100"
       # "true" builds a new project's steps after the first in one run of its
       # steps agent, each its own pull request, where Inframan lets one run

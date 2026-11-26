@@ -30,9 +30,12 @@ afterEach(() => {
 const LIVE = 'https://web-rosies-bakery.prod-802407c6.inframan.live';
 const DONE = build({ status: 'succeeded', stage: 'done', finished_at: '2026-11-25T08:40:00Z' });
 
-function routes({ steps = STEPS, account = accountBody(), plans = plansBody(), body, preview } = {}) {
+function routes({ steps = STEPS, account = accountBody(), plans = plansBody(), body, preview, canMake = false, make } = {}) {
   return {
-    ...(preview === undefined ? {} : { 'GET /api/projects/p1/pro-preview': typeof preview === 'function' ? preview : json({ preview }) }),
+    ...(preview === undefined
+      ? {}
+      : { 'GET /api/projects/p1/pro-preview': typeof preview === 'function' ? preview : json({ preview, can_make: canMake }) }),
+    ...(make === undefined ? {} : { 'POST /api/projects/p1/pro-preview': make }),
     'GET /api/me': json({ user: USER }),
     'GET /api/account': json(account),
     'GET /api/plans': json(plans),
@@ -353,11 +356,118 @@ describe("Pro's designs of the app, in What Go Pro builds next", () => {
     expect(card.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('the preview API reads the preview, or null', async () => {
-    const { getProPreview, proPreviewDesignURL } = await import('../../api/rak.js');
-    mockFetch({ 'GET /api/projects/p1/pro-preview': json({ preview: READY }), 'GET /api/projects/p2/pro-preview': json({ preview: null }) });
-    expect(await getProPreview('p1')).toEqual(READY);
-    expect(await getProPreview('p2')).toBeNull();
+  it('the preview API reads the preview, or null, and whether one can be made', async () => {
+    const { getProPreview, makeProPreview, proPreviewDesignURL } = await import('../../api/rak.js');
+    const { calls } = mockFetch({
+      'GET /api/projects/p1/pro-preview': json({ preview: READY, can_make: false }),
+      'GET /api/projects/p2/pro-preview': json({ preview: null, can_make: true }),
+      'GET /api/projects/p3/pro-preview': json({ preview: null }),
+      'POST /api/projects/p2/pro-preview': json({ preview: MAKING, can_make: false }),
+    });
+    expect(await getProPreview('p1')).toEqual({ preview: READY, canMake: false });
+    expect(await getProPreview('p2')).toEqual({ preview: null, canMake: true });
+    expect(await getProPreview('p3')).toEqual({ preview: null, canMake: false });
+    expect(await makeProPreview('p2')).toEqual(MAKING);
+    expect(calls.find((c) => c.method === 'POST').url).toBe('/api/projects/p2/pro-preview');
     expect(proPreviewDesignURL('p 1', 1)).toBe('/api/projects/p%201/pro-preview/designs/1');
+  });
+});
+
+const MAKING = { status: 'making', wanted: 2, palette: SAFFRON, designs: [] };
+const ASK = 'See what Pro would design for your app';
+
+describe("Asking for Pro's designs, in What Go Pro builds next", () => {
+  it('offers the button only where the api says one can be made', async () => {
+    for (const [preview, canMake, shown] of [
+      [null, true, true],
+      [null, false, false],
+      [READY, false, false],
+      [MAKING, false, false],
+    ]) {
+      mockFetch(routes({ preview, canMake }));
+      const { unmount } = renderApp('/projects/p1');
+      const card = await goProCard();
+      expect(await card.findByText('Pro is ₹1,760 + GST a month.')).toBeInTheDocument();
+      if (shown) {
+        expect(await card.findByRole('button', { name: ASK })).toBeInTheDocument();
+        expect(card.getByRole('heading', { name: 'Designs Pro would make of your app' })).toBeInTheDocument();
+      } else {
+        expect(card.queryByRole('button', { name: ASK })).not.toBeInTheDocument();
+        expect(card.queryByRole('heading', { name: 'Designs Pro would make of your app' })).not.toBeInTheDocument();
+      }
+      unmount();
+    }
+  });
+
+  it('asks when tapped, then shows a place for each design while they are made, and fills them', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let now = null;
+    const { calls } = mockFetch(
+      routes({
+        preview: () => json({ preview: now, can_make: now === null }),
+        make: () => {
+          now = MAKING;
+          return json({ preview: MAKING, can_make: false });
+        },
+      }),
+    );
+    renderApp('/projects/p1');
+    await settle();
+    await settle();
+    const card = within(within(screen.getByRole('complementary', { name: 'Your app' })).getByRole('region', { name: 'What Go Pro builds next' }));
+    const reads = () => calls.filter((c) => c.method === 'GET' && c.url === '/api/projects/p1/pro-preview').length;
+    // Nothing is made, or read again, until it is asked for.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PREVIEW_POLL_MS * 2);
+    });
+    await settle();
+    expect(reads()).toBe(1);
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+
+    await act(async () => {
+      card.getByRole('button', { name: ASK }).click();
+    });
+    await settle();
+    const posts = calls.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toBe('/api/projects/p1/pro-preview');
+    expect(posts[0].headers.get('X-RAK')).toBe('1');
+    expect(card.queryByRole('button', { name: ASK })).not.toBeInTheDocument();
+    const row = card.getByRole('list', { name: 'Pro’s designs of your app, locked' });
+    expect(within(row).getAllByRole('listitem', { name: /being made/ })).toHaveLength(2);
+    expect(card.getByText(/is drawing your app’s home screen in Saffron Market/)).toBeInTheDocument();
+
+    // Read again every PREVIEW_POLL_MS until it is made.
+    now = READY;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PREVIEW_POLL_MS);
+    });
+    await settle();
+    expect(reads()).toBe(2);
+    expect(within(row).getByRole('heading', { name: 'Gallery first' })).toBeInTheDocument();
+    expect(within(row).getByRole('heading', { name: 'Order first' })).toBeInTheDocument();
+    expect(within(row).queryByRole('listitem', { name: /being made/ })).not.toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PREVIEW_POLL_MS * 3);
+    });
+    await settle();
+    expect(reads()).toBe(2);
+  });
+
+  it('says why it was refused, and offers it no more', async () => {
+    mockFetch(
+      routes({
+        preview: null,
+        canMake: true,
+        make: () => json({ error: 'RAK isn’t making Pro designs for more apps right now.', code: 'pro_previews_full' }, { status: 409 }),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    const card = await goProCard();
+    await user.click(await card.findByRole('button', { name: ASK }));
+    expect(await card.findByRole('alert')).toHaveTextContent('RAK isn’t making Pro designs for more apps right now.');
+    expect(card.queryByRole('button', { name: ASK })).not.toBeInTheDocument();
+    expect(card.queryByRole('list', { name: 'Pro’s designs of your app, locked' })).not.toBeInTheDocument();
   });
 });
