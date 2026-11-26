@@ -96,8 +96,10 @@ services:
       RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
       RAK_SESSION_SECRET: rak-session-secret
-      # The Gmail app password RAK's emails are sent with.
-      RAK_SMTP_PASSWORD: rak-smtp-app-password
+      # The Gmail app password RAK's emails are sent with: keep it as the
+      # infrastructure secret rak-smtp-app-password, then uncomment (a release
+      # naming a secret Prod does not hold fails).
+      # RAK_SMTP_PASSWORD: rak-smtp-app-password
       # The private key RAK signs its pings with (make it with
       # `cd api && GOWORK=off go run ./cmd/vapid-keygen -private`, keep it as
       # the infrastructure secret rak-vapid-private-key, then uncomment).
