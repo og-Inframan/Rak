@@ -40,10 +40,10 @@ services:
       RAK_PUBLIC_URL: https://rak.inframan.live
       RAK_DEV_LOGIN: "false"
       RAK_MAX_PROJECTS: "5"
-      # Plans and credits (docs/plans/plans-and-credits.md). "true" once
-      # Knative is installed on Prod: until then a plan's apps that would
-      # scale to zero are always on.
-      RAK_KNATIVE_READY: "false"
+      # Plans and credits (docs/plans/plans-and-credits.md). Prod runs
+      # Knative, so a Free project's app scales to zero; set "false" to keep
+      # every plan's apps always on.
+      RAK_KNATIVE_READY: "true"
       # The accounts that may use /admin, by email, comma-separated.
       RAK_ADMIN_EMAILS: ""
       # The most RAK spends on every Free account together, in rupees: a
