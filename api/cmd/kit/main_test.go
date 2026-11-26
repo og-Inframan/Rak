@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/og-inframan/rak/api/cmd/internal/serve"
 	"github.com/og-inframan/rak/api/internal/kit"
@@ -91,29 +90,6 @@ func TestTheKitsRates(t *testing.T) {
 	}
 }
 
-func TestTheBillingPoolIsSmall(t *testing.T) {
-	for in, want := range map[string]string{
-		"postgres://rak:pw@db:5432/rak?sslmode=require": "postgres://rak:pw@db:5432/rak?pool_max_conns=2&sslmode=require",
-		"postgresql://db/rak":                           "postgresql://db/rak?pool_max_conns=2",
-		"postgres://db/rak?pool_max_conns=7":            "postgres://db/rak?pool_max_conns=7",
-		"host=db dbname=rak sslmode=require":            "host=db dbname=rak sslmode=require pool_max_conns=2",
-		"postgres://r%40k:p%2Fw@db/rak?sslmode=disable": "postgres://r%40k:p%2Fw@db/rak?pool_max_conns=2&sslmode=disable",
-	} {
-		got := withPoolMax(in, 2)
-		if got != want {
-			t.Errorf("withPoolMax(%q) = %q, want %q", in, got, want)
-		}
-		cfg, err := pgxpool.ParseConfig(got)
-		if err != nil {
-			t.Errorf("%q does not parse: %v", got, err)
-			continue
-		}
-		if !strings.Contains(in, "pool_max_conns") && cfg.MaxConns != 2 {
-			t.Errorf("%q keeps %d connections, want 2", got, cfg.MaxConns)
-		}
-	}
-}
-
 func TestTheKitMigratesAndServes(t *testing.T) {
 	base := os.Getenv("RAK_TEST_DATABASE_URL")
 	if base == "" {
@@ -147,7 +123,7 @@ func TestTheKitMigratesAndServes(t *testing.T) {
 	base = fmt.Sprintf("http://127.0.0.1:%d", port)
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		resp, err := http.Get(base + "/healthz")
+		resp, err := http.Get(base + "/readyz") // ready once its database is open
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {

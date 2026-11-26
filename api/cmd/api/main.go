@@ -61,9 +61,12 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	if cfg.DevLogin {
 		log.Warn("RAK_DEV_LOGIN is on: anyone can sign in as anyone; this is for development alone")
 	}
-	st, err := serve.OpenStore(ctx, cfg.DatabaseURL, log)
+	// Listening from the first moment, behind its readiness check, so a pod
+	// that waits for a database connection is never killed for it.
+	srv := serve.Start(ctx, fmt.Sprintf(":%d", cfg.Port), log, 25*time.Second)
+	st, err := serve.OpenStore(srv.Context(), serve.Pool(cfg.DatabaseURL, serve.APIConns), log)
 	if err != nil {
-		return fmt.Errorf("the database could not be opened: %w", err)
+		return srv.Fail(fmt.Errorf("the database could not be opened: %w", err))
 	}
 	defer st.Close()
 
@@ -85,7 +88,8 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		runEngine(engineCtx, cfg, st, log.With("part", "orchestrator"))
 	}()
 
-	err = serve.Run(ctx, fmt.Sprintf(":%d", cfg.Port), h, log, 25*time.Second)
+	srv.Ready(h)
+	err = srv.Wait()
 	stopEngine()
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()

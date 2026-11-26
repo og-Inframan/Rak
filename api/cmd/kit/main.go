@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -44,9 +43,12 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	if err := errors.Join(cfgErr, ratesErr); err != nil {
 		return &serve.SettingsError{Err: err}
 	}
-	pool, err := openPool(ctx, cfg.DatabaseURL, log)
+	// Listening from the first moment, behind its readiness check, so a pod
+	// that waits for a database connection is never killed for it.
+	srv := serve.Start(ctx, fmt.Sprintf(":%d", cfg.Port), log, 15*time.Second)
+	pool, err := openPool(srv.Context(), serve.Pool(cfg.DatabaseURL, serve.KitConns), log)
 	if err != nil {
-		return err
+		return srv.Fail(err)
 	}
 	defer pool.Close()
 	// RAK's own store, for its billing: each app's plan is its owner's, and
@@ -54,9 +56,9 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	// server opens it, on a pool of its own (store.Postgres is made from a
 	// URL alone), kept small: the kit asks it for a plan a minute an owner,
 	// and a charge a code.
-	st, err := serve.OpenStore(ctx, withPoolMax(cfg.DatabaseURL, billingConns), log)
+	st, err := serve.OpenStore(srv.Context(), serve.Pool(cfg.DatabaseURL, serve.KitBillingConns), log)
 	if err != nil {
-		return fmt.Errorf("RAK's store could not be opened: %w", err)
+		return srv.Fail(fmt.Errorf("RAK's store could not be opened: %w", err))
 	}
 	defer st.Close()
 	// Uploads are kept where the settings say, and answer 503 until then.
@@ -94,12 +96,9 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		Log:    log,
 	})
 	go k.SweepEvery(ctx, sweepEvery)
-	return serve.Run(ctx, fmt.Sprintf(":%d", cfg.Port), k.Handler(), log, 15*time.Second)
+	srv.Ready(k.Handler())
+	return srv.Wait()
 }
-
-// billingConns is the most connections RAK's store keeps open for the kit's
-// billing.
-const billingConns = 2
 
 // ratesFrom reads what a code texted costs in credits: RAK_SMS_PAISE,
 // RAK_PAISE_PER_DOLLAR and RAK_PAISE_PER_CREDIT, as the api reads them, each
@@ -129,31 +128,15 @@ func ratesFrom(getenv config.Getenv) (plans.Rates, error) {
 	return rates, errors.Join(problems...)
 }
 
-// withPoolMax is a database URL whose pool keeps n connections at most,
-// unless it names its own most already. A URL (postgres://…) takes it as a
-// parameter, a list of keywords (host=… dbname=…) as one more.
-func withPoolMax(dbURL string, n int) string {
-	if strings.Contains(dbURL, "pool_max_conns") {
-		return dbURL
-	}
-	if u, err := url.Parse(dbURL); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
-		q := u.Query()
-		q.Set("pool_max_conns", strconv.Itoa(n))
-		u.RawQuery = q.Encode()
-		return u.String()
-	}
-	return strings.TrimSpace(dbURL) + " pool_max_conns=" + strconv.Itoa(n)
-}
-
 // openPool connects to the database and migrates the kit's tables, trying
-// again for two minutes while the database does not answer (it may be
-// starting beside the kit).
+// again for serve.OpenWait while the database does not answer (it may be
+// starting beside the kit, or have every connection taken).
 func openPool(ctx context.Context, url string, log *slog.Logger) (*pgxpool.Pool, error) {
 	pcfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, &serve.SettingsError{Err: fmt.Errorf("DATABASE_URL could not be read: %w", err)}
 	}
-	deadline := time.Now().Add(2 * time.Minute)
+	deadline := time.Now().Add(serve.OpenWait)
 	var said time.Time
 	for {
 		pool, err := tryPool(ctx, pcfg)
