@@ -172,6 +172,12 @@ function ChatSkeleton() {
  * `watchNotices` (a build runs) the chat looks for new ones every
  * NOTICE_POLL_MS, and each time `noticeNudge` changes (a build ended) at
  * once and NOTICE_AGAIN_MS later, and puts them in their place in time.
+ *
+ * The page's moments (lib/notify.js) are told what arrives: `onNotices` the
+ * notices kept since the transcript was read, as they are found, and
+ * `onTurn` each answer of the planner's as it ends ({id, cards: [{id, kind}],
+ * spec, change, text}), so a question or a design that came while the
+ * customer was away can say so.
  */
 export default function Chat({
   projectId,
@@ -186,7 +192,13 @@ export default function Chat({
   onCards,
   watchNotices = false,
   noticeNudge = 0,
+  onNotices,
+  onTurn,
 }) {
+  const noticesTold = useRef(onNotices);
+  noticesTold.current = onNotices;
+  const turnTold = useRef(onTurn);
+  turnTold.current = onTurn;
   const [items, setItems] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const [draft, setDraftState] = useState(null);
@@ -241,6 +253,7 @@ export default function Chat({
   /** Reads the notices kept since the last read, and shows each once, in its place. */
   const readNotices = useCallback(async () => {
     if (noticesAfter.current == null) return; // the transcript is not read yet: it has them
+    const since = noticesAfter.current;
     const found = [];
     try {
       for (let page = 0; page < 5; page++) {
@@ -257,6 +270,9 @@ export default function Chat({
     if (!notices.length) return;
     setItems((list) => mergeNotices(list, notices));
     setAnnounce(notices[notices.length - 1].text ?? '');
+    // Only what is new since the transcript was read is a moment.
+    const fresh = notices.filter((n) => Number(n.id) > Number(since));
+    if (fresh.length) noticesTold.current?.(fresh);
   }, [projectId]);
 
   // While a build runs, a look every so often.
@@ -395,6 +411,13 @@ export default function Chat({
               : { key: nextKey('answer'), role: 'assistant', kind: 'text', steps: d.steps, text: d.text };
             setDraft(null);
             setItems((list) => [...(list ?? []), answer, ...d.cards]);
+            turnTold.current?.({
+              id: saved?.id ?? null,
+              cards: d.cards.map((c) => ({ id: c.id, kind: c.kind })),
+              spec: d.steps.some((s) => s.type === 'spec'),
+              change: d.steps.some((s) => s.type === 'change'),
+              text: answer.text ?? '',
+            });
           },
           onError: (error) => setDraft((d) => (d ? { ...d, status: 'error', error } : d)),
         },
