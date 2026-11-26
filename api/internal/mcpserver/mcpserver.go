@@ -596,19 +596,29 @@ func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage
 	if conversation == "" {
 		return refusal(NotOurs)
 	}
-	project, err := s.store.ProjectOfConversation(ctx, conversation)
-	if errors.Is(err, store.ErrNotFound) {
-		return refusal(NotOurs)
-	}
-	if err != nil {
-		s.log.Error("mcp: the conversation's project could not be read", "err", err)
-		return refusal(unreadable)
-	}
 	args := map[string]any{}
 	if len(bytes.TrimSpace(raw)) > 0 && string(bytes.TrimSpace(raw)) != "null" {
 		if json.Unmarshal(raw, &args) != nil {
 			return refusal("The tool's arguments are not a JSON object.")
 		}
+	}
+	project, err := s.store.ProjectOfConversation(ctx, conversation)
+	if errors.Is(err, store.ErrNotFound) {
+		// Not a customer's: a conversation RAK started for a project's Pro
+		// preview (previews.go), or none of RAK's.
+		pv, pr, perr := s.store.ProPreviewOfConversation(ctx, conversation)
+		switch {
+		case errors.Is(perr, store.ErrNotFound):
+			return refusal(NotOurs)
+		case perr != nil:
+			s.log.Error("mcp: the conversation's preview could not be read", "err", perr)
+			return refusal(unreadable)
+		}
+		return s.previewCall(ctx, pv, pr, t, args)
+	}
+	if err != nil {
+		s.log.Error("mcp: the conversation's project could not be read", "err", err)
+		return refusal(unreadable)
 	}
 	switch t.Name {
 	case "get_build_status":

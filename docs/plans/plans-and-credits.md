@@ -209,8 +209,9 @@ are numbers of credits (`plans.CreditsFloat`).
 ## The planners (track C writes them, track B routes to them)
 
 **`planner-lite`** is a second always-on agent in RAK's `inframan.yaml`:
-- model `openrouter/deepseek/deepseek-v4-pro-0813`, with no `effort` (an
-  effort is an OpenCode variant, which DeepSeek does not have);
+- model `openrouter/deepseek/deepseek-v4.1-flash`, the light builders' own
+  (until 2026-11-26 `openrouter/deepseek/deepseek-v4-pro-0813`), with no
+  `effort` (an effort is an OpenCode variant, which DeepSeek does not have);
 - its instructions are `planner/AGENT-lite.md`;
 - it has the same RAK MCP tools, knowledge and limits;
 - budgets: a conversation `$0.15`, a day `$5`, a month `$25`.

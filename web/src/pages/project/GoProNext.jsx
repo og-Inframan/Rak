@@ -6,6 +6,7 @@ import { Button, ButtonLink, Card, ErrorNote, Skeleton } from '../../components/
 import { goLiveWords, numberWord, planGains, planName, priceWords, writeToUs } from '../../lib/plans.js';
 import { isActiveBuild } from '../../lib/words.js';
 import usePlans, { productsOf } from '../pricing/usePlans.js';
+import { ProPreviewDesigns, useProPreview } from './cards/LockedDesigns.jsx';
 import '../../styles/go-pro.css';
 
 /** The plan's steps after the first, as they are planned: [] for a plan of one step. */
@@ -44,12 +45,16 @@ export function GoProThanks({ product, plans = [] }) {
 /**
  * After a Free build, what the paid plans would build next and how it would
  * be better: the plan's later steps, each locked; or, for a plan of one step,
- * what Pro adds in general. Then what Pro makes better, its price and Go Pro,
- * and Go Live for an app the owner wants always on with real phone sign-in.
- * Every number is the api's (GET /api/plans); nothing here repeats one.
+ * what Pro adds in general. Then, where RAK made the project a Pro preview
+ * (GET /api/projects/:id/pro-preview), the designs Pro's planner drew of the
+ * app, locked, each with Unlock with Pro; with none, nothing in their place.
+ * Then what Pro makes better, its price and Go Pro, and Go Live for an app
+ * the owner wants always on with real phone sign-in. Every number is the
+ * api's (GET /api/plans); nothing here repeats one.
  */
 export default function GoProNext({ project, spec, account, onPaid }) {
   const plans = usePlans();
+  const preview = useProPreview(project?.id);
   const [buying, setBuying] = useState(null);
   const [error, setError] = useState(null);
   const all = plans.data?.plans ?? [];
@@ -114,6 +119,8 @@ export default function GoProNext({ project, spec, account, onPaid }) {
           soon as it’s made.
         </p>
       )}
+
+      {project?.id ? <ProPreviewDesigns projectId={project.id} preview={preview} /> : null}
 
       {plans.error ? (
         <p className="muted small go-pro-quiet">

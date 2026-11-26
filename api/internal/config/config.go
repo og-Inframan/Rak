@@ -100,6 +100,11 @@ type Config struct {
 	// repository is not in their owner's plan's shape (RAK_PLAN_SYNC_EVERY,
 	// 5 minutes).
 	PlanSyncEvery time.Duration
+	// ProPreviewProjects is how many projects get Pro previews at most, every
+	// customer's together: two designs by the Pro planner, made once a Free
+	// project's first version is live and shown to its customer locked
+	// (RAK_PRO_PREVIEW_PROJECTS, 100; 0 makes none; internal/previews).
+	ProPreviewProjects int
 	// Razorpay is the payment gateway's account; payments are taken only
 	// where it is set (PaymentsReady).
 	Razorpay Razorpay
@@ -196,12 +201,15 @@ func (c Config) EmailReady() bool { return c.SMTP.Username != "" && c.SMTP.Passw
 // secret are both set (and so, LoadAPI makes sure, its webhook secret).
 func (c Config) PaymentsReady() bool { return c.Razorpay.KeyID != "" && c.Razorpay.KeySecret != "" }
 
-// The plans' defaults: ₹500 a day and ₹10,000 a month of Free work, and a
-// look for projects out of shape every five minutes.
+// The plans' defaults: ₹500 a day and ₹10,000 a month of Free work, a look
+// for projects out of shape every five minutes, and Pro previews for 100
+// projects.
 const (
 	DefaultFreeDayCapRupees   = 500
 	DefaultFreeMonthCapRupees = 10_000
 	DefaultPlanSyncEvery      = 5 * time.Minute
+	// DefaultProPreviewProjects is how many projects get Pro previews.
+	DefaultProPreviewProjects = 100
 )
 
 // GoogleEnabled says whether sign-in with Google is configured.
@@ -244,14 +252,15 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		// be read stops the process, as RAK_DEV_LOGIN's does.
 		StepsInOneRun: r.boolean("RAK_STEPS_IN_ONE_RUN"),
 
-		PlannerLiteURL:    r.url("PLANNER_LITE_URL", false, false),
-		KnativeReady:      r.boolean("RAK_KNATIVE_READY"),
-		FreeDBInstall:     r.install("RAK_FREE_DB_INSTALL"),
-		AdminEmails:       r.list("RAK_ADMIN_EMAILS"),
-		FreeDayCapPaise:   r.rupees("RAK_FREE_DAY_CAP_RUPEES", DefaultFreeDayCapRupees),
-		FreeMonthCapPaise: r.rupees("RAK_FREE_MONTH_CAP_RUPEES", DefaultFreeMonthCapRupees),
-		Rates:             r.rates(),
-		PlanSyncEvery:     r.duration("RAK_PLAN_SYNC_EVERY", DefaultPlanSyncEvery),
+		PlannerLiteURL:     r.url("PLANNER_LITE_URL", false, false),
+		KnativeReady:       r.boolean("RAK_KNATIVE_READY"),
+		FreeDBInstall:      r.install("RAK_FREE_DB_INSTALL"),
+		AdminEmails:        r.list("RAK_ADMIN_EMAILS"),
+		FreeDayCapPaise:    r.rupees("RAK_FREE_DAY_CAP_RUPEES", DefaultFreeDayCapRupees),
+		FreeMonthCapPaise:  r.rupees("RAK_FREE_MONTH_CAP_RUPEES", DefaultFreeMonthCapRupees),
+		Rates:              r.rates(),
+		PlanSyncEvery:      r.duration("RAK_PLAN_SYNC_EVERY", DefaultPlanSyncEvery),
+		ProPreviewProjects: int(r.nonNegative("RAK_PRO_PREVIEW_PROJECTS", DefaultProPreviewProjects)),
 	}
 	c.Razorpay = Razorpay{
 		KeyID:         strings.TrimSpace(getenv("RAZORPAY_KEY_ID")),

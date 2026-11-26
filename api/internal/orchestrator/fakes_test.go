@@ -897,6 +897,8 @@ type env struct {
 	stepsInOneRun bool
 	// freeDB is Config.FreeDBInstall.
 	freeDB string
+	// firstLive is Config.FirstLive.
+	firstLive func(projectID, specID string)
 }
 
 const specMarkdown = "# Ana's Bakery\n\nCustomers order cakes online; Ana sees the orders.\n"
@@ -978,6 +980,7 @@ func (e *env) config(worker string) Config {
 	cfg := Config{
 		StepsInOneRun:    e.stepsInOneRun,
 		FreeDBInstall:    e.freeDB,
+		FirstLive:        e.firstLive,
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",
 		KitURL: testKitURL, KitKeySecret: []byte(testKitSecret),

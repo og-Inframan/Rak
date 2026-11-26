@@ -412,6 +412,12 @@ func (s *Server) handleDesign(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, "a design could not be read", err)
 		return
 	}
+	writeDesignPage(w, r, page)
+}
+
+// writeDesignPage answers a design's page: under a policy that runs nothing
+// and loads nothing but its fonts and photos, framed by RAK's own page alone.
+func writeDesignPage(w http.ResponseWriter, r *http.Request, page string) {
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", DesignCSP)

@@ -74,9 +74,9 @@ func rakManifest(t *testing.T) (raw []byte, services map[string]*rakService) {
 	return raw, m.Services
 }
 
-// The light planner is the planner on DeepSeek through Prod's OpenRouter
-// connection, with no effort, and budgets of its own; everything else of it
-// is the planner's.
+// The light planner is the planner on DeepSeek's flash model, the light
+// builders' (liteAgent), through Prod's OpenRouter connection, with no
+// effort, and budgets of its own; everything else of it is the planner's.
 func TestRAKsPlannersAreThePlans(t *testing.T) {
 	raw, services := rakManifest(t)
 	full, lite := services["planner"], services["planner-lite"]
@@ -91,7 +91,8 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 	}{
 		{"planner", full, "planner/AGENT.md", "anthropic/claude-opus-5-5", "medium",
 			map[string]string{"conversation": "$8", "day": "$30", "month": "$150"}},
-		{"planner-lite", lite, "planner/AGENT-lite.md", "openrouter/deepseek/deepseek-v4-pro-0813", "",
+		// The light planner is on the light builders' model.
+		{"planner-lite", lite, "planner/AGENT-lite.md", liteAgent.model, "",
 			map[string]string{"conversation": "$0.15", "day": "$5", "month": "$25"}},
 	} {
 		a := c.s.Agent

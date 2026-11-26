@@ -175,3 +175,24 @@ func TestTheStepsInOneRunAreOffUnlessSet(t *testing.T) {
 		}
 	}
 }
+
+// Pro previews are made for 100 projects unless RAK_PRO_PREVIEW_PROJECTS
+// says otherwise; 0 makes none, and a value that cannot be read stops the
+// api.
+func TestTheProPreviewProjects(t *testing.T) {
+	for v, want := range map[string]int{"": DefaultProPreviewProjects, "100": 100, "0": 0, " 7 ": 7} {
+		m := apiEnv()
+		m["RAK_PRO_PREVIEW_PROJECTS"] = v
+		c, err := LoadAPI(env(m))
+		if err != nil || c.ProPreviewProjects != want {
+			t.Errorf("RAK_PRO_PREVIEW_PROJECTS=%q read as %d, %v", v, c.ProPreviewProjects, err)
+		}
+	}
+	for _, bad := range []string{"-1", "many", "1.5"} {
+		m := apiEnv()
+		m["RAK_PRO_PREVIEW_PROJECTS"] = bad
+		if _, err := LoadAPI(env(m)); err == nil || !strings.Contains(err.Error(), "RAK_PRO_PREVIEW_PROJECTS") {
+			t.Errorf("RAK_PRO_PREVIEW_PROJECTS=%q: %v", bad, err)
+		}
+	}
+}

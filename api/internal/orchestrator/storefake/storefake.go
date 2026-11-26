@@ -56,6 +56,9 @@ type Store struct {
 
 	// notify is push subscriptions, presence and moments (notify.go).
 	notify *notifyFake
+
+	// previews is the Pro previews (previews.go).
+	previews *previewFake
 }
 
 type leased struct {

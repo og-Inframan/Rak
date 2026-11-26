@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { resetRazorpayForTests } from '../../api/razorpay.js';
 import { RAK_EMAIL } from '../../lib/plans.js';
@@ -18,8 +18,10 @@ import {
   spec,
 } from '../../test/helpers.jsx';
 import { laterSteps, showsGoProNext } from './GoProNext.jsx';
+import { LOCKED_PAGE_HEIGHT, PREVIEW_POLL_MS, UNLOCK_PATH } from './cards/LockedDesigns.jsx';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   delete window.Razorpay;
   resetRazorpayForTests();
@@ -28,8 +30,9 @@ afterEach(() => {
 const LIVE = 'https://web-rosies-bakery.prod-802407c6.inframan.live';
 const DONE = build({ status: 'succeeded', stage: 'done', finished_at: '2026-11-25T08:40:00Z' });
 
-function routes({ steps = STEPS, account = accountBody(), plans = plansBody(), body } = {}) {
+function routes({ steps = STEPS, account = accountBody(), plans = plansBody(), body, preview } = {}) {
   return {
+    ...(preview === undefined ? {} : { 'GET /api/projects/p1/pro-preview': typeof preview === 'function' ? preview : json({ preview }) }),
     'GET /api/me': json({ user: USER }),
     'GET /api/account': json(account),
     'GET /api/plans': json(plans),
@@ -207,5 +210,154 @@ describe('when the next steps show', () => {
     ]);
     expect(laterSteps(spec({ steps: [STEPS[0]] }))).toEqual([]);
     expect(laterSteps(spec())).toEqual([]);
+  });
+});
+
+const SAFFRON = { name: 'Saffron Market', mood: 'Warm and bright.', colors: {}, fonts: {} };
+
+function proDesign(index, name, idea) {
+  return { index, name, idea, palette: SAFFRON, preview: 'pro', locked: true, has_html: true };
+}
+
+const READY = {
+  status: 'ready',
+  wanted: 2,
+  palette: SAFFRON,
+  designs: [proDesign(0, 'Gallery first', 'The cakes large, one after another.'), proDesign(1, 'Order first', 'The order form at the top.')],
+};
+
+async function settle() {
+  for (let i = 0; i < 5; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+    });
+  }
+}
+
+async function goProCard() {
+  return within(await within(await stateOf()).findByRole('region', { name: 'What Go Pro builds next' }));
+}
+
+describe("Pro's designs of the app, in What Go Pro builds next", () => {
+  it('shows both designs whole and locked, each with the Pro badge and Unlock with Pro, and nothing to build with', async () => {
+    mockFetch(routes({ preview: READY }));
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    const card = await goProCard();
+    const row = await card.findByRole('list', { name: 'Pro’s designs of your app, locked' });
+    expect(card.getByRole('heading', { name: 'Designs Pro made of your app' })).toBeInTheDocument();
+    expect(card.getByText(/drew your app’s home screen in Saffron Market, the colours you chose\. They’re locked/)).toBeInTheDocument();
+    const designs = within(row).getAllByRole('listitem');
+    expect(designs).toHaveLength(2);
+    designs.forEach((item, i) => {
+      const d = within(item);
+      const name = READY.designs[i].name;
+      expect(d.getByRole('heading', { name })).toBeInTheDocument();
+      expect(d.getByText(READY.designs[i].idea)).toBeInTheDocument();
+      expect(d.getByText('Pro')).toBeInTheDocument();
+      // Drawn whole, not blurred or cut: the design's own page, in a frame
+      // that takes no pointer and no focus.
+      const wrapper = d.getByTestId('locked-frame');
+      expect(wrapper).toHaveAttribute('inert');
+      const frame = wrapper.querySelector('iframe');
+      expect(frame).toHaveAttribute('src', `/api/projects/p1/pro-preview/designs/${i}`);
+      expect(frame).toHaveAttribute('sandbox', '');
+      expect(frame).toHaveAttribute('tabindex', '-1');
+      expect(d.getByRole('link', { name: 'Unlock with Pro' })).toHaveAttribute('href', UNLOCK_PATH);
+      expect(d.queryByRole('button', { name: /Build with this design/ })).not.toBeInTheDocument();
+    });
+    expect(UNLOCK_PATH).toBe('/account');
+
+    // Larger: the whole page, in a box that scrolls; the page itself inert;
+    // Unlock with Pro, and still nothing to build with.
+    await user.click(within(designs[1]).getByRole('button', { name: 'View larger' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Order first' });
+    const page = within(dialog).getByRole('region', { name: 'Order first, the whole page' });
+    const inner = page.firstElementChild;
+    expect(inner).toHaveAttribute('inert');
+    expect(inner.querySelector('iframe')).toHaveAttribute('src', '/api/projects/p1/pro-preview/designs/1');
+    expect(inner.querySelector('iframe')).toHaveStyle({ height: `${LOCKED_PAGE_HEIGHT}px` });
+    expect(within(dialog).getByRole('link', { name: 'Unlock with Pro' })).toHaveAttribute('href', UNLOCK_PATH);
+    expect(within(dialog).queryByRole('button', { name: /Build with this design/ })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    // Unlock with Pro goes to where plans are bought.
+    await user.click(within(designs[0]).getByRole('link', { name: 'Unlock with Pro' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent(UNLOCK_PATH));
+  });
+
+  it('shows a place for each design while they are made, and fills them as they come', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let now = { status: 'making', wanted: 2, palette: SAFFRON, designs: [] };
+    const { calls } = mockFetch(routes({ preview: () => json({ preview: now }) }));
+    renderApp('/projects/p1');
+    await settle();
+    await settle();
+    const card = within(within(screen.getByRole('complementary', { name: 'Your app' })).getByRole('region', { name: 'What Go Pro builds next' }));
+    const row = card.getByRole('list', { name: 'Pro’s designs of your app, locked' });
+    expect(within(row).getAllByRole('listitem', { name: /being made/ })).toHaveLength(2);
+    expect(within(row).getAllByText('Pro designs are being made…')).toHaveLength(2);
+    expect(card.getByText(/is drawing your app’s home screen in Saffron Market/)).toBeInTheDocument();
+    expect(card.queryByRole('link', { name: 'Unlock with Pro' })).not.toBeInTheDocument();
+
+    // Read again every PREVIEW_POLL_MS while it is made.
+    expect(PREVIEW_POLL_MS).toBe(6000);
+    const reads = () => calls.filter((c) => c.url === '/api/projects/p1/pro-preview').length;
+    const before = reads();
+    now = { ...now, designs: [READY.designs[0]] };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PREVIEW_POLL_MS);
+    });
+    await settle();
+    expect(reads()).toBe(before + 1);
+    expect(within(row).getByRole('heading', { name: 'Gallery first' })).toBeInTheDocument();
+    expect(within(row).getAllByRole('listitem', { name: /being made/ })).toHaveLength(1);
+
+    now = READY;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PREVIEW_POLL_MS);
+    });
+    await settle();
+    expect(within(row).getByRole('heading', { name: 'Order first' })).toBeInTheDocument();
+    expect(within(row).queryByRole('listitem', { name: /being made/ })).not.toBeInTheDocument();
+    // Made: it is read no more.
+    const done = reads();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(PREVIEW_POLL_MS * 3);
+    });
+    await settle();
+    expect(reads()).toBe(done);
+  });
+
+  it('a project with no preview shows the card as it was', async () => {
+    for (const preview of [null, { status: 'failed', wanted: 2, palette: SAFFRON, designs: [] }]) {
+      mockFetch(routes({ preview }));
+      const { unmount } = renderApp('/projects/p1');
+      const card = await goProCard();
+      expect(await card.findByText('Pro is ₹1,760 + GST a month.')).toBeInTheDocument();
+      expect(card.getByRole('list', { name: 'Your plan’s next steps' })).toBeInTheDocument();
+      expect(card.queryByRole('list', { name: 'Pro’s designs of your app, locked' })).not.toBeInTheDocument();
+      expect(card.queryByRole('link', { name: /Unlock with Pro/ })).not.toBeInTheDocument();
+      expect(card.queryByText('Pro')).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('a preview that could not be read shows the card as it was', async () => {
+    mockFetch(routes({ preview: () => json({ error: 'RAK is not reachable.', code: 'down' }, { status: 503 }) }));
+    renderApp('/projects/p1');
+    const card = await goProCard();
+    expect(await card.findByText('Pro is ₹1,760 + GST a month.')).toBeInTheDocument();
+    expect(card.queryByRole('list', { name: 'Pro’s designs of your app, locked' })).not.toBeInTheDocument();
+    expect(card.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('the preview API reads the preview, or null', async () => {
+    const { getProPreview, proPreviewDesignURL } = await import('../../api/rak.js');
+    mockFetch({ 'GET /api/projects/p1/pro-preview': json({ preview: READY }), 'GET /api/projects/p2/pro-preview': json({ preview: null }) });
+    expect(await getProPreview('p1')).toEqual(READY);
+    expect(await getProPreview('p2')).toBeNull();
+    expect(proPreviewDesignURL('p 1', 1)).toBe('/api/projects/p%201/pro-preview/designs/1');
   });
 });

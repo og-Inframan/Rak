@@ -115,6 +115,31 @@ export function designURL(projectId, messageId) {
 }
 
 /**
+ * The project's Pro preview, or null: once a Free project's first version is
+ * live, two designs of its home screen by the Pro planner, in the palette it
+ * was built with, shown locked (never built with). Its status is making,
+ * ready or failed; each design is {index, name, idea, palette, preview: 'pro',
+ * locked: true, has_html}.
+ * @returns {Promise<{status: string, wanted: number, palette: object, designs: object[]} | null>}
+ */
+export async function getProPreview(projectId) {
+  const body = await request(`/api/projects/${p(projectId)}/pro-preview`);
+  const preview = body?.preview;
+  if (!preview || typeof preview !== 'object') return null;
+  return {
+    status: typeof preview.status === 'string' ? preview.status : 'failed',
+    wanted: Number(preview.wanted) || 0,
+    palette: preview.palette ?? null,
+    designs: Array.isArray(preview.designs) ? preview.designs : [],
+  };
+}
+
+/** Where a design of the project's Pro preview is, for an iframe, by its place (from 0). */
+export function proPreviewDesignURL(projectId, index) {
+  return `/api/projects/${p(projectId)}/pro-preview/designs/${p(index)}`;
+}
+
+/**
  * A build's events after an event (its ID), and its live view: the lines of
  * its live feed after `activityAfter` (the newest of them where none is
  * named), each {id, at, step, words, done}; how long a step takes here
