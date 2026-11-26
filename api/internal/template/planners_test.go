@@ -74,9 +74,8 @@ func rakManifest(t *testing.T) (raw []byte, services map[string]*rakService) {
 	return raw, m.Services
 }
 
-// The light planner is the planner on DeepSeek's flash model, the light
-// builders' (liteAgent), through Prod's OpenRouter connection, with no
-// effort, and budgets of its own; everything else of it is the planner's.
+// The light planner is the planner on GLM 5.2, through Prod's OpenRouter
+// connection, with no effort, and budgets of its own; everything else of it is the planner's.
 func TestRAKsPlannersAreThePlans(t *testing.T) {
 	raw, services := rakManifest(t)
 	full, lite := services["planner"], services["planner-lite"]
@@ -91,9 +90,9 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 	}{
 		{"planner", full, "planner/AGENT.md", "anthropic/claude-opus-5-5", "medium",
 			map[string]string{"conversation": "$8", "day": "$30", "month": "$150"}},
-		// The light planner is on the light builders' model.
-		{"planner-lite", lite, "planner/AGENT-lite.md", liteAgent.model, "",
-			map[string]string{"conversation": "$0.15", "day": "$5", "month": "$25"}},
+		// The light planner is on GLM 5.2, through OpenRouter.
+		{"planner-lite", lite, "planner/AGENT-lite.md", "openrouter/z-ai/glm-5.2", "",
+			map[string]string{"conversation": "$1", "day": "$10", "month": "$50"}},
 	} {
 		a := c.s.Agent
 		if c.s.Type != "agent" || a.Run != "always" || a.Instructions != c.instructions || a.Model != c.model || a.Effort != c.effort {
