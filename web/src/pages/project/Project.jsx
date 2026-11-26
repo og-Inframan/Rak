@@ -9,6 +9,7 @@ import { displayURL, safeHref } from '../../lib/format.js';
 import { isActiveBuild, isBackgroundBuild, projectStatus, stepsProgress } from '../../lib/words.js';
 import BuildProgress from './BuildProgress.jsx';
 import Chat from './Chat.jsx';
+import GoProNext, { GoProThanks, showsGoProNext } from './GoProNext.jsx';
 import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
@@ -34,7 +35,20 @@ function PastBuild({ projectId, build }) {
   );
 }
 
-function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onBuildFinished, onBuildProgress, specRef, changeRef }) {
+function ProjectState({
+  data,
+  seen,
+  onShow,
+  onBuildStarted,
+  onChangeWaiting,
+  onBuildFinished,
+  onBuildProgress,
+  specRef,
+  changeRef,
+  account = null,
+  upgraded = null,
+  onPaid,
+}) {
   const { project, spec, change } = data;
   const build = currentBuild(data);
   const active = isActiveBuild(build);
@@ -48,6 +62,8 @@ function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onB
   const waitsFor = change?.status === 'accepted' && active && build.change_id !== change.id ? build : null;
   const steps = spec?.status === 'accepted' ? stepsProgress(spec, data.builds, active ? build : null) : null;
   const nothingYet = !spec && !build && !project.live_url;
+  // After a Free build: what a paid plan would build next, until one is bought.
+  const goPro = !upgraded && showsGoProNext({ plan: account?.plan, project, spec, build, change });
 
   return (
     <div className="state-stack">
@@ -82,6 +98,8 @@ function ProjectState({ data, seen, onShow, onBuildStarted, onChangeWaiting, onB
           onWaiting={onChangeWaiting}
         />
       ) : null}
+      {upgraded ? <GoProThanks product={upgraded} /> : null}
+      {goPro ? <GoProNext project={project} spec={spec} account={account} onPaid={onPaid} /> : null}
       {spec ? <SpecCard ref={specRef} spec={spec} build={build} preparing={background} seen={seen} onShow={onShow} /> : null}
       {nothingYet ? (
         <div className="card state-empty">
@@ -185,7 +203,20 @@ export default function ProjectPage() {
   }, [name]);
 
   const refresh = useCallback(() => load({ quiet: true }), [load]);
-  const { account, reload: reloadAccount } = useAccount();
+  const { account, reload: reloadAccount, setAccount } = useAccount();
+
+  // A plan bought from "What Go Pro builds next": the account as it is now,
+  // and a thank-you in the card's place.
+  const [upgraded, setUpgraded] = useState(null);
+  const onPaid = useCallback(
+    (next, product) => {
+      if (next) setAccount(next);
+      else reloadAccount();
+      setUpgraded(product);
+    },
+    [reloadAccount, setAccount],
+  );
+  useEffect(() => setUpgraded(null), [id]);
 
   // A build that ended is told in the chat by RAK: the chat looks for it. It
   // was charged as it ended: the credits are read again.
@@ -377,6 +408,9 @@ export default function ProjectPage() {
             onBuildProgress={onBuildProgress}
             specRef={specRef}
             changeRef={changeRef}
+            account={account}
+            upgraded={upgraded}
+            onPaid={onPaid}
           />
           {account?.plan && account.plan.phone_codes === false ? (
             <TestNumbers projectId={project.id} planName={account.plan.name} />

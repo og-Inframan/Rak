@@ -1,0 +1,127 @@
+/* What Go Pro builds next: after a Free build, the plan's later steps, each
+   waiting with its bulb off, and what a paid plan makes better. A working
+   surface, not a stage: it sits level, with no glow of its own. */
+
+.go-pro-lede {
+  color: var(--text-2);
+  max-width: 52ch;
+}
+
+.go-pro-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+/* A step not built yet: an unlit ring, as on the build's timeline. */
+.go-pro-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px 10px 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.go-pro-step-n {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--wire);
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.go-pro-step-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.go-pro-step .icon {
+  color: var(--text-3);
+}
+
+.go-pro-better {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.go-pro-better-title {
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.go-pro-gains {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.go-pro-gains li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.go-pro-gains .icon {
+  margin-top: 4px;
+  color: var(--accent-ink);
+}
+
+.go-pro-offer,
+.go-pro-write {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.go-pro-price {
+  font-weight: 700;
+}
+
+.go-pro-golive {
+  color: var(--text-2);
+  font-size: 15px;
+  flex: 1 1 220px;
+}
+
+.go-pro-write .muted {
+  flex: 1 1 220px;
+}
+
+.go-pro-compare {
+  align-self: flex-start;
+}
+
+.go-pro-thanks {
+  margin-bottom: 0;
+}
+
+@media (max-width: 559px) {
+  .go-pro-offer .btn,
+  .go-pro-write .btn {
+    width: 100%;
+  }
+}
