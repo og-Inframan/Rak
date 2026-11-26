@@ -5,6 +5,7 @@ import { listProjects } from '../api/rak.js';
 import { buy } from '../api/razorpay.js';
 import { Page } from '../components/Layout.jsx';
 import Icon from '../components/Icon.jsx';
+import NotificationsCard from '../components/NotificationsCard.jsx';
 import { Badge, Button, ButtonLink, Card, ErrorNote, Skeleton } from '../components/ui.jsx';
 import { timeAgo } from '../lib/format.js';
 import {
@@ -348,6 +349,7 @@ export default function Account() {
               </Link>
             </Card>
             <CreditsCard account={account} />
+            <NotificationsCard />
           </div>
           <div className="account-col">
             <UpgradeCard account={account} plans={plans} onPaid={onPaid} />

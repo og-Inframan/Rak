@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -28,8 +29,11 @@ import (
 	"github.com/og-inframan/rak/api/internal/config"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/mail"
+	"github.com/og-inframan/rak/api/internal/notify"
 	"github.com/og-inframan/rak/api/internal/orchestrator"
 	"github.com/og-inframan/rak/api/internal/planner"
+	"github.com/og-inframan/rak/api/internal/push"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/web"
 )
@@ -78,7 +82,9 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		DevLogin:           cfg.DevLogin,
 		Logger:             log,
 	}, st)
-	h := web.New(webConfig(cfg, log), st, planner.NewClient(cfg.PlannerURL), au)
+	wc := webConfig(cfg, log)
+	notifier := newNotifier(cfg, st, log.With("part", "notify"), &wc)
+	h := web.New(wc, st, planner.NewClient(cfg.PlannerURL), au)
 
 	engineCtx, stopEngine := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -87,6 +93,13 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		defer wg.Done()
 		runEngine(engineCtx, cfg, st, log.With("part", "orchestrator"))
 	}()
+	if notifier != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runNotifier(engineCtx, notifier, log.With("part", "notify"))
+		}()
+	}
 
 	srv.Ready(h)
 	err = srv.Wait()
@@ -131,6 +144,77 @@ func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 		log.Warn("Razorpay is not configured: the site offers no payments, only a way to write to RAK")
 	}
 	return wc
+}
+
+// newNotifier is the notifier of a customer's moments
+// (docs/plans/live-build/R4.md), with pushes where RAK has its VAPID key and
+// emails where it has its SMTP server, and what the web API offers of them;
+// nil where it has neither.
+func newNotifier(cfg config.Config, st store.Store, log *slog.Logger, wc *web.Config) *notify.Notifier {
+	for _, p := range cfg.NotifyProblems {
+		log.Warn(p)
+	}
+	ns, ok := st.(notify.Store)
+	if !ok {
+		log.Warn("the store keeps no notifications: pushes and emails are off")
+		return nil
+	}
+	nc := notify.Config{PublicURL: cfg.PublicURL, Secret: cfg.SessionSecret, Logger: log}
+	wc.Notify = web.NotifyConfig{Secret: cfg.SessionSecret, PublicURL: cfg.PublicURL}
+	if cfg.PushReady() {
+		keys, err := push.ParsePrivateKey(cfg.VAPIDPrivateKey)
+		if err != nil {
+			log.Warn("pushes are off: " + err.Error())
+		} else {
+			sender := &push.Sender{Keys: keys, Subject: cfg.VAPIDSubject}
+			nc.Push, wc.Notify.Push = sender, sender
+		}
+	} else {
+		log.Warn("RAK_VAPID_PRIVATE_KEY is not set: the site offers no pings to phones")
+	}
+	if cfg.EmailReady() {
+		hello := "localhost"
+		if u, err := url.Parse(cfg.PublicURL); err == nil && u.Hostname() != "" {
+			hello = u.Hostname()
+		}
+		m, err := mail.New(mail.Config{
+			Host: cfg.SMTP.Host, Port: cfg.SMTP.Port, Username: cfg.SMTP.Username, Password: cfg.SMTP.Password,
+			From: cfg.SMTP.From, FromName: cfg.SMTP.FromName, HelloName: hello,
+		})
+		if err != nil {
+			// The error never quotes the password.
+			log.Warn("emails are off: " + err.Error())
+		} else {
+			nc.Mail, wc.Notify.Email = m, true
+		}
+	} else {
+		log.Warn("RAK_SMTP_USERNAME and RAK_SMTP_PASSWORD are not both set: RAK sends no emails")
+	}
+	n := notify.New(nc, ns)
+	if !n.On() {
+		return nil
+	}
+	return n
+}
+
+// runNotifier runs the notifier until ctx ends, started again a minute after
+// a panic: it is never the end of the web API.
+func runNotifier(ctx context.Context, n *notify.Notifier, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("the notifier stopped; starting it again", "error", fmt.Sprint(v))
+				}
+			}()
+			_ = n.Run(ctx)
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
 }
 
 // runEngine runs the orchestrator until ctx ends: made where its settings

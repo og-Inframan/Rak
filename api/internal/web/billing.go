@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/og-inframan/rak/api/internal/auth"
+	"github.com/og-inframan/rak/api/internal/notify"
 	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
@@ -51,11 +52,13 @@ func (s *Server) billingRoutes(m *http.ServeMux) {
 // signature is what it is checked by.
 const webhookPath = "/api/billing/webhook"
 
-// withCSRF is auth.CSRF for every route but the gateway's webhook.
+// withCSRF is auth.CSRF for every route but the gateway's webhook and an
+// email's one-click unsubscribe (a mail client's POST, with no X-RAK): each
+// is its own proof of who sends it (a signature, a signed token).
 func (s *Server) withCSRF(h http.Handler) http.Handler {
 	guarded := auth.CSRF(h)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == webhookPath {
+		if r.Method == http.MethodPost && (r.URL.Path == webhookPath || r.URL.Path == notify.UnsubscribePath) {
 			h.ServeHTTP(w, r)
 			return
 		}

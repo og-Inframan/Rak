@@ -191,7 +191,7 @@ const ANSWER_WORDS = {
  * (`asking`), and only once the customer says yes is the browser asked. No
  * thanks is remembered in this browser, and never asked again.
  */
-export function PingOffer({ asking, projectId }) {
+export function PingOffer({ asking, projectId, push = false }) {
   const headingId = useId();
   const [answer, setAnswer] = useState(null); // the browser's, once asked
   const [busy, setBusy] = useState(false);
@@ -239,7 +239,11 @@ export function PingOffer({ asking, projectId }) {
         <p id={headingId} className="ping-heading">
           Want a ping when it’s ready?
         </p>
-        <p className="ping-text">Keep this tab open, and RAK tells you the moment it’s live, even while you’re doing something else.</p>
+        <p className="ping-text">
+          {push
+            ? 'Go do your thing: RAK pings this device the moment it’s live, even with RAK closed.'
+            : 'Keep this tab open, and RAK tells you the moment it’s live, even while you’re doing something else.'}
+        </p>
         <div className="ping-actions">
           <Button size="sm" variant="primary" onClick={yes} busy={busy}>
             Yes, ping me
@@ -257,10 +261,10 @@ export function PingOffer({ asking, projectId }) {
  * Where moments are said in the app, over the page: the question about pings,
  * and the toast. Read out politely as they come.
  */
-export default function Moments({ toast, onDismiss, onAction, asking = false, projectId = '' }) {
+export default function Moments({ toast, onDismiss, onAction, asking = false, projectId = '', push = false }) {
   return (
     <div className="moments" aria-live="polite">
-      <PingOffer asking={asking} projectId={projectId} />
+      <PingOffer asking={asking} projectId={projectId} push={push} />
       {toast ? <MomentToast key={toast.moment.key} toast={toast} onDismiss={onDismiss} onAction={onAction} /> : null}
     </div>
   );

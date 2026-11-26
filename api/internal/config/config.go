@@ -11,12 +11,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/og-inframan/rak/api/internal/plans"
+	"github.com/og-inframan/rak/api/internal/push"
 )
 
 // Getenv is os.Getenv, or a map's lookup in tests.
@@ -95,6 +97,23 @@ type Config struct {
 	// where it is set (PaymentsReady).
 	Razorpay Razorpay
 
+	// Notifications (docs/plans/live-build/R4.md): pushes to a customer's
+	// phone or browser, and emails, of their build's moments. Each is off
+	// where its settings are not set, and where they are wrong, which
+	// NotifyProblems says (logged at start; the web API serves all the
+	// same).
+	//
+	// VAPIDPrivateKey is the push key (RAK_VAPID_PRIVATE_KEY, an
+	// infrastructure secret; api/cmd/vapid-keygen makes one), and
+	// VAPIDSubject who push services write to about RAK's pushes
+	// (RAK_VAPID_SUBJECT, a mailto: or https: address; RAK_PUBLIC_URL where
+	// unset).
+	VAPIDPrivateKey string
+	VAPIDSubject    string
+	// SMTP is where emails are sent from.
+	SMTP           SMTP
+	NotifyProblems []string
+
 	Inframan Inframan
 	GitHub   GitHub
 	// EngineProblems says why the orchestrator cannot run, a sentence a
@@ -143,6 +162,28 @@ type Razorpay struct {
 	KeySecret     string
 	WebhookSecret string
 }
+
+// SMTP is the server RAK's emails are sent through: Gmail's with an app
+// password by default (RAK_SMTP_HOST smtp.gmail.com, RAK_SMTP_PORT 587,
+// STARTTLS; 465 is TLS from the first byte), signed in to as
+// RAK_SMTP_USERNAME with RAK_SMTP_PASSWORD (an infrastructure secret), sent
+// from RAK_SMTP_FROM (the username where unset) as RAK_SMTP_FROM_NAME ("RAK").
+type SMTP struct {
+	Host     string
+	Port     int
+	Username string
+	Password string
+	From     string
+	FromName string
+}
+
+// PushReady says RAK can send pushes: its VAPID key and subject are set and
+// read.
+func (c Config) PushReady() bool { return c.VAPIDPrivateKey != "" && c.VAPIDSubject != "" }
+
+// EmailReady says RAK can send emails: the SMTP username and password are
+// set, and the rest read.
+func (c Config) EmailReady() bool { return c.SMTP.Username != "" && c.SMTP.Password != "" }
 
 // PaymentsReady says whether payments can be taken: Razorpay's key id and
 // secret are both set (and so, LoadAPI makes sure, its webhook secret).
@@ -234,6 +275,7 @@ func LoadAPI(getenv Getenv) (Config, error) {
 	} else if c.GoogleClientID != "" {
 		r.fail("RAK_SESSION_SECRET is not set: sign-in with Google signs its state cookie with it (openssl rand -base64 48)")
 	}
+	c.VAPIDPrivateKey, c.VAPIDSubject, c.SMTP, c.NotifyProblems = notifications(getenv, c.PublicURL, c.SessionSecret)
 	c.Inframan, c.GitHub, c.EngineProblems = engine(getenv)
 	if len(c.SessionSecret) == 0 {
 		// Each app's RAK Kit key is made from it: an app built without it
@@ -264,6 +306,76 @@ func LoadMCP(getenv Getenv) (Config, error) {
 		return Config{}, r.problems
 	}
 	return c, nil
+}
+
+// notifications reads the push and email settings. What is wrong turns
+// that one off, and is said: notifications never stop RAK.
+func notifications(getenv Getenv, publicURL string, secret []byte) (key, subject string, smtp SMTP, problems []string) {
+	key = strings.TrimSpace(getenv("RAK_VAPID_PRIVATE_KEY"))
+	subject = strings.TrimSpace(getenv("RAK_VAPID_SUBJECT"))
+	if key != "" {
+		if _, err := push.ParsePrivateKey(key); err != nil {
+			// The error never quotes the key.
+			problems = append(problems, "RAK_VAPID_PRIVATE_KEY cannot be read ("+err.Error()+"): pushes are off; make one with api/cmd/vapid-keygen")
+			key = ""
+		}
+		if subject == "" && strings.HasPrefix(publicURL, "https://") {
+			subject = publicURL
+		}
+		if err := push.CheckSubject(subject); key != "" && err != nil {
+			problems = append(problems, fmt.Sprintf("RAK_VAPID_SUBJECT is %q: it must be a mailto: or https: address; pushes are off", subject))
+			key = ""
+		}
+	}
+	if key == "" {
+		subject = ""
+	}
+
+	smtp = SMTP{
+		Host:     strings.TrimSpace(getenv("RAK_SMTP_HOST")),
+		Username: strings.TrimSpace(getenv("RAK_SMTP_USERNAME")),
+		Password: getenv("RAK_SMTP_PASSWORD"),
+		From:     strings.TrimSpace(getenv("RAK_SMTP_FROM")),
+		FromName: strings.TrimSpace(getenv("RAK_SMTP_FROM_NAME")),
+		Port:     587,
+	}
+	if smtp.Host == "" {
+		smtp.Host = "smtp.gmail.com"
+	}
+	if smtp.FromName == "" {
+		smtp.FromName = "RAK"
+	}
+	off := func(problem string) {
+		problems = append(problems, problem+": emails are off")
+		smtp.Username, smtp.Password = "", ""
+	}
+	if v := strings.TrimSpace(getenv("RAK_SMTP_PORT")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 65535 {
+			off(fmt.Sprintf("RAK_SMTP_PORT is %q: it must be a port number (587, or 465)", v))
+		}
+		smtp.Port = n
+	}
+	if smtp.Username == "" || smtp.Password == "" {
+		// Off, as it is meant to be until both are set; one alone is said.
+		if smtp.Username != "" {
+			problems = append(problems, "RAK_SMTP_PASSWORD is not set, and RAK_SMTP_USERNAME is: emails are off")
+		} else if smtp.Password != "" {
+			problems = append(problems, "RAK_SMTP_USERNAME is not set, and RAK_SMTP_PASSWORD is: emails are off")
+		}
+		smtp.Username, smtp.Password = "", ""
+		return key, subject, smtp, problems
+	}
+	if smtp.From == "" {
+		smtp.From = smtp.Username
+	}
+	if _, err := mail.ParseAddress(smtp.From); err != nil || strings.ContainsAny(smtp.From, "<>\r\n ") {
+		off(fmt.Sprintf("RAK_SMTP_FROM is %q: it must be an email address alone", smtp.From))
+	}
+	if len(secret) == 0 {
+		off("RAK_SESSION_SECRET is not set: an email's unsubscribe link is signed with it")
+	}
+	return key, subject, smtp, problems
 }
 
 // engine reads what the orchestrator needs; whatever is missing or wrong is a

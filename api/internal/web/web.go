@@ -71,6 +71,9 @@ type Config struct {
 	KitKeySecret []byte
 	// Payments is the payment gateway; nil, nothing can be bought yet.
 	Payments Payments
+	// Notify is what is offered of push and email notifications
+	// (docs/plans/live-build/R4.md); its zero value offers nothing.
+	Notify NotifyConfig
 
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -142,6 +145,7 @@ func (s *Server) routes() {
 	m.Handle("GET /api/projects/{id}/builds/{buildId}/events", user(s.ownProject(s.handleBuildEvents)))
 	s.accountRoutes(m)
 	s.billingRoutes(m)
+	s.notifyRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})

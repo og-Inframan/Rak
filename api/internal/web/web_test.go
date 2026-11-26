@@ -151,6 +151,8 @@ type options struct {
 	// freeDayCapPaise and freeMonthCapPaise are RAK's caps on Free work.
 	freeDayCapPaise   int64
 	freeMonthCapPaise int64
+	// notify is what the web API offers of notifications.
+	notify NotifyConfig
 }
 
 func newRig(t *testing.T, o options) *rig {
@@ -162,7 +164,8 @@ func newRig(t *testing.T, o options) *rig {
 	}
 	pl := &fakePlanner{}
 	cfg := Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
-		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise}
+		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise,
+		Notify: o.notify}
 	var lite *fakePlanner
 	if o.lite {
 		lite = &fakePlanner{prefix: "LITE"}

@@ -4,9 +4,12 @@ import { useAccount } from '../../account/AccountContext.jsx';
 import { designURL, getProject } from '../../api/rak.js';
 import { BackLink, Page } from '../../components/Layout.jsx';
 import Icon from '../../components/Icon.jsx';
+import PushOffer from '../../components/PushOffer.jsx';
 import { Badge, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { displayURL, safeHref } from '../../lib/format.js';
 import { MOMENT, momentOfNotice, momentOfTurn } from '../../lib/notify.js';
+import { usePresence } from '../../lib/presence.js';
+import { installPushProvider, pushReadiness } from '../../lib/push.js';
 import { isActiveBuild, isBackgroundBuild, projectStatus, stepsProgress } from '../../lib/words.js';
 import BuildProgress from './BuildProgress.jsx';
 import Chat from './Chat.jsx';
@@ -203,6 +206,23 @@ export default function ProjectPage() {
   useEffect(() => {
     if (name) document.title = `${name} · RAK`;
   }, [name]);
+
+  // The page says when it is in front of the customer: what they see here
+  // is not pinged or emailed too.
+  usePresence(data?.project?.id);
+
+  // Web Push is the pings' way where this device can take them (lib/push.js):
+  // R3's "Want a ping?" then turns on pings that reach it with RAK closed.
+  const [pushReady, setPushReady] = useState(false);
+  useEffect(() => {
+    const off = installPushProvider();
+    let live = true;
+    pushReadiness().then((ready) => live && setPushReady(ready));
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
 
   const refresh = useCallback(() => load({ quiet: true }), [load]);
   const { account, reload: reloadAccount, setAccount } = useAccount();
@@ -424,6 +444,7 @@ export default function ProjectPage() {
         />
         <aside className="project-state" id="project-state" aria-label="Your app">
           {refreshError ? <ErrorNote error={refreshError} title="This may be out of date." onRetry={refresh} compact /> : null}
+          {watchNotices ? <PushOffer installOnly /> : null}
           <ProjectState
             data={data}
             seen={seen}
@@ -450,6 +471,7 @@ export default function ProjectPage() {
         onAction={onMoment}
         asking={watchNotices}
         projectId={project.id}
+        push={pushReady}
       />
     </Page>
   );
