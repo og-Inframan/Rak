@@ -248,6 +248,11 @@ type Spec struct {
 type Step struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
+	// Backend says the step needs the app's API or database: it saves or
+	// reads data on the server, signs people in, has an admin, takes
+	// uploads or payments. A step without it is the frontend alone, its
+	// content in the frontend's own files (docs/plans/live-build.md).
+	Backend bool `json:"backend,omitempty"`
 }
 
 // StepCount is how many steps the spec is built in: its steps, or one.
