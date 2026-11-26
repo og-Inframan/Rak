@@ -14,12 +14,13 @@ a service account with its cloud identity and no stored key.
 
 | Path | What |
 |---|---|
-| `inframan.yaml` | RAK on Inframan: `web`, `api`, `mcp`, the `planner` agent and Postgres |
+| `inframan.yaml` | RAK on Inframan: `web`, `api`, `mcp`, `kit`, the `planner` and `planner-lite` agents, the `builder` agent and Postgres |
 | `web/` | the web app (React and Vite, served by nginx, which proxies `/api/` to the api) |
 | `api/` | the backend (Go): sign-in, projects, the chat relay to the planner, and the orchestrator that turns an accepted spec into a running app; `cmd/mcp` is the MCP server the planner calls |
 | `api/internal/template/files/` | what every customer repository starts with: an `inframan.yaml` of two applications (the app, and the builder agent alone, released without waiting for the app), the starter app the builder extends (a Vite and React frontend, a Go and Postgres backend, RAK Kit's client) and the design skills it follows (`.rak/skills/`: Impeccable and frontend-design) |
 | `planner/AGENT.md` | the planner's instructions |
-| `evals/` | 15 briefs and a runner that builds each one for real (about $3 a brief: approve before running) |
+| `evals/` | 16 briefs and a runner that builds each one for real (about $3 a brief: approve before running) |
+| `builder/` | RAK's own builder: an agent of `inframan.yaml`, run by hand from Inframan's console, that changes this repository and opens a pull request (`AGENT.md`, and `tc.sh`, its Node and Go) |
 
 ```
 customer ─▶ web ─/api─▶ api ─▶ planner (agent) ─MCP─▶ mcp

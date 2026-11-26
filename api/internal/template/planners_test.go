@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,11 +33,16 @@ type rakAgent struct {
 	Knowledge    []struct {
 		Path string `yaml:"path"`
 	} `yaml:"knowledge"`
-	Inframan string            `yaml:"inframan"`
-	Egress   []string          `yaml:"egress"`
-	MCP      []map[string]any  `yaml:"mcp"`
-	Budget   map[string]string `yaml:"budget"`
-	Limits   map[string]any    `yaml:"limits"`
+	Inframan       string            `yaml:"inframan"`
+	Egress         []string          `yaml:"egress"`
+	MCP            []map[string]any  `yaml:"mcp"`
+	Budget         map[string]string `yaml:"budget"`
+	Limits         map[string]any    `yaml:"limits"`
+	Repository     bool              `yaml:"repository"`
+	Approve        []string          `yaml:"approve"`
+	On             []map[string]any  `yaml:"on"`
+	TimeoutMinutes int               `yaml:"timeout_minutes"`
+	MaxTurns       int               `yaml:"max_turns"`
 }
 
 type rakService struct {
@@ -46,6 +52,7 @@ type rakService struct {
 	Env         map[string]string `yaml:"env"`
 	Connections map[string]string `yaml:"connections"`
 	Secrets     map[string]string `yaml:"secrets"`
+	Resources   map[string]string `yaml:"resources"`
 }
 
 func rakManifest(t *testing.T) (raw []byte, services map[string]*rakService) {
@@ -297,6 +304,79 @@ func TestThePlannersKnowALandingPageFromAWebApp(t *testing.T) {
 		"A landing page is one step, or two"} {
 		if !strings.Contains(words, want) {
 			t.Errorf("AGENT.md does not say %q", want)
+		}
+	}
+}
+
+// RAK's own builder is an on-demand agent that changes this repository: a
+// person runs it from the console and merges its pull request. It needs no
+// approval and has no trigger, works in the repository with a shell, and
+// reaches the hosts its toolchain (builder/tc.sh) downloads from, which are
+// the versions the template's builders download.
+func TestRAKsOwnBuilder(t *testing.T) {
+	_, services := rakManifest(t)
+	b := services["builder"]
+	if b == nil || b.Type != "agent" || b.Agent == nil {
+		t.Fatalf("RAK's inframan.yaml has no builder agent: %+v", b)
+	}
+	a := b.Agent
+	if a.Run != "on_demand" || a.Instructions != "builder/AGENT.md" || a.Model != "openrouter/deepseek/deepseek-v4-pro-0813" ||
+		a.Effort != "" || !a.Repository || a.Inframan != "none" || len(a.MCP) != 0 || len(a.Knowledge) != 0 {
+		t.Errorf("RAK's builder is %+v", a)
+	}
+	if len(a.Approve) != 0 || len(a.On) != 0 {
+		t.Errorf("RAK's builder waits for %v or starts on %v: a person runs it, and reads its pull request", a.Approve, a.On)
+	}
+	if want := []string{"read", "grep", "glob", "edit", "write", "bash", "todo"}; !reflect.DeepEqual(a.Tools, want) {
+		t.Errorf("RAK's builder has the tools %v", a.Tools)
+	}
+	if want := map[string]string{"run": "$3", "month": "$60"}; !reflect.DeepEqual(a.Budget, want) || a.TimeoutMinutes != 60 || a.MaxTurns != 200 {
+		t.Errorf("RAK's builder's budget %v, timeout %d, turns %d", a.Budget, a.TimeoutMinutes, a.MaxTurns)
+	}
+	if b.Resources["memory_limit"] == "" {
+		t.Error("RAK's builder has no memory limit of its own: a Go build needs more than an agent's default")
+	}
+	// Its instructions, which a release reads whole (64 KiB at most).
+	doc, err := os.ReadFile(filepath.Join(repoRoot, "builder", "AGENT.md"))
+	if err != nil || len(doc) > 64<<10 {
+		t.Fatalf("builder/AGENT.md: %d bytes, %v", len(doc), err)
+	}
+	words := strings.Join(strings.Fields(string(doc)), " ")
+	for _, want := range []string{"og-Inframan/Rak", "`api/`", "`web/`", "`planner/`", "`api/internal/template/files/`",
+		"`inframan.yaml`", "Read README.md", "`docs/plans/`", "smallest change", "`sh builder/tc.sh setup`",
+		"`go test ./...`", "npx vitest run", "`npm run build`", "Never write a secret, a token or a model's name into a commit",
+		"never change a budget, a model, a connection, a secret", "call `open_pull_request` once", "`partial: true`"} {
+		if !strings.Contains(words, want) {
+			t.Errorf("builder/AGENT.md does not say %q", want)
+		}
+	}
+	// Its toolchain: the template's versions, from hosts it may reach.
+	tc, err := os.ReadFile(filepath.Join(repoRoot, "builder", "tc.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	template, err := os.ReadFile(filepath.Join("files", ".rak", "tc.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	urls := regexp.MustCompile(`https://[^ "]+\.tar\.gz`)
+	if got, want := urls.FindAllString(string(tc), -1), urls.FindAllString(string(template), -1); !reflect.DeepEqual(got, want) || len(got) != 2 {
+		t.Errorf("builder/tc.sh downloads %v; the template's tc.sh, %v", got, want)
+	}
+	for _, u := range urls.FindAllString(string(tc), -1) {
+		host := strings.SplitN(strings.TrimPrefix(u, "https://"), "/", 2)[0]
+		if !slices.Contains(a.Egress, host) {
+			t.Errorf("RAK's builder cannot reach %s, which its toolchain downloads from", host)
+		}
+	}
+	for _, host := range []string{"registry.npmjs.org", "proxy.golang.org", "sum.golang.org"} {
+		if !slices.Contains(a.Egress, host) {
+			t.Errorf("RAK's builder cannot reach %s", host)
+		}
+	}
+	for _, want := range []string{"cd \"$W/web\" && npm ci", "cd \"$W/api\" && go mod download", "GOWORK=off", "/.toolchain/"} {
+		if !strings.Contains(string(tc), want) {
+			t.Errorf("builder/tc.sh does not say %q", want)
 		}
 	}
 }
