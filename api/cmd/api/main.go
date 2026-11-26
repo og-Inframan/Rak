@@ -254,6 +254,7 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		GitHubAppID:      cfg.Inframan.GitHubAppID,
 		KitURL:           cfg.KitPublicURL,
 		KitKeySecret:     cfg.SessionSecret,
+		RAKOrigin:        cfg.PublicURL,
 		Branch:           "main",
 		Worker:           workerName(),
 		Poll:             10 * time.Second,
@@ -261,6 +262,7 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		Rates:            cfg.Rates,
 		KnativeReady:     cfg.KnativeReady,
 		PlanSyncEvery:    cfg.PlanSyncEvery,
+		FreeDBInstall:    cfg.FreeDBInstall,
 	}, st, inframan.NewSDK(client), gh)
 
 	// The plan sync keeps every project's repository in its owner's plan's

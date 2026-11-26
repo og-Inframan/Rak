@@ -262,6 +262,9 @@ type fakeRun struct {
 	// builder does: asks rak_next_task's answer (buildtask.Next), builds,
 	// opens a pull request a task, asks again.
 	steps *stepsRun
+	// yaml is the repository's inframan.yaml as the run began: what its
+	// checkout holds.
+	yaml string
 }
 
 // stepsRun is how a steps build's run goes: each task takes work looks to
@@ -453,10 +456,11 @@ func (f *fakePlatform) Application(_ context.Context, appID string) (inframan.Ap
 	return f.appViewLocked(a), nil
 }
 
-// appViewLocked is the application as Inframan reads it: the app's api
-// and web beside what it was made with (the builder of a builder's
-// application, or of one from before), web with its address once a release
-// of a merge served.
+// appViewLocked is the application as Inframan reads it: the app's web
+// beside what it was made with (the builder of a builder's application, or
+// of one from before), web with its address once a release of a merge
+// served, and an api where its repository declares one: a project made
+// before (one of whose repository the tests write no inframan.yaml).
 func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 	app := a.app
 	app.Services = append([]inframan.Service{}, a.app.Services...)
@@ -465,7 +469,10 @@ func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 		if f.servedLocked(a) {
 			web.AutoDomainHost = f.hostOf(app.Name)
 		}
-		app.Services = append(app.Services, inframan.Service{ID: "svc-" + app.Name + "-api", Name: "api", Type: "web"}, web)
+		if file := f.gh.file(a.repo, "inframan.yaml"); file == "" || strings.Contains(file, "\n      api:\n") {
+			app.Services = append(app.Services, inframan.Service{ID: "svc-" + app.Name + "-api", Name: "api", Type: "web"})
+		}
+		app.Services = append(app.Services, web)
 	}
 	return app
 }
@@ -540,7 +547,8 @@ func (f *fakePlatform) RunAgent(_ context.Context, serviceID, input string) (inf
 		script = f.scripts[0]
 		f.scripts = f.scripts[1:]
 	}
-	r := &fakeRun{id: fmt.Sprintf("run-%d", len(f.runs)+1), service: serviceID, input: input, script: script}
+	r := &fakeRun{id: fmt.Sprintf("run-%d", len(f.runs)+1), service: serviceID, input: input, script: script,
+		yaml: f.gh.file(f.repoOfLocked(serviceID), "inframan.yaml")}
 	if strings.HasPrefix(input, "This run builds ") {
 		sr := f.stepsRun
 		if len(f.stepsScripts) > 0 {
@@ -869,13 +877,17 @@ func (f *fakePlatform) inputs() []string {
 // env is a project with an accepted spec and its first build queued, and
 // everything a build reaches.
 type env struct {
-	t       *testing.T
-	clock   *clock
-	st      *storefake.Store
-	gh      *fakeGitHub
-	pf      *fakePlatform
-	smoke   *httptest.Server
-	health  atomic.Int32 // what /api/health answers
+	t      *testing.T
+	clock  *clock
+	st     *storefake.Store
+	gh     *fakeGitHub
+	pf     *fakePlatform
+	smoke  *httptest.Server
+	health atomic.Int32 // what /api/health answers
+	page   atomic.Int32 // what / answers
+	// pathsMu guards paths, every path the smoke stage asked, in order.
+	pathsMu sync.Mutex
+	paths   []string
 	asked   atomic.Value // the host the smoke stage asked
 	project store.Project
 	spec    store.Spec
@@ -883,6 +895,8 @@ type env struct {
 	real    bool
 	// stepsInOneRun is Config.StepsInOneRun.
 	stepsInOneRun bool
+	// freeDB is Config.FreeDBInstall.
+	freeDB string
 }
 
 const specMarkdown = "# Ana's Bakery\n\nCustomers order cakes online; Ana sees the orders.\n"
@@ -908,14 +922,18 @@ func newBareEnv(t *testing.T) *env {
 	t.Helper()
 	e := &env{t: t, clock: newClock()}
 	e.health.Store(200)
+	e.page.Store(200)
 	e.st = storefake.New(e.clock.Now)
 	e.gh = newFakeGitHub()
 	e.pf = newFakePlatform(e.gh)
 	e.pf.st = e.st
 	e.smoke = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		e.pathsMu.Lock()
+		e.paths = append(e.paths, r.URL.Path)
+		e.pathsMu.Unlock()
 		switch r.URL.Path {
 		case "/":
-			w.WriteHeader(200)
+			w.WriteHeader(int(e.page.Load()))
 		case "/api/health":
 			w.WriteHeader(int(e.health.Load()))
 		default:
@@ -959,6 +977,7 @@ const (
 func (e *env) config(worker string) Config {
 	cfg := Config{
 		StepsInOneRun:    e.stepsInOneRun,
+		FreeDBInstall:    e.freeDB,
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",
 		KitURL: testKitURL, KitKeySecret: []byte(testKitSecret),

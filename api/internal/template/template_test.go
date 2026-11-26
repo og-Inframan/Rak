@@ -21,9 +21,11 @@ const (
 	slug   = "sunrise-bakery"
 	kitURL = "https://kit-rak.prod-f498af8b.alpha.inframan.live"
 	kitKey = "rkp_sunrise-bakery_AbCd-ef_GhIjKlMnOpQrStUvWxYz0123"
+	// rakOrigin is RAK's own, which may frame the app's pages.
+	rakOrigin = "https://rak.inframan.live"
 )
 
-var vars = Vars{VarKitURL: kitURL, VarKitKey: kitKey}
+var vars = Vars{VarKitURL: kitURL, VarKitKey: kitKey, VarRAKOrigin: rakOrigin}
 
 func rendered(t *testing.T) map[string][]byte {
 	t.Helper()
@@ -76,9 +78,10 @@ func TestEveryFileRenders(t *testing.T) {
 	for _, want := range []string{
 		"inframan.yaml", "README.md", ".gitignore",
 		"frontend/package.json", "frontend/package-lock.json", "frontend/index.html", "frontend/vite.config.js",
-		"frontend/Dockerfile", "frontend/nginx.conf.template", "frontend/src/main.jsx", "frontend/src/App.jsx",
+		"frontend/Dockerfile", "frontend/nginx.conf", "frontend/src/main.jsx", "frontend/src/App.jsx", "frontend/src/content.js",
 		"frontend/src/theme.css", "frontend/src/lib/api.js", "frontend/src/components/States.jsx", "frontend/src/pages/Home.jsx",
-		"backend/go.mod", "backend/go.sum", "backend/main.go", "backend/app.go", "backend/Dockerfile", "backend/.gitignore",
+		"backend/go.mod", "backend/go.sum", "backend/main.go", "backend/app.go", "backend/.gitignore", "Dockerfile", ".dockerignore",
+		"backend/internal/web/web.go", "backend/internal/web/site/.keep",
 		"backend/internal/admin/admin.go", "backend/internal/db/db.go", "backend/internal/httpx/httpx.go",
 		"backend/internal/rakkit/rakkit.go", "frontend/src/components/AdminGate.jsx", ".rak/platform.md",
 		".rak/skills/frontend-design/SKILL.md", ".rak/skills/frontend-design/LICENSE.txt",
@@ -200,9 +203,10 @@ func serviceNames(s *section) []string {
 	return names
 }
 
-// The file is two applications: the app (its api, web and database) under
-// the project's slug, and the builder alone under BuilderApplication of it,
-// so the builder's release waits for nothing of the app's.
+// The file is two applications: the app (its one service, web, the
+// frontend alone until a step needs the server) under the project's slug,
+// and the builder alone under BuilderApplication of it, so the builder's
+// release waits for nothing of the app's.
 func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 	raw := rendered(t)["inframan.yaml"]
 	var top map[string]any
@@ -255,31 +259,9 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		t.Errorf("each section's application and namespace are not marked immutable")
 	}
 
-	app := m.Applications[slug]
-	if names := serviceNames(app); !slices.Equal(names, []string{"api", "web"}) {
+	// The app, the frontend alone (TestTheTemplatesAppIsTheFrontendAlone).
+	if names := serviceNames(m.Applications[slug]); !slices.Equal(names, []string{"web"}) {
 		t.Fatalf("the app's services are %v", names)
-	}
-	db, ok := app.AppStore[slug+"-db"]
-	if !ok || db.App != "postgres" || len(app.AppStore) != 1 {
-		t.Fatalf("the appstore is %+v", app.AppStore)
-	}
-	api, web := app.Services["api"], app.Services["web"]
-	if api.Type != "web" || api.Path != "backend" || api.Port != 8080 || api.AutoDomain || api.Build.Dockerfile != "./Dockerfile" {
-		t.Errorf("api is %+v", api)
-	}
-	if api.Connections["DATABASE_URL"] != "postgres/"+slug+"-db" {
-		t.Errorf("api's connections are %v", api.Connections)
-	}
-	if api.Env["RAK_KIT_URL"] != kitURL || api.Env["RAK_KIT_KEY"] != kitKey || len(api.Env) != 2 {
-		t.Errorf("api's env is %v", api.Env)
-	}
-	if web.Type != "web" || web.Path != "frontend" || !web.AutoDomain || web.Connections["API_URL"] != "service/"+slug+"/api" {
-		t.Errorf("web is %+v", web)
-	}
-	// Each builds from its own folder and watches only it, so a push to one
-	// rebuilds it alone.
-	if !slices.Equal(api.Build.WatchPaths, []string{api.Path}) || !slices.Equal(web.Build.WatchPaths, []string{web.Path}) {
-		t.Errorf("the watch paths are api %v, web %v", api.Build.WatchPaths, web.Build.WatchPaths)
 	}
 
 	builders := m.Applications[builderApp]
@@ -355,12 +337,20 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		// The toolchain and the gates.
 		"through .rak/tc.sh from /workspace", "`sh .rak/tc.sh setup`", "/workspace/.toolchain",
 		"no python3 and no perl", "the edit tool (or sed)", "stops after 2 minutes", "600000",
-		"`go vet ./...`", "`go test ./...`", "`npm test`", "`npm run build`", "API_URL: service/" + slug + "/api",
+		"`go vet ./...`", "`go test ./...`", "`npm test`", "`npm run build`",
 		"Keep every test that passes passing", "run only the tests of what you changed", "not static text or markup",
 		// Reading narrowly, from the design notes' code map.
 		"has its code map, read it first", "never cat several whole files at once",
-		// Each service its own folder.
-		"watches only it (`watch_paths`)",
+		// One service, the frontend alone until a step needs the server,
+		// which RAK declares; the database the app is given, and no other.
+		"## The app's server", "never add a service", "path: frontend", "src/content.js",
+		"RAK makes web the app's one server", "The Dockerfile at the root builds the app as one server",
+		"Never change web's `path`, `build` or `connections`", "use it and nothing else",
+		"never make, drop or change a database or a role", "web watches only what it builds from (`watch_paths`)",
+		// A step of the frontend alone never builds or tests the backend.
+		"A step whose input says it is the frontend alone needs no server",
+		"leave backend/ as it is and never build or test it (no `go vet`, `go build` or `go test`)",
+		"`sh .rak/tc.sh setup frontend`, which leaves Go out", "run only the frontend's build and tests",
 		// The file's two applications: the app's services in its section,
 		// the builders' own section never changed.
 		"two applications under `applications:`", "The app is the `" + slug + "` section",
@@ -423,6 +413,10 @@ func TestTheToolchainScript(t *testing.T) {
 		"GOTOOLCHAIN=local", "CGO_ENABLED=0", "IMPECCABLE_HOME=", "IMPECCABLE_NO_TELEMETRY=1",
 		"NO_COLOR=1", "FORCE_COLOR=0", "CI=1", "DEBUG_PRINT_LIMIT=",
 		`if [ "${1:-}" = setup ]; then`, "npm ci", "go mod download", `exec "$@"`,
+		// `setup frontend` downloads Node alone, for a step of the frontend
+		// alone.
+		"sh .rak/tc.sh setup frontend", `[ "${1:-} ${2:-}" != "setup frontend" ] || go_too=0`,
+		`[ "$go_too" = 0 ] || [ -x "$T/go/bin/go" ] || curl`,
 	} {
 		if !strings.Contains(tc, want) {
 			t.Errorf(".rak/tc.sh does not say %q", want)
@@ -456,8 +450,8 @@ func TestTheToolchainScript(t *testing.T) {
 	}
 }
 
-// The passages both prompts share, word for word: RAK Kit, what SPEC.md
-// becomes, and how the staff get into the admin page. In every shape: a
+// The passages both prompts share, word for word: the app's server, RAK
+// Kit, what SPEC.md becomes, and how the staff get into the admin page. In every shape: a
 // shape changes no prompt.
 func TestBothPromptsKeepTheSharedPassagesAlike(t *testing.T) {
 	for _, shape := range allShapes {
@@ -467,9 +461,9 @@ func TestBothPromptsKeepTheSharedPassagesAlike(t *testing.T) {
 		}
 		b := m.Applications[BuilderApplication(slug)]
 		passage := func(prompt string) string {
-			start, end := strings.Index(prompt, "## RAK Kit"), strings.Index(prompt, "## Design\n")
+			start, end := strings.Index(prompt, "## The app's server"), strings.Index(prompt, "## Design\n")
 			if start < 0 || end < start {
-				t.Fatalf("%s: a prompt has no passage from RAK Kit to Design", shape)
+				t.Fatalf("%s: a prompt has no passage from the app's server to Design", shape)
 			}
 			return prompt[start:end]
 		}
@@ -477,7 +471,7 @@ func TestBothPromptsKeepTheSharedPassagesAlike(t *testing.T) {
 		if first != steps {
 			t.Errorf("%s: the two prompts' passages differ:\n%s\n---\n%s", shape, first, steps)
 		}
-		for _, want := range []string{"## What SPEC.md becomes", "Admin, unless SPEC.md's Admin section says None", "the api's ADMIN_PIN setting", "ADMIN_STAFF"} {
+		for _, want := range []string{"## What SPEC.md becomes", "Admin, unless SPEC.md's Admin section says None", "web's ADMIN_PIN setting", "ADMIN_STAFF", "## The app's server"} {
 			if !strings.Contains(first, want) {
 				t.Errorf("%s: the passages do not say %q", shape, want)
 			}
@@ -555,14 +549,20 @@ func TestThePromptPointsAtWhatTheStarterHas(t *testing.T) {
 // the code no longer holds would lead the builder wrong.
 func TestThePlatformNotesAgreeWithTheStarter(t *testing.T) {
 	out := rendered(t)
+	server, _, err := ApplyBackend(out["inframan.yaml"], slug, Backend{Vars: vars})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out["inframan.yaml, once the app is one server"] = server
 	notes := strings.Join(strings.Fields(string(out[".rak/platform.md"])), " ")
 	for _, c := range []struct{ fact, file, code string }{
 		{"7352001 is the migrations'", "backend/internal/db/db.go", "lockKey = 7_352_001"},
 		{"The pool is 4 a process", "backend/internal/db/db.go", "const MaxConns = 4"},
 		{"WriteTimeout is 60 seconds", "backend/main.go", "WriteTimeout:      60 * time.Second"},
-		{"nginx closes a proxied response quiet for 60", "frontend/nginx.conf.template", "proxy_read_timeout 60s;"},
-		{"basic-256mb", "inframan.yaml", "instance_type: basic-256mb"},
-		{"lets the browser call only the app itself and RAK Kit", "frontend/nginx.conf.template", "connect-src 'self' " + kitURL + ";"},
+		{"basic-256mb", "inframan.yaml, once the app is one server", "instance_type: basic-256mb"},
+		{"lets the browser call only the app itself and RAK Kit", "frontend/nginx.conf", "connect-src 'self' " + kitURL + ";"},
+		{"lets the browser call only the app itself and RAK Kit", "backend/internal/web/web.go", `"connect-src 'self'" + extra + "; frame-ancestors`},
+		{"backend/internal/web", "backend/main.go", `mux.Handle("/", web.Pages(site))`},
 	} {
 		if !strings.Contains(notes, c.fact) {
 			t.Errorf(".rak/platform.md does not say %q", c.fact)
@@ -571,42 +571,78 @@ func TestThePlatformNotesAgreeWithTheStarter(t *testing.T) {
 			t.Errorf(".rak/platform.md says %q, but %s no longer has %q", c.fact, c.file, c.code)
 		}
 	}
-	for _, want := range []string{"advisory lock", "NOTIFY", "X-Accel-Buffering: no", "SetWriteDeadline"} {
+	for _, want := range []string{"advisory lock", "NOTIFY", "X-Accel-Buffering: no", "SetWriteDeadline", "The app is one service, `web`"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf(".rak/platform.md does not say %q", want)
 		}
 	}
+	for _, gone := range []string{"api process", "nginx closes"} {
+		if strings.Contains(notes, gone) {
+			t.Errorf(".rak/platform.md still says %q", gone)
+		}
+	}
 }
 
-// The Dockerfiles are RAK's own images' pattern.
+// The Dockerfiles are RAK's own images' pattern: the frontend alone served
+// by nginx, and the app as one server, the frontend's build in the backend.
 func TestTheDockerfiles(t *testing.T) {
 	out := rendered(t)
 	web := string(out["frontend/Dockerfile"])
 	for _, want := range []string{
 		"FROM node:22-alpine AS build", "npm ci", "FROM scratch AS alpine-index",
 		"FROM nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03",
-		"--mount=from=alpine-index,target=/tmp/alpine-index apk upgrade", "USER 101", "ENV NGINX_ENVSUBST_FILTER=^API_URL$", "EXPOSE 8080",
+		"--mount=from=alpine-index,target=/tmp/alpine-index apk upgrade", "USER 101",
+		"COPY nginx.conf /etc/nginx/conf.d/default.conf", "EXPOSE 8080",
 	} {
 		if !strings.Contains(web, want) {
 			t.Errorf("frontend/Dockerfile does not say %q", want)
 		}
 	}
-	api := string(out["backend/Dockerfile"])
-	for _, want := range []string{"FROM golang:1.26.11-alpine AS build", "COPY go.mod go.sum ./", "CGO_ENABLED=0", "FROM gcr.io/distroless/static-debian13:nonroot", "USER 65532:65532"} {
-		if !strings.Contains(api, want) {
-			t.Errorf("backend/Dockerfile does not say %q", want)
+	if strings.Contains(web, "ENVSUBST") || strings.Contains(web, "templates/") {
+		t.Error("frontend/Dockerfile fills a template as nginx starts: nothing of it waits for a setting")
+	}
+	server := string(out["Dockerfile"])
+	for _, want := range []string{
+		"FROM node:22-alpine AS frontend", "COPY frontend/package.json frontend/package-lock.json ./", "RUN npm test && npm run build",
+		"FROM golang:1.26.11-alpine AS backend", "COPY backend/go.mod backend/go.sum ./", "COPY backend/ ./",
+		"COPY --from=frontend /src/dist ./internal/web/site", "CGO_ENABLED=0",
+		"FROM gcr.io/distroless/static-debian13:nonroot", "USER 65532:65532", "EXPOSE 8080",
+	} {
+		if !strings.Contains(server, want) {
+			t.Errorf("the Dockerfile does not say %q", want)
 		}
 	}
-	conf := string(out["frontend/nginx.conf.template"])
+	if !strings.Contains(string(out["backend/internal/web/web.go"]), "//go:embed all:site") {
+		t.Error("internal/web does not embed site/, where the Dockerfile copies the frontend's build")
+	}
+	if ignore := string(out[".dockerignore"]); !strings.Contains(ignore, "**/node_modules") || !strings.Contains(ignore, "frontend/dist") {
+		t.Errorf(".dockerignore is %q", ignore)
+	}
+	conf := string(out["frontend/nginx.conf"])
 	for _, want := range []string{
-		"listen 8080;", "location = /healthz", "location /api/ {\n        proxy_pass ${API_URL};", "try_files $uri $uri/ /index.html;",
+		"listen 8080;", "location = /healthz", "location /api/ {\n        default_type application/json;\n        return 404",
+		"try_files $uri $uri/ /index.html;",
 		"style-src 'self' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com",
 		"https://images.unsplash.com", "img-src 'self' data: blob: https://images.unsplash.com https://lh3.googleusercontent.com " + kitURL + ";",
-		"connect-src 'self' " + kitURL + ";", "frame-ancestors 'none'",
+		"connect-src 'self' " + kitURL + ";",
+		// RAK's live view frames the app: RAK alone may.
+		"frame-ancestors " + rakOrigin + ";",
 	} {
 		if !strings.Contains(conf, want) {
-			t.Errorf("nginx.conf.template does not say %q", want)
+			t.Errorf("nginx.conf does not say %q", want)
 		}
+	}
+	if web := string(out["backend/internal/web/web.go"]); !strings.Contains(web, `const RAKOrigin = "`+rakOrigin+`"`) ||
+		strings.Contains(web, `"X-Frame-Options"`) {
+		t.Error("the one server does not let RAK alone frame its pages")
+	}
+	for _, gone := range []string{"proxy_pass", "API_URL", "${"} {
+		if strings.Contains(conf, gone) {
+			t.Errorf("nginx.conf still says %q: it serves with nothing to fill in", gone)
+		}
+	}
+	if strings.Contains(conf, "add_header X-Frame-Options") {
+		t.Error("nginx.conf sends X-Frame-Options: frame-ancestors lets RAK frame the pages")
 	}
 }
 
@@ -644,7 +680,8 @@ func TestTheBackendIsGoFormatted(t *testing.T) {
 	if !strings.HasPrefix(string(out["backend/go.mod"]), "module app\n") {
 		t.Error("the backend is not the module app")
 	}
-	if !strings.Contains(string(out["backend/main.go"]), "rakkit.Mount(mux, pool, rakkit.ConfigFromEnv())") {
+	main := string(out["backend/main.go"])
+	if !strings.Contains(main, "rakkit.Mount(mux, pool, kit)") || !strings.Contains(main, "handler(app, pool, rakkit.ConfigFromEnv(), web.Site())") {
 		t.Error("main.go does not mount RAK Kit's client")
 	}
 }
@@ -664,14 +701,13 @@ func TestRenderRefuses(t *testing.T) {
 	for name, value := range map[string]string{
 		"RAK_KIT_URL": `https://kit" injected: "x`, "RAK_KIT_KEY": "rkp_a\nb", "OTHER": "a$API_URL", "lower": "x", "APP": "x",
 	} {
-		v := Vars{VarKitURL: kitURL, VarKitKey: kitKey, name: value}
+		v := Vars{VarKitURL: kitURL, VarKitKey: kitKey, VarRAKOrigin: rakOrigin, name: value}
 		if _, err := Render(slug, v); err == nil {
 			t.Errorf("%s=%q rendered", name, value)
 		}
 	}
-	// Without the kit's variables, inframan.yaml names placeholders nothing
-	// fills.
-	if _, err := Render(slug, nil); err == nil || !strings.Contains(err.Error(), "__RAK_KIT_") {
+	// Without the variables, the files name placeholders nothing fills.
+	if _, err := Render(slug, nil); err == nil || !strings.Contains(err.Error(), "which no variable fills") {
 		t.Errorf("a render with no variables: %v", err)
 	}
 }
@@ -750,7 +786,15 @@ func TestTheStarterAppBuildsAndPasses(t *testing.T) {
 	if testing.Short() || os.Getenv("RAK_TEST_SKIP_STARTER") != "" {
 		t.Skip("-short or RAK_TEST_SKIP_STARTER: the starter's builds are left out")
 	}
-	dir := writeOut(t, rendered(t))
+	out := rendered(t)
+	// The backend is tested as a step that needs it has it: web the app's
+	// one server, its settings in web's env.
+	server, _, err := ApplyBackend(out["inframan.yaml"], slug, Backend{Vars: vars})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out["inframan.yaml"] = server
+	dir := writeOut(t, out)
 	t.Run("frontend", func(t *testing.T) {
 		if _, err := exec.LookPath("npm"); err != nil {
 			t.Skip("no npm")
@@ -776,7 +820,7 @@ func TestTheStarterAppBuildsAndPasses(t *testing.T) {
 		run(t, back, env, goBin, "test", "./...")
 		run(t, back, env, goBin, "build", "-o", filepath.Join(t.TempDir(), "app"), ".")
 
-		// The staff's sign-in, as the builder writes it into the api's env:
+		// The staff's sign-in, as the builder writes it into web's env:
 		// the starter's test takes a setting that reads, and refuses one that
 		// does not before it is released.
 		manifest := filepath.Join(dir, "inframan.yaml")
@@ -786,7 +830,7 @@ func TestTheStarterAppBuildsAndPasses(t *testing.T) {
 		}
 		withStaff := func(staff string) {
 			t.Helper()
-			out := strings.Replace(string(raw), "      RAK_KIT_KEY:", "      ADMIN_STAFF: "+staff+"\n      RAK_KIT_KEY:", 1)
+			out := strings.Replace(string(raw), "          RAK_KIT_KEY:", "          ADMIN_STAFF: "+staff+"\n          RAK_KIT_KEY:", 1)
 			if out == string(raw) {
 				t.Fatal("inframan.yaml has no RAK_KIT_KEY to put ADMIN_STAFF beside")
 			}

@@ -15,8 +15,8 @@ func TestThePlansSettingsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.PlannerLiteURL != "" || c.KnativeReady || len(c.AdminEmails) != 0 {
-		t.Fatalf("unset: %q %v %v", c.PlannerLiteURL, c.KnativeReady, c.AdminEmails)
+	if c.PlannerLiteURL != "" || c.KnativeReady || len(c.AdminEmails) != 0 || c.FreeDBInstall != "" {
+		t.Fatalf("unset: %q %v %v %q", c.PlannerLiteURL, c.KnativeReady, c.AdminEmails, c.FreeDBInstall)
 	}
 	if c.FreeDayCapPaise != 500_00 || c.FreeMonthCapPaise != 10_000_00 {
 		t.Fatalf("Free's caps %d %d", c.FreeDayCapPaise, c.FreeMonthCapPaise)
@@ -33,6 +33,7 @@ func TestThePlansSettings(t *testing.T) {
 	m := apiEnv()
 	m["PLANNER_LITE_URL"] = "http://planner-lite-v1-00001.rak.svc.cluster.local/"
 	m["RAK_KNATIVE_READY"] = "true"
+	m["RAK_FREE_DB_INSTALL"] = " rak-free-apps "
 	m["RAK_ADMIN_EMAILS"] = " ana@rak.example, ,ravi@rak.example "
 	m["RAK_FREE_DAY_CAP_RUPEES"] = "0"
 	m["RAK_FREE_MONTH_CAP_RUPEES"] = "2500"
@@ -47,8 +48,8 @@ func TestThePlansSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.PlannerLiteURL != "http://planner-lite-v1-00001.rak.svc.cluster.local" || !c.KnativeReady {
-		t.Fatalf("%q %v", c.PlannerLiteURL, c.KnativeReady)
+	if c.PlannerLiteURL != "http://planner-lite-v1-00001.rak.svc.cluster.local" || !c.KnativeReady || c.FreeDBInstall != "rak-free-apps" {
+		t.Fatalf("%q %v %q", c.PlannerLiteURL, c.KnativeReady, c.FreeDBInstall)
 	}
 	if strings.Join(c.AdminEmails, "|") != "ana@rak.example|ravi@rak.example" {
 		t.Fatalf("admins %q", c.AdminEmails)
@@ -69,18 +70,19 @@ func TestWhatStopsTheAPIInThePlansSettings(t *testing.T) {
 		set  map[string]string
 		says string
 	}{
-		"a lite planner of nowhere": {map[string]string{"PLANNER_LITE_URL": "planner-lite:8080"}, "PLANNER_LITE_URL is"},
-		"knative of maybe":          {map[string]string{"RAK_KNATIVE_READY": "maybe"}, "RAK_KNATIVE_READY is \"maybe\": it must be true or false"},
-		"a cap below nothing":       {map[string]string{"RAK_FREE_DAY_CAP_RUPEES": "-1"}, "RAK_FREE_DAY_CAP_RUPEES is \"-1\": it must be a whole number, 0 or more"},
-		"a cap of words":            {map[string]string{"RAK_FREE_MONTH_CAP_RUPEES": "lots"}, "RAK_FREE_MONTH_CAP_RUPEES"},
-		"a rupee of nothing":        {map[string]string{"RAK_PAISE_PER_DOLLAR": "0"}, "RAK_PAISE_PER_DOLLAR"},
-		"a credit of nothing":       {map[string]string{"RAK_PAISE_PER_CREDIT": "0"}, "RAK_PAISE_PER_CREDIT"},
-		"an SMS below nothing":      {map[string]string{"RAK_SMS_PAISE": "-5"}, "RAK_SMS_PAISE"},
-		"a sync of words":           {map[string]string{"RAK_PLAN_SYNC_EVERY": "often"}, "RAK_PLAN_SYNC_EVERY is \"often\": it must be a duration"},
-		"a sync of nothing":         {map[string]string{"RAK_PLAN_SYNC_EVERY": "0s"}, "RAK_PLAN_SYNC_EVERY"},
-		"a key id without a secret": {map[string]string{"RAZORPAY_KEY_ID": "rzp", "RAZORPAY_WEBHOOK_SECRET": "h"}, "RAZORPAY_KEY_SECRET is not set"},
-		"a secret without a key id": {map[string]string{"RAZORPAY_KEY_SECRET": "s"}, "RAZORPAY_KEY_ID is not set"},
-		"payments with no webhooks": {map[string]string{"RAZORPAY_KEY_ID": "rzp", "RAZORPAY_KEY_SECRET": "s"}, "RAZORPAY_WEBHOOK_SECRET is not set"},
+		"a lite planner of nowhere":  {map[string]string{"PLANNER_LITE_URL": "planner-lite:8080"}, "PLANNER_LITE_URL is"},
+		"knative of maybe":           {map[string]string{"RAK_KNATIVE_READY": "maybe"}, "RAK_KNATIVE_READY is \"maybe\": it must be true or false"},
+		"a shared database of words": {map[string]string{"RAK_FREE_DB_INSTALL": "Free Apps"}, "RAK_FREE_DB_INSTALL is \"Free Apps\": it must be an install's name"},
+		"a cap below nothing":        {map[string]string{"RAK_FREE_DAY_CAP_RUPEES": "-1"}, "RAK_FREE_DAY_CAP_RUPEES is \"-1\": it must be a whole number, 0 or more"},
+		"a cap of words":             {map[string]string{"RAK_FREE_MONTH_CAP_RUPEES": "lots"}, "RAK_FREE_MONTH_CAP_RUPEES"},
+		"a rupee of nothing":         {map[string]string{"RAK_PAISE_PER_DOLLAR": "0"}, "RAK_PAISE_PER_DOLLAR"},
+		"a credit of nothing":        {map[string]string{"RAK_PAISE_PER_CREDIT": "0"}, "RAK_PAISE_PER_CREDIT"},
+		"an SMS below nothing":       {map[string]string{"RAK_SMS_PAISE": "-5"}, "RAK_SMS_PAISE"},
+		"a sync of words":            {map[string]string{"RAK_PLAN_SYNC_EVERY": "often"}, "RAK_PLAN_SYNC_EVERY is \"often\": it must be a duration"},
+		"a sync of nothing":          {map[string]string{"RAK_PLAN_SYNC_EVERY": "0s"}, "RAK_PLAN_SYNC_EVERY"},
+		"a key id without a secret":  {map[string]string{"RAZORPAY_KEY_ID": "rzp", "RAZORPAY_WEBHOOK_SECRET": "h"}, "RAZORPAY_KEY_SECRET is not set"},
+		"a secret without a key id":  {map[string]string{"RAZORPAY_KEY_SECRET": "s"}, "RAZORPAY_KEY_ID is not set"},
+		"payments with no webhooks":  {map[string]string{"RAZORPAY_KEY_ID": "rzp", "RAZORPAY_KEY_SECRET": "s"}, "RAZORPAY_WEBHOOK_SECRET is not set"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := apiEnv()

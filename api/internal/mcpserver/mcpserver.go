@@ -377,8 +377,8 @@ var tools = []tool{
 		Name: "get_project",
 		Description: "Reads the project this conversation is about: its name and status (chatting, spec_proposed, " +
 			"building, live, changing or failed), its live address and any error, the customer's plan (its name, " +
-			"how many designs it shows a palette and how many steps a spec may have), the newest spec you proposed " +
-			"(version, title, summary, status, its steps, the palette the customer chose and the design they built " +
+			"how many designs it shows a palette and how many of a spec's steps it builds), the newest spec you proposed " +
+			"(version, title, summary, status, its steps and which need the server, the palette the customer chose and the design they built " +
 			"with), the newest build (status, stage, the step it builds as step 2 of 4, pull request, error) and the " +
 			"newest change request. Call it first in a conversation, and whenever the customer asks how things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -397,11 +397,14 @@ var tools = []tool{
 	{
 		Name: "propose_spec",
 		Description: "Proposes what to build: a title, a summary of a few sentences, the full spec in Markdown, which " +
-			"the builder reads as SPEC.md, and the steps it is built in, as many as the customer's plan allows " +
-			"(get_project's plan.max_steps): two to six where it allows several, step 1 the smallest version worth " +
-			"putting live (the main page or two, with sample content), each later step a slice the customer can see " +
-			"(a form, the admin page); exactly one where it allows one, the smallest app that solves the customer's " +
-			"problem. It replaces the spec you proposed before, and builds nothing. To change the " +
+			"the builder reads as SPEC.md, and the steps it is built in: the whole app, frontend first, one to six " +
+			"steps on every plan. Step 1 is the fastest working version, the main page or two with their sample " +
+			"content in the pages themselves (backend false); each later step a slice the customer can see (a form, " +
+			"the admin page), backend true where it needs the app's server: it saves or reads data there, signs " +
+			"people in, has an admin page or takes uploads. The customer's plan builds plan.max_steps of them " +
+			"(get_project): on a plan of one, step 1 alone is built, backend true only where the app's smallest " +
+			"version must save what people send (a booking, an order, a sign-up, a form), and the later steps wait " +
+			"for a paid plan. It replaces the spec you proposed before, and builds nothing. To change the " +
 			"spec proposed now, send edits in place of markdown (each a piece of it, found once, and what replaces " +
 			"it), and only the title, summary or steps that change: what you leave out stays as it was. With " +
 			"keep_look, a change that leaves the look and the home screen as they were keeps the palette the customer " +
@@ -473,9 +476,10 @@ const proposeSpecSchema = `{"type":"object","properties":{
 "replace":{"type":"string","description":"What it becomes; empty to remove it."}},
 "required":["find","replace"],"additionalProperties":false}},
 "keep_look":{"type":"boolean","description":"true where the change leaves the look and the home screen as they were: the palette the customer chose, and the designs made in it, are kept."},
-"steps":{"type":"array","minItems":1,"maxItems":6,"description":"The app in the order it is built; step 1 goes live first. Two to six where the customer's plan allows several (get_project's plan.max_steps), exactly one where it allows one.","items":{"type":"object","properties":{
+"steps":{"type":"array","minItems":1,"maxItems":6,"description":"The whole app in the order it is built, frontend first, one to six steps on every plan; step 1 goes live first. The customer's plan builds get_project's plan.max_steps of them: the rest wait for a paid plan.","items":{"type":"object","properties":{
 "title":{"type":"string","minLength":1,"maxLength":80,"description":"The step in a few words, as the customer sees it: Browse shops."},
-"description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it."}},
+"description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it."},
+"backend":{"type":"boolean","description":"true where the step needs the app's server: it saves or reads data there, signs people in, has an admin page or takes uploads. Step 1 is false (the frontend alone, its content in the pages), but on a plan of one step (plan.max_steps 1), where the app's smallest version must save what people send: a booking, an order, a sign-up, a form."}},
 "required":["title","description"],"additionalProperties":false}}},
 "additionalProperties":false}`
 
@@ -709,6 +713,8 @@ type planView struct {
 type stepView struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
+	// Backend says the step needs the app's server.
+	Backend bool `json:"backend"`
 }
 
 type buildView struct {
@@ -773,7 +779,7 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 		view := specView{Version: spec.Version, Title: spec.Title, Summary: spec.Summary, Status: string(spec.Status),
 			Steps: make([]stepView, 0, len(spec.Steps))}
 		for _, st := range spec.Steps {
-			view.Steps = append(view.Steps, stepView{Title: st.Title, Description: st.Description})
+			view.Steps = append(view.Steps, stepView{Title: st.Title, Description: st.Description, Backend: st.Backend})
 		}
 		if spec.Palette != nil {
 			view.Palette = spec.Palette.Name
@@ -980,9 +986,9 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 		if planned, why = steps(args, plan); why != "" {
 			return refusal(why)
 		}
-	} else if len(planned) > plan.MaxSteps {
-		// The spec proposed now was made on a plan of more steps.
-		return refusal(tooManySteps(plan, len(planned), true))
+	} else if why := stepsProblem(planned, plan, true); why != "" {
+		// The spec proposed now was made on a plan of one step.
+		return refusal(why)
 	}
 
 	spec, err := s.store.ProposeSpec(ctx, p.ID, title, summary, markdown, planned)

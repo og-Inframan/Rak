@@ -25,8 +25,8 @@ type Config struct {
 	Key string
 	// PublicURL is the app's own origin, https://host with no path
 	// (APP_PUBLIC_URL). Empty, it is read from each request's
-	// X-Forwarded-Proto and X-Forwarded-Host, which the frontend's nginx
-	// passes on.
+	// X-Forwarded-Proto and X-Forwarded-Host, which the proxies in front
+	// pass on, else its Host.
 	PublicURL string
 
 	// CanUpload, where set, says whether a signed-in user may have an upload

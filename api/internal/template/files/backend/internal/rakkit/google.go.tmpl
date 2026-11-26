@@ -42,7 +42,7 @@ func (k *kit) googleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	origin := k.appOrigin(r)
 	if origin == "" {
-		k.log.Warn("rakkit: the app's own address is not known; set APP_PUBLIC_URL, or have nginx pass X-Forwarded-Host")
+		k.log.Warn("rakkit: the app's own address is not known; set APP_PUBLIC_URL, or have the proxy in front pass X-Forwarded-Host")
 		redirect(w, withQuery(next, "signin_error", "unavailable"))
 		return
 	}

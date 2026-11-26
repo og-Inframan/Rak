@@ -68,7 +68,9 @@ type Plan struct {
 	// Designs is how many designs the planner may make for one palette
 	// choice.
 	Designs int `json:"designs"`
-	// MaxSteps is how many steps a spec may have.
+	// MaxSteps is how many of a spec's steps are built: a spec plans the
+	// whole app on every plan, up to six steps, and the steps past MaxSteps
+	// wait for a plan that builds them (docs/plans/live-build.md).
 	MaxSteps int `json:"max_steps"`
 	// PhoneCodes is whether RAK Kit sends real sign-in codes by SMS for the
 	// plan's apps. Without it, phone sign-in works for the owner's test

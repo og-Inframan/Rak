@@ -29,9 +29,10 @@ const (
 	MaxOptions      = 6
 	MaxOptionLabel  = 60
 	MaxOptionHint   = 120
-	// MinSteps and MaxSteps are a spec's steps where its plan allows
-	// several; a plan of one step takes exactly one (plans.Plan.MaxSteps).
-	MinSteps       = 2
+	// MinSteps and MaxSteps are a spec's steps on every plan: the whole app,
+	// frontend first. The plan's own MaxSteps is how many of them are built
+	// (plans.Plan.MaxSteps).
+	MinSteps       = 1
 	MaxSteps       = 6
 	MaxStepTitle   = 80
 	MaxStepText    = 600
@@ -167,14 +168,11 @@ func question(raw any, path string) (store.Question, string) {
 	return q, ""
 }
 
-// steps reads propose_spec's steps: MinSteps to MaxSteps of them, or as many
-// as the plan allows where that is fewer (exactly one, on a plan of one).
+// steps reads propose_spec's steps: MinSteps to MaxSteps of them on every
+// plan, each a title, a description, and whether it needs the app's server
+// (backend), held to the plan's rules (stepsProblem).
 func steps(args map[string]any, plan plans.Plan) ([]store.Step, string) {
-	most := min(MaxSteps, plan.MaxSteps)
-	if v, ok := args["steps"].([]any); ok && most < MaxSteps && len(v) > most {
-		return nil, tooManySteps(plan, len(v), false)
-	}
-	items, why := list(args, "steps", "steps", min(MinSteps, most), most)
+	items, why := list(args, "steps", "steps", MinSteps, MaxSteps)
 	if why != "" {
 		return nil, why
 	}
@@ -185,7 +183,7 @@ func steps(args map[string]any, plan plans.Plan) ([]store.Step, string) {
 		if why != "" {
 			return nil, why
 		}
-		if why := unexpectedAt(m, path, "title", "description"); why != "" {
+		if why := unexpectedAt(m, path, "title", "description", "backend"); why != "" {
 			return nil, why
 		}
 		var st store.Step
@@ -195,25 +193,34 @@ func steps(args map[string]any, plan plans.Plan) ([]store.Step, string) {
 		if st.Description, why = field(m, "description", path+".description", MaxStepText, true); why != "" {
 			return nil, why
 		}
+		if st.Backend, why = flag(m, "backend", path+".backend"); why != "" {
+			return nil, why
+		}
 		out = append(out, st)
+	}
+	if why := stepsProblem(out, plan, false); why != "" {
+		return nil, why
 	}
 	return out, ""
 }
 
-// tooManySteps is the refusal of a spec of n steps on a plan of fewer, in
-// words the planner acts on; proposed says the n are the spec proposed now's.
-func tooManySteps(plan plans.Plan, n int, proposed bool) string {
-	what := fmt.Sprintf("This spec has %d steps", n)
+// stepsProblem is why a spec's steps are refused on plan, "" where they are
+// not: step 1 is the frontend alone, its content in the pages themselves,
+// the fastest working thing, on a plan that builds several steps. On a plan
+// of one, step 1 is all that is built, and it needs the server where the
+// app's smallest version must save what people send. proposed says the
+// steps are the spec proposed now's.
+func stepsProblem(planned []store.Step, plan plans.Plan, proposed bool) string {
+	if len(planned) == 0 || !planned[0].Backend || plan.MaxSteps <= 1 {
+		return ""
+	}
+	what := "steps[0].backend is true"
 	if proposed {
-		what = fmt.Sprintf("The spec proposed now has %d steps", n)
+		what = "The spec proposed now has a step 1 that needs the server (backend true)"
 	}
-	if plan.MaxSteps <= 1 {
-		return fmt.Sprintf("%s, and the customer's %s plan builds an app in one step. Send steps with exactly one: "+
-			"the smallest app that solves the customer's problem. What it leaves out can come later, as a change "+
-			"to the live app.", what, plan.Name)
-	}
-	return fmt.Sprintf("%s, and the customer's %s plan builds an app in %d steps at most. Send steps with %d or fewer.",
-		what, plan.Name, plan.MaxSteps, plan.MaxSteps)
+	return fmt.Sprintf("%s, and on the customer's %s plan step 1 is the frontend alone (backend false), its sample "+
+		"content in the pages themselves, so it goes live fast. Move what needs the server to a later step, with "+
+		"backend true, and send steps again.", what, plan.Name)
 }
 
 // designWords is n designs in words: "one design", "three designs".

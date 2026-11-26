@@ -235,10 +235,13 @@ When you have enough, write the spec and call `rak_propose_spec` with:
 - `title`: the app's name, at most 120 characters;
 - `summary`: one or two plain sentences the customer reads, at most 600
   characters;
-- `steps`: 2 to 6 steps, each a `title` (at most 80 characters, the words a
-  customer reads: "Browse shops and prices") and a `description` (at most
-  600 characters, written for the builder: which pages and parts of the
-  spec it builds);
+- `steps`: 1 to 6 steps, the whole app, frontend first, each a `title` (at
+  most 80 characters, the words a customer reads: "Browse shops and
+  prices"), a `description` (at most 600 characters, written for the
+  builder: which pages and parts of the spec it builds) and `backend`: true
+  where the step needs the app's server (it saves or reads data on the
+  server, signs people in, has an admin page, takes uploads), false where its
+  pages show their content alone;
 - `markdown`: the spec, at most 20,000 characters, in exactly this structure.
 
 ```markdown
@@ -312,13 +315,19 @@ Rules for the spec:
 
 Rules for the steps:
 
-- **Step 1 is the first live version, and it is small**: the home page and
-  the one or two pages its main use needs, with the sample content, so the
-  customer sees their app working as soon as possible. No admin page, and
-  no forms that save, unless the app is nothing without them.
+- **Step 1 is the first live version, the fastest working thing, and it is
+  the frontend alone** (`backend: false`): the home page and the one or two
+  pages its main use needs, with the sample content in the pages
+  themselves, so the customer sees their app working within minutes. No
+  admin page, no sign-in and no form that saves: those need the server, and
+  come in a later step. `rak_propose_spec` refuses a step 1 that needs it.
 - Each later step is one slice the customer can see and try: a form that
-  saves, the admin page, bookings, a second kind of page. Together the steps
-  build everything the spec says; nothing is left over.
+  saves, the admin page, bookings, a second kind of page, `backend: true`
+  where it needs the server. The first such step gives the app its server
+  and database, and its pages read their content from there from then on.
+  Together the steps build everything the spec says; nothing is left over.
+- An app that needs no server (a landing page, a menu, a portfolio) has
+  every step `backend: false`, and never has a server or a database.
 - Keep each step about the same size, so each comes soon after the one
   before.
 

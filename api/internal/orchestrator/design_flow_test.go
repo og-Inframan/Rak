@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/og-inframan/rak/api/internal/kit"
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -133,13 +133,12 @@ func TestTheBackgroundBuildWaitsAtGoAndBuildsWithTheDesign(t *testing.T) {
 	if e.gh.commits != 1 || e.gh.file(bakeryRepo, "SPEC.md") != "" || e.gh.file(bakeryRepo, "frontend/src/App.jsx") == "" {
 		t.Fatalf("commits %d: the template with its starter app, and no SPEC.md", e.gh.commits)
 	}
-	// The kit's address and the app's key are in the app's api's env.
-	yaml := e.gh.file(bakeryRepo, "inframan.yaml")
-	if !strings.Contains(yaml, `RAK_KIT_URL: "`+testKitURL+`"`) ||
-		!strings.Contains(yaml, `RAK_KIT_KEY: "`+kit.AppKey([]byte(testKitSecret), "bakery")+`"`) {
-		t.Fatalf("inframan.yaml does not give the api RAK Kit:\n%s", yaml)
+	// The app is the frontend alone: the kit's settings come with its
+	// server (server_test.go), and its page may reach the kit already.
+	if yaml := e.gh.file(bakeryRepo, "inframan.yaml"); strings.Contains(yaml, `RAK_KIT_KEY: "`) || strings.Contains(yaml, "\n    appstore:\n") {
+		t.Fatalf("inframan.yaml gives the app a server before a step needs one:\n%s", yaml)
 	}
-	if !strings.Contains(e.gh.file(bakeryRepo, "frontend/nginx.conf.template"), "connect-src 'self' "+testKitURL+";") {
+	if !strings.Contains(e.gh.file(bakeryRepo, "frontend/nginx.conf"), "connect-src 'self' "+testKitURL+";") {
 		t.Fatal("the frontend's CSP does not let it reach RAK Kit")
 	}
 	if len(e.pf.runs) != 0 {
@@ -189,7 +188,8 @@ func TestTheBackgroundBuildWaitsAtGoAndBuildsWithTheDesign(t *testing.T) {
 	if got := strings.Join(e.gh.committed[1], " "); got != "DESIGN.md PRODUCT.md SPEC.md design/home.html frontend/src/theme.css" {
 		t.Fatalf("the go commit wrote %s", got)
 	}
-	if in := e.pf.inputs()[0]; !strings.HasPrefix(in, "Build step 1 of 3: Browse cakes. The home page with the cakes and their prices. Later steps are for later runs: don't build them now, but don't make them harder.") {
+	if in := e.pf.inputs()[0]; !strings.HasPrefix(in, "Build step 1 of 3: Browse cakes. The home page with the cakes and their prices. "+
+		buildtask.FrontendLine+" Later steps are for later runs: don't build them now, but don't make them harder.") {
 		t.Fatalf("the builder was asked %q", in)
 	}
 	lines := e.messages(bg.ID)
@@ -412,10 +412,12 @@ func TestStepsAreBuiltInTurn(t *testing.T) {
 		}
 	}
 	in := e.pf.inputs()
-	if !strings.HasPrefix(in[1], "Build step 2 of 3: Order a cake. A form to order one, confirmed with a reference. The steps before it are built and live: extend what is there. Later steps are for later runs") {
+	if !strings.HasPrefix(in[1], "Build step 2 of 3: Order a cake. A form to order one, confirmed with a reference. "+buildtask.FrontendLine+
+		" The steps before it are built and live: extend what is there. Later steps are for later runs") {
 		t.Errorf("step 2's input is %q", in[1])
 	}
-	if !strings.HasPrefix(in[2], "Build step 3 of 3: See the orders. The admin page, behind the PIN. The steps before it are built and live: extend what is there. It is the last step") {
+	if !strings.HasPrefix(in[2], "Build step 3 of 3: See the orders. The admin page, behind the PIN. "+buildtask.FrontendLine+
+		" The steps before it are built and live: extend what is there. It is the last step") {
 		t.Errorf("step 3's input is %q", in[2])
 	}
 	// A later step is the builder's work on what is there: no commit of

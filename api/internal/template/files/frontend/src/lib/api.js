@@ -1,5 +1,6 @@
-// The backend's API: every call is a relative path under /api, which nginx
-// sends on to the api unchanged.
+// The backend's API: every call is a relative path under /api, which the
+// app's server answers once the app has one (until then the app is the
+// frontend alone, and calls none).
 
 // ApiError is an answer that is not 2xx: its message is the API's own
 // sentence ({"error": "…"}), shown to the person as it is.

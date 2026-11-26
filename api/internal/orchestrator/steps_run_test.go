@@ -542,7 +542,7 @@ func TestAProjectFromBeforeMidStepGoesOnAsItWas(t *testing.T) {
 		t.Fatalf("step 1: %v, %v", ok, err)
 	}
 	step2 := e.builds()[1]
-	run, err := e.pf.RunAgent(ctx, firstBuilder, stepInput(e.spec, 2)+"\n\n"+runMarker(step2.ID, 1))
+	run, err := e.pf.RunAgent(ctx, firstBuilder, stepInput(e.spec, 2, serverNone)+"\n\n"+runMarker(step2.ID, 1))
 	if err != nil {
 		t.Fatal(err)
 	}

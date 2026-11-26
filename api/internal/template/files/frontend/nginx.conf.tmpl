@@ -15,12 +15,13 @@ server {
     # Every response below carries these: a location that sets headers of its
     # own would drop them, so none does. Fonts come from Google Fonts, photos
     # from Unsplash, and sign-in pictures and uploads from RAK Kit
-    # (__RAK_KIT_URL__) and Google.
+    # (__RAK_KIT_URL__) and Google. Only RAK (__RAK_ORIGIN__) may frame the
+    # pages, as its live view does: frame-ancestors says so, in place of
+    # X-Frame-Options.
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-    add_header X-Frame-Options "DENY" always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://images.unsplash.com https://lh3.googleusercontent.com __RAK_KIT_URL__; connect-src 'self' __RAK_KIT_URL__; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://images.unsplash.com https://lh3.googleusercontent.com __RAK_KIT_URL__; connect-src 'self' __RAK_KIT_URL__; frame-ancestors __RAK_ORIGIN__; base-uri 'self'; form-action 'self'; object-src 'none'" always;
 
     gzip on;
     gzip_types text/css application/javascript application/json image/svg+xml;

@@ -33,46 +33,83 @@ func TestGetProjectSaysThePlan(t *testing.T) {
 	}
 }
 
-func TestAPlanOfOneStepTakesASpecOfOne(t *testing.T) {
-	f := newFixtureOn(t, plans.Free)
-	ctx := context.Background()
-	text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", specArgs("Bakery", "Cakes.", "# Bakery")), nil))
-	if !isErr || text != "This spec has 2 steps, and the customer's Free plan builds an app in one step. Send steps with exactly one: "+
-		"the smallest app that solves the customer's problem. What it leaves out can come later, as a change to the live app." {
-		t.Fatalf("two steps on Free: %v %q", isErr, text)
-	}
-	if _, err := f.st.LatestSpec(ctx, f.project.ID); err == nil {
-		t.Fatal("a refused spec was kept")
-	}
-	one := map[string]any{"title": "Bakery", "summary": "Cakes.", "markdown": "# Bakery",
-		"steps": []any{map[string]any{"title": "Order a cake", "description": "The cakes and an order form."}}}
-	text, isErr, res := toolResult(t, f.post(t, call("propose_spec", one), nil))
-	if isErr || !strings.Contains(res["note"].(string), "The spec and its one step are shown") {
-		t.Fatalf("one step: %v %q", isErr, text)
-	}
-	if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", map[string]any{"title": "Bakery", "summary": "s", "markdown": "m"}), nil)); !isErr ||
-		text != "steps is required." {
-		t.Fatalf("no steps: %q", text)
+// Every plan plans the whole app, frontend first, in one to six steps; a
+// plan's max_steps is how many of them it builds (docs/plans/live-build.md).
+func TestEveryPlanPlansTheWholeApp(t *testing.T) {
+	for _, plan := range []plans.ID{plans.Free, plans.GoLive, plans.Pro} {
+		f := newFixtureOn(t, plan)
+		ctx := context.Background()
+		four := map[string]any{"title": "Bakery", "summary": "Cakes.", "markdown": "# Bakery", "steps": []any{
+			map[string]any{"title": "See the cakes", "description": "The home page and the cakes."},
+			map[string]any{"title": "Order a cake", "description": "An order form, saved.", "backend": true},
+			map[string]any{"title": "The orders", "description": "The admin page of orders.", "backend": true},
+			map[string]any{"title": "Photos", "description": "Ana uploads the cakes' photos.", "backend": true},
+		}}
+		text, isErr, res := toolResult(t, f.post(t, call("propose_spec", four), nil))
+		if isErr || !strings.Contains(res["note"].(string), "The spec and its 4 steps are shown") {
+			t.Fatalf("%s: four steps: %v %q", plan, isErr, text)
+		}
+		sp, err := f.st.LatestSpec(ctx, f.project.ID)
+		if err != nil || len(sp.Steps) != 4 || sp.Steps[0].Backend || !sp.Steps[1].Backend || !sp.Steps[3].Backend {
+			t.Fatalf("%s: spec %+v, %v", plan, sp.Steps, err)
+		}
+		// get_project says which need the server.
+		_, _, res = toolResult(t, f.post(t, call("get_project", nil), nil))
+		steps := res["spec"].(map[string]any)["steps"].([]any)
+		if steps[0].(map[string]any)["backend"] != false || steps[1].(map[string]any)["backend"] != true {
+			t.Fatalf("%s: get_project's steps %v", plan, steps)
+		}
+		if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", map[string]any{"title": "Bakery", "summary": "s", "markdown": "m"}), nil)); !isErr ||
+			text != "steps is required." {
+			t.Fatalf("%s: no steps: %q", plan, text)
+		}
 	}
 }
 
-// A spec proposed on a plan of more steps, edited once the plan has fewer,
-// is held to the plan's.
-func TestAnEditOfASpecOfMoreStepsThanThePlans(t *testing.T) {
-	f := newFixtureOn(t, plans.Free)
+// Step 1 is the frontend alone, but on a plan of one step, where it is all
+// that is built and the app's smallest version may need to save what people
+// send.
+func TestStepOneNeedsTheServerOnlyOnAPlanOfOne(t *testing.T) {
+	needs := map[string]any{"title": "Bakery", "summary": "Cakes.", "markdown": "# Bakery", "steps": []any{
+		map[string]any{"title": "Order a cake", "description": "The cakes and an order form, saved.", "backend": true},
+		map[string]any{"title": "The orders", "description": "The admin page of orders.", "backend": true},
+	}}
+	for _, plan := range []plans.ID{plans.Free, plans.GoLive} {
+		f := newFixtureOn(t, plan)
+		if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", needs), nil)); isErr {
+			t.Errorf("%s: %q", plan, text)
+		}
+	}
+	f := newFixtureOn(t, plans.Pro)
+	text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", needs), nil))
+	if !isErr || text != "steps[0].backend is true, and on the customer's Pro plan step 1 is the frontend alone (backend false), "+
+		"its sample content in the pages themselves, so it goes live fast. Move what needs the server to a later step, with "+
+		"backend true, and send steps again." {
+		t.Fatalf("step 1 on the server on Pro: %v %q", isErr, text)
+	}
+	if _, err := f.st.LatestSpec(context.Background(), f.project.ID); err == nil {
+		t.Fatal("a refused spec was kept")
+	}
+}
+
+// A spec proposed on a plan of one step, its step 1 on the server, edited
+// once the plan builds several, is held to the new plan's rule.
+func TestAnEditOfASpecFromAPlanOfOneStep(t *testing.T) {
+	f := newFixtureOn(t, plans.Pro)
 	ctx := context.Background()
 	_, _ = f.st.ProposeSpec(ctx, f.project.ID, "Bakery", "Cakes.", "# Bakery\n\nCakes.",
-		[]store.Step{{Title: "a", Description: "a"}, {Title: "b", Description: "b"}, {Title: "c", Description: "c"}})
+		[]store.Step{{Title: "a", Description: "a", Backend: true}, {Title: "b", Description: "b"}})
 	edit := map[string]any{"edits": []any{map[string]any{"find": "Cakes.", "replace": "Bread."}}}
 	text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", edit), nil))
-	if !isErr || !strings.HasPrefix(text, "The spec proposed now has 3 steps, and the customer's Free plan builds an app in one step.") {
-		t.Fatalf("an edit keeping 3 steps: %v %q", isErr, text)
+	if !isErr || !strings.HasPrefix(text, "The spec proposed now has a step 1 that needs the server (backend true), and on the customer's Pro plan") {
+		t.Fatalf("an edit keeping step 1 on the server: %v %q", isErr, text)
 	}
-	edit["steps"] = []any{map[string]any{"title": "Order bread", "description": "The bread and an order form."}}
+	edit["steps"] = []any{map[string]any{"title": "See the bread", "description": "The bread."},
+		map[string]any{"title": "Order bread", "description": "An order form.", "backend": true}}
 	if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", edit), nil)); isErr {
-		t.Fatalf("an edit to one step: %q", text)
+		t.Fatalf("an edit with step 1 the frontend alone: %q", text)
 	}
-	if sp, _ := f.st.LatestSpec(ctx, f.project.ID); len(sp.Steps) != 1 || !strings.Contains(sp.Markdown, "Bread.") {
+	if sp, _ := f.st.LatestSpec(ctx, f.project.ID); len(sp.Steps) != 2 || sp.Steps[0].Backend || !sp.Steps[1].Backend || !strings.Contains(sp.Markdown, "Bread.") {
 		t.Fatalf("spec %+v", sp)
 	}
 }

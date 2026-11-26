@@ -1,5 +1,5 @@
 // Package admin is who may use the app's admin page and its API routes. It
-// works in one of two ways, chosen by the api's env in inframan.yaml (never
+// works in one of two ways, chosen by web's env in inframan.yaml (never
 // both, never in the code or the frontend's build):
 //
 //   - A PIN, ADMIN_PIN: the admin page sends it in the header X-Admin-PIN,
@@ -146,7 +146,7 @@ func NewSignIn(staff []Staff) *Guard {
 	return g
 }
 
-// FromSettings is the guard of the api's ADMIN_PIN and ADMIN_STAFF settings:
+// FromSettings is the guard of web's ADMIN_PIN and ADMIN_STAFF settings:
 // sign-in where ADMIN_STAFF is set, else the PIN (none where neither is). It
 // refuses both set, and an ADMIN_STAFF that ParseStaff refuses.
 func FromSettings(pin, staff string) (*Guard, error) {
@@ -154,7 +154,7 @@ func FromSettings(pin, staff string) (*Guard, error) {
 		return New(pin), nil
 	}
 	if strings.TrimSpace(pin) != "" {
-		return nil, errors.New("ADMIN_PIN and ADMIN_STAFF are both set: the admin page is behind a PIN or the staff's sign-in, not both; keep one in the api's env in inframan.yaml")
+		return nil, errors.New("ADMIN_PIN and ADMIN_STAFF are both set: the admin page is behind a PIN or the staff's sign-in, not both; keep one in web's env in inframan.yaml")
 	}
 	list, err := ParseStaff(staff)
 	if err != nil {

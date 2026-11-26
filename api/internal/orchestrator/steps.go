@@ -178,10 +178,12 @@ func waitWords(d time.Duration) string {
 
 // nextBuild is the work after this build, queued as it ends: the oldest
 // change request accepted and not built, else the spec's step after the last
-// one that went live; nil when there is none, or when the last step built
-// failed for good (the steps stop there). The steps after the first are one
-// steps build where they are built in one run (stepsInOneRun), each a step
-// build of its own otherwise.
+// one that went live; nil when there is none, when the last step built
+// failed for good (the steps stop there), or when the owner's plan builds no
+// more of the spec's steps (builtSteps: a Free project's later steps wait
+// for a paid plan). The steps after the first are one steps build where they
+// are built in one run (stepsInOneRun), each a step build of its own
+// otherwise.
 func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
@@ -223,7 +225,11 @@ func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 		return nil, err
 	}
 	n := liveStep(*last)
-	if n >= len(stepsOf(sp)) {
+	built, err := w.builtSteps(ctx, sp)
+	if err != nil {
+		return nil, err
+	}
+	if n >= built {
 		return nil, nil
 	}
 	if w.stepsInOneRun(ctx) {
@@ -311,8 +317,9 @@ func (w *work) liveWords(ctx context.Context, live string) (string, error) {
 	return fmt.Sprintf("The app is live at %s.", live), nil
 }
 
-// stepInput is what the builder is asked for a step of the spec.
-func stepInput(sp store.Spec, n int) string {
+// stepInput is what the builder is asked for a step of the spec, with what
+// the step does about the app's server (need).
+func stepInput(sp store.Spec, n int, need serverNeed) string {
 	steps := stepsOf(sp)
 	if len(steps) == 0 || n < 1 || n > len(steps) {
 		return "Build the app SPEC.md describes."
@@ -323,6 +330,7 @@ func stepInput(sp store.Spec, n int) string {
 	if d := strings.TrimSpace(st.Description); d != "" {
 		b.WriteString(" " + sentence(d))
 	}
+	b.WriteString(serverLine(need))
 	if n > 1 {
 		b.WriteString(" The steps before it are built and live: extend what is there.")
 	}

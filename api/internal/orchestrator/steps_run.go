@@ -328,9 +328,12 @@ func newPullRequest(run inframan.Run, last int) *inframan.PullRequest {
 }
 
 // nextTask is what the steps build's run does after the task that went
-// live: a change accepted meanwhile, else the step after the last live, else
-// nothing.
-func (w *work) nextTask(ctx context.Context, total int) (store.BuildTask, string, error) {
+// live: a change accepted meanwhile, else the step after the last live,
+// where the owner's plan builds it (builtSteps), else nothing. A step that
+// needs a server the app does not have yet is not the run's: the run ends,
+// and the next build gives the app its server before its own run builds the
+// step (declareServer), so the checkout it builds on has it.
+func (w *work) nextTask(ctx context.Context, sp store.Spec) (store.BuildTask, string, error) {
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
 	case err == nil:
@@ -338,10 +341,19 @@ func (w *work) nextTask(ctx context.Context, total int) (store.BuildTask, string
 	case !errors.Is(err, store.ErrNotFound):
 		return "", "", err
 	}
-	if w.b.LiveThrough < total {
-		return store.TaskStep, "", nil
+	built, err := w.builtSteps(ctx, sp)
+	if err != nil || w.b.LiveThrough >= built {
+		return "", "", err
 	}
-	return "", "", nil
+	wanted, err := w.serverWanted(ctx, sp, w.b.LiveThrough+1)
+	if err != nil {
+		return "", "", err
+	}
+	if wanted {
+		return "", "", w.eventOnce(ctx, fmt.Sprintf("%s needs the app's server: RAK gives the app one before a new run builds it.",
+			w.stepWords(sp, w.b.LiveThrough+1)))
+	}
+	return store.TaskStep, "", nil
 }
 
 // taskLive records the steps build's task live, its release out and the
@@ -378,7 +390,7 @@ func (w *work) taskLive(ctx context.Context) error {
 		}
 		logged = upperFirst(name) + ", is live at " + live + "."
 	}
-	next, changeID, err := w.nextTask(ctx, total)
+	next, changeID, err := w.nextTask(ctx, sp)
 	if err != nil {
 		return err
 	}

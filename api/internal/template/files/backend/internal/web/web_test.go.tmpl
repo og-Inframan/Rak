@@ -1,0 +1,169 @@
+package web
+
+import (
+	"bytes"
+	"compress/gzip"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+// A build as Vite writes it: the page, its hashed files, and one of public/.
+var built = fstest.MapFS{
+	"index.html":               {Data: []byte("<!doctype html><title>Shop</title><div id=\"root\"></div>")},
+	"assets/index-Ab12Cd.js":   {Data: []byte(strings.Repeat("console.log('the app');\n", 200))},
+	"assets/index-Ef34Gh.css":  {Data: []byte("body{margin:0}")},
+	"favicon.svg":              {Data: []byte("<svg xmlns=\"http://www.w3.org/2000/svg\"/>")},
+	".keep":                    {Data: []byte("a placeholder")},
+	"menu/index.html":          {Data: []byte("<!doctype html><title>Menu</title>")},
+	".well-known/security.txt": {Data: []byte("Contact: x")},
+}
+
+func ask(t *testing.T, h http.Handler, method, path string, header map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(method, path, nil)
+	for k, v := range header {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestThePageIsServedAndAskedAgainEachTime(t *testing.T) {
+	h := Pages(built)
+	for _, path := range []string{"/", "/index.html"} {
+		w := ask(t, h, http.MethodGet, path, nil)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<title>Shop</title>") {
+			t.Fatalf("%s answered %d %q", path, w.Code, w.Body)
+		}
+		if w.Header().Get("Cache-Control") != cachePage || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+			t.Errorf("%s: %v", path, w.Header())
+		}
+	}
+}
+
+func TestAnyOtherPathIsTheAppsOwn(t *testing.T) {
+	h := Pages(built)
+	for _, path := range []string{"/orders", "/admin/orders/12", "/a/../b", "/.keep", "/assets/../.keep"} {
+		w := ask(t, h, http.MethodGet, path, nil)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "<title>Shop</title>") {
+			t.Errorf("%s answered %d %q, not the app's page", path, w.Code, w.Body)
+		}
+	}
+	if w := ask(t, h, http.MethodGet, "/.well-known/security.txt", nil); w.Body.String() != "Contact: x" {
+		t.Errorf("a file of .well-known answered %q", w.Body)
+	}
+	// A folder of the build with a page of its own is that page.
+	if w := ask(t, h, http.MethodGet, "/menu", nil); !strings.Contains(w.Body.String(), "<title>Menu</title>") {
+		t.Errorf("/menu answered %q", w.Body)
+	}
+}
+
+func TestBuiltFilesAreKeptAYearAndNeverThePage(t *testing.T) {
+	h := Pages(built)
+	w := ask(t, h, http.MethodGet, "/assets/index-Ef34Gh.css", nil)
+	if w.Code != http.StatusOK || w.Body.String() != "body{margin:0}" || w.Header().Get("Cache-Control") != cacheBuilt ||
+		!strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") {
+		t.Fatalf("the css answered %d %q %v", w.Code, w.Body, w.Header())
+	}
+	if w := ask(t, h, http.MethodGet, "/assets/index-gone.js", nil); w.Code != http.StatusNotFound {
+		t.Errorf("a built file that is not there answered %d", w.Code)
+	}
+}
+
+func TestAFileIsGzippedWhereTheBrowserTakesIt(t *testing.T) {
+	h := Pages(built)
+	w := ask(t, h, http.MethodGet, "/assets/index-Ab12Cd.js", map[string]string{"Accept-Encoding": "br, gzip"})
+	if w.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(w.Header().Get("Vary"), "Accept-Encoding") {
+		t.Fatalf("the script was sent as %v", w.Header())
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(w.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := io.ReadAll(zr)
+	if string(plain) != string(built["assets/index-Ab12Cd.js"].Data) {
+		t.Error("the gzipped script is not the script")
+	}
+	for _, accept := range []string{"", "br", "gzip;q=0"} {
+		w := ask(t, h, http.MethodGet, "/assets/index-Ab12Cd.js", map[string]string{"Accept-Encoding": accept})
+		if w.Header().Get("Content-Encoding") != "" || w.Body.Len() != len(built["assets/index-Ab12Cd.js"].Data) {
+			t.Errorf("Accept-Encoding %q: sent as %v", accept, w.Header())
+		}
+	}
+	// A small file is sent as it is.
+	if w := ask(t, h, http.MethodGet, "/favicon.svg", map[string]string{"Accept-Encoding": "gzip"}); w.Header().Get("Content-Encoding") != "" {
+		t.Error("a small file was gzipped")
+	}
+}
+
+func TestAFileTheBrowserHasIsNotSentAgain(t *testing.T) {
+	h := Pages(built)
+	first := ask(t, h, http.MethodGet, "/", nil)
+	etag := first.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("no ETag")
+	}
+	if w := ask(t, h, http.MethodGet, "/", map[string]string{"If-None-Match": etag}); w.Code != http.StatusNotModified || w.Body.Len() != 0 {
+		t.Errorf("the page it has answered %d", w.Code)
+	}
+}
+
+func TestOnlyGetAndHeadAreServed(t *testing.T) {
+	h := Pages(built)
+	if w := ask(t, h, http.MethodHead, "/", nil); w.Code != http.StatusOK || w.Body.Len() != 0 || w.Header().Get("Content-Length") == "" {
+		t.Errorf("HEAD answered %d with %d bytes", w.Code, w.Body.Len())
+	}
+	if w := ask(t, h, http.MethodPost, "/orders", nil); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET, HEAD" {
+		t.Errorf("POST answered %d", w.Code)
+	}
+}
+
+func TestAServerBuiltWithoutThePagesSaysSo(t *testing.T) {
+	h := Pages(fstest.MapFS{".keep": {Data: []byte("x")}})
+	if w := ask(t, h, http.MethodGet, "/", nil); w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "Dockerfile") {
+		t.Errorf("answered %d %q", w.Code, w.Body)
+	}
+	// The repository's own placeholder is all the binary holds before the
+	// frontend is built into it.
+	if _, err := Site().Open(".keep"); err != nil {
+		t.Errorf("the placeholder is not embedded: %v", err)
+	}
+}
+
+func TestEveryAnswerCarriesThePagesHeaders(t *testing.T) {
+	h := Headers(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) }), "https://kit.example/", "https://rak.example")
+	w := ask(t, h, http.MethodGet, "/api/anything", nil)
+	csp := w.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "font-src 'self' https://fonts.gstatic.com",
+		"img-src 'self' data: blob: https://images.unsplash.com https://lh3.googleusercontent.com https://kit.example;",
+		"connect-src 'self' https://kit.example;", "frame-ancestors https://rak.example;"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("the policy %q does not say %q", csp, want)
+		}
+	}
+	for k, v := range map[string]string{"X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin",
+		// frame-ancestors says who may frame the pages: RAK alone.
+		"X-Frame-Options": ""} {
+		if w.Header().Get(k) != v {
+			t.Errorf("%s is %q", k, w.Header().Get(k))
+		}
+	}
+	if p := Policy("", ""); strings.Contains(p, "  ") || !strings.Contains(p, "connect-src 'self';") || !strings.Contains(p, "frame-ancestors 'none';") {
+		t.Errorf("the policy with no kit and no RAK is %q", p)
+	}
+	if !strings.HasPrefix(RAKOrigin, "https://") {
+		t.Errorf("RAK's origin is %q", RAKOrigin)
+	}
+}
+
+func TestHealthzAnswersOK(t *testing.T) {
+	w := ask(t, http.HandlerFunc(Healthz), http.MethodGet, "/healthz", nil)
+	if w.Code != http.StatusOK || w.Body.String() != "ok" {
+		t.Errorf("answered %d %q", w.Code, w.Body)
+	}
+}

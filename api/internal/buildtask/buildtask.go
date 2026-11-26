@@ -53,6 +53,24 @@ type Answer struct {
 // MaxError is the most of a release's failure a fix task quotes.
 const MaxError = 6000
 
+// What a step is told of the app's server (docs/plans/live-build.md): the
+// app is one service, web, its pages alone until a step needs the server,
+// which RAK declares in inframan.yaml before that step is built.
+const (
+	// ServerLine is a step that needs the server, which the app has.
+	ServerLine = "It needs the app's server, which the app has (web is one server, as inframan.yaml says): build its data in " +
+		"the backend, backend/, with the database in DATABASE_URL, and its pages in the frontend."
+	// FrontendLine is a step that needs no server: the frontend's alone, so
+	// its run never builds or tests the backend.
+	FrontendLine = "It is the frontend alone: it needs no server, so build it in frontend/, and leave backend/ as it is, " +
+		"never building or testing it."
+	// NoServerLine is a step that needs the server on a plan that gives the
+	// app none yet: it is built as the frontend alone.
+	NoServerLine = "The app's plan gives it no server yet, so build this step in the frontend alone and save nothing: where it " +
+		"would save something (a booking, an order, a form), let visitors reach the business another way for now, by a call " +
+		"or a WhatsApp link. " + FrontendLine
+)
+
 func clean(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func sentence(s string) string {
@@ -76,6 +94,11 @@ func Step(sp store.Spec, n int) Answer {
 	fmt.Fprintf(&b, "Build step %d of %d: %s", n, len(steps), sentence(a.Title))
 	if d := clean(a.Description); d != "" {
 		b.WriteString(" " + sentence(d))
+	}
+	if st.Backend {
+		// A steps run builds a step that needs the server only once the app
+		// has it: RAK ends the run before one that would not.
+		b.WriteString(" " + ServerLine)
 	}
 	switch {
 	case n == 2:

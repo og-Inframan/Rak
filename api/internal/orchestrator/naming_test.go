@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/og-inframan/rak/api/internal/githubapp"
-	"github.com/og-inframan/rak/api/internal/kit"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -72,8 +71,7 @@ func TestAProjectIsNamedFromItsPlanBeforeItsRepositoryIsMade(t *testing.T) {
 		t.Fatalf("repositories %v", got)
 	}
 	yaml := e.gh.file("rak-apps/snip-shine", "inframan.yaml")
-	for _, want := range []string{"  snip-shine:\n", "  snip-shine-builder:\n", "API_URL: service/snip-shine/api",
-		`RAK_KIT_KEY: "` + kit.AppKey([]byte(testKitSecret), "snip-shine") + `"`} {
+	for _, want := range []string{"  snip-shine:\n", "  snip-shine-builder:\n", "builder-snip-shine:", "steps-snip-shine:"} {
 		if !strings.Contains(yaml, want) {
 			t.Errorf("the repository's inframan.yaml does not say %q", want)
 		}

@@ -121,8 +121,13 @@ func runEnding(r inframan.Run) string {
 	return "it failed"
 }
 
-// startRun starts the build's run, or finds the one it started already.
+// startRun starts the build's run, or finds the one it started already: the
+// app given its server first, where the step needs one it does not have
+// (declareServer), so the run's checkout has it.
 func (w *work) startRun(ctx context.Context) error {
+	if err := w.declareServer(ctx); err != nil {
+		return err
+	}
 	input, err := w.runInput(ctx)
 	if err != nil {
 		return err
@@ -237,7 +242,9 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		input = stepInput(sp, stepOf(w.b))
+		if input, err = w.stepInputFor(ctx, sp, stepOf(w.b)); err != nil {
+			return "", err
+		}
 	}
 	if w.b.Attempt > 1 {
 		events, err := w.e.store.BuildEvents(ctx, w.b.ID, 0)

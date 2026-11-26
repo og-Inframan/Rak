@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -263,6 +264,15 @@ func (w *work) liveNotice(ctx context.Context, live string, next *store.Build) (
 		case steps > 1 && step < steps:
 			d.card.Event = store.NoticeLive
 			d.said = fmt.Sprintf("Step %d of %d, %s, is live: %s.", step, steps, title, live)
+			if next == nil {
+				// The last step the owner's plan builds: the rest wait for a
+				// plan that builds them, and nothing says one comes next.
+				waits, err := w.stepsWaitWords(ctx, step, steps)
+				if err != nil {
+					return nil, err
+				}
+				d.said = strings.TrimSpace(d.said + " " + waits)
+			}
 		case steps > 1:
 			d.card.Event = store.NoticeAllLive
 			d.said = fmt.Sprintf("All %d steps are live: %s.", steps, live)
@@ -338,4 +348,37 @@ func (w *work) notify(ctx context.Context, d *noticeDraft) {
 	if _, _, err := w.e.store.AddNotice(ctx, *n); err != nil {
 		w.e.cfg.Log.Error("orchestrator: tell the customer the build ended", "build", w.b.ID, "err", err)
 	}
+}
+
+// stepsWaitWords is what a notice says of a spec's steps after step, where
+// the owner's plan builds no more of them: "Your Free plan builds step 1:
+// steps 2 to 4 wait for Pro." It is "" where the plan builds them.
+func (w *work) stepsWaitWords(ctx context.Context, step, steps int) (string, error) {
+	plan, err := w.plan(ctx)
+	if err != nil {
+		return "", err
+	}
+	if plan.MaxSteps <= 0 || plan.MaxSteps > step {
+		return "", nil
+	}
+	rest := fmt.Sprintf("steps %d to %d wait", step+1, steps)
+	if step+1 == steps {
+		rest = fmt.Sprintf("step %d waits", steps)
+	}
+	built := fmt.Sprintf("step %d", step)
+	if step > 1 {
+		built = fmt.Sprintf("steps 1 to %d", step)
+	}
+	return fmt.Sprintf("Your %s plan builds %s: %s for %s.", plan.Name, built, rest, plansBuilding(steps)), nil
+}
+
+// plansBuilding is the plan that builds a spec of steps steps, the cheapest
+// of them: "Pro".
+func plansBuilding(steps int) string {
+	for _, p := range plans.All() {
+		if p.MaxSteps >= steps {
+			return p.Name
+		}
+	}
+	return "a paid plan"
 }

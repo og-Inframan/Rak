@@ -656,14 +656,16 @@ func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message 
 }
 
 // templateVars are what a new repository's template is filled with: RAK
-// Kit's address and the app's key there.
+// Kit's address and the app's key there, and RAK's own origin, which may
+// frame the app's pages.
 func (w *work) templateVars() (template.Vars, error) {
 	if len(w.e.cfg.KitKeySecret) == 0 {
 		return nil, fail("RAK cannot make the app's key for RAK Kit: the secret it is made from is not set.")
 	}
 	return template.Vars{
-		template.VarKitURL: w.e.cfg.KitURL,
-		template.VarKitKey: kit.AppKey(w.e.cfg.KitKeySecret, w.p.Slug),
+		template.VarKitURL:    w.e.cfg.KitURL,
+		template.VarKitKey:    kit.AppKey(w.e.cfg.KitKeySecret, w.p.Slug),
+		template.VarRAKOrigin: w.e.cfg.RAKOrigin,
 	}, nil
 }
 
@@ -1239,11 +1241,29 @@ func webHost(app inframan.Application) string {
 	return ""
 }
 
+// smokePaths are what the smoke stage asks the app: its page, and where it
+// has a server (an api, as a project made before has, or web as one), its
+// API's health.
+func (w *work) smokePaths(ctx context.Context, app inframan.Application) ([]string, error) {
+	has := hasAPI(app)
+	if !has {
+		var err error
+		if has, err = w.hasServer(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if has {
+		return []string{"/", "/api/health"}, nil
+	}
+	return []string{"/"}, nil
+}
+
 func (w *work) smoke(ctx context.Context) error {
 	start, err := w.stageStart(ctx, w.stageEntry("Checking that the app answers."))
 	if err != nil {
 		return err
 	}
+	var paths []string
 	failed := 0
 	why := "its web service still had no address"
 	for {
@@ -1258,8 +1278,13 @@ func (w *work) smoke(ctx context.Context) error {
 		default:
 			failed = 0
 			if host := webHost(app); host != "" {
+				if paths == nil {
+					if paths, err = w.smokePaths(ctx, app); err != nil {
+						return err
+					}
+				}
 				ok := true
-				for _, path := range []string{"/", "/api/health"} {
+				for _, path := range paths {
 					if good, said := w.ask(ctx, host, path); !good {
 						ok, why = false, said
 						break

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/mail"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -77,6 +78,12 @@ type Config struct {
 	// KnativeReady says Prod runs Knative (RAK_KNATIVE_READY, false): until
 	// then a plan's scale-to-zero hosting is given as always on.
 	KnativeReady bool
+	// FreeDBInstall is the Postgres install every Free app's server shares,
+	// each app with a database and a login of its own
+	// (RAK_FREE_DB_INSTALL, its name on Prod; docs/plans/live-build.md).
+	// Empty, a Free app is the frontend alone: no server and no database,
+	// so nothing shares a database before that isolation is there.
+	FreeDBInstall string
 	// AdminEmails may use /api/admin (RAK_ADMIN_EMAILS, a comma between
 	// each).
 	AdminEmails []string
@@ -203,6 +210,9 @@ func (c Config) GoogleEnabled() bool { return c.GoogleClientID != "" }
 // EngineReady says whether the orchestrator has what it needs.
 func (c Config) EngineReady() bool { return len(c.EngineProblems) == 0 }
 
+// DefaultPublicURL is RAK's own address on Prod (RAK_PUBLIC_URL there).
+const DefaultPublicURL = "https://rak.inframan.live"
+
 // DefaultKitPublicURL is RAK Kit's address on Prod: its service's automatic
 // address there.
 const DefaultKitPublicURL = "https://kit-rak.prod-f498af8b.alpha.inframan.live"
@@ -236,6 +246,7 @@ func LoadAPI(getenv Getenv) (Config, error) {
 
 		PlannerLiteURL:    r.url("PLANNER_LITE_URL", false, false),
 		KnativeReady:      r.boolean("RAK_KNATIVE_READY"),
+		FreeDBInstall:     r.install("RAK_FREE_DB_INSTALL"),
 		AdminEmails:       r.list("RAK_ADMIN_EMAILS"),
 		FreeDayCapPaise:   r.rupees("RAK_FREE_DAY_CAP_RUPEES", DefaultFreeDayCapRupees),
 		FreeMonthCapPaise: r.rupees("RAK_FREE_MONTH_CAP_RUPEES", DefaultFreeMonthCapRupees),
@@ -526,6 +537,20 @@ func (r *reader) duration(name string, def time.Duration) time.Duration {
 }
 
 // list reads values with a comma between each, each trimmed, none empty.
+// installName is an app store install's name: a DNS label.
+var installName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// install is the name of an app store install on the infrastructure, ""
+// where it is not set.
+func (r *reader) install(name string) string {
+	v := strings.TrimSpace(r.get(name))
+	if v != "" && !installName.MatchString(v) {
+		r.fail(fmt.Sprintf("%s is %q: it must be an install's name, lower-case letters, digits and hyphens", name, v))
+		return ""
+	}
+	return v
+}
+
 func (r *reader) list(name string) []string {
 	var out []string
 	for _, v := range strings.Split(r.get(name), ",") {

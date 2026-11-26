@@ -14,7 +14,8 @@ applications:
     namespace: __APP__     # immutable — managed by Inframan, do not edit
 
     services:
-      # The app's web pages (frontend/), at its public HTTPS address.
+      # The app, at its public HTTPS address: its pages (frontend/), and
+      # once it is one server the backend too.
       web:
         type: web
         path: frontend
@@ -146,8 +147,10 @@ applications:
               backend serving /api/, /healthz and the frontend's build, with RAK
               Kit's settings and a DATABASE_URL in its env. Then build the step's
               data in the backend and its pages in the frontend.
-            - DATABASE_URL is the app's own database: use it and nothing else, no
-              other database and no connection string of your own.
+            - DATABASE_URL is the database the app is given (on the Free plan, a
+              database of the app's own on a Postgres shared with other apps): use
+              it and nothing else, with no connection string of your own, and never
+              make, drop or change a database or a role.
 
             ## RAK Kit
 
@@ -266,9 +269,13 @@ applications:
             src/pages/Orders.test.jsx`). Before the pull request, run all of these once, and
             fix what fails:
             - frontend: `npm test` and `npm run build`;
-            - backend, once the app is one server: `go vet ./...`, `go build
+            - backend, on a step that needs the server: `go vet ./...`, `go build
               ./...` and `go test ./...`;
             - after UI changes, the detector (Design, above).
+            A step whose input says it is the frontend alone needs no server:
+            leave backend/ as it is and never build or test it (no `go vet`, `go
+            build` or `go test`); set up with `sh .rak/tc.sh setup frontend`,
+            which leaves Go out, and run only the frontend's build and tests.
             Keep every test that passes passing. There is no Docker and no database
             here: these are your check, so make them meaningful.
 
@@ -432,8 +439,10 @@ applications:
               backend serving /api/, /healthz and the frontend's build, with RAK
               Kit's settings and a DATABASE_URL in its env. Then build the step's
               data in the backend and its pages in the frontend.
-            - DATABASE_URL is the app's own database: use it and nothing else, no
-              other database and no connection string of your own.
+            - DATABASE_URL is the database the app is given (on the Free plan, a
+              database of the app's own on a Postgres shared with other apps): use
+              it and nothing else, with no connection string of your own, and never
+              make, drop or change a database or a role.
 
             ## RAK Kit
 
@@ -536,9 +545,13 @@ applications:
             src/pages/Orders.test.jsx`). Before each pull request, run all of these once, and
             fix what fails:
             - frontend: `npm test` and `npm run build`;
-            - backend, once the app is one server: `go vet ./...`, `go build
+            - backend, on a step that needs the server: `go vet ./...`, `go build
               ./...` and `go test ./...`;
             - after UI changes, the detector (Design, above).
+            A step whose input says it is the frontend alone needs no server:
+            leave backend/ as it is and never build or test it (no `go vet`, `go
+            build` or `go test`); set up with `sh .rak/tc.sh setup frontend`,
+            which leaves Go out, and run only the frontend's build and tests.
             Keep every test that passes passing. There is no Docker and no database
             here: these are your check, so make them meaningful.
 
