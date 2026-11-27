@@ -79,8 +79,16 @@ var (
 	// The full builders are the template's own, which
 	// TestTheFullShapeIsTheTemplates holds these to. A project made before
 	// the steps agent has one builder, named builder, which builds every
-	// step: in the full shape it is the first builder.
-	fullFirst = agentShape{model: "anthropic/claude-opus-5-5", effort: "medium", budget: fields("run", `"$8"`, "month", `"$40"`)}
+	// step: in the full shape it is the first builder. Both are Sonnet:
+	// RAK keeps Opus for UI design, the designer's
+	// (docs/plans/opus-for-designs.md).
+	//
+	// The plan sync knows a repository's shape by its name alone
+	// (plans.Shape.String), which says nothing of these: a release that
+	// changes them clears the applied shape of the projects in theirs, as
+	// migration 0015 did for the full shape, so the plan sync writes each
+	// project's inframan.yaml again.
+	fullFirst = agentShape{model: "anthropic/claude-sonnet-5-5", effort: "medium", budget: fields("run", `"$8"`, "month", `"$40"`)}
 	fullSteps = agentShape{model: "anthropic/claude-sonnet-5-5", effort: "medium", budget: fields("run", `"$20"`, "month", `"$40"`)}
 	// The light builders are both DeepSeek's flash model, through Prod's
 	// OpenRouter connection, held to a run's budget. It has no effort: an

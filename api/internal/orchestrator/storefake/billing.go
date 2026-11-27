@@ -387,7 +387,7 @@ func (s *Store) SetConversationPlanner(_ context.Context, conversationID, planne
 	if !ok {
 		return store.ErrNotFound
 	}
-	if planner != store.PlannerFull && planner != store.PlannerLite {
+	if !store.KnownPlanner(planner) {
 		return fmt.Errorf("store: no planner %q", planner)
 	}
 	c.Planner = planner

@@ -273,3 +273,43 @@ func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
 		t.Fatalf("again: %d %v", n, err)
 	}
 }
+
+// A Pro project last written with its first builder on Opus, its applied
+// shape cleared (migration 0015), is written again by the plan sync's next
+// look with the real ApplyShape: its first builder goes onto Sonnet, as its
+// steps builder is, and nothing else of the file changes
+// (docs/plans/opus-for-designs.md).
+func TestThePlanSyncPutsAProProjectsFirstBuilderOnSonnet(t *testing.T) {
+	e := newBareEnv(t)
+	ctx := context.Background()
+	pro := e.repoProject("Bakery", plans.Pro, "", "")
+	files, err := template.RenderShape(pro.Slug, template.Vars{template.VarKitURL: "https://kit.example",
+		template.VarKitKey: "rkp_" + pro.Slug + "_key", template.VarRAKOrigin: "https://rak.example"}, template.FullShape)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sonnet := "          model: anthropic/claude-sonnet-5-5\n"
+	opus := "          model: anthropic/claude-opus-5-5\n"
+	now := string(files["inframan.yaml"])
+	if strings.Count(now, sonnet) != 2 || strings.Contains(now, opus) {
+		t.Fatalf("the template's builders are not both Sonnet:\n%s", now)
+	}
+	// As a Pro project's repository was written before: step 1 on Opus.
+	before := strings.Replace(now, sonnet, opus, 1)
+	if _, err := e.gh.PutFiles(ctx, pro.RepoFullName, "main", map[string][]byte{"inframan.yaml": []byte(before)}, "RAK: the template"); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := e.engine("w1").SyncShapes(ctx); err != nil || n != 1 {
+		t.Fatalf("took %d, %v", n, err)
+	}
+	if got := e.gh.file(pro.RepoFullName, "inframan.yaml"); got != now {
+		t.Fatalf("the file is not the template's in the full shape:\n%s", got)
+	}
+	if got := e.appliedShape(pro.ID); got != "full/always_on" {
+		t.Fatalf("the shape %q", got)
+	}
+	if n, err := e.engine("w1").SyncShapes(ctx); err != nil || n != 0 {
+		t.Fatalf("again: %d %v", n, err)
+	}
+}

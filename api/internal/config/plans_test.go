@@ -15,8 +15,8 @@ func TestThePlansSettingsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.PlannerLiteURL != "" || c.KnativeReady || len(c.AdminEmails) != 0 || c.FreeDBInstall != "" {
-		t.Fatalf("unset: %q %v %v %q", c.PlannerLiteURL, c.KnativeReady, c.AdminEmails, c.FreeDBInstall)
+	if c.PlannerLiteURL != "" || c.DesignerURL != "" || c.KnativeReady || len(c.AdminEmails) != 0 || c.FreeDBInstall != "" {
+		t.Fatalf("unset: %q %q %v %v %q", c.PlannerLiteURL, c.DesignerURL, c.KnativeReady, c.AdminEmails, c.FreeDBInstall)
 	}
 	if c.FreeDayCapPaise != 500_00 || c.FreeMonthCapPaise != 10_000_00 {
 		t.Fatalf("Free's caps %d %d", c.FreeDayCapPaise, c.FreeMonthCapPaise)
@@ -32,6 +32,7 @@ func TestThePlansSettingsDefaults(t *testing.T) {
 func TestThePlansSettings(t *testing.T) {
 	m := apiEnv()
 	m["PLANNER_LITE_URL"] = "http://planner-lite-v1-00001.rak.svc.cluster.local/"
+	m["DESIGNER_URL"] = "http://designer-v1-00001.rak.svc.cluster.local/"
 	m["RAK_KNATIVE_READY"] = "true"
 	m["RAK_FREE_DB_INSTALL"] = " rak-free-apps "
 	m["RAK_ADMIN_EMAILS"] = " ana@rak.example, ,ravi@rak.example "
@@ -50,6 +51,9 @@ func TestThePlansSettings(t *testing.T) {
 	}
 	if c.PlannerLiteURL != "http://planner-lite-v1-00001.rak.svc.cluster.local" || !c.KnativeReady || c.FreeDBInstall != "rak-free-apps" {
 		t.Fatalf("%q %v %q", c.PlannerLiteURL, c.KnativeReady, c.FreeDBInstall)
+	}
+	if c.DesignerURL != "http://designer-v1-00001.rak.svc.cluster.local" {
+		t.Fatalf("the designer %q", c.DesignerURL)
 	}
 	if strings.Join(c.AdminEmails, "|") != "ana@rak.example|ravi@rak.example" {
 		t.Fatalf("admins %q", c.AdminEmails)
@@ -71,6 +75,7 @@ func TestWhatStopsTheAPIInThePlansSettings(t *testing.T) {
 		says string
 	}{
 		"a lite planner of nowhere":  {map[string]string{"PLANNER_LITE_URL": "planner-lite:8080"}, "PLANNER_LITE_URL is"},
+		"a designer of nowhere":      {map[string]string{"DESIGNER_URL": "designer:8080"}, "DESIGNER_URL is"},
 		"knative of maybe":           {map[string]string{"RAK_KNATIVE_READY": "maybe"}, "RAK_KNATIVE_READY is \"maybe\": it must be true or false"},
 		"a shared database of words": {map[string]string{"RAK_FREE_DB_INSTALL": "Free Apps"}, "RAK_FREE_DB_INSTALL is \"Free Apps\": it must be an install's name"},
 		"a cap below nothing":        {map[string]string{"RAK_FREE_DAY_CAP_RUPEES": "-1"}, "RAK_FREE_DAY_CAP_RUPEES is \"-1\": it must be a whole number, 0 or more"},

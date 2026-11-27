@@ -175,7 +175,8 @@ type Billing interface {
 	DeleteTestNumber(ctx context.Context, projectID, phone string) error
 
 	// SetConversationPlanner records which planner a conversation is with:
-	// "full" or "lite". A conversation made before plans reads "full".
+	// "full", "lite" or "design". A conversation made before plans reads
+	// "full".
 	SetConversationPlanner(ctx context.Context, conversationID, planner string) error
 }
 
@@ -183,4 +184,12 @@ type Billing interface {
 const (
 	PlannerFull = "full"
 	PlannerLite = "lite"
+	// PlannerDesign is the designer: a design turn's conversation (the
+	// customer's palette choice), on Opus, which RAK keeps for UI design.
+	PlannerDesign = "design"
 )
+
+// KnownPlanner says a conversation can be with planner.
+func KnownPlanner(planner string) bool {
+	return planner == PlannerFull || planner == PlannerLite || planner == PlannerDesign
+}

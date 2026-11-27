@@ -670,7 +670,7 @@ func (p *Postgres) DeleteTestNumber(ctx context.Context, projectID, phone string
 // ---- Conversations ----
 
 func (p *Postgres) SetConversationPlanner(ctx context.Context, conversationID, planner string) error {
-	if planner != PlannerFull && planner != PlannerLite {
+	if !KnownPlanner(planner) {
 		return fmt.Errorf("store: no planner %q", planner)
 	}
 	if conversationID == "" {

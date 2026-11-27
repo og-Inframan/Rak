@@ -134,7 +134,10 @@ type rig struct {
 	planner *fakePlanner
 	// lite is the light planner, where the rig has one (options.lite).
 	lite *fakePlanner
-	srv  *httptest.Server
+	// designer is the planner of design turns, where the rig has one
+	// (options.designer).
+	designer *fakePlanner
+	srv      *httptest.Server
 	// plan is the plan each customer is put on as they sign in ("" leaves
 	// them on Free).
 	plan plans.ID
@@ -153,9 +156,11 @@ type options struct {
 	plan plans.ID
 	// lite gives the rig a light planner (Config.LitePlanner).
 	lite bool
-	// fullDesigns sends a light plan's design turn to the full planner
-	// (Config.FullDesignsForLite).
+	// fullDesigns sends a light plan's design turn to the designer, or the
+	// full planner where the rig has none (Config.FullDesignsForLite).
 	fullDesigns bool
+	// designer gives the rig a designer (Config.Designer).
+	designer bool
 	// freeDayCapPaise and freeMonthCapPaise are RAK's caps on Free work.
 	freeDayCapPaise   int64
 	freeMonthCapPaise int64
@@ -185,6 +190,11 @@ func newRig(t *testing.T, o options) *rig {
 		lite = &fakePlanner{prefix: "LITE"}
 		cfg.LitePlanner = lite
 	}
+	var designer *fakePlanner
+	if o.designer {
+		designer = &fakePlanner{prefix: "DESIGN"}
+		cfg.Designer = designer
+	}
 	var pro *previews.Runner
 	var proPlanner *fakePlanner
 	if o.previews != nil {
@@ -197,8 +207,8 @@ func newRig(t *testing.T, o options) *rig {
 	h := New(cfg, st, pl, au)
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
-	return &rig{t: t, store: st, pg: pg, planner: pl, lite: lite, srv: srv, plan: o.plan, previews: pro,
-		previewPlanner: proPlanner}
+	return &rig{t: t, store: st, pg: pg, planner: pl, lite: lite, designer: designer, srv: srv, plan: o.plan,
+		previews: pro, previewPlanner: proPlanner}
 }
 
 // customer is a signed-in browser.
