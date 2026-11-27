@@ -22,6 +22,9 @@ services:
   # under a lease.
   api:
     type: web
+    # Recreate: a release stops the old pods before the new start, so a
+    # release never holds two sets of pods on Prod's small nodes.
+    rollout_strategy: recreate
     path: api
     port: 8080
     scaling: {type: "off", min_replicas: 2}
@@ -128,6 +131,9 @@ services:
   # agent's MCP server is a deploy dependency: api ⇄ planner would be a cycle.
   mcp:
     type: web
+    # Recreate: a release stops the old pods before the new start, so a
+    # release never holds two sets of pods on Prod's small nodes.
+    rollout_strategy: recreate
     path: api
     port: 8080
     start_command: exec /app/mcp
@@ -151,6 +157,9 @@ services:
   # count in together.
   kit:
     type: web
+    # Recreate: a release stops the old pods before the new start, so a
+    # release never holds two sets of pods on Prod's small nodes.
+    rollout_strategy: recreate
     path: api
     port: 8080
     start_command: exec /app/kit
@@ -231,6 +240,8 @@ services:
     # would answer conversation_not_found to half of a conversation's later
     # messages. Two once Prod runs zero trust.
     scaling: {type: "off", min_replicas: 1}
+    # They use about 320Mi; the runtime's default request is 640Mi.
+    resources: {memory_request: "384Mi", memory_limit: "1Gi"}
 
   # RAK's planner for the plans with the light agents (Free and Go Live):
   # planner/AGENT-lite.md on DeepSeek's flash model, the light builders' own
@@ -265,6 +276,8 @@ services:
         messages: 200
     # One replica, as the planner's.
     scaling: {type: "off", min_replicas: 1}
+    # They use about 320Mi; the runtime's default request is 640Mi.
+    resources: {memory_request: "384Mi", memory_limit: "1Gi"}
 
   # RAK's own builder (builder/AGENT.md): an on-demand agent that changes
   # this repository. A person runs it from Inframan's console with an input
@@ -300,6 +313,9 @@ services:
   # api unchanged.
   web:
     type: web
+    # Recreate: a release stops the old pods before the new start, so a
+    # release never holds two sets of pods on Prod's small nodes.
+    rollout_strategy: recreate
     path: web
     port: 8080
     # RAK's domain; its automatic address stays, for links already shared.
