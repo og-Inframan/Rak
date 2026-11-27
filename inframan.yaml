@@ -207,7 +207,10 @@ services:
       effort: medium
       # It reads its knowledge: the design skills every app is built with
       # (Anthropic's frontend-design and Impeccable), the same files RAK
-      # commits to each app's repository.
+      # commits to each app's repository. An existing app a customer attaches
+      # to adapt is read by the api, and given it as a digest by
+      # rak_get_reference (docs/plans/adapt-existing-app.md): it reads no
+      # repository itself.
       tools: [read, grep, glob]
       knowledge:
         - path: api/internal/template/files/.rak/skills
@@ -217,7 +220,7 @@ services:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # Three designs of a home screen are about 10,000 output tokens. The
       # Pro previews' conversations (RAK_PRO_PREVIEW_PROJECTS, above) are its
@@ -265,7 +268,7 @@ services:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # A plan of one step and one design are a few thousand output tokens.
       budget: {conversation: "$0.15", day: "$5", month: "$25"}

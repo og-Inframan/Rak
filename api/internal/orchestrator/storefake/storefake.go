@@ -59,6 +59,10 @@ type Store struct {
 
 	// previews is the Pro previews (previews.go).
 	previews *previewFake
+
+	// references are the repositories attached, oldest first
+	// (references.go).
+	references []store.Reference
 }
 
 type leased struct {

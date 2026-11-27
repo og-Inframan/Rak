@@ -43,17 +43,22 @@ const (
 // has no credits left (402 out_of_credits; docs/plans/plans-and-credits.md).
 //
 // A message is one of: text, the customer's words; answers, their answers to
-// a questions card, kept as an answers reply whose words RAK writes; or
-// choose, their choice of a palette of a palettes card, which sets the spec's
+// a questions card, kept as an answers reply whose words RAK writes; choose,
+// their choice of a palette of a palettes card, which sets the spec's
 // palette, starts the app's background build (a build event where it is made
-// now), and is kept as a choice reply giving the planner the palette in full.
+// now), and is kept as a choice reply giving the planner the palette in full;
+// or reference, a public GitHub repository of an app whose features they
+// want adapted, which RAK reads before the planner is asked (a refusal of it
+// answered before the stream) and keeps, with a reference message whose
+// words RAK writes (references.go).
 func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	u, _ := auth.UserFrom(r.Context())
 	pr := projectOf(r)
 	var body struct {
-		Text    *string      `json:"text"`
-		Answers *answersBody `json:"answers"`
-		Choose  *chooseBody  `json:"choose"`
+		Text      *string        `json:"text"`
+		Answers   *answersBody   `json:"answers"`
+		Choose    *chooseBody    `json:"choose"`
+		Reference *referenceBody `json:"reference"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -64,18 +69,29 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	given := 0
-	for _, set := range []bool{body.Text != nil, body.Answers != nil, body.Choose != nil} {
+	for _, set := range []bool{body.Text != nil, body.Answers != nil, body.Choose != nil, body.Reference != nil} {
 		if set {
 			given++
 		}
 	}
 	if given > 1 {
-		writeError(w, http.StatusBadRequest, "invalid_message", "A message is one of text, answers or choose, not several.")
+		writeError(w, http.StatusBadRequest, "invalid_message", "A message is one of text, answers, choose or reference, not several.")
 		return
 	}
 	var msg store.Message
 	var spec store.Spec
+	var asked *referenceAsked
 	switch {
+	case body.Reference != nil:
+		a, why := s.checkReference(*body.Reference)
+		if why != nil {
+			why.write(w)
+			return
+		}
+		// Read once the account may send it: GitHub is asked nothing for a
+		// message refused.
+		asked = &a
+		msg = store.Message{ProjectID: pr.ID, Role: store.RoleUser, Kind: store.KindReference}
 	case body.Answers != nil:
 		m, why, err := s.answersReply(r.Context(), pr, *body.Answers)
 		if s.cardRefused(w, why, err) {
@@ -142,8 +158,23 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			s.log.Info("background build queued", "project", pr.ID, "build", b.ID)
 		}
 	}
-	msg, err = s.store.AddMessage(r.Context(), msg)
-	if err != nil {
+	if asked != nil {
+		ref, m, why, wait, err := s.readReference(r.Context(), pr, *asked)
+		switch {
+		case err != nil:
+			s.failed(w, "a repository could not be read", err)
+			return
+		case why != nil:
+			writeReferenceRefusal(w, why, wait)
+			return
+		}
+		if ref, msg, err = s.store.AttachReference(r.Context(), ref, m); err != nil {
+			s.failed(w, "a repository could not be kept", err)
+			return
+		}
+		s.log.Info("a repository attached", "project", pr.ID, "reference", ref.ID, "repo", ref.Repo, "commit", ref.Commit,
+			"stage", ref.Stage, "digest_chars", utf8.RuneCountInString(ref.Digest), "digest_cut", ref.DigestCut)
+	} else if msg, err = s.store.AddMessage(r.Context(), msg); err != nil {
 		s.failed(w, "a message could not be kept", err)
 		return
 	}

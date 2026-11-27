@@ -856,8 +856,28 @@ func (s *memStore) PublishTask(_ context.Context, buildID string, seq, pr int) e
 	if seq <= 0 || pr <= 0 {
 		return fmt.Errorf("memstore: a published task is a task's number and a pull request's")
 	}
-	if b.TaskSeq == seq {
-		b.PublishedPR, b.PublishedSeq = pr, seq
+	if b.ReportSeq() == seq {
+		b.PublishedPR, b.PublishedSeq, b.PublishedNone = pr, seq, ""
+		s.builds[buildID] = b
+	}
+	return nil
+}
+
+// PublishNone keeps the builder's word that it changed nothing for task seq,
+// and why, while that is the build's task.
+func (s *memStore) PublishNone(_ context.Context, buildID string, seq int, why string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.builds[buildID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	why = strings.TrimSpace(why)
+	if seq <= 0 || why == "" {
+		return fmt.Errorf("memstore: a report of nothing changed is a task's number and why")
+	}
+	if b.ReportSeq() == seq {
+		b.PublishedPR, b.PublishedSeq, b.PublishedNone = 0, seq, why
 		s.builds[buildID] = b
 	}
 	return nil

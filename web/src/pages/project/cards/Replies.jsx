@@ -1,3 +1,5 @@
+import Icon from '../../../components/Icon.jsx';
+import { githubLink, repoOfURL } from './AttachApp.jsx';
 import { PaletteStrip } from './palette.jsx';
 
 /**
@@ -39,6 +41,40 @@ export function ChoiceReply({ item }) {
     <div className="msg-bubble reply-choice">
       <span>{name ? `I'll take ${name}.` : 'I chose a palette.'}</span>
       {palette?.colors ? <PaletteStrip colors={palette.colors} small label={`${name ?? 'The palette'}'s colours`} /> : null}
+    </div>
+  );
+}
+
+/**
+ * The customer's message attaching an app to adapt
+ * (docs/plans/adapt-existing-app.md): the repository, linked, their note,
+ * and the commit and licence RAK read it at.
+ */
+export function ReferenceReply({ item }) {
+  const d = item.data ?? {};
+  const repo = d.repo || repoOfURL(d.url) || 'an app';
+  const link = githubLink(d.url);
+  const commit = typeof d.commit === 'string' ? d.commit.slice(0, 7) : '';
+  return (
+    <div className="msg-bubble reply-reference">
+      <span className="reply-reference-head">
+        <Icon name="paperclip" size={14} />
+        Adapt this app
+      </span>
+      {link ? (
+        <a className="reply-reference-repo" href={link} target="_blank" rel="noopener noreferrer">
+          {repo}
+        </a>
+      ) : (
+        <span className="reply-reference-repo">{repo}</span>
+      )}
+      {d.note ? <span className="reply-reference-note">{d.note}</span> : null}
+      {commit ? (
+        <span className="reply-reference-meta">
+          Read at {commit}
+          {d.license ? ` · ${d.license}` : ''}
+        </span>
+      ) : null}
     </div>
   );
 }

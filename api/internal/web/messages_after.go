@@ -10,7 +10,7 @@ import (
 // messageKinds are the kinds GET …/messages?kind= takes.
 var messageKinds = map[store.MessageKind]bool{
 	store.KindText: true, store.KindQuestions: true, store.KindPalettes: true, store.KindDesign: true,
-	store.KindAnswers: true, store.KindChoice: true, store.KindNotice: true,
+	store.KindAnswers: true, store.KindChoice: true, store.KindNotice: true, store.KindReference: true,
 }
 
 // messagesAfterOf reads GET …/messages' after and kind: after nil is the
@@ -21,7 +21,7 @@ func messagesAfterOf(w http.ResponseWriter, r *http.Request) (after *int64, kind
 	if v := q.Get("kind"); v != "" {
 		kind = store.MessageKind(v)
 		if !messageKinds[kind] {
-			writeError(w, http.StatusBadRequest, "invalid_kind", "kind is one of the messages' kinds: text, questions, palettes, design, answers, choice or notice.")
+			writeError(w, http.StatusBadRequest, "invalid_kind", "kind is one of the messages' kinds: text, questions, palettes, design, answers, choice, notice or reference.")
 			return nil, "", false
 		}
 		var zero int64

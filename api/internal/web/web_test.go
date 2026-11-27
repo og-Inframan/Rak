@@ -23,6 +23,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/planner"
 	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/previews"
+	"github.com/og-inframan/rak/api/internal/reference"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -164,6 +165,12 @@ type options struct {
 	// previews gives the rig a Pro previews' runner of this cap
 	// (Config.ProPreviews); nil gives it none.
 	previews *int
+	// references reads the repositories customers attach, projectFiles a
+	// project's own, and ownOrg is RAK's organization
+	// (references_test.go).
+	references   ReferenceReader
+	projectFiles reference.FileReader
+	ownOrg       string
 }
 
 // capOf is a cap of Pro previews, for options.previews.
@@ -179,7 +186,8 @@ func newRig(t *testing.T, o options) *rig {
 	pl := &fakePlanner{}
 	cfg := Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
 		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise,
-		Notify: o.notify, FullDesignsForLite: o.fullDesigns}
+		Notify: o.notify, FullDesignsForLite: o.fullDesigns, References: o.references, ProjectFiles: o.projectFiles,
+		OwnGitHubOrg: o.ownOrg}
 	var lite *fakePlanner
 	if o.lite {
 		lite = &fakePlanner{prefix: "LITE"}
