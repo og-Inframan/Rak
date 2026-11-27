@@ -306,8 +306,10 @@ services:
       budget: {run: "$30", month: "$60"}
       timeout_minutes: 60               # Inframan's most for a run
       max_turns: 400
-    # A Go build and its tests, as the template's builders run them.
-    resources: {cpu_request: "500m", memory_request: "1Gi", memory_limit: "3Gi"}
+    # A Go build and its tests, as the template's builders run them. CPU is
+    # requested low (no limit): Prod's nodes have idle CPU but little left
+    # unrequested, and a run's pod must be placed to start.
+    resources: {cpu_request: "100m", memory_request: "1Gi", memory_limit: "3Gi"}
 
   # RAK's web app (rak/web): React behind nginx, which proxies /api/ to the
   # api unchanged.
