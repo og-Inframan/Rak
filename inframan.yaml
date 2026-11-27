@@ -100,7 +100,7 @@ services:
       # RAK_SMTP_FROM the one emails come from ("" is the username's).
       RAK_SMTP_HOST: smtp.gmail.com
       RAK_SMTP_PORT: "587"
-      RAK_SMTP_USERNAME: ""
+      RAK_SMTP_USERNAME: rak.notification@gmail.com
       RAK_SMTP_FROM: ""
       RAK_SMTP_FROM_NAME: RAK
     connections:
@@ -111,10 +111,10 @@ services:
       RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
       RAK_SESSION_SECRET: rak-session-secret
-      # The Gmail app password RAK's emails are sent with: keep it as the
-      # infrastructure secret rak-smtp-app-password, then uncomment (a release
-      # naming a secret Prod does not hold fails).
-      # RAK_SMTP_PASSWORD: rak-smtp-app-password
+      # The Gmail app password RAK's emails are sent with, the infrastructure
+      # secret RAK_SMTP_PASSWORD (a release naming a secret Prod does not
+      # hold fails).
+      RAK_SMTP_PASSWORD: RAK_SMTP_PASSWORD
       # The private key RAK signs its pings with (make it with
       # `cd api && GOWORK=off go run ./cmd/vapid-keygen -private`, keep it as
       # the infrastructure secret rak-vapid-private-key, then uncomment).
