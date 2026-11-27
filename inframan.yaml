@@ -27,7 +27,7 @@ services:
     rollout_strategy: recreate
     path: api
     port: 8080
-    scaling: {type: "off", min_replicas: 2}
+    scaling: {type: "off", min_replicas: 1}
     resources: {cpu_request: "20m", memory_request: "64Mi", cpu_limit: "500m", memory_limit: "256Mi"}
     network:
       readiness_probe: {path: /readyz}   # ready once its database is open
@@ -137,7 +137,7 @@ services:
     path: api
     port: 8080
     start_command: exec /app/mcp
-    scaling: {type: "off", min_replicas: 2}
+    scaling: {type: "off", min_replicas: 1}
     resources: {cpu_request: "10m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "128Mi"}
     network:
       readiness_probe: {path: /readyz}   # ready once its database is open
@@ -164,7 +164,7 @@ services:
     port: 8080
     start_command: exec /app/kit
     auto_domain: true
-    scaling: {type: "off", min_replicas: 2}
+    scaling: {type: "off", min_replicas: 1}
     # An upload is decoded within a budget of 512 MiB, and one at 40
     # megapixels alone takes most of that.
     resources: {cpu_request: "20m", memory_request: "128Mi", cpu_limit: "1", memory_limit: "1Gi"}
@@ -321,7 +321,7 @@ services:
     # RAK's domain; its automatic address stays, for links already shared.
     domain: rak.inframan.live
     auto_domain: true
-    scaling: {type: "off", min_replicas: 2}
+    scaling: {type: "off", min_replicas: 1}
     resources: {cpu_request: "20m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "128Mi"}
     network:
       readiness_probe: {path: /healthz}
