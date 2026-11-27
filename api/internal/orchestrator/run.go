@@ -85,6 +85,18 @@ func (w *work) runStage(ctx context.Context) error {
 			}
 			return w.advance(ctx, store.StagePullRequest)
 		}
+		none, err := w.reportedNone(ctx)
+		if err != nil {
+			return err
+		}
+		if none != "" {
+			// The builder said the task needed no change (rak_next_task's
+			// published.none): the build is done, the app as it was.
+			if err := w.event(ctx, noneWords, w.what(), sentence(none)); err != nil {
+				return err
+			}
+			return w.advance(ctx, store.StageDone)
+		}
 		why := runEnding(run)
 		if w.b.Attempt >= 2 {
 			return fail("The builder could not finish %s: %s", w.what(), sentence(why))
@@ -99,6 +111,22 @@ func (w *work) runStage(ctx context.Context) error {
 			return err
 		}
 	}
+}
+
+// noneWords is the event of a task (its words, then the builder's why) that
+// needed no change.
+const noneWords = "The builder opened no pull request for %s, as it needed no change: %s"
+
+// reportedNone is the builder's word that the build's task, as its run has
+// it now, needed no change (rak_next_task's published.none, kept by RAK's
+// MCP server), read again; "" where it said none.
+func (w *work) reportedNone(ctx context.Context) (string, error) {
+	got, err := w.e.store.Build(ctx, w.b.ID)
+	if err != nil {
+		return "", err
+	}
+	w.b.PublishedPR, w.b.PublishedSeq, w.b.PublishedNone = got.PublishedPR, got.PublishedSeq, got.PublishedNone
+	return w.b.ReportedNone(), nil
 }
 
 // runEnding is what ended a run that opened no pull request, in words.

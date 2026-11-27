@@ -366,9 +366,13 @@ applications:
             2. Do it, test it (Building and testing, below), and open its pull
                request with open_pull_request, titled "Step N: <what it built>",
                "Change: <what>", or "Fix step N: <what>" ("Fix: <what>" for a
-               change's).
+               change's). A pull request that builds several steps of SPEC.md is
+               titled for all of them, "Steps 3-5: <what>": RAK marks them live.
             3. Call rak_next_task with {"published": {"pr": <its number>, "summary":
-               "<a line>"}}. It answers the next task in `task`: `step`, `change`,
+               "<a line>"}}. Where a step or change needed no change, as the app has
+               it already, open no pull request and call it with {"published":
+               {"none": "<why, in a line>"}}: RAK moves on. A fix always has a pull
+               request. It answers the next task in `task`: `step`, `change`,
                `fix` (a release failed: its error is quoted), `wait` (call it again
                with {}), or `done` (end the run with a short summary: what you did
                and tested, anything left undone); `what_to_do` says what to do. It

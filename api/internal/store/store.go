@@ -408,7 +408,9 @@ type Build struct {
 	// steps not live yet (the last, once all are).
 	Step int `json:"step,omitempty"`
 	// FirstStep is the step a steps build began at, and LiveThrough the last
-	// step it put live (0 for none yet); both 0 for every other build.
+	// step it put live (0 for none yet); both 0 for every other build, but
+	// for a change build whose pull request's title said it built steps of
+	// the spec ("Steps 3-5: …"), whose LiveThrough is the last of them.
 	FirstStep   int `json:"first_step,omitempty"`
 	LiveThrough int `json:"live_through,omitempty"`
 	// Task is what a steps build's run works on now; "" once it has nothing
@@ -428,12 +430,15 @@ type Build struct {
 	RunFixes  int `json:"run_fixes,omitempty"`
 	// PublishedPR is the pull request the builder said it opened for task
 	// PublishedSeq (rak_next_task's input): written by the MCP server alone
-	// (PublishTask), never by UpdateBuild.
-	PublishedPR  int         `json:"published_pr,omitempty"`
-	PublishedSeq int         `json:"published_seq,omitempty"`
-	Attempt      int         `json:"attempt"` // 1 for the first try of this build's work
-	Status       BuildStatus `json:"status"`
-	Stage        BuildStage  `json:"stage"`
+	// (PublishTask), never by UpdateBuild. PublishedNone is instead why it
+	// said it changed nothing (PublishNone). PublishedSeq is a steps build's
+	// TaskSeq, and any other build's Attempt (ReportSeq).
+	PublishedPR   int         `json:"published_pr,omitempty"`
+	PublishedSeq  int         `json:"published_seq,omitempty"`
+	PublishedNone string      `json:"published_none,omitempty"`
+	Attempt       int         `json:"attempt"` // 1 for the first try of this build's work
+	Status        BuildStatus `json:"status"`
+	Stage         BuildStage  `json:"stage"`
 	// RunID is the builder agent's run on Inframan.
 	RunID     string `json:"run_id,omitempty"`
 	PRNumber  int    `json:"pr_number,omitempty"`
@@ -450,6 +455,78 @@ type Build struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+// ReportSeq is the task a builder's report (PublishTask, PublishNone) is
+// of: a steps build's task, which its one run moves through, and any other
+// build's attempt, as each attempt is a run of its own.
+func (b Build) ReportSeq() int {
+	if b.Kind == BuildSteps {
+		return b.TaskSeq
+	}
+	return b.Attempt
+}
+
+// Reported is whether the builder has reported on the build's task now:
+// the pull request it opened, or that it changed nothing.
+func (b Build) Reported() bool {
+	return b.PublishedSeq > 0 && b.PublishedSeq == b.ReportSeq() && (b.PublishedPR > 0 || b.PublishedNone != "")
+}
+
+// ReportedNone is the builder's word that it changed nothing for the build's
+// task now, and why; "" if it said no such thing.
+func (b Build) ReportedNone() string {
+	if b.PublishedSeq > 0 && b.PublishedSeq == b.ReportSeq() {
+		return b.PublishedNone
+	}
+	return ""
+}
+
+// ChangedLive is the last step of spec specID that a change build put live,
+// of builds bs (a project's): the highest LiveThrough of a change build that
+// succeeded, made since the spec's first build (a change before it built
+// another spec's steps). 0 for none.
+func ChangedLive(bs []Build, specID string) int {
+	var since *time.Time
+	for i := range bs {
+		if bs[i].SpecID == specID && specID != "" && (since == nil || bs[i].CreatedAt.Before(*since)) {
+			since = &bs[i].CreatedAt
+		}
+	}
+	if since == nil {
+		return 0
+	}
+	n := 0
+	for _, b := range bs {
+		if b.Kind == BuildChange && b.Status == BuildSucceeded && !b.CreatedAt.Before(*since) {
+			n = max(n, b.LiveThrough)
+		}
+	}
+	return n
+}
+
+// LiveSteps is how many of spec specID's steps are live, of builds bs (a
+// project's): through the highest a build of the spec put live (a steps
+// build's LiveThrough, with the steps before its first; a step build's step,
+// once it succeeded) or a change build since put live (ChangedLive).
+func LiveSteps(bs []Build, specID string) int {
+	n := ChangedLive(bs, specID)
+	for _, b := range bs {
+		if specID == "" || b.SpecID != specID || b.ChangeID != "" {
+			continue
+		}
+		switch {
+		case b.Kind == BuildSteps:
+			// Each of its steps went live as it went, whatever its end.
+			n = max(n, b.LiveThrough, b.FirstStep-1)
+		case b.Status != BuildSucceeded:
+		case b.Kind == BuildInitial:
+			n = max(n, b.Step, 1)
+		case b.Kind == BuildStep, b.Kind == BuildFix:
+			n = max(n, b.Step)
+		}
+	}
+	return n
 }
 
 // BuildEvent is a line of a build's progress, shown to the customer.
@@ -572,6 +649,9 @@ type Store interface {
 	// build's task is no longer seq. It takes no lease: the MCP server
 	// writes it while the orchestrator holds the build.
 	PublishTask(ctx context.Context, buildID string, seq, pr int) error
+	// PublishNone keeps the builder's word that it changed nothing for the
+	// build's task seq, and why, as PublishTask keeps a pull request.
+	PublishNone(ctx context.Context, buildID string, seq int, why string) error
 	ClaimBuild(ctx context.Context, worker string, lease time.Duration) (b Build, ok bool, err error)
 	// UpdateBuild writes everything but ID, ProjectID, Kind and CreatedAt, and
 	// renews the caller's lease; a build written queued (a wait handed back)

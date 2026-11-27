@@ -182,7 +182,7 @@ const BUILDS_A_STEP = new Set(['initial', 'step', 'fix', 'steps']);
 
 /**
  * Where each of the spec's steps is: live (a build of it, or of a later one,
- * succeeded), building (the active build builds it), failed (the newest build
+ * succeeded, or a change that built it), building (the active build builds it), failed (the newest build
  * built it and failed, and nothing runs), or later. Null for a spec with no
  * steps.
  * @returns {Array<{n: number, title: string, description: string, state: 'live' | 'building' | 'failed' | 'later'}> | null}
@@ -198,6 +198,8 @@ export function stepsProgress(spec, builds = [], active = null) {
     // A steps run's steps are live as it puts each live, whatever it is at now.
     if (isStepsRun(b)) live = Math.max(live, liveStepsOf(b));
     else if (b.status === 'succeeded' && ofSteps(b)) live = Math.max(live, stepOfBuild(b));
+    // A change whose pull request built steps ("Steps 3-5: …") put them live.
+    else if (b.status === 'succeeded' && b.kind === 'change') live = Math.max(live, Number(b.live_through) || 0);
   }
   const building = isActiveBuild(active) && ofSteps(active) && (!isStepsRun(active) || active.task) ? stepOfBuild(active) : 0;
   let failed = 0;

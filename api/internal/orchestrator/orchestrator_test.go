@@ -571,6 +571,63 @@ func TestAFailedChangeLeavesTheAppLive(t *testing.T) {
 	}
 }
 
+func TestAChangeThatNeedsNoChangeSucceeds(t *testing.T) {
+	e := newEnv(t)
+	ch := e.liveProject("Add a gallery.")
+	merges := e.gh.merges
+	e.pf.scripts = []runScript{{status: inframan.RunSucceeded, polls: 1, none: "the home page has a gallery already"}}
+	e.runAll(e.engine("w1"))
+	p, b := e.reload()
+	if b.Status != store.BuildSucceeded || b.Error != "" || b.PRNumber != 0 || b.ReportedNone() == "" {
+		t.Fatalf("build = %+v", b)
+	}
+	if p.Status != store.ProjectLive || p.Error != "" || p.LiveURL == "" {
+		t.Fatalf("project = %+v", p)
+	}
+	if got, _ := e.st.Change(context.Background(), ch.ID); got.Status != store.ChangeDone {
+		t.Fatalf("change = %+v", got)
+	}
+	if !hasLine(e.messages(b.ID), "The builder opened no pull request for the change, as it needed no change: the home page has a gallery already") {
+		t.Fatalf("events = %v", e.messages(b.ID))
+	}
+	if e.gh.merges != merges || len(e.pf.inputs()) != 2 {
+		t.Fatalf("merges %d (was %d), runs %d", e.gh.merges, merges, len(e.pf.inputs()))
+	}
+}
+
+func TestARunWithNeitherAPullRequestNorNoneStillFails(t *testing.T) {
+	e := newEnv(t)
+	e.liveProject("Add a gallery.")
+	e.pf.scripts = []runScript{{status: inframan.RunSucceeded, polls: 1}, {status: inframan.RunSucceeded, polls: 1}}
+	e.runAll(e.engine("w1"))
+	if _, b := e.reload(); b.Status != store.BuildFailed {
+		t.Fatalf("build = %+v", b)
+	}
+}
+
+func TestTitleSteps(t *testing.T) {
+	for title, want := range map[string]int{
+		"Steps 3-5: Bookings, reviews and the admin": 5,
+		"Steps 3–5: en dash":                         5,
+		"steps 2 to 4: lower case":                   4,
+		"Steps 3, 4 and 5: listed":                   5,
+		"Steps 3 & 4: an ampersand":                  4,
+		"Step 3: Bookings":                           3,
+		"  Step 2 : spaced":                          2,
+		"Change: Show prices in rupees":              0,
+		"Fix step 3: the form":                       0,
+		"Steps 3-5 without a colon":                  0,
+		"Step three: words":                          0,
+		"Step 0: nothing":                            0,
+		"Steps: none named":                          0,
+		"":                                           0,
+	} {
+		if got := titleSteps(title); got != want {
+			t.Errorf("titleSteps(%q) = %d, want %d", title, got, want)
+		}
+	}
+}
+
 func TestAChangesFailedReleaseIsFixedAsAChange(t *testing.T) {
 	e := newEnv(t)
 	ch := e.liveProject("Add a gallery.")

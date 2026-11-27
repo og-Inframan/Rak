@@ -308,6 +308,72 @@ func TestARunOfOneTaskIsDoneOnceItPublished(t *testing.T) {
 	}
 }
 
+// A run of one task is never handed the task again once it reported on it:
+// with a pull request, or with none (the task needed no change), which is
+// kept on its build. A fix is never none.
+func TestARunIsNotHandedATaskItReportedOn(t *testing.T) {
+	f := newBuilderFixture(t)
+	ctx := context.Background()
+	var last *store.Build
+	changeBuild := func(run, desc string, kind store.BuildKind) store.Build {
+		t.Helper()
+		if last != nil {
+			// A project builds one build at a time: the last one ended.
+			got, _ := f.st.Build(ctx, last.ID)
+			got.Status, got.Stage = store.BuildSucceeded, store.StageDone
+			f.set(t, got)
+		}
+		c, _ := f.st.ProposeChange(ctx, f.project.ID, desc)
+		c, _ = f.st.AcceptChange(ctx, c.ID)
+		b, err := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: kind, ChangeID: c.ID,
+			Stage: store.StageRun, RunID: run})
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = &b
+		return b
+	}
+
+	changeBuild("run-1", "Build step 3", store.BuildChange)
+	if _, isErr, res := f.next(t, "run-1", nil); isErr || res["task"] != "change" || res["change"] != "Build step 3" {
+		t.Fatalf("its task: %v %v", isErr, res)
+	}
+	if _, isErr, res := f.next(t, "run-1", map[string]any{"published": map[string]any{"pr": 4, "summary": "Steps 3-5."}}); isErr || res["task"] != "done" {
+		t.Fatalf("once published: %v %v", isErr, res)
+	}
+	// Asked again with nothing, the run is done: the change is not its again.
+	if _, isErr, res := f.next(t, "run-1", map[string]any{}); isErr || res["task"] != "done" {
+		t.Fatalf("asked again: %v %v", isErr, res)
+	}
+
+	b := changeBuild("run-2", "Build step 3 again", store.BuildChange)
+	text, isErr, res := f.next(t, "run-2", map[string]any{"published": map[string]any{"none": "The gallery is live already, from #4."}})
+	if isErr || res["task"] != "done" {
+		t.Fatalf("none: %v %s", isErr, text)
+	}
+	if got, _ := f.st.Build(ctx, b.ID); got.ReportedNone() != "The gallery is live already, from #4." || got.PublishedPR != 0 {
+		t.Fatalf("the none was not kept: %+v", got)
+	}
+	if _, isErr, res := f.next(t, "run-2", nil); isErr || res["task"] != "done" {
+		t.Fatalf("asked again after none: %v %v", isErr, res)
+	}
+
+	// None is a line of text, and no pull request with it.
+	for _, bad := range []any{map[string]any{"published": map[string]any{"none": ""}},
+		map[string]any{"published": map[string]any{"none": 3}},
+		map[string]any{"published": map[string]any{"none": strings.Repeat("a", 601)}},
+		map[string]any{"published": map[string]any{"none": "x", "pr": 5}}} {
+		if _, isErr, _ := f.next(t, "run-2", bad); !isErr {
+			t.Errorf("%v was taken", bad)
+		}
+	}
+	// A fix is a pull request.
+	changeBuild("run-3", "Fix it", store.BuildFix)
+	if text, isErr, _ := f.next(t, "run-3", map[string]any{"published": map[string]any{"none": "Nothing to fix."}}); !isErr || !strings.Contains(text, "A fix is a pull request") {
+		t.Fatalf("a fix's none: %v %q", isErr, text)
+	}
+}
+
 // A wait under way as the server stops is answered wait at once.
 func TestAWaitEndsAsTheServerStops(t *testing.T) {
 	f := newBuilderFixture(t)
@@ -321,6 +387,77 @@ func TestAWaitEndsAsTheServerStops(t *testing.T) {
 	_, isErr, res := f.next(t, "run-1", map[string]any{"published": map[string]any{"pr": 12}})
 	if isErr || res["task"] != "wait" || f.slept-start != 3 || !strings.Contains(res["what_to_do"].(string), "restarting") {
 		t.Fatalf("as the server stops: %v %v after %d polls", isErr, res, f.slept-start)
+	}
+}
+
+// Steps a change's pull request built ("Steps 2-3: …") are live: get_project
+// and get_build_status say so, and propose_change refuses a change that only
+// asks for one of them, in words the planner passes on.
+func TestAStepAChangeBuiltIsLive(t *testing.T) {
+	f := newBuilderFixture(t)
+	f.conv = "conv-1"
+	ctx := context.Background()
+	planner := map[string]string{AgentHeader: "rak/planner"}
+	first, _ := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: store.BuildInitial, SpecID: f.spec.ID, Step: 1})
+	first.Status, first.Stage = store.BuildSucceeded, store.StageDone
+	f.set(t, first)
+	p, _ := f.st.Project(ctx, f.project.ID)
+	p.Status, p.LiveURL = store.ProjectLive, "https://web-bakery.example"
+	_ = f.st.UpdateProject(ctx, p)
+
+	// Only step 1 is live: step 3 is a change to make.
+	if text, isErr, _ := toolResult(t, f.post(t, call("propose_change", map[string]any{"description": "Build step 3."}), planner)); isErr {
+		t.Fatalf("step 3 before it is live: %s", text)
+	}
+	// A change asked for step 2 and its pull request built steps 2 to 3.
+	ch, _ := f.st.LatestChange(ctx, f.project.ID)
+	ch, _ = f.st.AcceptChange(ctx, ch.ID)
+	b, _ := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: store.BuildChange, ChangeID: ch.ID})
+	b.Status, b.Stage, b.LiveThrough = store.BuildSucceeded, store.StageDone, 3
+	f.set(t, b)
+
+	_, _, proj := toolResult(t, f.post(t, call("get_project", nil), planner))
+	if bv, _ := proj["build"].(map[string]any); bv["kind"] != "change" || bv["live_steps"] != float64(3) {
+		t.Fatalf("get_project's build: %v", proj["build"])
+	}
+	if _, _, res := toolResult(t, f.post(t, call("get_build_status", nil), planner)); res["live_steps"] != float64(3) {
+		t.Fatalf("get_build_status: %v", res)
+	}
+	for _, asked := range []string{"Build step 3", "Please build step 3: Gallery.", "step 2", "Build the gallery", "Gallery", "Step 3 of the plan"} {
+		text, isErr, _ := toolResult(t, f.post(t, call("propose_change", map[string]any{"description": asked}), planner))
+		if !isErr || !strings.Contains(text, "is live already") || !strings.Contains(text, "all 3 steps of the plan are built and live") ||
+			!strings.Contains(text, "Nothing was proposed") {
+			t.Errorf("%q: %v %q", asked, isErr, text)
+		}
+	}
+	// A change to a live step is a change.
+	for _, asked := range []string{"Add prices to the gallery", "Build step 3 again with bigger photos", "Step 30"} {
+		if text, isErr, _ := toolResult(t, f.post(t, call("propose_change", map[string]any{"description": asked}), planner)); isErr {
+			t.Errorf("%q was refused: %s", asked, text)
+		}
+	}
+	// A change that failed put nothing live.
+	b.Status = store.BuildFailed
+	f.set(t, b)
+	if text, isErr, _ := toolResult(t, f.post(t, call("propose_change", map[string]any{"description": "Build step 3"}), planner)); isErr {
+		t.Errorf("after a change that failed: %s", text)
+	}
+}
+
+func TestAskedStep(t *testing.T) {
+	sp := &store.Spec{Steps: []store.Step{{Title: "Order a cake"}, {Title: "Ana's orders"}, {Title: "The gallery."}}}
+	for desc, want := range map[string]int{
+		"Build step 3": 3, "build step 3.": 3, "Please build step 2 now": 2, "Step 3: The gallery": 3, "step 3 (Gallery)": 3,
+		"Go ahead with step 1!": 1, "Add the gallery": 3, "Ana's orders": 2, "make step 3 of the plan": 3,
+		"Build step 3 and step 4": 0, "Step 4": 0, "Step 0": 0, "step 3 with prices": 0, "Add prices to the gallery": 0,
+		"": 0, "Build": 0, "steps 2": 0,
+	} {
+		if got := askedStep(desc, sp); got != want {
+			t.Errorf("askedStep(%q) = %d, want %d", desc, got, want)
+		}
+	}
+	if askedStep("Build step 1", nil) != 0 {
+		t.Error("a project with no spec asked for a step")
 	}
 }
 

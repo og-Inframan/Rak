@@ -859,7 +859,7 @@ func (s *Store) written(l *leased, b store.Build) (store.Build, error) {
 	b.ProjectID, b.Kind, b.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
 	// What the builder said it published is the MCP server's to write
 	// (PublishTask), never a write of the build's.
-	b.PublishedPR, b.PublishedSeq = keep.PublishedPR, keep.PublishedSeq
+	b.PublishedPR, b.PublishedSeq, b.PublishedNone = keep.PublishedPR, keep.PublishedSeq, keep.PublishedNone
 	if b.SpecID == "" {
 		b.SpecID = keep.SpecID
 	}
@@ -1029,8 +1029,30 @@ func (s *Store) PublishTask(_ context.Context, buildID string, seq, pr int) erro
 	if seq <= 0 || pr <= 0 {
 		return errors.New("storefake: a published task is a task's number and a pull request's")
 	}
-	if l.b.TaskSeq == seq {
-		l.b.PublishedPR, l.b.PublishedSeq = pr, seq
+	if l.b.ReportSeq() == seq {
+		l.b.PublishedPR, l.b.PublishedSeq, l.b.PublishedNone = pr, seq, ""
+	}
+	return nil
+}
+
+// PublishNone keeps the builder's word that it changed nothing for task
+// seq, and why, while that is the build's task.
+func (s *Store) PublishNone(_ context.Context, buildID string, seq int, why string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("PublishNone"); err != nil {
+		return err
+	}
+	l, ok := s.builds[buildID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	why = strings.TrimSpace(why)
+	if seq <= 0 || why == "" {
+		return errors.New("storefake: a report of nothing changed is a task's number and why")
+	}
+	if l.b.ReportSeq() == seq {
+		l.b.PublishedPR, l.b.PublishedSeq, l.b.PublishedNone = 0, seq, why
 	}
 	return nil
 }

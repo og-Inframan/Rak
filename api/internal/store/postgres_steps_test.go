@@ -244,6 +244,55 @@ func TestOnlyAStepsBuildHasATask(t *testing.T) {
 	}
 }
 
+// A build of one task keeps its run's report by its attempt: a pull
+// request, or the builder's word that it changed nothing, and why. A report
+// of another attempt is not kept, and the next attempt's run has reported
+// nothing.
+func TestAChangeBuildKeepsItsRunsReport(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	pr := newProject(t, st, newUser(t, st, "n@example.com"), "n")
+	ch := must(st.AcceptChange(ctx, must(st.ProposeChange(ctx, pr.ID, "Build step 3.")).ID))
+	b := must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildChange, ChangeID: ch.ID}))
+	if b.Attempt != 1 || b.Reported() {
+		t.Fatalf("a new build: %+v", b)
+	}
+	if err := st.PublishNone(ctx, b.ID, 2, "not this run's"); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(st.Build(ctx, b.ID)); got.Reported() || got.PublishedNone != "" {
+		t.Fatalf("another attempt's report was kept: %+v", got)
+	}
+	if err := st.PublishNone(ctx, b.ID, 1, "  "); err == nil {
+		t.Fatal("a report of nothing changed with no why")
+	}
+	if err := st.PublishNone(ctx, newID(), 1, "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a report of no build: %v", err)
+	}
+	if err := st.PublishNone(ctx, b.ID, 1, " Step 3 is live already: PR #4 built steps 3 to 5. "); err != nil {
+		t.Fatal(err)
+	}
+	got := must(st.Build(ctx, b.ID))
+	if !got.Reported() || got.ReportedNone() != "Step 3 is live already: PR #4 built steps 3 to 5." || got.PublishedPR != 0 {
+		t.Fatalf("the report: %+v", got)
+	}
+	// A pull request reported after replaces it.
+	if err := st.PublishTask(ctx, b.ID, 1, 7); err != nil {
+		t.Fatal(err)
+	}
+	if got = must(st.Build(ctx, b.ID)); got.PublishedPR != 7 || got.ReportedNone() != "" || !got.Reported() {
+		t.Fatalf("a pull request after: %+v", got)
+	}
+	// The build's next attempt is a run that has reported nothing.
+	got.Attempt = 2
+	if err := st.UpdateBuild(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	if got = must(st.Build(ctx, b.ID)); got.Reported() {
+		t.Fatalf("the next attempt: %+v", got)
+	}
+}
+
 // A change a steps build failed at is that build's, as a change build that
 // failed holds its change: it is not made again. One the build let go of as
 // its run ended with work left waits for the next build.

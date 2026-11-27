@@ -22,7 +22,7 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 	if why := unexpected(args, "published"); why != "" {
 		return refusal(why)
 	}
-	published, why := publishedOf(args)
+	published, none, why := publishedOf(args)
 	if why != "" {
 		return refusal(why)
 	}
@@ -49,13 +49,24 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 		return refusal("This run is not one of this app's builds.")
 	}
 	note := ""
-	if b.Kind == store.BuildSteps && published > 0 {
+	switch {
+	case b.Kind == store.BuildSteps && published > 0:
 		if published <= b.LastPR {
 			// An earlier task's: the current task is still to do.
 			note = fmt.Sprintf("Pull request #%d was an earlier task's, and RAK has it already. ", published)
 			published = 0
 		} else if err := s.store.PublishTask(ctx, b.ID, b.TaskSeq, published); err != nil {
 			s.log.Warn("mcp: next_task: what the builder published could not be kept", "build", b.ID, "err", err)
+		}
+	case published > 0:
+		// A build of one task: kept for its run, so the run is never handed
+		// the task again.
+		if err := s.store.PublishTask(ctx, b.ID, b.ReportSeq(), published); err != nil {
+			s.log.Warn("mcp: next_task: what the builder published could not be kept", "build", b.ID, "err", err)
+		}
+	case none != "":
+		if why := s.publishNone(ctx, &b, none); why != "" {
+			return refusal(why)
 		}
 	}
 	deadline := s.opts.Now().Add(s.opts.TaskWait)
@@ -85,6 +96,33 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 	}
 }
 
+// publishNone keeps the builder's word that the build's task needed no
+// change (published.none), and b as it is kept; or why it is refused. A
+// fix is never none: a release failed, and its fix is a pull request. A
+// task the run has published a pull request for keeps it.
+func (s *server) publishNone(ctx context.Context, b *store.Build, none string) string {
+	if b.Kind == store.BuildFix || (b.Kind == store.BuildSteps && b.Task == store.TaskFix) {
+		return "A fix is a pull request: a release failed, and RAK needs the fix to release it again. " +
+			"Open its pull request, then call rak_next_task with {\"published\": {\"pr\": <its number>}}."
+	}
+	if b.Status != store.BuildQueued && b.Status != store.BuildRunning {
+		return "" // ended: Next says so
+	}
+	if b.Kind == store.BuildSteps && (b.Task == "" || b.PRNumber > 0 || (b.PublishedSeq == b.TaskSeq && b.PublishedPR > b.LastPR)) {
+		return "" // nothing to do, or its pull request is RAK's already
+	}
+	if b.Kind != store.BuildSteps && b.Reported() && b.PublishedPR > 0 {
+		return ""
+	}
+	seq := b.ReportSeq()
+	if err := s.store.PublishNone(ctx, b.ID, seq, none); err != nil {
+		s.log.Warn("mcp: next_task: the builder's word that nothing changed could not be kept", "build", b.ID, "err", err)
+		return unreadable
+	}
+	b.PublishedPR, b.PublishedSeq, b.PublishedNone = 0, seq, none
+	return ""
+}
+
 // errStopping is a wait ended as the server stops.
 var errStopping = errors.New("mcp: the server is stopping")
 
@@ -107,31 +145,43 @@ func (s *server) buildOfRun(ctx context.Context, run string) (store.Build, error
 	}
 }
 
-// publishedOf is next_task's published.pr, 0 for none, or why it is
-// refused.
-func publishedOf(args map[string]any) (int, string) {
+// publishedOf is next_task's published: published.pr, 0 for none, or
+// published.none, the builder's word that the task needed no change and
+// why, "" for none; or why it is refused.
+func publishedOf(args map[string]any) (pr int, none string, why string) {
 	v, ok := args["published"]
 	if !ok || v == nil {
-		return 0, ""
+		return 0, "", ""
 	}
 	m, ok := v.(map[string]any)
 	if !ok {
-		return 0, "published is an object: {\"pr\": <the pull request's number>, \"summary\": \"…\"}."
+		return 0, "", "published is an object: {\"pr\": <the pull request's number>, \"summary\": \"…\"}, or {\"none\": \"<why>\"}."
 	}
-	if why := unexpected(m, "pr", "summary"); why != "" {
-		return 0, strings.Replace(why, "The tool takes", "published takes", 1)
+	if why := unexpected(m, "pr", "summary", "none"); why != "" {
+		return 0, "", strings.Replace(why, "The tool takes", "published takes", 1)
+	}
+	if raw, ok := m["none"]; ok {
+		text, ok := raw.(string)
+		text = strings.TrimSpace(text)
+		switch {
+		case len(m) > 1:
+			return 0, "", "published is a pull request, {\"pr\": …}, or no change, {\"none\": \"<why>\"}, not both."
+		case !ok || text == "" || len([]rune(text)) > 600:
+			return 0, "", "published.none is why the task needed no change, a line of text, 600 characters at most."
+		}
+		return 0, text, ""
 	}
 	n, ok := m["pr"].(float64)
 	if !ok || n < 1 || n != math.Trunc(n) || n > math.MaxInt32 {
-		return 0, "published.pr is the pull request's number, a whole number from 1."
+		return 0, "", "published.pr is the pull request's number, a whole number from 1."
 	}
 	if sum, ok := m["summary"]; ok && sum != nil {
 		text, ok := sum.(string)
 		if !ok || len([]rune(text)) > 600 {
-			return 0, "published.summary is a line of text, 600 characters at most."
+			return 0, "", "published.summary is a line of text, 600 characters at most."
 		}
 	}
-	return int(n), ""
+	return int(n), "", ""
 }
 
 // waitWords is why a call answers wait.
@@ -141,6 +191,8 @@ func waitWords(b store.Build, published int) string {
 		pr = published
 	}
 	switch {
+	case pr == 0 && b.ReportedNone() != "":
+		return "RAK is moving on from the task you said needed no change"
 	case pr == 0:
 		return "RAK is still putting your last pull request live"
 	case b.Stage == store.StageRelease:

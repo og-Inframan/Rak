@@ -108,6 +108,48 @@ A fix of a change has no step (`"Fix: …"`). A run of a build of one task (a
 step's own run, step 1's, a change's, a fix's) is answered its task, and
 `done` once it has published.
 
+**A run that changes nothing.** A task the app on main does already (a pull
+request before built it) is reported, not built:
+
+```json
+{"published": {"none": "Step 3 is live already: PR #4 built steps 3 to 5."}}
+```
+
+Every step and change task says so (`buildtask.NoneLine`); a fix never may,
+as a release failed and only a pull request releases it again, and `none`
+with `pr` is refused. The server keeps the word on the build
+(`PublishNone`, migration 0014's `published_none`) for the task it is of
+(`Build.ReportSeq`: a steps build's `task_seq`, any other build's
+`attempt`, each attempt being a run of its own). RAK counts it as the task
+done, the app as it was:
+
+- a **build of one task** whose run ends with no pull request but a `none`
+  succeeds (`runStage`): the change is marked done, the project stays
+  `live`, the event says why ("The builder opened no pull request for the
+  change, as it needed no change: …"), and the build's end tells only what
+  is queued next. A run with neither still fails, as before.
+- a **steps build** moves its task on at once (`taskUnchanged`): a step is
+  counted live, a change done, and the run is given its next task with no
+  notice, as nothing new went live.
+
+**Never the same task twice.** A run that has reported on its task (a pull
+request, or `none`) is never answered that task again: a build of one task
+answers `done` once its `published_seq` is its attempt, and a steps build
+waits until the orchestrator has moved its task on.
+
+**A pull request of several steps.** A builder that builds several steps of
+SPEC.md in one pull request titles it for them: "Steps 3-5: …" (or "Steps 3
+to 5", "Steps 3, 4 and 5"), as a step's own is "Step 3: …". When a change
+build's pull request so titled merges, its `live_through` is the last of
+them (`titleSteps` in `work.go`), and those steps are live everywhere
+(`store.LiveSteps`, `store.ChangedLive`): the steps RAK builds next start
+after them, `rak_get_project` and `get_build_status` count them in
+`live_steps`, and the web app's steps progress and state panel show them
+live. A change made before the spec's first build was of other steps and
+counts for none. `propose_change` refuses a change that asks only for a
+step already live ("Build step 3", or the step's title) and says why, in
+words the planner passes on to the customer.
+
 **Order.** The orchestrator moves a steps build's task on as the task before
 it goes live (`taskLive`), or fails to:
 
@@ -157,7 +199,8 @@ before read as they did):
 - `last_pr`, the last of the run's pull requests handled to its end, and
   `run_fixes`, the fixes in a row of the task it is at.
 - `published_pr`, `published_seq`: what the builder said it published,
-  written by the MCP server alone.
+  written by the MCP server alone; `published_none` (migration 0014), its
+  word that the task needed no change.
 - `projects.steps_service_id`, the steps agent; "" for a project from
   before.
 

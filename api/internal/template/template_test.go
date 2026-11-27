@@ -417,6 +417,9 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 			`titled "Step 1: <what it built>"`, "it answers done"}},
 		{steps, []string{"You are RAK's steps builder", "## Your run: a loop", "This run builds steps 2 to 4",
 			`"Step N: <what it built>"`, `"Change: <what>"`, `"Fix step N: <what>"`,
+			// Several steps in one pull request, and a task that needed none.
+			`"Steps 3-5: <what>": RAK marks them live`, `{"published": {"none": "<why, in a line>"}}`,
+			"A fix always has a pull request",
 			"`step`, `change`, `fix`", "`wait`", "`done`", "Repeat until it answers done",
 			// The notes, in place of the skills.
 			"read .rak/design-notes.md", "DESIGN.md and design/home.html", "Do not read .rak/skills/ whole", "add its line to design-notes.md", "to its code map",

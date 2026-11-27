@@ -1012,7 +1012,7 @@ const buildCols = `id::text, project_id::text, kind, COALESCE(spec_id::text, '')
 	step, attempt, status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error,
 	not_before, started_at, finished_at, created_at, updated_at,
 	first_step, live_through, task, COALESCE(task_change_id::text, ''), task_error, task_seq, tasks_live,
-	last_pr, run_fixes, published_pr, published_seq`
+	last_pr, run_fixes, published_pr, published_seq, published_none`
 
 func scanBuild(row pgx.Row) (Build, error) {
 	var b Build
@@ -1021,7 +1021,7 @@ func scanBuild(row pgx.Row) (Build, error) {
 		&b.RunID, &b.PRNumber, &b.PRURL, &b.MergedSHA, &b.Revision, &b.CostMicros, &b.Error,
 		&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt,
 		&b.FirstStep, &b.LiveThrough, &task, &b.TaskChangeID, &b.TaskError, &b.TaskSeq, &b.TasksLive,
-		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq)
+		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone)
 	b.Kind, b.Status, b.Stage, b.Task = BuildKind(kind), BuildStatus(status), BuildStage(stage), BuildTask(task)
 	return b, mapErr(err)
 }

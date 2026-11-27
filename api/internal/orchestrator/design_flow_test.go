@@ -470,6 +470,46 @@ func TestAChangeAcceptedMidStepsRunsNext(t *testing.T) {
 	}
 }
 
+func TestAChangeTitledStepsPutsThoseStepsLive(t *testing.T) {
+	e := newBareEnv(t)
+	ctx := context.Background()
+	e.proposeWithSteps(bakerySteps)
+	e.build = e.buildWithDesign()
+	// The customer asks for the rest of the app as a change while step 1 is
+	// built, and the builder builds steps 2 and 3 in its pull request.
+	e.pf.onAgent = func(looks int) {
+		if looks == 1 {
+			c, _ := e.st.ProposeChange(ctx, e.project.ID, "Build the rest of the app.")
+			_, _ = e.st.AcceptChange(ctx, c.ID)
+		}
+	}
+	titled := success
+	titled.title = "Steps 2-3: Order a cake, and see the orders"
+	e.pf.scripts = []runScript{success, titled}
+	e.runAll(e.engine("w1"))
+	bs := e.builds()
+	var kinds []string
+	for _, b := range bs {
+		if b.Status != store.BuildSucceeded {
+			t.Fatalf("a build did not succeed: %+v", b)
+		}
+		kinds = append(kinds, fmt.Sprintf("%s:%d", b.Kind, b.Step))
+	}
+	// No build of step 2 or 3 is queued after the change.
+	if got := strings.Join(kinds, " "); got != "initial:1 change:0" {
+		t.Fatalf("the builds ran as %s", got)
+	}
+	if bs[1].LiveThrough != 3 {
+		t.Fatalf("the change put steps live through %d", bs[1].LiveThrough)
+	}
+	if n := store.LiveSteps(bs, e.spec.ID); n != 3 {
+		t.Fatalf("%d steps are live", n)
+	}
+	if p := e.project1(); p.Status != store.ProjectLive || p.Error != "" {
+		t.Fatalf("the project is %+v", p)
+	}
+}
+
 func TestAStepsFailedReleaseIsFixedAsTheStep(t *testing.T) {
 	e := newBareEnv(t)
 	e.proposeWithSteps(bakerySteps[:2])
