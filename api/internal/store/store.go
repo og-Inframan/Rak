@@ -429,9 +429,18 @@ type Build struct {
 	// PublishedPR is the pull request the builder said it opened for task
 	// PublishedSeq (rak_next_task's input): written by the MCP server alone
 	// (PublishTask), never by UpdateBuild.
-	PublishedPR  int         `json:"published_pr,omitempty"`
-	PublishedSeq int         `json:"published_seq,omitempty"`
-	Attempt      int         `json:"attempt"` // 1 for the first try of this build's work
+	PublishedPR  int `json:"published_pr,omitempty"`
+	PublishedSeq int `json:"published_seq,omitempty"`
+	// PublishedNone is the builder's word that task PublishedSeq needed no
+	// change, and why ("" for none): written by the MCP server alone
+	// (ReportNone), never by UpdateBuild. The task is done, with no pull
+	// request.
+	PublishedNone string `json:"published_none,omitempty"`
+	// PRThrough is the last step the build's pull request says it covers
+	// ("Steps 3-5: …"), past the build's own step; 0 where it names none.
+	// Each step it covers goes live with it.
+	PRThrough int         `json:"pr_through,omitempty"`
+	Attempt   int         `json:"attempt"` // 1 for the first try of this build's work
 	Status       BuildStatus `json:"status"`
 	Stage        BuildStage  `json:"stage"`
 	// RunID is the builder agent's run on Inframan.
@@ -572,6 +581,11 @@ type Store interface {
 	// build's task is no longer seq. It takes no lease: the MCP server
 	// writes it while the orchestrator holds the build.
 	PublishTask(ctx context.Context, buildID string, seq, pr int) error
+	// ReportNone keeps the builder's word that the build's task seq needed
+	// no change, and why: the task is done with no pull request. Nothing is
+	// written where the build's task is no longer seq. A later PublishTask
+	// of the same task clears it. No lease, as PublishTask.
+	ReportNone(ctx context.Context, buildID string, seq int, reason string) error
 	ClaimBuild(ctx context.Context, worker string, lease time.Duration) (b Build, ok bool, err error)
 	// UpdateBuild writes everything but ID, ProjectID, Kind and CreatedAt, and
 	// renews the caller's lease; a build written queued (a wait handed back)

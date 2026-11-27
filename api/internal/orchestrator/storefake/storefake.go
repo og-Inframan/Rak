@@ -859,7 +859,7 @@ func (s *Store) written(l *leased, b store.Build) (store.Build, error) {
 	b.ProjectID, b.Kind, b.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
 	// What the builder said it published is the MCP server's to write
 	// (PublishTask), never a write of the build's.
-	b.PublishedPR, b.PublishedSeq = keep.PublishedPR, keep.PublishedSeq
+	b.PublishedPR, b.PublishedSeq, b.PublishedNone = keep.PublishedPR, keep.PublishedSeq, keep.PublishedNone
 	if b.SpecID == "" {
 		b.SpecID = keep.SpecID
 	}
@@ -992,7 +992,8 @@ func checkTask(kind store.BuildKind, b store.Build) error {
 		return fmt.Errorf("storefake: a %s build has no task", kind)
 	case b.Task == store.TaskChange && b.TaskChangeID == "":
 		return errors.New("storefake: a change task names its change")
-	case b.FirstStep < 0 || b.LiveThrough < 0 || b.TaskSeq < 0 || b.TasksLive < 0 || b.LastPR < 0 || b.RunFixes < 0:
+	case b.FirstStep < 0 || b.LiveThrough < 0 || b.TaskSeq < 0 || b.TasksLive < 0 || b.LastPR < 0 || b.RunFixes < 0 ||
+		b.PRThrough < 0:
 		return errors.New("storefake: a build's step and task counts are 0 or more")
 	}
 	return nil
@@ -1030,7 +1031,28 @@ func (s *Store) PublishTask(_ context.Context, buildID string, seq, pr int) erro
 		return errors.New("storefake: a published task is a task's number and a pull request's")
 	}
 	if l.b.TaskSeq == seq {
-		l.b.PublishedPR, l.b.PublishedSeq = pr, seq
+		l.b.PublishedPR, l.b.PublishedSeq, l.b.PublishedNone = pr, seq, ""
+	}
+	return nil
+}
+
+// ReportNone keeps the builder's word that task seq needed no change, and
+// why, while that is the build's task.
+func (s *Store) ReportNone(_ context.Context, buildID string, seq int, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("ReportNone"); err != nil {
+		return err
+	}
+	l, ok := s.builds[buildID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if seq <= 0 || strings.TrimSpace(reason) == "" {
+		return errors.New("storefake: a task reported done with no change is a task's number and why")
+	}
+	if l.b.TaskSeq == seq {
+		l.b.PublishedNone, l.b.PublishedSeq = strings.TrimSpace(reason), seq
 	}
 	return nil
 }
