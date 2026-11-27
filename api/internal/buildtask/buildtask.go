@@ -112,16 +112,22 @@ func Step(sp store.Spec, n int) Answer {
 		b.WriteString(" It is the last step: once it is live, the app is everything SPEC.md describes.")
 	}
 	fmt.Fprintf(&b, ` Open its pull request titled "Step %d: …", then call rak_next_task with it.`, n)
+	b.WriteString(" " + NoneLine)
 	a.WhatToDo = b.String()
 	return a
 }
+
+// NoneLine is what a builder does with a task its app has done already: it
+// changes nothing and says why, which RAK counts as the task done.
+const NoneLine = `If the app on main does all of it already (a pull request before built it), change nothing and open no pull request: ` +
+	`call rak_next_task with {"published": {"none": "<why, in a line>"}}.`
 
 // Change is a change the owner asked for, as a task.
 func Change(c store.ChangeRequest) Answer {
 	desc := strings.TrimSpace(c.Description)
 	return Answer{Task: KindChange, Change: desc, WhatToDo: "Make this change the owner asked for, and nothing else: " +
 		sentence(clean(desc)) + " Where it and SPEC.md disagree, it wins. Add tests for what you change. " +
-		`Open its pull request titled "Change: …", then call rak_next_task with it.`}
+		`Open its pull request titled "Change: …", then call rak_next_task with it. ` + NoneLine}
 }
 
 // Fix is a fix of a release that failed: of step n of the spec (sp nil, or
@@ -187,7 +193,7 @@ func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answe
 	switch kind {
 	case store.TaskChange:
 		if change == nil {
-			return Answer{Task: KindChange, WhatToDo: "Make the change the run's input asks for."}
+			return Answer{Task: KindChange, WhatToDo: "Make the change the run's input asks for. " + NoneLine}
 		}
 		return Change(*change)
 	case store.TaskFix:
@@ -221,24 +227,31 @@ type Reader interface {
 //
 // A steps build answers its current task until the run has published it:
 // the run's pull request found (PRNumber), or the builder's word of it
-// (PublishedSeq, for its task). The orchestrator moves the task on as the
-// one before goes live, or fails to (a fix, first), so its next answer is
-// ready then. Any other build has one task: its own, until the caller
-// publishes it, then done (RAK merges and releases it once the run ends).
+// (PublishedSeq, for its task), or its word that the task needed no change
+// (PublishedNone). The orchestrator moves the task on as the one before
+// goes live, or fails to (a fix, first), or as the builder said it changed
+// nothing, so its next answer is ready then. Any other build has one task:
+// its own, until its run has reported on it (a pull request, or no change),
+// then done: RAK merges and releases a pull request once the run ends. A
+// run is never handed back a task it has reported on.
 func Next(ctx context.Context, st Reader, b store.Build, published int) (Answer, bool, error) {
 	if b.Status != store.BuildQueued && b.Status != store.BuildRunning {
 		return Done("RAK's build of this run has ended"), true, nil
 	}
 	if b.Kind != store.BuildSteps {
-		if published > 0 {
+		switch {
+		case published > 0 || (b.Reported() && b.PublishedPR > 0):
 			return Done("RAK merges and releases your pull request once this run ends"), true, nil
+		case b.ReportedNone() != "":
+			return Done("RAK has your word that the task needed no change, and counts it done"), true, nil
 		}
 		return of(ctx, st, b)
 	}
 	if b.Task == "" {
 		return Done("Every step is live, and nothing else waits"), true, nil
 	}
-	inFlight := b.PRNumber > 0 || (b.PublishedSeq == b.TaskSeq && b.PublishedPR > b.LastPR) || published > b.LastPR
+	reported := b.PublishedSeq == b.TaskSeq && (b.PublishedPR > b.LastPR || b.PublishedNone != "")
+	inFlight := b.PRNumber > 0 || reported || published > b.LastPR
 	if inFlight {
 		return Answer{}, false, nil
 	}

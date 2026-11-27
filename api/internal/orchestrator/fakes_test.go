@@ -242,6 +242,11 @@ type runScript struct {
 	files  int
 	polls  int
 	events []inframan.RunEvent
+	// title is its pull request's title, where not the fake's own.
+	title string
+	// none is the builder's word, as the run ends, that its task needed
+	// no change (rak_next_task's published.none).
+	none string
 }
 
 var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true, files: 12, polls: 3,
@@ -594,6 +599,12 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 	if r.stopped {
 		out.Status = inframan.RunCancelled
 	}
+	if r.script.none != "" {
+		ctx := context.Background()
+		if b, err := f.st.BuildOfRun(ctx, r.id); err == nil && b.ReportedNone() == "" {
+			_ = f.st.PublishNone(ctx, b.ID, b.ReportSeq(), r.script.none)
+		}
+	}
 	if r.script.pr && out.Status == inframan.RunSucceeded {
 		if r.pr == nil {
 			repo := ""
@@ -605,6 +616,11 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 				}
 			}
 			pr := f.gh.openPR(repo, r.script.files)
+			if r.script.title != "" {
+				f.gh.mu.Lock()
+				f.gh.repos[repo].prs[pr.Number].pr.Title = r.script.title
+				f.gh.mu.Unlock()
+			}
 			r.pr = &pr
 		}
 		out.PullRequest = r.pr

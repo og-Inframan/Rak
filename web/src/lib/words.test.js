@@ -78,6 +78,13 @@ describe("the plan's steps, live and not", () => {
     expect(stepsProgress(stepped, builds, null).map((s) => s.state)).toEqual(['live', 'failed', 'later']);
   });
 
+  it('counts the steps a change built ("Steps 2-3: …") once it is live', () => {
+    const first = build({ id: 'b1', step: 1, status: 'succeeded', created_at: '2026-11-25T08:00:00Z' });
+    const change = (o) => build({ id: 'c1', kind: 'change', change_id: 'ch1', live_through: 3, created_at: '2026-11-25T09:00:00Z', ...o });
+    expect(stepsProgress(stepped, [change({ status: 'succeeded', stage: 'done' }), first], null).map((s) => s.state)).toEqual(['live', 'live', 'live']);
+    expect(stepsProgress(stepped, [change({ status: 'failed' }), first], null).map((s) => s.state)).toEqual(['live', 'later', 'later']);
+  });
+
   it('is nothing for a plan built in one go', () => {
     expect(stepsProgress(spec({ status: 'accepted' }), [], null)).toBe(null);
   });

@@ -992,8 +992,7 @@ func checkTask(kind store.BuildKind, b store.Build) error {
 		return fmt.Errorf("storefake: a %s build has no task", kind)
 	case b.Task == store.TaskChange && b.TaskChangeID == "":
 		return errors.New("storefake: a change task names its change")
-	case b.FirstStep < 0 || b.LiveThrough < 0 || b.TaskSeq < 0 || b.TasksLive < 0 || b.LastPR < 0 || b.RunFixes < 0 ||
-		b.PRThrough < 0:
+	case b.FirstStep < 0 || b.LiveThrough < 0 || b.TaskSeq < 0 || b.TasksLive < 0 || b.LastPR < 0 || b.RunFixes < 0:
 		return errors.New("storefake: a build's step and task counts are 0 or more")
 	}
 	return nil
@@ -1030,29 +1029,30 @@ func (s *Store) PublishTask(_ context.Context, buildID string, seq, pr int) erro
 	if seq <= 0 || pr <= 0 {
 		return errors.New("storefake: a published task is a task's number and a pull request's")
 	}
-	if l.b.TaskSeq == seq {
+	if l.b.ReportSeq() == seq {
 		l.b.PublishedPR, l.b.PublishedSeq, l.b.PublishedNone = pr, seq, ""
 	}
 	return nil
 }
 
-// ReportNone keeps the builder's word that task seq needed no change, and
-// why, while that is the build's task.
-func (s *Store) ReportNone(_ context.Context, buildID string, seq int, reason string) error {
+// PublishNone keeps the builder's word that it changed nothing for task
+// seq, and why, while that is the build's task.
+func (s *Store) PublishNone(_ context.Context, buildID string, seq int, why string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.fail("ReportNone"); err != nil {
+	if err := s.fail("PublishNone"); err != nil {
 		return err
 	}
 	l, ok := s.builds[buildID]
 	if !ok {
 		return store.ErrNotFound
 	}
-	if seq <= 0 || strings.TrimSpace(reason) == "" {
-		return errors.New("storefake: a task reported done with no change is a task's number and why")
+	why = strings.TrimSpace(why)
+	if seq <= 0 || why == "" {
+		return errors.New("storefake: a report of nothing changed is a task's number and why")
 	}
-	if l.b.TaskSeq == seq {
-		l.b.PublishedNone, l.b.PublishedSeq = strings.TrimSpace(reason), seq
+	if l.b.ReportSeq() == seq {
+		l.b.PublishedPR, l.b.PublishedSeq, l.b.PublishedNone = 0, seq, why
 	}
 	return nil
 }

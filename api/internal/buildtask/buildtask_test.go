@@ -35,7 +35,7 @@ func (r reader) Change(_ context.Context, id string) (store.ChangeRequest, error
 func TestAStepsWords(t *testing.T) {
 	a := Step(spec, 2)
 	if a.Task != KindStep || a.Step != 2 || a.Of != 3 || a.Title != "Order a cake." ||
-		a.WhatToDo != `Build step 2 of 3: Order a cake. A form. Step 1 is live: extend what is there. Build nothing of the later steps, and nothing that gets in their way. Open its pull request titled "Step 2: …", then call rak_next_task with it.` {
+		a.WhatToDo != `Build step 2 of 3: Order a cake. A form. Step 1 is live: extend what is there. Build nothing of the later steps, and nothing that gets in their way. Open its pull request titled "Step 2: …", then call rak_next_task with it. ` + NoneLine {
 		t.Fatalf("step 2: %+v", a)
 	}
 	if last := Step(spec, 3); !strings.Contains(last.WhatToDo, "Steps 1 to 2 are live") || !strings.Contains(last.WhatToDo, "It is the last step") ||
@@ -92,7 +92,15 @@ func TestNext(t *testing.T) {
 		{"ended", with(steps, func(b *store.Build) { b.Status = store.BuildFailed }), 0, true, KindDone},
 		{"a step's own run", store.Build{Kind: store.BuildStep, SpecID: "s1", Step: 3, Status: store.BuildRunning}, 0, true, KindStep},
 		{"a step's own run, published", store.Build{Kind: store.BuildStep, SpecID: "s1", Step: 3, Status: store.BuildRunning}, 4, true, KindDone},
-		{"a change build", store.Build{Kind: store.BuildChange, ChangeID: "c1", Status: store.BuildRunning}, 0, true, KindChange},
+		{"no change needed, for this task", with(steps, func(b *store.Build) { b.PublishedNone, b.PublishedSeq = "live already", 1 }), 0, false, ""},
+		{"no change needed, for another task", with(steps, func(b *store.Build) { b.PublishedNone, b.PublishedSeq, b.TaskSeq = "live already", 1, 2 }), 0, true, KindStep},
+		{"a change build", store.Build{Kind: store.BuildChange, ChangeID: "c1", Status: store.BuildRunning, Attempt: 1}, 0, true, KindChange},
+		{"a change build, published before", store.Build{Kind: store.BuildChange, ChangeID: "c1", Status: store.BuildRunning, Attempt: 1,
+			PublishedPR: 5, PublishedSeq: 1}, 0, true, KindDone},
+		{"a change build, no change needed", store.Build{Kind: store.BuildChange, ChangeID: "c1", Status: store.BuildRunning, Attempt: 1,
+			PublishedNone: "Step 3 is live already.", PublishedSeq: 1}, 0, true, KindDone},
+		{"a change build's next attempt", store.Build{Kind: store.BuildChange, ChangeID: "c1", Status: store.BuildRunning, Attempt: 2,
+			PublishedNone: "Step 3 is live already.", PublishedSeq: 1}, 0, true, KindChange},
 		{"a fix of a change", store.Build{Kind: store.BuildFix, ChangeID: "c1", TaskError: "boom", Status: store.BuildRunning}, 0, true, KindFix},
 		{"step 1's", store.Build{Kind: store.BuildInitial, SpecID: "s1", Status: store.BuildRunning}, 0, true, KindStep},
 	} {

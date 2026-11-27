@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -940,6 +941,10 @@ func (w *work) merge(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if w.b.Kind == store.BuildChange {
+			// A change that built steps of the spec puts them live with it.
+			w.b.LiveThrough = titleSteps(pr.Title)
+		}
 		if pr.Merged && pr.MergeSHA != "" {
 			return w.merged(ctx, pr.MergeSHA)
 		}
@@ -974,6 +979,32 @@ func (w *work) merged(ctx context.Context, sha string) error {
 		return err
 	}
 	return w.advance(ctx, store.StageRelease)
+}
+
+// titleSteps is the last step of the spec a pull request's title says it
+// builds: 5 of "Steps 3-5: …" (or "Steps 3 to 5", "Steps 3, 4 and 5"), 3
+// of "Step 3: …"; 0 of any other title ("Change: …", "Fix step 3: …").
+func titleSteps(title string) int {
+	head, _, found := strings.Cut(strings.TrimSpace(title), ":")
+	if !found {
+		return 0
+	}
+	words := strings.Fields(strings.NewReplacer("-", " ", "–", " ", "—", " ", ",", " ", "&", " ").Replace(strings.ToLower(head)))
+	if len(words) < 2 || (words[0] != "step" && words[0] != "steps") {
+		return 0
+	}
+	last := 0
+	for _, word := range words[1:] {
+		if word == "to" || word == "and" {
+			continue
+		}
+		n, err := strconv.Atoi(word)
+		if err != nil || n < 1 || n > 100 {
+			return 0
+		}
+		last = max(last, n)
+	}
+	return last
 }
 
 // releaseOf is the newest release of the commit, matched on the short SHA
@@ -1366,6 +1397,19 @@ func (w *work) done(ctx context.Context) error {
 	}
 	if w.b.Kind == store.BuildSteps {
 		return w.stepsDone(ctx, next)
+	}
+	if w.b.ReportedNone() != "" {
+		// Its task needed no change (runStage said why): nothing new is
+		// live, so the build's end tells only what is queued next.
+		notice := &noticeDraft{quiet: true, afterChange: w.changes()}
+		notice.card = store.NoticeCard{BuildID: w.b.ID, BuildKind: w.b.Kind, URL: live}
+		if notice.nextSpec, err = w.nextSpecOf(ctx, next); err != nil {
+			return err
+		}
+		if err := w.finish(ctx, next, notice); err != nil {
+			return err
+		}
+		return errDone
 	}
 	said, err := w.liveWords(ctx, live)
 	if err != nil {

@@ -216,6 +216,12 @@ func (w *work) runSteps(ctx context.Context) error {
 			}
 			return w.advance(ctx, store.StagePullRequest)
 		}
+		if w.taskSaidNone() {
+			if err := w.taskUnchanged(ctx); err != nil {
+				return err
+			}
+			continue
+		}
 		// The run has ended, and nothing it published is left to put live.
 		w.b.CostMicros += run.CostMicros
 		if err := w.chargeRun(ctx, run); err != nil {
@@ -281,14 +287,17 @@ func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullReques
 			if err := w.progress(ctx); err != nil {
 				return inframan.Run{}, nil, err
 			}
-			if pr := newPullRequest(run, w.b.LastPR); pr != nil {
-				said, err := w.publishedTask(ctx)
-				if err != nil {
-					return inframan.Run{}, nil, err
-				}
-				if said || run.Status.Finished() {
-					return run, pr, nil
-				}
+			said, err := w.publishedTask(ctx)
+			if err != nil {
+				return inframan.Run{}, nil, err
+			}
+			if w.taskSaidNone() {
+				// The builder said the task needed no change: runSteps
+				// moves it on.
+				return run, nil, nil
+			}
+			if pr := newPullRequest(run, w.b.LastPR); pr != nil && (said || run.Status.Finished()) {
+				return run, pr, nil
 			}
 			if run.Status.Finished() {
 				return run, nil, nil
@@ -301,14 +310,64 @@ func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullReques
 }
 
 // publishedTask says the builder has said it published the build's task:
-// what RAK's MCP server keeps (store.PublishTask), read again.
+// what RAK's MCP server keeps (store.PublishTask, store.PublishNone), read
+// again.
 func (w *work) publishedTask(ctx context.Context) (bool, error) {
 	got, err := w.e.store.Build(ctx, w.b.ID)
 	if err != nil {
 		return false, err
 	}
-	w.b.PublishedPR, w.b.PublishedSeq = got.PublishedPR, got.PublishedSeq
+	w.b.PublishedPR, w.b.PublishedSeq, w.b.PublishedNone = got.PublishedPR, got.PublishedSeq, got.PublishedNone
 	return w.b.PublishedSeq == w.b.TaskSeq && w.b.PublishedPR > w.b.LastPR, nil
+}
+
+// taskSaidNone says the builder has said the build's task, as it is now,
+// needed no change (as publishedTask last read it).
+func (w *work) taskSaidNone() bool {
+	return w.b.Task != "" && w.b.Task != store.TaskFix && w.b.PublishedSeq == w.b.TaskSeq && w.b.PublishedNone != ""
+}
+
+// taskUnchanged moves the steps build's task on as the builder said it
+// needed no change (rak_next_task's published.none): a step the app has
+// already is counted live, a change done. Nothing new went live, so the
+// customer is told nothing; the run is given its next task as taskLive
+// gives it, and the project reads live once it has none.
+func (w *work) taskUnchanged(ctx context.Context) error {
+	sp, err := w.spec(ctx)
+	if err != nil {
+		return err
+	}
+	words, err := w.taskWords(ctx)
+	if err != nil {
+		return err
+	}
+	if w.changes() {
+		if err := w.e.store.MarkChangeDone(ctx, w.b.TaskChangeID); err != nil {
+			return err
+		}
+	} else {
+		w.b.LiveThrough = max(w.b.LiveThrough, w.b.Step)
+	}
+	next, changeID, err := w.nextTask(ctx, sp)
+	if err != nil {
+		return err
+	}
+	if err := w.event(ctx, noneWords, words, sentence(w.b.PublishedNone)); err != nil {
+		return err
+	}
+	if err := w.updateProject(ctx, func(p *store.Project) {
+		p.Error, p.Status = "", store.ProjectChanging
+		if next == "" {
+			p.Status = store.ProjectLive
+		}
+	}); err != nil {
+		return err
+	}
+	w.b.TasksLive++ // counted as done: the run's work is not lost if it ends
+	w.b.RunFixes, w.b.TaskError, w.b.Task, w.b.TaskChangeID = 0, "", next, changeID
+	w.b.Step = min(w.b.LiveThrough+1, len(sp.Steps))
+	w.b.TaskSeq++
+	return w.write(ctx)
 }
 
 // newPullRequest is the run's oldest pull request after last, the last one

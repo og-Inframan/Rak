@@ -447,7 +447,8 @@ var tools = []tool{
 		Description: "Proposes a change to the live app: what to change, in plain words the builder can act on. It " +
 			"replaces the change you proposed before. It changes nothing: the customer reads it and accepts it to " +
 			"start the change. Only for a live app, which includes one whose later steps are being built: a change " +
-			"accepted then waits, and runs before the steps left.",
+			"accepted then waits, and runs before the steps left. It refuses a change that only asks for a step of the " +
+			"plan that is live already (get_project's live_steps), and says why.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"description":{"type":"string","minLength":1,"maxLength":4000,"description":"What to change and why, as the builder should read it."}},` +
 			`"required":["description"],"additionalProperties":false}`),
@@ -512,7 +513,9 @@ var builderTools = []tool{
 	{
 		Name: "next_task",
 		Description: "Tells RAK what you just published and answers your next task: call it once each task's pull request " +
-			"is open, with published (its number and a line of what it did). It answers task: step (a step of SPEC.md to " +
+			"is open, with published (its number and a line of what it did), or with published.none (why) when the task " +
+			"needed no change, as what it asks is in the app already. A pull request that built several steps of SPEC.md " +
+			"is titled for them: \"Steps 3-5: …\". It answers task: step (a step of SPEC.md to " +
 			"build), change (a change the owner asked for), fix (a release failed: its error is quoted), wait (RAK is still " +
 			"putting your last pull request live: call it again with {}), or done (end the run with your summary), and " +
 			"what_to_do, the task in words. It can take a few minutes: RAK puts the last task live before it gives the next.",
@@ -521,10 +524,11 @@ var builderTools = []tool{
 }
 
 const nextTaskSchema = `{"type":"object","properties":{
-"published":{"type":"object","description":"The pull request you just opened for your task, if you opened one.","properties":{
+"published":{"type":"object","description":"The pull request you just opened for your task ({\"pr\": …}), or why the task needed no change ({\"none\": \"…\"}).","properties":{
 "pr":{"type":"integer","minimum":1,"description":"Its number."},
-"summary":{"type":"string","maxLength":600,"description":"What it did, in a line."}},
-"required":["pr"],"additionalProperties":false}},
+"summary":{"type":"string","maxLength":600,"description":"What it did, in a line."},
+"none":{"type":"string","minLength":1,"maxLength":600,"description":"Instead of pr: why the task needed no change, in a line (what it asks is in the app already)."}},
+"additionalProperties":false}},
 "additionalProperties":false}`
 
 func toolNamed(name string) (tool, bool) {
@@ -735,8 +739,8 @@ type buildView struct {
 	Status string `json:"status"`
 	Stage  string `json:"stage"`
 	Step   string `json:"step,omitempty"`
-	// LiveSteps is how many of the spec's steps are live, for a build of
-	// several in one run (kind steps).
+	// LiveSteps is how many of the spec's steps are live (projectLive): put
+	// live by its builds, or by a change that built steps of it.
 	LiveSteps int    `json:"live_steps,omitempty"`
 	PRURL     string `json:"pr_url"`
 	Error     string `json:"error"`
@@ -749,6 +753,44 @@ func liveSteps(b store.Build) int {
 		return 0
 	}
 	return max(b.LiveThrough, b.FirstStep-1)
+}
+
+// projectLive is how many of a spec's steps the project's builds put live
+// (store.LiveSteps, with a change that built steps of it), and the spec: b's,
+// or where b is of none (a change, or nil), that of the newest build of one.
+// 0 and no spec before any build of one.
+func (s *server) projectLive(ctx context.Context, projectID string, b *store.Build) (int, *store.Spec, error) {
+	builds, err := s.store.BuildsOf(ctx, projectID)
+	if err != nil {
+		return 0, nil, err
+	}
+	specID := ""
+	if b != nil {
+		specID = b.SpecID
+	}
+	if specID == "" {
+		var newest *store.Build
+		for i := range builds {
+			if builds[i].SpecID != "" && (newest == nil || builds[i].CreatedAt.After(newest.CreatedAt)) {
+				newest = &builds[i]
+			}
+		}
+		if newest == nil {
+			return 0, nil, nil
+		}
+		specID = newest.SpecID
+	}
+	spec, err := s.store.Spec(ctx, specID)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0, nil, nil
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(spec.Steps) == 0 {
+		return 0, &spec, nil // a spec from before steps, built in one
+	}
+	return min(store.LiveSteps(builds, specID), len(spec.Steps)), &spec, nil
 }
 
 type changeView struct {
@@ -820,8 +862,12 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 		if err != nil {
 			return refusal(unreadable)
 		}
+		live, _, err := s.projectLive(ctx, p.ID, &b)
+		if err != nil {
+			return refusal(unreadable)
+		}
 		out["build"] = buildView{Kind: string(b.Kind), Status: string(b.Status), Stage: string(b.Stage), Step: step,
-			LiveSteps: liveSteps(b), PRURL: b.PRURL, Error: b.Error}
+			LiveSteps: max(live, liveSteps(b)), PRURL: b.PRURL, Error: b.Error}
 	}
 	ch, err := s.store.LatestChange(ctx, p.ID)
 	switch {
@@ -931,9 +977,14 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 		return refusal(unreadable)
 	}
 	out["status"], out["stage"], out["events"], out["step"] = string(b.Status), string(b.Stage), views, step
-	if b.Kind == store.BuildSteps {
-		// The steps it has put live, with the steps before its first.
-		out["live_steps"] = liveSteps(b)
+	live, _, err := s.projectLive(ctx, p.ID, &b)
+	if err != nil {
+		return refusal(unreadable)
+	}
+	if b.Kind == store.BuildSteps || live > 0 {
+		// The spec's steps live: a steps build's, with the steps before its
+		// first, and those a change built.
+		out["live_steps"] = max(live, liveSteps(b))
 	}
 	if b.Error != "" {
 		out["error"] = b.Error
@@ -1123,6 +1174,68 @@ func applyEdits(markdown string, args map[string]any) (string, string) {
 	return markdown, ""
 }
 
+// fillers are the words a change asking for a step says around it: "Please
+// build step 3 now."
+var fillers = map[string]bool{"please": true, "now": true, "just": true, "build": true, "add": true, "make": true,
+	"do": true, "start": true, "begin": true, "finish": true, "complete": true, "implement": true, "create": true,
+	"ship": true, "the": true, "next": true, "go": true, "ahead": true, "on": true, "with": true, "and": true, "then": true}
+
+// bareWords is s in lower case, without the fillers it begins with and the
+// stops it ends with: "step 3" of "Please build step 3."
+func bareWords(s string) string {
+	words := strings.Fields(strings.TrimRight(strings.ToLower(s), " .!"))
+	for len(words) > 0 && fillers[words[0]] {
+		words = words[1:]
+	}
+	return strings.Join(words, " ")
+}
+
+// askedStep is the step of the spec a change asks for and for nothing else:
+// 3 of "Build step 3", "Please add step 3: Gallery." or "Build the gallery"
+// (its title); 0 of a change that asks for more, or for no step.
+func askedStep(description string, spec *store.Spec) int {
+	if spec == nil {
+		return 0
+	}
+	asked := bareWords(description)
+	if rest, ok := strings.CutPrefix(asked, "step "); ok {
+		digits := strings.IndexFunc(rest, func(r rune) bool { return r < '0' || r > '9' })
+		if digits < 0 {
+			digits = len(rest)
+		}
+		n, err := strconv.Atoi(rest[:digits])
+		if err != nil || n < 1 || n > len(spec.Steps) {
+			return 0
+		}
+		switch tail := bareWords(strings.Trim(rest[digits:], " :-–—()")); tail {
+		case "", "of the plan", "of the spec", "of spec.md", "of the app", bareWords(spec.Steps[n-1].Title):
+			return n
+		}
+		return 0
+	}
+	for i, st := range spec.Steps {
+		if t := bareWords(st.Title); t != "" && t == asked {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// liveStepWords is propose_change's refusal of step n, live already, in
+// words the planner can pass on.
+func liveStepWords(n int, spec store.Spec, live int) string {
+	lives := fmt.Sprintf("steps 1 to %d of the plan are", live)
+	switch {
+	case live >= len(spec.Steps):
+		lives = fmt.Sprintf("all %d steps of the plan are", len(spec.Steps))
+	case live == 1:
+		lives = "step 1 of the plan is"
+	}
+	return fmt.Sprintf("Step %d (%s) is live already: %s built and live, so there is nothing to build. Nothing was "+
+		"proposed. Tell the customer it is there to use, and propose a change only for what they want different in it.",
+		n, strings.TrimRight(strings.TrimSpace(spec.Steps[n-1].Title), "."), lives)
+}
+
 func (s *server) proposeChange(ctx context.Context, p store.Project, args map[string]any) map[string]any {
 	if why := unexpected(args, "description"); why != "" {
 		return refusal(why)
@@ -1133,6 +1246,13 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 	}
 	if p.Status != store.ProjectLive && p.Status != store.ProjectChanging {
 		return refusal("A change is proposed only for a live app, and this one is " + string(p.Status) + ".")
+	}
+	live, spec, err := s.projectLive(ctx, p.ID, nil)
+	if err != nil {
+		return refusal(unreadable)
+	}
+	if n := askedStep(description, spec); n > 0 && n <= live {
+		return refusal(liveStepWords(n, *spec, live))
 	}
 	// While a later step of the app is built, a change waits for it; while a
 	// change is made, the next one is proposed once it is done.

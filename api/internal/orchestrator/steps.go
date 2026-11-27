@@ -199,10 +199,10 @@ func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 	}
 	var last *store.Build
 	for i := range bs {
-		b := bs[i]
-		if b.ID == w.b.ID {
-			b = w.b // as this process has it: ended, not yet written
+		if bs[i].ID == w.b.ID {
+			bs[i] = w.b // as this process has it: ended, not yet written
 		}
+		b := bs[i]
 		if b.SpecID == "" || b.ChangeID != "" || stepOf(b) == 0 || b.Status == store.BuildCancelled {
 			continue
 		}
@@ -224,7 +224,8 @@ func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 	if err != nil {
 		return nil, err
 	}
-	n := liveStep(*last)
+	// A change since that built later steps put them live too.
+	n := max(liveStep(*last), min(store.ChangedLive(bs, sp.ID), sp.StepCount()))
 	built, err := w.builtSteps(ctx, sp)
 	if err != nil {
 		return nil, err

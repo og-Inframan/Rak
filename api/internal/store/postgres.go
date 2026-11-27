@@ -1012,7 +1012,7 @@ const buildCols = `id::text, project_id::text, kind, COALESCE(spec_id::text, '')
 	step, attempt, status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error,
 	not_before, started_at, finished_at, created_at, updated_at,
 	first_step, live_through, task, COALESCE(task_change_id::text, ''), task_error, task_seq, tasks_live,
-	last_pr, run_fixes, published_pr, published_seq, published_none, pr_through`
+	last_pr, run_fixes, published_pr, published_seq, published_none`
 
 func scanBuild(row pgx.Row) (Build, error) {
 	var b Build
@@ -1021,7 +1021,7 @@ func scanBuild(row pgx.Row) (Build, error) {
 		&b.RunID, &b.PRNumber, &b.PRURL, &b.MergedSHA, &b.Revision, &b.CostMicros, &b.Error,
 		&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt,
 		&b.FirstStep, &b.LiveThrough, &task, &b.TaskChangeID, &b.TaskError, &b.TaskSeq, &b.TasksLive,
-		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone, &b.PRThrough)
+		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone)
 	b.Kind, b.Status, b.Stage, b.Task = BuildKind(kind), BuildStatus(status), BuildStage(stage), BuildTask(task)
 	return b, mapErr(err)
 }
@@ -1051,8 +1051,7 @@ func checkTask(b Build) error {
 		return fmt.Errorf("store: %q is no build task", b.Task)
 	case b.Task != "" && b.Kind != "" && b.Kind != BuildSteps:
 		return fmt.Errorf("store: a %s build has no task: only a steps build works through tasks", b.Kind)
-	case b.FirstStep < 0 || b.LiveThrough < 0 || b.TaskSeq < 0 || b.TasksLive < 0 || b.LastPR < 0 || b.RunFixes < 0 ||
-		b.PRThrough < 0:
+	case b.FirstStep < 0 || b.LiveThrough < 0 || b.TaskSeq < 0 || b.TasksLive < 0 || b.LastPR < 0 || b.RunFixes < 0:
 		return errors.New("store: a build's step and task counts are 0 or more")
 	case b.Task == TaskChange && b.TaskChangeID == "":
 		return errors.New("store: a change task names its change")
@@ -1148,15 +1147,14 @@ func insertBuild(ctx context.Context, q querier, b Build) (Build, error) {
 	return scanBuild(q.QueryRow(ctx, `INSERT INTO builds (id, project_id, kind, spec_id, change_id, step, attempt,
 		status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error, not_before,
 		started_at, finished_at, first_step, live_through, task, task_change_id, task_error, task_seq,
-		tasks_live, last_pr, run_fixes, pr_through)
+		tasks_live, last_pr, run_fixes)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-		        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+		        $20, $21, $22, $23, $24, $25, $26, $27, $28)
 		RETURNING `+buildCols,
 		newID(), b.ProjectID, string(b.Kind), nullID(b.SpecID), nullID(b.ChangeID), b.Step, b.Attempt,
 		string(b.Status), string(b.Stage), b.RunID, b.PRNumber, b.PRURL, b.MergedSHA, b.Revision,
 		b.CostMicros, b.Error, b.NotBefore, b.StartedAt, b.FinishedAt, b.FirstStep, b.LiveThrough,
-		string(b.Task), nullID(b.TaskChangeID), b.TaskError, b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes,
-		b.PRThrough))
+		string(b.Task), nullID(b.TaskChangeID), b.TaskError, b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes))
 }
 
 // CreateBuild keeps a new build, queued at the repo stage on attempt 1 unless
@@ -1307,7 +1305,7 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 		stage = $6, run_id = $7, pr_number = $8, pr_url = $9, merged_sha = $10, revision = $11,
 		cost_micros = $12, error = $13, started_at = $14, finished_at = $15, step = $17, not_before = $18,
 		first_step = $19, live_through = $20, task = $21, task_change_id = $22::uuid, task_error = $23,
-		task_seq = $24, tasks_live = $25, last_pr = $26, run_fixes = $27, pr_through = $28,
+		task_seq = $24, tasks_live = $25, last_pr = $26, run_fixes = $27,
 		lease_until = CASE WHEN $5 = 'running' THEN clock_timestamp() + lease_for END,
 		lease_owner = CASE WHEN $5 = 'queued' THEN '' ELSE lease_owner END,
 		updated_at = clock_timestamp()
@@ -1317,7 +1315,7 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 		b.ID, nullID(b.SpecID), nullID(b.ChangeID), b.Attempt, string(b.Status), string(b.Stage), b.RunID,
 		b.PRNumber, b.PRURL, b.MergedSHA, b.Revision, b.CostMicros, b.Error, b.StartedAt, b.FinishedAt, holder,
 		b.Step, b.NotBefore, b.FirstStep, b.LiveThrough, string(b.Task), nullID(b.TaskChangeID), b.TaskError,
-		b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes, b.PRThrough)
+		b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes)
 	if err != nil {
 		return mapErr(err)
 	}
