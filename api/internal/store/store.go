@@ -436,9 +436,9 @@ type Build struct {
 	PublishedPR   int         `json:"published_pr,omitempty"`
 	PublishedSeq  int         `json:"published_seq,omitempty"`
 	PublishedNone string      `json:"published_none,omitempty"`
-	Attempt      int         `json:"attempt"` // 1 for the first try of this build's work
-	Status       BuildStatus `json:"status"`
-	Stage        BuildStage  `json:"stage"`
+	Attempt       int         `json:"attempt"` // 1 for the first try of this build's work
+	Status        BuildStatus `json:"status"`
+	Stage         BuildStage  `json:"stage"`
 	// RunID is the builder agent's run on Inframan.
 	RunID     string `json:"run_id,omitempty"`
 	PRNumber  int    `json:"pr_number,omitempty"`
