@@ -4,8 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // mapOf is what .rak/map.sh prints in a repository of the starter with more
@@ -126,5 +129,70 @@ func TestTheCodeMapIsPlainShell(t *testing.T) {
 			}
 			run(t, dir, nil, p, "-n", "map.sh")
 		}
+	}
+}
+
+// .rak/guide.md holds what only some tasks need, which the builders'
+// prompts leave to it: each section a prompt names is there, and says what
+// the prompts said before they pointed to it.
+func TestTheGuideHoldsWhatThePromptsLeaveToIt(t *testing.T) {
+	out := rendered(t)
+	guide := string(out[".rak/guide.md"])
+	sections := map[string]string{}
+	var name string
+	for _, l := range strings.Split(guide, "\n") {
+		if h, ok := strings.CutPrefix(l, "## "); ok {
+			name = h
+			continue
+		}
+		if name != "" {
+			sections[name] += l + "\n"
+		}
+	}
+	words := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	var m manifest
+	if err := yaml.Unmarshal(out["inframan.yaml"], &m); err != nil {
+		t.Fatal(err)
+	}
+	b := m.Applications[BuilderApplication(slug)]
+	named := 0
+	for _, agent := range []string{BuilderAgent(slug), StepsAgent(slug)} {
+		prompt := words(b.Services[agent].Agent.Prompt)
+		for _, ref := range regexp.MustCompile(`\.rak/guide\.md's ((?:The )?[A-Za-z.]+(?: notes)?)`).FindAllStringSubmatch(prompt, -1) {
+			named++
+			if section := strings.TrimSuffix(ref[1], "."); sections[section] == "" {
+				t.Errorf("%s's prompt names .rak/guide.md's %s, which it does not have", agent, section)
+			}
+		}
+	}
+	if named < 10 {
+		t.Errorf("the prompts name the guide %d times", named)
+	}
+	for section, wants := range map[string][]string{
+		"The backend": {"relative path under /api", "throws an ApiError carrying the API's sentence", "App.Routes",
+			"WriteJSON, WriteError with a sentence the page shows, ReadJSON", "CREATE TABLE IF NOT EXISTS",
+			"seed Sample content only when a table is empty", "`if !a.ready(w) { return }`",
+			"GET /api/health answers 200 whether or not the database is up", "reads DATABASE_URL"},
+		"Admin": {"`Access:`", "web's ADMIN_PIN setting, never into the code or the frontend's build", "`a.Admin.Require`",
+			"src/components/AdminGate.jsx", "GET /api/admin/check answers 204 to the right one", "ADMIN_STAFF",
+			"RequireOwner", "internal/admin's package doc"},
+		"inframan.yaml": {"The app is the `" + slug + "` section", "The builders are the `" + slug + "-builder` section: never change it",
+			"Keep the `applications:` structure", "Never change web's `path`, `build` or `connections`",
+			"Inframan sets DATABASE_URL", "Never write an address or a password into the code or the file",
+			"web watches only what it builds from (`watch_paths`)"},
+		"Design": {"exits 0 when it finds nothing and 2 when it finds something", "`ignores add-value <rule> <value>",
+			"On a landing page, a finding against what landing-page-design asks for and DESIGN.md keeps is kept too",
+			"If the detector cannot run, say so in the pull request", "DESIGN.md wins", "never the skills whole"},
+		"Design notes": {"4 KB at most", "the palette", "(from landing-page-design, on a landing page)", "a code map", "sh .rak/map.sh"},
+	} {
+		got := words(sections[section])
+		for _, want := range wants {
+			if !strings.Contains(got, want) {
+				t.Errorf(".rak/guide.md's %s does not say %q", section, want)
+			}
+		}
+	}
+	if strings.Contains(guide, "__APP__") || len(guide) > 8<<10 {
+		t.Errorf(".rak/guide.md is %d bytes, its app %v", len(guide), !strings.Contains(guide, "__APP__"))
 	}
 }

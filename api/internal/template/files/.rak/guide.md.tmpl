@@ -1,0 +1,108 @@
+# The builders' guide
+
+What RAK's builders need only for some tasks, which their instructions point
+to: read a section only when a task needs it, and once a run. RAK keeps this
+file.
+
+## The backend
+
+Read it before you first change backend/, or call it from the frontend.
+
+- Every call to the backend is a relative path under /api, through
+  frontend/src/lib/api.js: `api('/orders', {method: 'POST', body, admin})`,
+  which throws an ApiError carrying the API's sentence;
+  frontend/src/lib/useApi.js loads from it.
+- backend/: Go 1.26, module `app`, net/http's method and path patterns,
+  github.com/jackc/pgx/v5. JSON in and out, every route under /api. app.go
+  is where routes go (App.Routes).
+- internal/httpx writes and reads JSON: WriteJSON, WriteError with a sentence
+  the page shows, ReadJSON.
+- internal/db makes the tables at every start, in the background, from its
+  Migrations: idempotent SQL (CREATE TABLE IF NOT EXISTS, then any ALTER);
+  seed Sample content only when a table is empty.
+- A handler that uses the database begins with `if !a.ready(w) { return }`.
+  GET /api/health answers 200 whether or not the database is up.
+- internal/web serves the frontend's build, which the binary embeds. It
+  listens on 8080 and reads DATABASE_URL.
+- The Dockerfile at the root builds the app as one server (the frontend,
+  then the backend with it embedded); frontend/Dockerfile and
+  frontend/nginx.conf serve the frontend alone. Keep them as they are unless
+  the app cannot work without a change.
+
+## Admin
+
+Read it before a step builds /admin, or a change touches it. Admin needs the
+server, and is none where SPEC.md's Admin section says None. Its `Access:`
+line says how /admin is entered:
+
+- PIN (or a `PIN:` line alone): the PIN goes in inframan.yaml as web's
+  ADMIN_PIN setting, never into the code or the frontend's build. Wrap every
+  admin route in `a.Admin.Require`. The frontend's
+  src/components/AdminGate.jsx asks for the PIN and keeps it in
+  sessionStorage, `api(path, {admin: true})` sends it, and GET
+  /api/admin/check answers 204 to the right one.
+- Sign-in: the people its Staff names go in web's ADMIN_STAFF setting
+  instead, behind the same Require and AdminGate (RequireOwner for what only
+  an owner may do): internal/admin's package doc says how.
+
+## inframan.yaml
+
+Read it before you change inframan.yaml. The file declares two applications
+under `applications:`. The app is the `__APP__` section, first in the file:
+its one service, web, and its database where it has one. The builders are the
+`__APP__-builder` section: never change it.
+
+- Keep the `applications:` structure, `version`, and each section's
+  `application` and `namespace` exactly as they are, and add no section and
+  no service.
+- A change to the app's section adds only what it needs: a setting in web's
+  env, as a string, once the app is its server; resources raised where the
+  app needs more. Keys are lower-case letters, digits and hyphens.
+- Never change web's `path`, `build` or `connections`, nor the database: RAK
+  writes them, and Inframan sets DATABASE_URL to the database's connection
+  string. On the Free plan the database is the app's own on a Postgres shared
+  with other apps.
+- Never write an address or a password into the code or the file: a setting
+  goes in env, as this app has no secrets.
+- web watches only what it builds from (`watch_paths`), so a push rebuilds it
+  only where that changed: the frontend's code stays in frontend/ and the
+  backend's in backend/.
+
+## Design
+
+Read it before you decide what to do with a finding of Impeccable's
+detector, or when a task designs a kind of screen the app has not had yet.
+
+- The detector (`sh .rak/tc.sh sh .rak/skills/impeccable/scripts/impeccable
+  detect frontend/src`, from /workspace) exits 0 when it finds nothing and 2
+  when it finds something, each with its file, line and fix. Fix what it
+  finds and run it again until it finds nothing.
+- A finding about the owner's own palette or fonts (theme.css, DESIGN.md) is
+  their choice: keep it, and record it with the same command's `ignores
+  add-value <rule> <value> --reason "The owner's choice (DESIGN.md)"` in
+  place of `detect frontend/src`.
+- On a landing page, a finding against what landing-page-design asks for and
+  DESIGN.md keeps is kept too: name it in the pull request.
+- If the detector cannot run, say so in the pull request. There is no browser
+  here: what needs one does not run, and the detector reads the source.
+- Where SPEC.md's Look and feel and DESIGN.md differ, DESIGN.md wins; with no
+  DESIGN.md or design/home.html, Look and feel is the brief.
+- A kind of screen the notes do not cover: open the one reference file of
+  .rak/skills/impeccable/reference/ it needs (on a landing page,
+  .rak/skills/landing-page-design/SKILL.md), never the skills whole.
+
+## Design notes
+
+Read it before you write .rak/design-notes.md: the first builder writes it
+with step 1, and a later builder that finds none. 4 KB at most, in short
+lines the steps builder follows in place of the skills, true to the code:
+
+- the palette: each of theme.css's tokens and what it is for;
+- type and spacing: the scale, and where each size goes;
+- the components and patterns set up: the file, and when to use it;
+- the craft rules applied from frontend-design and Impeccable (from
+  landing-page-design, on a landing page), and the detector's ignores and
+  kept findings;
+- what else is set up that later steps reuse (routes, API, admin);
+- a code map: each folder of frontend/ and backend/ in a line, what it
+  holds (`sh .rak/map.sh` gives each file and its lines).
