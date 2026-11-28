@@ -3,9 +3,6 @@ package core
 import (
 	"context"
 	"time"
-
-	"github.com/og-inframan/rak/engine/spec"
-	"github.com/og-inframan/rak/engine/store"
 )
 
 // The engine's methods, unbuilt. Each agent moves the methods it owns out
@@ -15,34 +12,6 @@ import (
 func notBuilt() *Refusal {
 	return Refuse(501, "not_built", "This part of the engine is not built yet.")
 }
-
-// --- the crud agent ---
-
-// New is an engine for app on db. It compiles every expression once
-// (refusing an app whose expressions do not compile).
-func New(app *spec.App, db store.DB, opt Options) (*Engine, error) { return nil, notBuilt() }
-
-// Boot migrates the database and seeds empty collections, through the same
-// checks a create makes.
-func (e *Engine) Boot(ctx context.Context) error { return notBuilt() }
-
-// Me is the person asking: their roles in the spec's order, a collection
-// role's scope, and their profile (made at first sign-in).
-func (e *Engine) Me(ctx context.Context, u User) (Me, error) { return Me{}, notBuilt() }
-
-func (e *Engine) List(ctx context.Context, me Me, coll string, q ListQuery) (Page, error) {
-	return Page{}, notBuilt()
-}
-func (e *Engine) Get(ctx context.Context, me Me, coll, idOrKey string) (Record, error) {
-	return nil, notBuilt()
-}
-func (e *Engine) Create(ctx context.Context, me Me, coll string, in Record) (Record, error) {
-	return nil, notBuilt()
-}
-func (e *Engine) Update(ctx context.Context, me Me, coll, id string, in Record) (Record, error) {
-	return nil, notBuilt()
-}
-func (e *Engine) Delete(ctx context.Context, me Me, coll, id string) error { return notBuilt() }
 
 // --- the flows agent ---
 
