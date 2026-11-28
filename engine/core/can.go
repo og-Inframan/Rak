@@ -24,6 +24,10 @@ import (
 //     the row's state and its `when` holds with no input (stepHolds);
 //   - actions: each action they may take on it (actsOn, as Action decides).
 //
+// A step and an action are taken on a row found as Get finds it (seen
+// through one of the person's roles: Find), so a row they may list and
+// change but not get (a shopkeeper's inactive product) offers neither.
+//
 // A step that asks for input (a reason) is offered, and still checks it.
 // _can is left out where the person is no one in particular (anyone, or
 // the engine itself) and where the collection has no write, step or action
@@ -235,6 +239,15 @@ func (e *Engine) rowCan(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 		}
 		seen[k] = [2]any{role, ok}
 		return role, ok, nil
+	}
+	if len(p.steps)+len(p.actions) == 0 {
+		return can, nil
+	}
+	// A step and an action first find the row as Get does (Find: seen
+	// through one of me's roles): a row listed but not got (a shopkeeper's
+	// inactive product) takes neither, though its update grant holds.
+	if _, ok, err := see(nil); err != nil || !ok {
+		return can, err
 	}
 	for _, st := range p.steps {
 		tm, role, err := e.pickStepTermsSeen(me, st.ts, see)

@@ -16,30 +16,30 @@ engine, `claude/rak-engine` at 89f4505, with the admin's gaps closed: each
 row's `_can`, the schema's staff, own collections, value types, an action's
 `sets`, report lists' source and the sign-in ways).
 
-**Every check passes on both stores: Sidhpura's 87 of 87, and the 77 the
-prototype never had** (isolation, refusals, the race, and TestRowCan's 7:
+**Every check passes on both stores: Sidhpura's 87 of 87, and the 78 the
+prototype never had** (isolation, refusals, the race, and TestRowCan's 8:
 what the admin reads instead of guessing). The race checks run on pg alone,
-so mem passes 73 of them and skips the race. `go test -race ./core/ ./conformance/` passes on both.
+so mem passes 74 of them and skips the race. `go test -race ./core/ ./conformance/` passes on both.
 
 <!-- report -->
 | Test | Store | Pass | Skip | Fail |
 |---|---|---:|---:|---:|
-| TestRowCan | mem | 7 | 0 | 0 |
+| TestRowCan | mem | 8 | 0 | 0 |
 | TestSidhpura | mem | 87 | 0 | 0 |
 | TestShopkeeperIsolation | mem | 18 | 0 | 0 |
 | TestCustomerIsolation | mem | 14 | 0 | 0 |
 | TestCheckoutRace | mem | 0 | 1 | 0 |
 | TestRefusalShape | mem | 13 | 0 | 0 |
 | TestUnknownIs404 | mem | 21 | 0 | 0 |
-| TestRowCan | pg | 7 | 0 | 0 |
+| TestRowCan | pg | 8 | 0 | 0 |
 | TestSidhpura | pg | 87 | 0 | 0 |
 | TestShopkeeperIsolation | pg | 18 | 0 | 0 |
 | TestCustomerIsolation | pg | 14 | 0 | 0 |
 | TestCheckoutRace | pg | 4 | 0 | 0 |
 | TestRefusalShape | pg | 13 | 0 | 0 |
 | TestUnknownIs404 | pg | 21 | 0 | 0 |
-| **all** | mem | 160 | 1 | 0 |
-| **all** | pg | 164 | 0 | 0 |
+| **all** | mem | 161 | 1 | 0 |
+| **all** | pg | 165 | 0 | 0 |
 
 ### Skipped (1)
 

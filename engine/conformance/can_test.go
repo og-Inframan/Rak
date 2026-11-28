@@ -106,6 +106,31 @@ func TestRowCan(t *testing.T) {
 				c.want(ok && sameWords(words(can["actions"]), "bill_sent"), "the order %s: %v", str(o, "order_code"), o["_can"])
 			}
 		})
+		ck("a shopkeeper's inactive product is theirs to change, but takes no stock step", func(c *C) {
+			// listed and changed by its shop, but not got (get is anyone's, of
+			// active products): a step and an action find the row as Get does
+			p := byName(c.list(keeper, "products", "is_active", "false"), "Tanya Kulfi")
+			if p == nil {
+				c.Fatalf("Tanya's shopkeeper does not list Tanya Kulfi")
+			}
+			can, ok := canOf(p)
+			c.want(ok && can["update"] == true && can["delete"] == true && len(words(can["actions"])) == 0, "Tanya Kulfi: %v", p["_can"])
+			r := c.post(keeper, pAction("products", w.tanyaHidden, "adjust_stock"), J{"delta": 1})
+			c.want(r.status == 404, "adjust_stock on it: %s", r)
+			r = c.patch(keeper, pRow("products", w.tanyaHidden), J{"stock_count": 7})
+			c.want(r.status == 200, "a change of it: %s", r)
+			for _, q := range c.list(keeper, "products") {
+				can, _ := canOf(q)
+				mine := str(q, "shop") == w.tanyaID
+				active, _ := boolOf(q, "is_active")
+				want := []string{}
+				if mine && active {
+					want = []string{"adjust_stock"}
+				}
+				c.want(can["update"] == mine && sameWords(words(can["actions"]), want...),
+					"%s of %s: %v", str(q, "name"), str(q, "shop"), q["_can"])
+			}
+		})
 		ck("anyone's rows carry no _can", func(c *C) {
 			for _, coll := range []string{"products", "shops", "categories"} {
 				for _, r := range c.list(anyone, coll) {

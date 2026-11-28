@@ -201,11 +201,21 @@ func TestRowCanWritesAreTheGrantsThatHold(t *testing.T) {
 		can, ok := canOf(t, p)
 		own := p["shop"] == w.gupta
 		want := RowCan{Update: own, Delete: own, Transitions: []string{}, Actions: []string{}}
-		if own {
+		if own && p["is_active"] == true {
 			want.Actions = []string{"adjust_stock"}
 		}
 		if !ok || !reflect.DeepEqual(can, want) {
 			t.Errorf("Gupta's keeper, %s of %s: %+v, want %+v", p["name"], p["shop"], can, want)
+		}
+		// What _can offers, the engine does; what it leaves out, it refuses.
+		if own {
+			_, err := w.e.Action(ctx, w.keeperGupta, "products", p["id"].(string), "adjust_stock", Record{"delta": int64(1)})
+			if took := err == nil; took != (len(can.Actions) > 0) {
+				t.Errorf("%s: adjust_stock offered %v, taken %v (%v)", p["name"], len(can.Actions) > 0, took, err)
+			}
+			if _, err := w.e.Update(ctx, w.keeperGupta, "products", p["id"].(string), Record{"stock_count": int64(2)}); err != nil {
+				t.Errorf("%s: update offered, refused: %v", p["name"], err)
+			}
 		}
 	}
 }
@@ -358,5 +368,68 @@ func TestRowCanKeysAreTheFilesOrder(t *testing.T) {
 	}
 	if p.update || p.delete {
 		t.Errorf("orders have no update or delete grant: %+v", p)
+	}
+}
+
+// Every step and action a row's _can offers, the engine takes; every one it
+// leaves out, the engine refuses: one rule, Transition's and Action's own.
+func TestRowCanAgreesWithTheEngine(t *testing.T) {
+	ctx := context.Background()
+	w := newCanWorld(t)
+	people := []struct {
+		who string
+		me  func(*canWorld) Me
+	}{
+		{"the owner", func(w *canWorld) Me { return w.owner }},
+		{"Tanya's keeper", func(w *canWorld) Me { return w.keeper }},
+		{"Gupta's keeper", func(w *canWorld) Me { return w.keeperGupta }},
+		{"the customer", func(w *canWorld) Me { return w.customer }},
+	}
+	type try struct{ kind, flow, name string }
+	var tries []try
+	for _, fl := range w.e.App.Collection("orders").Flows {
+		for _, tr := range fl.Transitions {
+			tries = append(tries, try{"step", fl.Name, tr.Name})
+		}
+	}
+	tries = append(tries, try{"action", "", "bill_sent"})
+	checked := 0
+	fresh := newCanWorld(t)
+	for _, p := range people {
+		page, err := w.e.List(ctx, p.me(w), "orders", ListQuery{Limit: 200})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range page.Items {
+			can, _ := canOf(t, row)
+			code := row["order_code"].(string)
+			for _, x := range tries {
+				offered := false
+				for _, s := range append(can.Transitions, can.Actions...) {
+					if s == x.flow+"."+x.name || (x.kind == "action" && s == x.name) {
+						offered = true
+					}
+				}
+				// a try refused changes nothing; one taken does, and the next
+				// try is in a fresh world
+				var err error
+				if x.kind == "step" {
+					_, err = fresh.e.Transition(ctx, p.me(fresh), "orders", code, x.flow, x.name, Record{"reason": "out of stock"})
+				} else {
+					_, err = fresh.e.Action(ctx, p.me(fresh), "orders", code, x.name, nil)
+				}
+				if taken := err == nil; taken != offered {
+					t.Errorf("%s, %s (%s/%s): %s offered %v, taken %v (%v)", p.who, code, row["status"], row["payment_status"],
+						x.flow+"."+x.name, offered, taken, err)
+				}
+				if err == nil {
+					fresh = newCanWorld(t)
+				}
+				checked++
+			}
+		}
+	}
+	if checked < 100 {
+		t.Fatalf("only %d tries", checked)
 	}
 }

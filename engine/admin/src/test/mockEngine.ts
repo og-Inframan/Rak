@@ -307,7 +307,8 @@ export class MockEngine {
       case 'products': {
         if (!owner && !keeper) return undefined;
         const mine = owner || row.shop === TANYA;
-        return { update: mine, delete: mine, transitions: [], actions: mine ? ['adjust_stock'] : [] };
+        // An action finds its row as a get does, and only an active product is got.
+        return { update: mine, delete: mine, transitions: [], actions: mine && row.is_active ? ['adjust_stock'] : [] };
       }
       case 'shopkeepers':
       case 'delivery_areas':
