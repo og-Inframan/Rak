@@ -57,6 +57,12 @@ func (s *orderWorld) advance(d time.Duration) {
 func newOrderWorld(t *testing.T) *orderWorld {
 	t.Helper()
 	app := flowsApp(t)
+	// The products' seed names each one's shop by its slug, which the
+	// prototype read as a ref by slug and a ref to a collection with no key
+	// is not: name it so here until the seed or the engine says which.
+	if f := app.Collection("products").Field("shop"); f != nil && f.By == "" {
+		f.By = "slug"
+	}
 	s := &orderWorld{t: t, ctx: context.Background(), db: mem.New(),
 		clock: time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)} // 11:30 in Sidhpura
 	s.db.Clock = s.now
@@ -525,4 +531,42 @@ func TestTheUPIExpiryAfterThirtyMinutes(t *testing.T) {
 	if n, err := s.e.RunTimers(s.ctx, placed.Add(time.Hour)); err != nil || n != 0 {
 		t.Errorf("a timer takes its step once: %d %v", n, err)
 	}
+}
+
+func TestALineIsCappedAndKeepsItsPrice(t *testing.T) {
+	s := newOrderWorld(t)
+	bisleri := s.product("Bisleri Water")
+	s.ok(s.e.Update(s.ctx, s.keeper, "products", bisleri, Record{"stock_count": 150}))
+	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(bisleri, 200)})
+	if s.stock("Bisleri Water") != 51 {
+		t.Errorf("a line is capped at 99: stock %d, want 51", s.stock("Bisleri Water"))
+	}
+	o := s.order(code)
+	if num := flNum(o["items_total"]); num != 99*20 {
+		t.Errorf("99 × ₹20: %v", o["items_total"])
+	}
+	s.ok(s.e.Update(s.ctx, s.keeper, "products", bisleri, Record{"price": 18}))
+	lines := s.rows("order_items", "order", o["id"])
+	if len(lines) != 1 || flNum(lines[0]["price"]) != 20 || flNum(lines[0]["quantity"]) != 99 {
+		t.Errorf("the line keeps the price it was placed at: %v", lines)
+	}
+	s.stepped(s.keeper, code, "status", "cancel", Record{"reason": "No water"})
+	if s.stock("Bisleri Water") != 150 {
+		t.Errorf("what was taken is given back: %d", s.stock("Bisleri Water"))
+	}
+}
+
+func TestAHiddenProductIsUnavailable(t *testing.T) {
+	s := newOrderWorld(t)
+	sprite := s.product("Sprite")
+	s.ok(s.e.Update(s.ctx, s.keeper, "products", sprite, Record{"is_active": false}))
+	_, err := s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Limca"), 1, sprite, 1)})
+	flRefused(t, "a product the shop has hidden", err, 409, "An item in your cart is no longer available. Please check your cart.")
+	if s.stock("Limca") != 24 || s.stock("Sprite") != 36 {
+		t.Errorf("nothing is taken: Limca %d, Sprite %d", s.stock("Limca"), s.stock("Sprite"))
+	}
+	_, err = s.e.Checkout(s.ctx, s.cust, "products", Record{})
+	flRefused(t, "a collection with no checkout", err, 404, "")
+	_, err = s.step(s.cust, "AD-1001", "nope", "cancel", nil)
+	flRefused(t, "a flow the collection does not have", err, 404, "There is no nope.")
 }
