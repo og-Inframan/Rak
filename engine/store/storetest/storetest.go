@@ -97,6 +97,7 @@ func Run(t *testing.T, newDB func(t *testing.T) store.DB) {
 		{"Now", s.now},
 		{"TryLock", s.tryLock},
 		{"MigrateChanges", s.migrateChanges},
+		{"Sidhpura", s.sidhpura},
 	} {
 		t.Run(c.name, c.fn)
 	}
@@ -457,7 +458,7 @@ func fixture(t *testing.T, db store.DB) (map[string]string, time.Time) {
 		{"code": "r2", "title": "Banana", "count": 2, "maybe": nil, "price": 20, "on": false, "at": at(1), "kind": "b", "cat": nil},
 		{"code": "r3", "title": "cherry", "count": 3, "maybe": 30, "price": 0, "on": true, "at": nil, "kind": "", "cat": "snacks"},
 		{"code": "r4", "title": "", "count": 2, "maybe": nil, "price": 5.25, "on": false, "at": at(2), "kind": "a", "cat": "drinks"},
-		{"code": "r5", "title": nil, "count": 0, "maybe": nil, "price": 0, "on": nil, "at": nil, "kind": nil, "cat": nil},
+		{"code": "r5", "title": nil, "count": 0, "maybe": nil, "price": 0, "on": nil, "at": nil, "kind": nil, "cat": nil, "status": nil},
 	}
 	ids := map[string]string{}
 	in(t, db, func(tx store.Tx) error {
@@ -507,7 +508,12 @@ func (s *suite) filters(t *testing.T) {
 		{"text eq", eq("title", "apple"), "r1"},
 		{"text eq nil is null", eq("title", nil), "r5"},
 		{"text eq empty", eq("title", ""), "r4"},
-		{"text ne", ne("title", "apple"), "r2 r3 r4 r5"},
+		{"text ne: nil is not ne", ne("title", "apple"), "r2 r3 r4"},
+		{"not text ne holds for nil", not(ne("title", "apple")), "r1 r5"},
+		{"text isnull or ne, as expr writes != on a nullable column", or(isNull("title"), ne("title", "apple")), "r2 r3 r4 r5"},
+		{"text ne empty: not empty", ne("title", ""), "r1 r2 r3"},
+		{"text empty: isnull or eq empty", or(isNull("title"), eq("title", "")), "r4 r5"},
+		{"not empty", not(or(isNull("title"), eq("title", ""))), "r1 r2 r3"},
 		{"text ne nil is not null", ne("title", nil), "r1 r2 r3 r4"},
 		{"text lt, by bytes", op(filter.Lt, "title", "b"), "r1 r2 r4"},
 		{"text gt, by bytes", op(filter.Gt, "title", "Banana"), "r1 r3"},
@@ -530,7 +536,9 @@ func (s *suite) filters(t *testing.T) {
 		{"money eq", eq("price", 5.25), "r4"},
 		{"money gt zero", op(filter.Gt, "price", 0), "r1 r2 r4"},
 		{"bool eq", eq("on", true), "r1 r3"},
-		{"bool ne", ne("on", true), "r2 r4 r5"},
+		{"bool ne", ne("on", true), "r2 r4"},
+		{"not bool ne", not(ne("on", true)), "r1 r3 r5"},
+		{"not bool eq", not(eq("on", true)), "r2 r4 r5"},
 		{"bool lt: false is less", op(filter.Lt, "on", true), "r2 r4"},
 		{"time ge", op(filter.Ge, "at", at(1)), "r2 r4"},
 		{"time lt", op(filter.Lt, "at", at(1)), "r1"},
@@ -555,12 +563,22 @@ func (s *suite) filters(t *testing.T) {
 		{"not not", not(not(eq("title", "apple"))), "r1"},
 		{"not of or with nil compare", not(or(op(filter.Gt, "maybe", int64(5)), isNull("at"))), "r2 r4"},
 		{"ref eq", eq("cat", "drinks"), "r1 r4"},
-		{"ref ne", ne("cat", "drinks"), "r2 r3 r5"},
+		{"ref ne", ne("cat", "drinks"), "r3"},
+		{"not ref eq", not(eq("cat", "drinks")), "r2 r3 r5"},
 		{"ref eq empty is null", eq("cat", ""), "r2 r5"},
 		{"id eq", eq("id", ids["r3"]), "r3"},
 		{"created_at", op(filter.Ge, "created_at", t0.Add(3*time.Second)), "r4 r5"},
 		{"updated_at", op(filter.Le, "updated_at", time.Now().Add(time.Hour)), all},
-		{"a flow", eq("status", "new"), all},
+		{"a flow", eq("status", "new"), "r1 r2 r3 r4"},
+		{"not a flow in, with a nil state", not(inOf("status", "delivered", "cancelled")), all},
+		{"a flow in", inOf("status", "new", "cancelled"), "r1 r2 r3 r4"},
+		{"not a flow in, holding a row's state", not(inOf("status", "new")), "r5"},
+		{"a flow ne, with a nil state", ne("status", "delivered"), "r1 r2 r3 r4"},
+		{"not int eq holds for nil", not(eq("maybe", int64(10))), "r2 r3 r4 r5"},
+		{"int ne: nil is not ne", ne("maybe", int64(10)), "r3"},
+		{"money ne", ne("price", 0), "r1 r2 r4"},
+		{"time ne", ne("at", at(1)), "r1 r4"},
+		{"not time ne", not(ne("at", at(1))), "r2 r3 r5"},
 		{"a total", eq("total", 0), all},
 	}
 	in(t, db, func(tx store.Tx) error {
