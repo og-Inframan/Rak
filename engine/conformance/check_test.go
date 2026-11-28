@@ -141,6 +141,9 @@ func report() string {
 	count := map[key]map[string]int{}
 	var keys []key
 	for _, r := range results.list {
+		if r.Area == "setup" {
+			continue // a setup step is not a check; it is listed below where it did not pass
+		}
 		k := key{r.Test, r.Backend}
 		if count[k] == nil {
 			count[k] = map[string]int{}
@@ -148,11 +151,12 @@ func report() string {
 		}
 		count[k][r.Outcome]++
 	}
+	rank := map[string]int{"TestSidhpura": 0, "TestShopkeeperIsolation": 1, "TestCustomerIsolation": 2, "TestCheckoutRace": 3, "TestRefusalShape": 4, "TestUnknownIs404": 5}
 	sort.SliceStable(keys, func(i, j int) bool {
 		if keys[i].backend != keys[j].backend {
 			return keys[i].backend > keys[j].backend // mem before pg
 		}
-		return false
+		return rank[keys[i].test] < rank[keys[j].test]
 	})
 	var b strings.Builder
 	b.WriteString("| Test | Store | Pass | Skip | Fail |\n|---|---|---:|---:|---:|\n")

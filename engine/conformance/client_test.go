@@ -200,12 +200,13 @@ func pAction(coll, id, a string) string { return pRow(coll, id) + "/actions/" + 
 
 // list is a collection's rows as p may list them, where field=value for each
 // pair given, at most 200 (the prototype's perPage=200). As the prototype's
-// list did, a refusal to list (403) is no rows; any other refusal fails the
-// check, so a broken list is never read as an empty one.
+// list did, a refusal to list (403, or 401 for nobody signed in) is no rows;
+// any other refusal fails the check, so a broken list is never read as an
+// empty one.
 func (c *C) list(p *person, coll string, eq ...string) []J {
 	c.T.Helper()
 	r := c.get(p, pColl(coll), append([]string{"limit", "200"}, eq...)...)
-	if r.status == http.StatusForbidden {
+	if r.status == http.StatusForbidden || r.status == http.StatusUnauthorized {
 		return nil
 	}
 	if r.status != http.StatusOK {
