@@ -178,7 +178,7 @@ func flEmpty(v any) bool {
 func flTextual(f *spec.Field) bool {
 	switch f.Type {
 	case spec.TypeText, spec.TypeSlug, spec.TypePhone, spec.TypeEmail, spec.TypeUPIID,
-		spec.TypeTimeOfDay, spec.TypeEnum, spec.TypePhoto, spec.TypeSequence, spec.TypeRandomDigits:
+		spec.TypeTimeOfDay, spec.TypeEnum, spec.TypePhoto, spec.TypeSequence, spec.TypeRandomDigits, spec.TypeUser:
 		return true
 	}
 	return false

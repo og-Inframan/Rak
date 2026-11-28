@@ -177,6 +177,15 @@ func expressions(app *spec.App) []exprAt {
 			add(where+"."+p.Name, p.Expr)
 		}
 	}
+	creates := func(where string, cs []*spec.Create) {
+		for _, x := range cs {
+			add(where+"."+x.Name+".when", x.When)
+			assigns(where+"."+x.Name+".set", x.Set)
+		}
+	}
+	for _, r := range app.Roles {
+		add("roles."+r.Name+".where", r.Where)
+	}
 	for _, c := range app.Collections {
 		w := "collections." + c.Name
 		fields(w+".fields", c.Fields)
@@ -200,6 +209,9 @@ func expressions(app *spec.App) []exprAt {
 			fields(w+".actions."+a.Name+".input", a.Input)
 			checks(w+".actions."+a.Name+".checks", a.Checks)
 			msg(w+".actions."+a.Name+".empty_message", a.EmptyMessage)
+			add(w+".actions."+a.Name+".when", a.When)
+			msg(w+".actions."+a.Name+".refused", a.Refused)
+			creates(w+".actions."+a.Name+".create", a.Creates)
 			assigns(w+".actions."+a.Name+".set", a.Set)
 		}
 		for _, fl := range c.Flows {
@@ -212,6 +224,7 @@ func expressions(app *spec.App) []exprAt {
 				msg(tw+".refused", t.Refused)
 				fields(tw+".input", t.Input)
 				checks(tw+".checks", t.Checks)
+				creates(tw+".create", t.Creates)
 				assigns(tw+".set", t.Set)
 				for _, tm := range t.Terms {
 					rw := tw + ".by." + strings.Join(tm.Roles, ",")
@@ -219,6 +232,7 @@ func expressions(app *spec.App) []exprAt {
 					msg(rw+".refused", tm.Refused)
 					fields(rw+".input", tm.Input)
 					checks(rw+".checks", tm.Checks)
+					creates(rw+".create", tm.Creates)
 					assigns(rw+".set", tm.Set)
 				}
 			}

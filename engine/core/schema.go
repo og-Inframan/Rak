@@ -150,6 +150,9 @@ type ActionDoc struct {
 	// Sets are the row's fields the action sets, in its order (added,
 	// additive): adjust_stock sets stock_count.
 	Sets []string `json:"sets,omitempty"`
+	// Creates are the collections the action makes a row in, in its order
+	// (added, additive): approving a partner makes a shop.
+	Creates []string `json:"creates,omitempty"`
 }
 
 // FlowDoc is a flow and the transitions the person may take, by state:
@@ -168,6 +171,9 @@ type TransitionDoc struct {
 	To    string     `json:"to"`
 	Input []FieldDoc `json:"input,omitempty"`
 	As    []string   `json:"as,omitempty"` // the person's roles it is theirs through (added, additive)
+	// Creates are the collections the step makes a row in, under the
+	// terms of the person's roles (added, additive).
+	Creates []string `json:"creates,omitempty"`
 }
 
 // NamedDoc is a view.

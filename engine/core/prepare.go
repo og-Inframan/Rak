@@ -100,7 +100,7 @@ func lower(name string) string { return strings.ReplaceAll(name, "_", " ") }
 func textual(t string) bool {
 	switch t {
 	case spec.TypeText, spec.TypeSlug, spec.TypePhone, spec.TypeEmail, spec.TypeUPIID,
-		spec.TypeTimeOfDay, spec.TypeEnum, spec.TypePhoto, spec.TypeSequence, spec.TypeRandomDigits:
+		spec.TypeTimeOfDay, spec.TypeEnum, spec.TypePhoto, spec.TypeSequence, spec.TypeRandomDigits, spec.TypeUser:
 		return true
 	}
 	return false
@@ -110,7 +110,7 @@ func number(t string) bool { return t == spec.TypeInt || t == spec.TypeMoney }
 
 // engineSet says whether the engine, not a request, sets the field.
 func engineSet(c *spec.Collection, f *spec.Field) bool {
-	if f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits || f.Snapshot != "" {
+	if f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits || f.Type == spec.TypeUser || f.Snapshot != "" {
 		return true
 	}
 	return c != nil && c.Owner != nil && c.Owner.Field == f.Name
@@ -673,7 +673,7 @@ func (e *Engine) resolveRef(ctx context.Context, tx store.Tx, me Me, f *spec.Fie
 		return nil, fieldRefusal(f, "That "+lower(f.Name)+" was not found.")
 	}
 	if f.Owned {
-		if to.Owner == nil || me.Profile == "" || fmt.Sprint(row[to.Owner.Field]) != me.Profile {
+		if own := ownerOf(me, to); to.Owner == nil || own == "" || fmt.Sprint(row[to.Owner.Field]) != own {
 			return nil, fieldRefusal(f, "That "+lower(f.Name)+" is not yours.")
 		}
 	}
@@ -705,13 +705,20 @@ func keyValue(c *spec.Collection, field, v string) any {
 func (e *Engine) engineValue(ctx context.Context, tx store.Tx, me Me, coll *spec.Collection, f *spec.Field) (any, error) {
 	switch {
 	case coll.Owner != nil && coll.Owner.Field == f.Name:
-		if me.Has("system") && me.Profile == "" {
+		own := ownerOf(me, coll)
+		if me.Has("system") && own == "" {
+			if f.Type == spec.TypeUser {
+				return "", nil
+			}
 			return nil, nil
 		}
-		if me.Profile == "" {
+		if own == "" {
 			return nil, Refuse(403, CodeForbidden, "Sign in first.")
 		}
-		return me.Profile, nil
+		return own, nil
+	case f.Type == spec.TypeUser:
+		// The person who made the row: no one for the engine or the PIN.
+		return me.User.ID, nil
 	case f.Type == spec.TypeSequence:
 		start := f.Start
 		if start == 0 {

@@ -11,21 +11,26 @@ Run it: `cd engine && CONFORMANCE_REPORT=/tmp/r.md go test ./conformance/`
 
 ## Last run
 
-2026-11-28, on mem and on pg, on `claude/rak-engine-refusals` (main with
-the refusals a moved Go app needs: an action's and a step's checks, a
-request that changes nothing, an export range's too_long, a slug's tries,
-and every sentence's {pieces}).
+2026-11-28, on mem and on pg, on `claude/rak-engine-partners` (main with
+what a moved Go app's partner portal needs: a role matched by the RAK Kit
+user who made its row and a `where` on that row, the row's id in
+`me.scope`, rows owned by the RAK Kit user, an action's `when` and
+`refused`, and rows a step makes in other collections).
 
-**Every check passes on both stores: Sidhpura's 87 of 87, and the 84 the
+**Every check passes on both stores: Sidhpura's 87 of 87, and the 91 the
 prototype never had** (isolation, refusals, the race, TestRowCan's 8: what
-the admin reads instead of guessing, and TestMovedAppRefusals' 6: a moved
-Go app's refusals in its own words, on `testdata/refusals.app.yaml`). The
-race checks run on pg alone, so mem passes 80 of them and skips the race. `go test -race ./core/ ./conformance/` passes on both.
+the admin reads instead of guessing, TestMovedAppRefusals' 6: a moved Go
+app's refusals in its own words, on `testdata/refusals.app.yaml`, and
+TestPartnerPortal's 7: a partner portal, on `testdata/partners.app.yaml`).
+The race checks run on pg alone, so mem passes 86 of them and skips the
+checkout race (and runs no partners' race). `go test -race ./core/
+./conformance/` passes on both.
 
 <!-- report -->
 | Test | Store | Pass | Skip | Fail |
 |---|---|---:|---:|---:|
 | TestRowCan | mem | 8 | 0 | 0 |
+| TestPartnerPortal | mem | 6 | 0 | 0 |
 | TestMovedAppRefusals | mem | 6 | 0 | 0 |
 | TestSidhpura | mem | 87 | 0 | 0 |
 | TestShopkeeperIsolation | mem | 18 | 0 | 0 |
@@ -34,6 +39,7 @@ race checks run on pg alone, so mem passes 80 of them and skips the race. `go te
 | TestRefusalShape | mem | 13 | 0 | 0 |
 | TestUnknownIs404 | mem | 21 | 0 | 0 |
 | TestRowCan | pg | 8 | 0 | 0 |
+| TestPartnerPortal | pg | 7 | 0 | 0 |
 | TestMovedAppRefusals | pg | 6 | 0 | 0 |
 | TestSidhpura | pg | 87 | 0 | 0 |
 | TestShopkeeperIsolation | pg | 18 | 0 | 0 |
@@ -41,8 +47,8 @@ race checks run on pg alone, so mem passes 80 of them and skips the race. `go te
 | TestCheckoutRace | pg | 4 | 0 | 0 |
 | TestRefusalShape | pg | 13 | 0 | 0 |
 | TestUnknownIs404 | pg | 21 | 0 | 0 |
-| **all** | mem | 167 | 1 | 0 |
-| **all** | pg | 171 | 0 | 0 |
+| **all** | mem | 173 | 1 | 0 |
+| **all** | pg | 178 | 0 | 0 |
 
 ### Skipped (1)
 

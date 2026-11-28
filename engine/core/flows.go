@@ -19,7 +19,8 @@ import (
 // see the row: a shopkeeper who is also a customer cancels as the shop),
 // checks `from` and `when` (the app's refusal, 409, its {pieces} read
 // from the row), checks `input` and then `checks` (a 400 with the check's
-// message), works out `set`, writes the new state and `<flow>_since`, a history row,
+// message), makes the rows it makes in other collections (`create`,
+// creates.go), works out `set`, writes the new state and `<flow>_since`, a history row,
 // and then what entering the state does: stock given back, another flow
 // moved as the system. All of it in one transaction.
 
@@ -34,18 +35,19 @@ type stepTerms struct {
 	Set     []*spec.Assign
 	After   string
 	Checks  []*spec.Rule
+	Creates []*spec.Create
 }
 
 // stepTermsOf is t's terms in file order: one for a `by` list, else one per
 // entry of the `by` map.
 func stepTermsOf(t *spec.Transition) []*stepTerms {
-	base := &stepTerms{Roles: t.By, From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After, Checks: t.Checks}
+	base := &stepTerms{Roles: t.By, From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After, Checks: t.Checks, Creates: t.Creates}
 	if len(t.Terms) == 0 {
 		return []*stepTerms{base}
 	}
 	out := make([]*stepTerms, 0, len(t.Terms))
 	for _, x := range t.Terms {
-		tm := &stepTerms{Roles: x.Roles, From: x.From, When: x.When, Refused: x.Refused, Input: x.Input, Set: x.Set, After: x.After, Checks: x.Checks}
+		tm := &stepTerms{Roles: x.Roles, From: x.From, When: x.When, Refused: x.Refused, Input: x.Input, Set: x.Set, After: x.After, Checks: x.Checks, Creates: x.Creates}
 		if tm.From == nil {
 			tm.From = base.From
 		}
@@ -63,6 +65,9 @@ func stepTermsOf(t *spec.Transition) []*stepTerms {
 		}
 		if tm.Checks == nil {
 			tm.Checks = base.Checks
+		}
+		if tm.Creates == nil {
+			tm.Creates = base.Creates
 		}
 		out = append(out, tm)
 	}
@@ -268,9 +273,17 @@ func (e *Engine) takeStep(ctx context.Context, tx store.Tx, s stepOf, row store.
 			return nil, err
 		}
 	}
+	scope := e.stepScope(ctx, tx, s, row, input)
+	if len(s.tm.Creates) > 0 {
+		created, err := e.makeCreates(ctx, tx, s.me, s.tm.Creates, scope)
+		if err != nil {
+			return nil, err
+		}
+		scope = withCreated(created, scope)
+	}
 	set := store.Row{}
 	if len(s.tm.Set) > 0 {
-		vals, err := e.Assign(ctx, tx, s.me, s.c, s.tm.Set, e.stepScope(ctx, tx, s, row, input))
+		vals, err := e.Assign(ctx, tx, s.me, s.c, s.tm.Set, scope)
 		if err != nil {
 			return nil, err
 		}

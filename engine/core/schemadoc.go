@@ -175,7 +175,25 @@ func ownedBy(app *spec.App, me Me, c *spec.Collection) bool {
 			}
 		}
 	}
+	if c.Owner != nil && c.Owner.Is == ownerIsUser {
+		// rows owned by the RAK Kit user: every signed-in role's own
+		for _, role := range me.Roles {
+			if r := app.Role(role); r != nil && r.From == "signed_in" {
+				return true
+			}
+		}
+	}
 	return false
+}
+
+// createsOf is out with the collections cs make a row in, once each.
+func createsOf(out []string, cs []*spec.Create) []string {
+	for _, x := range cs {
+		if x != nil && !strIn(out, x.Into) {
+			out = append(out, x.Into)
+		}
+	}
+	return out
 }
 
 // listKey is the item field of a report's list that names its row of
@@ -286,6 +304,7 @@ func (e *Engine) collectionDoc(me Me, c *spec.Collection) (CollectionDoc, bool) 
 					ad.Sets = append(ad.Sets, as.Field)
 				}
 			}
+			ad.Creates = createsOf(nil, a.Creates)
 			cd.Actions = append(cd.Actions, ad)
 		}
 	}
@@ -439,7 +458,7 @@ func checkoutFields(app *spec.App, c *spec.Collection) []*spec.Field {
 	}
 	var out []*spec.Field
 	for _, f := range c.Fields {
-		if set[f.Name] || f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits || f.Snapshot != "" || f.Readonly {
+		if set[f.Name] || f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits || f.Type == spec.TypeUser || f.Snapshot != "" || f.Readonly {
 			continue
 		}
 		out = append(out, f)
@@ -521,7 +540,7 @@ func fieldDocOf(f *spec.Field, engineSets bool) FieldDoc {
 		d.Default = f.Default.Literal
 	}
 	d.Readonly = engineSets || f.Readonly || f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits ||
-		f.Snapshot != "" || f.From != ""
+		f.Type == spec.TypeUser || f.Snapshot != "" || f.From != ""
 	return d
 }
 
@@ -544,6 +563,7 @@ func (e *Engine) transitionDoc(me Me, c *spec.Collection, fl *spec.Flow, t *spec
 		}
 		td.From = append([]string{}, t.From...)
 		td.Input = e.fieldDocsOf(c, t.Input, nil)
+		td.Creates = createsOf(nil, t.Creates)
 		return td, true
 	}
 	// per-role terms: the union of the terms of each role me has
@@ -582,6 +602,7 @@ func (e *Engine) transitionDoc(me Me, c *spec.Collection, fl *spec.Flow, t *spec
 				td.Input = append(td.Input, fieldDocOf(f, false))
 			}
 		}
+		td.Creates = createsOf(td.Creates, tm.Creates)
 	}
 	if len(td.As) == 0 {
 		return td, false

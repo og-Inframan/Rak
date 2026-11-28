@@ -109,11 +109,14 @@ func Move(f MoveFacts) Answer {
 	b.WriteString("- The admin is the engine's, at /admin: give the staff their role (from: staff, which reads ADMIN_STAFF, and " +
 		"auth.admin_pin: ADMIN_PIN where the app has a PIN), and write no admin route.\n")
 	b.WriteString("- Check the file with rak_check_app_yaml, and fix what it names until it names nothing.\n")
-	b.WriteString("- " + StopRule + " (a route, a rule, a refusal's sentence, a job, a call to another service), stop. Change " +
+	b.WriteString("- " + StopRule + " (a route, a rule, a refusal's sentence, a job, a call to another service), do not stop " +
+		"at the first: note it, and go on through every route and job of backend/ to the last, writing app.yaml as far as the " +
+		"format says it, so your report names everything the engine cannot say, not only the first. Then stop. Change " +
 		"nothing: commit nothing and open no pull request. Call rak_next_task with " +
-		`{"published": {"none": "` + StopPrefix + ` <each thing the engine cannot say, in a few words>"}}` +
-		", then end the run with your report: each thing, the file and line of backend/ that does it, and what the engine " +
-		"would need to say it.\n\n")
+		`{"published": {"none": "` + StopPrefix + ` <every thing the engine cannot say, each in a few words, separated by ; >"}}` +
+		" (600 characters at most in all: name each thing briefly there, and in full in the report), then end the run with " +
+		"your report: each thing, the file and line of backend/ that does it, and what the engine would need to say it; and " +
+		"which routes and jobs you went through, so none is left unread.\n\n")
 
 	b.WriteString(MoveStep2 + ". The engine runs it once, in one transaction, as the app first starts on it, after it has " +
 		"made its tables (app.<collection>) and before its seeds; any error stops the start, and the old version goes on serving.\n")
@@ -155,7 +158,7 @@ func Move(f MoveFacts) Answer {
 // The words of a move's end, as rak_next_task answers it.
 const (
 	moveStoppedWords = "RAK has your report that the engine cannot say this: the move stops, and nothing of the app " +
-		"changes. End the run with your report: each thing, and the file and line of backend/ that does it"
+		"changes. End the run with your report: every thing the engine cannot say, and the file and line of backend/ that does it"
 )
 
 // createTableRE is a table a Go migration makes.

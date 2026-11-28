@@ -53,6 +53,12 @@ type Role struct {
 	Match   []string          // a collection role: fields compared with the person's phone and email
 	Scope   map[string]string // a collection role: me.scope.<key> is the member row's <field>
 	Profile string            // a signed_in role: the collection that is the person's profile, made at first sign-in
+	// Where is, for a collection role, a condition on the member row: a
+	// person is the role only through a row their Match fields hold that it
+	// holds for (role == 'delivery' && status == 'approved'). It reads the
+	// row, now, lookups and me's sign-in (me.id, me.phone, me.email).
+	// Added additively.
+	Where string
 }
 
 // Collection is a table of the app's data.
@@ -89,8 +95,12 @@ type Collection struct {
 	EmptyMessage string
 }
 
-// Owner says a row belongs to a person: Field is a ref the engine fills
-// with Is (only "me.profile" today), and the row is theirs alone.
+// Owner says a row belongs to a person: Field is what the engine fills
+// with Is, and the row is theirs alone. Is is "me.profile" (Field a ref to
+// the person's profile; the rows are theirs through a role with a
+// profile) or, added additively, "me.id" (Field a user field: the RAK Kit
+// user who made the row; the rows are theirs through every signed_in
+// role).
 type Owner struct {
 	Field string
 	Is    string
@@ -113,6 +123,11 @@ const (
 	TypeRef          = "ref"
 	TypeSequence     = "sequence"      // Prefix and a running number from Start: "AD-1001"
 	TypeRandomDigits = "random_digits" // Length digits, made at create: a delivery code
+	// TypeUser is a RAK Kit user's id: the person who made the row, filled
+	// by the engine at create (me.id), never sent by a request and never
+	// changed. A role from the collection may match it (match: [user]).
+	// Added additively.
+	TypeUser = "user"
 )
 
 // Field is a column, and how it is checked.
@@ -245,6 +260,31 @@ type Action struct {
 	// "Nothing to change.". Added additively.
 	Empty        bool
 	EmptyMessage string
+	// When is a condition on the row as it is (and me, now): where it does
+	// not hold the action is not possible now, a 409 with Refused ("That is
+	// not possible now." where unset), before its input is read; a row's
+	// _can offers it only where it holds. Added additively.
+	When    string
+	Refused string
+	// Creates are rows of other collections the action makes, in order,
+	// before its Set, in its transaction (Create). Added additively.
+	Creates []*Create
+}
+
+// Create is a row an action or a step makes in another collection: Into
+// is the collection, Set its fields (by the "=" rule, over the row the
+// step is on, input, me, now and the creates before it), When a condition
+// that must hold for it to be made. The new row is made as any create
+// makes it (defaults, slugs, sequences, the user and owner fields, flows'
+// first states, keep_when, rules, uniques), whatever the person's own
+// access to Into, and `created.<Name>` names it (a ref to it, empty where
+// When did not hold) in the step's Set and the creates after it. Added
+// additively.
+type Create struct {
+	Name string
+	Into string
+	When string
+	Set  []*Assign
 }
 
 // Assign sets a field to a value.
@@ -288,6 +328,9 @@ type Transition struct {
 	// checked, reading the row and `input`: a failed one is a 400 with its
 	// message (From and When are the 409 of Refused). Added additively.
 	Checks []*Rule
+	// Creates are rows of other collections the step makes, before its
+	// Set (Create). Added additively.
+	Creates []*Create
 }
 
 // Terms are a role's terms for a transition.
@@ -299,7 +342,8 @@ type Terms struct {
 	Input   []*Field
 	Set     []*Assign
 	After   string
-	Checks  []*Rule // the transition's where the terms give none (added additively)
+	Checks  []*Rule   // the transition's where the terms give none (added additively)
+	Creates []*Create // the transition's where the terms give none (added additively)
 }
 
 // Effect is what entering a state does.

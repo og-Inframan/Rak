@@ -16,6 +16,9 @@ var (
 	stringRe  = regexp.MustCompile(`^'[^'\\]*'$|^"[^"\\]*"$`)
 	inputRe   = regexp.MustCompile(`\binput\.([A-Za-z_][A-Za-z0-9_]*)`)
 	compareRe = regexp.MustCompile(`&&|\|\||==|!=|>=|<=|[^-=]>|<|\bin\b|^!`)
+	wordRe    = regexp.MustCompile(`^'([^'\\]*)'$`)
+	// indexRe is a row of a list, and a path on it: partner_accounts[0].status.
+	indexRe = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\[[0-9]+\]\.([A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*)$`)
 )
 
 // exprType is the type an expression answers, where its shape says it:
@@ -28,6 +31,11 @@ func (g *gen) exprType(c *spec.Collection, src string, depth int) string {
 		return "unknown"
 	case c != nil && pathRe.MatchString(src):
 		return g.pathType(c, strings.Split(src, "."), depth)
+	case strings.Contains(src, "?") && isTernary(src):
+		// a choice among words and typed values: their union (each branch is
+		// shorter than the choice, so this ends)
+		_, a, b, _ := ternary(src)
+		return union(g.leafType(c, a, depth), g.leafType(c, b, depth))
 	case choiceRe.MatchString(src):
 		m := choiceRe.FindStringSubmatch(src)
 		if m[1] == m[2] {
@@ -39,12 +47,129 @@ func (g *gen) exprType(c *spec.Collection, src string, depth int) string {
 	case stringRe.MatchString(src) || strings.HasPrefix(src, "string(") || strings.HasSuffix(src, ".join(', ')") ||
 		strings.HasPrefix(src, "date(") || strings.HasPrefix(src, "time("):
 		return "string"
+	case indexRe.MatchString(src):
+		m := indexRe.FindStringSubmatch(src)
+		if list := g.app.Collection(m[1]); list != nil && depth < 4 {
+			return g.pathType(list, strings.Split(m[2], "."), depth+1)
+		}
+		return "unknown"
 	case strings.Contains(src, "?"):
 		return "unknown"
 	case compareRe.MatchString(src):
 		return "boolean"
 	}
 	return "unknown"
+}
+
+// leafType is a choice's branch's type: a word is itself ('new'), a value
+// in brackets the value's.
+func (g *gen) leafType(c *spec.Collection, src string, depth int) string {
+	src = unparen(strings.TrimSpace(src))
+	if m := wordRe.FindStringSubmatch(src); m != nil {
+		return lit(m[1])
+	}
+	return g.exprType(c, src, depth)
+}
+
+// union is a and b as one type: unknown where either is.
+func union(a, b string) string {
+	if a == "unknown" || b == "unknown" {
+		return "unknown"
+	}
+	var out []string
+	for _, t := range append(strings.Split(a, " | "), strings.Split(b, " | ")...) {
+		if !contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, " | ")
+}
+
+// unparen is src without brackets around all of it.
+func unparen(src string) string {
+	for len(src) > 1 && src[0] == '(' && closing(src, 0) == len(src)-1 {
+		src = strings.TrimSpace(src[1 : len(src)-1])
+	}
+	return src
+}
+
+// closing is the index of the bracket that closes the one at open, -1
+// for none, quotes read as quotes.
+func closing(src string, open int) int {
+	depth := 0
+	var q byte
+	for i := open; i < len(src); i++ {
+		ch := src[i]
+		if q != 0 {
+			if ch == '\\' {
+				i++
+			} else if ch == q {
+				q = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			q = ch
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// isTernary is whether src is a choice, cond ? a : b, at its top level.
+func isTernary(src string) bool {
+	_, _, _, ok := ternary(src)
+	return ok
+}
+
+// ternary is src's top-level cond ? a : b, ok false where it is not one.
+func ternary(src string) (cond, a, b string, ok bool) {
+	depth, q, nest, at := 0, byte(0), 0, -1
+	for i := 0; i < len(src); i++ {
+		ch := src[i]
+		if q != 0 {
+			if ch == '\\' {
+				i++
+			} else if ch == q {
+				q = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			q = ch
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case '?':
+			if depth != 0 {
+				continue
+			}
+			if at < 0 {
+				at = i
+			} else {
+				nest++
+			}
+		case ':':
+			if depth != 0 || at < 0 {
+				continue
+			}
+			if nest > 0 {
+				nest--
+				continue
+			}
+			return src[:at], src[at+1 : i], src[i+1:], true
+		}
+	}
+	return "", "", "", false
 }
 
 // pathType is the type of a path of names on c's rows.

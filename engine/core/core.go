@@ -13,6 +13,8 @@
 //	scope.go                    records as expression scopes — crud agent
 //	flows.go, actions.go,
 //	timers.go, checkout.go      Transition/Action/RunTimers/Checkout — flows agent
+//	creates.go                  the rows an action or a step makes (create)
+//	users.go                    rows of the RAK Kit user (a user field, owner is: me.id)
 //	checks.go                   an action's and a step's checks, a request
 //	                            that changes nothing, a field's sentences'
 //	                            {pieces}

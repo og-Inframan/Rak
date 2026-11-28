@@ -256,8 +256,30 @@ func TestTheFormatsMistakesAreWhatTheCheckSays(t *testing.T) {
 			[]string{`A role's terms are all, or a map of where, fields, order, limit and by, not 'shop == me.scope.shop'. For a row filter write where: shop == me.scope.shop.`}},
 		{mistakeApp + "  items:\n    fields: { name: text, code: text }\n    access:\n      list: { owner: { fields: [name] }, customer: { by: code } }\n",
 			[]string{`fields limits what an update may change; list takes none.`, `by names a row in a path, for get, update and delete; list takes none.`}},
-		{"app: shop\nroles:\n  member: { from: members, match: [phone], scope: { me: id } }\ncollections:\n  members:\n    fields: { phone: phone }\n",
-			[]string{`members has no field 'id'.`}},
+		{"app: shop\nroles:\n  member: { from: members, match: [phone], scope: { me: nme } }\ncollections:\n  members:\n    fields: { phone: phone }\n",
+			[]string{`members has no field 'nme'.`}},
+		{"app: shop\nroles:\n  member: { from: members, match: [phone], scope: { me: id } }\ncollections:\n  members:\n    key: slug\n    fields: { slug: slug, phone: phone }\n",
+			[]string{`A ref to members holds its key slug, not its id: scope to the key (scope: { me: slug }), so me.scope.me compares with a ref to it.`}},
+		{"app: shop\nroles:\n  member: { from: members, match: [name] }\n  person: { from: signed_in, where: \"x\" }\ncollections:\n  members:\n    fields: { name: text, phone: phone }\n",
+			[]string{`members.name is a text; a person is matched by a phone or an email field. A user field (type: user) matches the RAK Kit user who made the row, whatever their phone.`,
+				`where is for a role from a collection (a condition on its member row); a signed_in role takes none.`}},
+		{mistakeApp + "  items:\n    owner: { field: user, is: me.profile }\n    fields:\n      user: { type: user }\n      who: { type: user, default: \"=me.id\" }\n      name: text\n    actions:\n      a: { by: owner, set: { user: \"=me.id\" } }\n",
+			[]string{`owner.is is me.profile for a ref to the person's profile; user is a user field (the RAK Kit user who made the row), so write is: me.id.`,
+				`A user field is the person who made the row, filled by the engine; it takes no default.`,
+				`user is the person who made the row, filled by the engine; nothing sets it`}},
+		{mistakeApp + "  items:\n    fields: { name: text }\n    actions:\n      a: { by: owner, refused: \"No.\", set: { name: x } }\n",
+			[]string{`refused is the sentence when the action's when does not hold, but it has no when`}},
+		{mistakeApp + "  shops:\n    fields: { name: { type: text, required: true }, kind: { type: enum, values: [kirana, chemist], default: kirana } }\n" +
+			"  items:\n    fields: { shop: { type: ref, to: shops, optional: true } }\n    actions:\n" +
+			"      a:\n        by: owner\n        create: { shop: { into: shops, set: { kind: chemist } } }\n        set: { shop: \"=created.shp\" }\n" +
+			"      b:\n        by: owner\n        create: { shop: { into: shops, set: { name: \"=created.shop.nme\" } } }\n        set: { shop: \"=created.shop\" }\n" +
+			"      c: { by: owner, set: { shop: \"=created.shop\" } }\n" +
+			"      d: { by: owner, create: { me: { into: customers, set: { name: x } } } }\n",
+			[]string{`shops.name is required, and this create gives it no value: set it (set: { name: … }).`,
+				`created.shp is no row this step makes before this set. Did you mean shop? It makes shop.`,
+				`created.shop is a row this step makes, but it makes none before this set`,
+				`shops has no field nme`,
+				`customers is a profile, made at a person's first sign-in; a step makes none.`}},
 		{"app: shop\nroles:\n  customer: { from: signed_in }\ncollections:\n  customers:\n    profile_of: users\n    fields: { name: text }\n",
 			[]string{`customers is a profile, but no role makes it: give a signed_in role profile: customers.`}},
 		{mistakeApp + "  items:\n    fields: { name: text }\n    limits: { per_owner: { max: 3, message: m } }\n",

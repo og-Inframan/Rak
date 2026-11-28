@@ -45,6 +45,8 @@ import (
 //	rules, keep_when, default,   row, me, now, input, lookups
 //	  access where, filters,
 //	  actions, flows
+//	a step's set, its creates    row, me, now, input, lookups, created
+//	a role's where               its member row, me, now, lookups
 //	checkout require, totals,    row (the order), me, now, input, lookups,
 //	  set, snapshot                items, lines
 //	stock.short / short_item     list / name, qty, qty_left
@@ -61,8 +63,11 @@ import (
 // shape is what an expression knows of a value: a row of a collection, a
 // list of them, now, or nothing (dyn).
 type shape struct {
-	kind string // "", row, list, now
+	kind string // "", row, list, now, created
 	coll *spec.Collection
+	// made is a step's `created`: each create's name to the collection it
+	// makes a row in (kind created).
+	made map[string]*spec.Collection
 }
 
 var dynShape = shape{}
@@ -134,6 +139,14 @@ func (e *Env) contextOf(coll *spec.Collection, names []string) *context {
 		switch {
 		case n == "now":
 			c.shapes[n] = shape{kind: "now"}
+		case strings.HasPrefix(n, createdPrefix):
+			sh := shape{kind: "created", made: map[string]*spec.Collection{}}
+			for _, pair := range strings.Split(strings.TrimPrefix(n, createdPrefix), ",") {
+				if name, into, ok := strings.Cut(pair, "="); ok {
+					sh.made[name] = e.App.Collection(into)
+				}
+			}
+			c.shapes[createdVar] = sh
 		case e.App.Collection(n) != nil:
 			c.shapes[n] = shape{kind: "list", coll: e.App.Collection(n)}
 		default:
@@ -321,6 +334,20 @@ func (w *shapeWalk) field(s shape, name string, test bool) shape {
 		default:
 			w.fail("now has no field %s (it has at, time, date, day, month, hour, minute)", name)
 		}
+	case "created":
+		into, ok := s.made[name]
+		if !ok {
+			var names []string
+			for n := range s.made {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			w.fail("the step makes no row called %s (it makes %s)", name, strings.Join(names, ", "))
+			return dynShape
+		}
+		if into != nil {
+			return shape{kind: "row", coll: into}
+		}
 	}
 	return dynShape
 }
@@ -407,8 +434,20 @@ func (e *Env) contextAt(where string) (coll *spec.Collection, names []string, ok
 			return nil, []string{"name", "qty", "qty_left"}, true
 		case has("checkout") || has("snapshot"):
 			return coll, append(append([]string(nil), rowNames...), "items", "lines"), true
+		case (has("actions") || has("transitions")) && (has("create") || has("set")):
+			// a step's set and its creates read the rows it makes
+			return coll, append(append([]string(nil), rowNames...), e.createdName(coll, segs)), true
 		}
 		return coll, rowNames, true
+	case "roles":
+		// a role's where: its member row, me's sign-in, now, lookups
+		if len(segs) >= 3 && segs[2] == "where" {
+			if r := e.App.Role(segs[1]); r != nil {
+				if coll = e.App.Collection(r.From); coll != nil {
+					return coll, []string{"me", "now", "lookups"}, true
+				}
+			}
+		}
 	case "views":
 		if len(segs) >= 4 && segs[2] == "include" {
 			if coll = e.App.Collection(segs[3]); coll != nil {
@@ -455,6 +494,61 @@ func (e *Env) contextAt(where string) (coll *spec.Collection, names []string, ok
 		}
 	}
 	return nil, nil, false
+}
+
+// createdVar is what a step's set reads the rows it made by; createdPrefix
+// names its shape as a context's name: "created:<name>=<into>,…".
+const (
+	createdVar    = "created"
+	createdPrefix = "created:"
+)
+
+// createdName is the context name of the rows the step at segs makes
+// (collections.<c>.actions.<a>…, or collections.<c>.flows.<f>.
+// transitions.<t>[.by.<roles>]…): "created" alone where the step is not
+// found.
+func (e *Env) createdName(coll *spec.Collection, segs []string) string {
+	var cs []*spec.Create
+	switch {
+	case len(segs) >= 4 && segs[2] == "actions":
+		for _, a := range coll.Actions {
+			if a.Name == segs[3] {
+				cs = a.Creates
+			}
+		}
+	case len(segs) >= 6 && segs[2] == "flows" && segs[4] == "transitions":
+		fl := coll.Flow(segs[3])
+		if fl == nil {
+			return createdVar
+		}
+		for _, t := range fl.Transitions {
+			if t.Name != segs[5] {
+				continue
+			}
+			cs = t.Creates
+			if len(segs) >= 8 && segs[6] == "by" {
+				for _, tm := range t.Terms {
+					if strings.Join(tm.Roles, ", ") == segs[7] && tm.Creates != nil {
+						cs = tm.Creates
+					}
+				}
+			}
+		}
+	default:
+		return createdVar
+	}
+	var pairs []string
+	for _, x := range cs {
+		if x != nil {
+			pairs = append(pairs, x.Name+"="+x.Into)
+		}
+	}
+	if len(pairs) == 0 {
+		// a step that makes no rows: `created` is what it was (a field of
+		// that name, or nothing; spec names a created.<x> it reads)
+		return createdVar
+	}
+	return createdPrefix + strings.Join(pairs, ",")
 }
 
 func (e *Env) report(name string) *spec.Report {

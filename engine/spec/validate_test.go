@@ -636,3 +636,123 @@ func mustParse(t *testing.T, text string) *App {
 	}
 	return a
 }
+
+func TestValidatePartners(t *testing.T) {
+	base := `
+app: x
+roles:
+  owner: { from: staff }
+  rider:
+    from: accounts
+    match: [user]
+    where: "status == 'approved'"
+    scope: { account: id, shop: shop }
+  member: { from: signed_in }
+collections:
+  shops:
+    fields:
+      slug: { type: slug, from: name }
+      name: { type: text, required: true }
+      kind: { type: enum, values: [kirana, chemist], default: kirana }
+    access: { list: anyone, create: owner }
+  accounts:
+    owner: { field: user, is: me.id }
+    fields:
+      user: { type: user, unique: true }
+      name: text
+      shop: { type: ref, to: shops, optional: true }
+    flows:
+      status:
+        initial: pending
+        transitions:
+          approve:
+            from: pending
+            to: approved
+            by: owner
+            create:
+              s: { into: shops, when: "shop == null", set: { name: "=name" } }
+            set: { shop: "=created.s != null ? created.s : shop" }
+    actions:
+      ping:
+        by: rider
+        when: "status == 'approved'"
+        refused: "Not yet."
+        set: { name: "=name" }
+    access: { list: [member, owner], create: member }
+`
+	if ps := Validate(mustParse(t, base), celParse(t)); len(ps) != 0 {
+		t.Fatalf("the base app: %v", ps)
+	}
+	cases := []struct {
+		name   string
+		change [][2]string
+		path   string
+		says   string
+	}{
+		{"a role matched by a text", [][2]string{{"match: [user]", "match: [name]"}},
+			"roles.rider.match", "accounts.name is a text; a person is matched by a phone or an email field. A user field (type: user)"},
+		{"a where on a signed_in role", [][2]string{{"member: { from: signed_in }", "member: { from: signed_in, where: \"x\" }"}},
+			"roles.member.where", "where is for a role from a collection"},
+		{"a scope of the id of a keyed collection", [][2]string{{"  accounts:\n    owner:", "  accounts:\n    key: name\n    owner:"}},
+			"roles.rider.scope.account", "A ref to accounts holds its key name, not its id: scope to the key (scope: { account: name })"},
+		{"a user field with a default", [][2]string{{"user: { type: user, unique: true }", "user: { type: user, default: abc }"}},
+			"collections.accounts.fields.user.default", "A user field is the person who made the row, filled by the engine; it takes no default."},
+		{"a user field set", [][2]string{{`set: { name: "=name" }` + "\n    access", `set: { user: "=me.id" }` + "\n    access"}},
+			"collections.accounts.actions.ping.set.user", "user is the person who made the row, filled by the engine; nothing sets it"},
+		{"a user input", [][2]string{{"        refused: \"Not yet.\"\n", "        refused: \"Not yet.\"\n        input: { who: { type: user } }\n"}},
+			"collections.accounts.actions.ping.input.who.type", "an input takes none"},
+		{"owner is me.id of a ref", [][2]string{{"owner: { field: user, is: me.id }", "owner: { field: shop, is: me.id }"}},
+			"collections.accounts.owner.is", "me.id is for a user field (type: user)"},
+		{"owner is me.profile of a user field", [][2]string{{"owner: { field: user, is: me.id }", "owner: { field: user, is: me.profile }"}},
+			"collections.accounts.owner.is", "user is a user field (the RAK Kit user who made the row), so write is: me.id."},
+		{"refused with no when", [][2]string{{"        when: \"status == 'approved'\"\n", ""}},
+			"collections.accounts.actions.ping.refused", "refused is the sentence when the action's when does not hold, but it has no when"},
+		{"a create into no collection", [][2]string{{"into: shops,", "into: shop,"}},
+			"collections.accounts.flows.status.transitions.approve.create.s.into", "'shop' is no collection"},
+		{"a create into nothing", [][2]string{{"into: shops, ", ""}},
+			"collections.accounts.flows.status.transitions.approve.create.s.into", "Name the collection the row is made in: into: <collection>."},
+		{"a create that misses a required field", [][2]string{{`set: { name: "=name" } }`, `set: { kind: chemist } }`}},
+			"collections.accounts.flows.status.transitions.approve.create.s.set", "shops.name is required, and this create gives it no value"},
+		{"a create of an unknown field", [][2]string{{`set: { name: "=name" } }`, `set: { name: "=name", nme: x } }`}},
+			"collections.accounts.flows.status.transitions.approve.create.s.set.nme", "shops has no field 'nme'"},
+		{"a create of an enum's bad value", [][2]string{{`set: { name: "=name" } }`, `set: { name: "=name", kind: grocer } }`}},
+			"collections.accounts.flows.status.transitions.approve.create.s.set.kind", "'grocer' is not one of the values of kind"},
+		{"a created row the step does not make", [][2]string{{`"=created.s != null ? created.s : shop"`, `"=created.t != null ? created.t : shop"`}},
+			"collections.accounts.flows.status.transitions.approve.set.shop", "created.t is no row this step makes before this set. Did you mean s? It makes s."},
+		{"a created row of a step that makes none", [][2]string{{`set: { name: "=name" }` + "\n    access", `set: { name: "=created.s" }` + "\n    access"}},
+			"collections.accounts.actions.ping.set.name", "created.s is a row this step makes, but it makes none before this set"},
+		{"a create into a profile", [][2]string{{"  shops:\n    fields:", "  people:\n    profile_of: users\n    fields: { name: text }\n  shops:\n    fields:"},
+			{"member: { from: signed_in }", "member: { from: signed_in, profile: people }"}, {"into: shops,", "into: people,"}},
+			"collections.accounts.flows.status.transitions.approve.create.s.into", "people is a profile, made at a person's first sign-in; a step makes none."},
+		{"an action that only makes a row", [][2]string{{`set: { name: "=name" }` + "\n    access", `create: { s: { into: shops, set: { name: "=name" } } }` + "\n    access"}},
+			"", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			text := base
+			for _, ch := range c.change {
+				if n := strings.Count(text, ch[0]); n != 1 {
+					t.Fatalf("%q is in the app %d times, not once", ch[0], n)
+				}
+				text = strings.Replace(text, ch[0], ch[1], 1)
+			}
+			ps := Validate(mustParse(t, text), celParse(t))
+			if c.path == "" {
+				if len(ps) != 0 {
+					t.Fatalf("a good app: %v", ps)
+				}
+				return
+			}
+			for _, p := range ps {
+				if p.Path == c.path && strings.Contains(p.Message, c.says) {
+					return
+				}
+			}
+			var got []string
+			for _, p := range ps {
+				got = append(got, p.String())
+			}
+			t.Errorf("no problem at %q saying %q; got:\n%s", c.path, c.says, strings.Join(got, "\n"))
+		})
+	}
+}

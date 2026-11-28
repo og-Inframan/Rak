@@ -289,6 +289,8 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 			order[f.Name] = f.Prefix + strconv.FormatInt(n, 10)
 		case f.Type == spec.TypeRandomDigits:
 			order[f.Name] = flDigits(f.Length)
+		case f.Type == spec.TypeUser:
+			order[f.Name] = me.User.ID // the person who placed it
 		}
 	}
 	for _, fl := range c.Flows {
@@ -391,12 +393,16 @@ func checkoutSent(app *spec.App, c *spec.Collection, co *spec.Checkout) map[stri
 
 // flEngineMade is a field the engine fills at checkout itself.
 func flEngineMade(f *spec.Field) bool {
-	return f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits || f.Snapshot != ""
+	return f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits || f.Type == spec.TypeUser || f.Snapshot != ""
 }
 
 // flProfileRef is a ref to the person's profile, or c's owner field: the
-// engine fills it with me.profile.
+// engine fills it with me.profile. An owner field of type user is the
+// person who placed it, made with the sequence (flEngineMade).
 func flProfileRef(app *spec.App, c *spec.Collection, f *spec.Field) bool {
+	if f.Type == spec.TypeUser {
+		return false
+	}
 	if c.Owner != nil && c.Owner.Field == f.Name {
 		return true
 	}

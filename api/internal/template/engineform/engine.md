@@ -15,9 +15,11 @@ what to do, and the server refuses to start on a file it would refuse.
 Contents: [the file](#the-file) · [the rules every value
 follows](#the-rules-every-value-follows) · [roles](#roles) ·
 [collections](#collections) · [fields](#fields) · [access](#access) ·
-[actions](#actions) · [flows](#flows) · [checkout](#checkout) ·
-[views](#views) · [reports](#reports) · [exports](#exports) ·
-[lookups](#lookups) · [expressions](#expressions) · [what the engine
+[actions](#actions) · [flows](#flows) · [rows a step
+makes](#rows-a-step-makes) · [checkout](#checkout) · [views](#views) ·
+[reports](#reports) · [exports](#exports) · [lookups](#lookups) ·
+[accounts: partners, riders, staff](#accounts-partners-riders-staff) ·
+[expressions](#expressions) · [what the engine
 answers](#what-the-engine-answers) · [how rows are
 stored](#how-rows-are-stored) · [example: a shop](#example-a-shop) ·
 [example: a booking app](#example-a-booking-app) · [common
@@ -91,7 +93,7 @@ Everything else that holds an expression is always one, with no `=`:
 `totals`, a report's `values`, a projection, an export's `columns`.
 
 **Messages.** A sentence a person reads (a field's `message`, `required`,
-`unique` and `taken_message`, `refused`, a rule's or a check's `message`,
+`unique` and `taken_message`, a flow's or an action's `refused`, a rule's or a check's `message`,
 `empty_message`, a limit's, a checkout's and an export range's sentences)
 may hold `{expression}` pieces, worked out when it is shown, over what it
 is about: the row (as the request would make it; `refused` and a check's
@@ -169,10 +171,15 @@ collections:
   (fields of those names, where the profile has them; a value its checks
   refuse is left empty). `me.profile` is that row's id.
 - `from: <collection>`: a person is the role while a row of that
-  collection's `match` fields (phone or email fields) holds their phone or
-  email. `scope: { <key>: <field> }` makes `me.scope.<key>` that row's
-  field: name a field of the row (a ref, or a key such as a slug), never
-  `id`.
+  collection's `match` fields holds their phone or email (phone and email
+  fields), or their RAK Kit user (a field of type `user`: the person who
+  made the row, whatever their phone; Google sign-in gives none), and the
+  role's `where`, a condition on that row, holds: `where: "role ==
+  'delivery' && status == 'approved'"`. `scope: { <key>: <field> }` makes
+  `me.scope.<key>` that row's field: a field of the row (a ref, or a key
+  such as a slug), or `id`, the row's own id, where a ref to the
+  collection holds its id (it has no single-field key; else scope to the
+  key). [Accounts](#accounts-partners-riders-staff) puts them together.
 - `anyone` (no sign-in needed: every person, signed in or not) and `system`
   (the engine itself: timers and effects) are always there; never declare
   them. `nobody` and `all` are words of access, not roles.
@@ -194,7 +201,7 @@ A collection is a table: its rows, their fields and their rules.
 | `key` | the field (or fields) that name a row in the app's words: `key: slug`, `key: [customer, product]` |
 | `singleton` | `true`: one row only (the business's details), seeded or made once |
 | `profile_of` | `users`: each row is a person's profile, made at first sign-in; it has a hidden `user` field |
-| `owner` | `{ field: <ref to the profile>, is: me.profile }`: each row is the person's who made it, filled by the engine |
+| `owner` | `{ field: <ref to the profile>, is: me.profile }`, or `{ field: <a user field>, is: me.id }`: each row is the person's who made it, filled by the engine |
 | `computed` | `name: expression`, worked out on every read, never stored |
 | `rules` | `- { check: <expression>, message: <sentence> }`, checked on every create and update, in order |
 | `limits` | `per_owner: { max: 10, message: "…" }`: the most rows a person may own (needs `owner`) |
@@ -221,7 +228,12 @@ are taken.`
 
 **`owner`.** The engine fills the field with `me.profile`. A role with a
 profile sees and writes only its own rows; a role without one (staff) is
-held only by its grants. A ref to an owned collection may say `owned:
+held only by its grants. With `is: me.id` the field is a user field (type
+`user`), the RAK Kit user who made the row, and every `from: signed_in`
+role, with a profile or not, sees and writes only its own rows: an
+applicant reads their own request, whatever its status, and never
+another's; staff and the roles from a collection are held by their
+grants. A ref to an owned collection may say `owned:
 true`: the row named must be the person's own (`That address is not
 yours.`). A bool field with `one_per_owner: true` is set on one of a
 person's rows: their first row has it, setting it on another takes it off
@@ -284,7 +296,7 @@ A field is its type alone (`position: int`) or a map:
 | `type` | every field | one of the types below |
 | `required` | every field | `true`, or the sentence when it is missing. Missing defaults to `Enter the <field>.` (`Choose the <field>.` for an enum or a ref) |
 | `message` | every field | the sentence for any wrong value (and for a missing one, where `required` gives none) |
-| `default` | every field | a literal, or `"=expression"`: fills the field when a create does not send it |
+| `default` | every field but a `user` | a literal, or `"=expression"`: fills the field when a create does not send it |
 | `unique` | every field | `true`, or the sentence: `That <field> is taken.` by default |
 | `readonly` | every field | set at create, never changed by an update |
 | `keep_when` | every field | an expression: the value is kept only while it holds, else emptied (`custom_label` only when `label == 'Other'`) |
@@ -326,7 +338,8 @@ The types, what is stored, and what a request may send:
 | `photo` | the upload's URL | RAK Kit's upload address |
 | `ref` | the target's key, else its id | the target's id, key, or `by` field |
 | `sequence` | `prefix` and a running number | nothing: the engine makes it (`AD-1001`, `AD-1002`, …) |
-| `random_digits` | `length` digits | nothing: made at create (a delivery code); shown only to the person whose profile the row names |
+| `random_digits` | `length` digits | nothing: made at create (a delivery code); shown only to the person whose profile (or user field) the row names |
+| `user` | the RAK Kit user's id, as text | nothing: the person who made the row (`me.id`), filled at create and never changed; empty for the engine and the admin PIN. A role may be matched by it (`match: [user]`), and a collection owned by it (`owner: { field: user, is: me.id }`) |
 
 An unknown type is named with the one meant: `decimal` is `money`,
 `datetime` is `timestamp`, `string` is `text`.
@@ -486,18 +499,52 @@ it changes, by the `=` rule, an expression reading the row, `input`, `me`
 and `now`. `POST /api/c/<collection>/<id>/actions/<action>` answers the
 row. In order:
 
-1. `empty_message` (`true`, or the sentence): a request that sends none of
+1. `when`, a condition on the row as it is (and `me`, `now`): where it does
+   not hold the action is not possible now, `409` with `refused` (`That is
+   not possible now.` unset; its `{pieces}` read the row), and a row's
+   `_can.actions` does not offer it. The row is locked first, so of two
+   people taking it at once the second reads what the first left.
+2. `empty_message` (`true`, or the sentence): a request that sends none of
    the action's input (nothing, `null` or blank text for each) is `400`
    with the sentence, else the collection's `empty_message`, else
    `Nothing to change.`. An action without it is taken with what was sent,
    its input empty where nothing was.
-2. The input, each field's own checks: `400` with its sentence and `field`.
-3. `checks`: `{check, message}` in order, over the row as it is, `input`,
+3. The input, each field's own checks: `400` with its sentence and `field`.
+4. `checks`: `{check, message}` in order, over the row as it is, `input`,
    `me` and `now`: the first that does not hold is `400` with its message.
    So an action says what the form says in other words (above: the quick
    edit's sentences, the form keeping `Enter a price above ₹0.` and the
    rule's).
-4. `set`, then the row's rules, on the row as it will be.
+5. `create`: the rows it makes in other collections ([rows a step
+   makes](#rows-a-step-makes)).
+6. `set`, then the row's rules, on the row as it will be.
+
+`when` is what the row's state allows (`409`, as a flow's `from` and
+`when`); `checks` are what was sent (`400`):
+
+```yaml
+app: when-example
+roles:
+  owner: { from: staff }
+collections:
+  tables:
+    fields:
+      name: { type: text, required: true }
+      occupied: { type: bool, default: false }
+      seated_at: { type: timestamp, optional: true }
+    access: { list: anyone, get: anyone, create: owner, update: owner }
+    actions:
+      seat:
+        by: owner
+        when: "!occupied"
+        refused: "{name} is taken."            # 409; _can offers seat only while it is free
+        set: { occupied: true, seated_at: "=now" }
+      free:
+        by: owner
+        when: "occupied"
+        refused: "{name} is free already."
+        set: { occupied: false }
+```
 
 ## Flows
 
@@ -590,10 +637,12 @@ A transition: `to` (the state it goes to), `by` (who may take it), `from`
 (the states it starts from; none is any), `when` (a condition on the row
 and `input`), `refused` (its own sentence), `input` (fields it is sent),
 `checks` (`{check, message}` over the row and `input`, as an action's),
-`set` (fields it changes, by the `=` rule) and `after` (a timer, below).
-Where `by` is a map of roles to terms, each role's terms take the
-transition's own `from`, `when`, `refused`, `input`, `checks`, `set` and
-`after` where they give none (`checks: []` is none of the transition's),
+`create` (rows it makes in other collections: [rows a step
+makes](#rows-a-step-makes)), `set` (fields it changes, by the `=` rule) and
+`after` (a timer, below). Where `by` is a map of roles to terms, each
+role's terms take the transition's own `from`, `when`, `refused`, `input`,
+`checks`, `create`, `set` and `after` where they give none (`checks: []`
+and `create: {}` are none of the transition's),
 and a person acts through the first role of the map (in its order) that
 they have and through which they see the row.
 
@@ -620,6 +669,90 @@ they have and through which they see the row.
 - `POST /api/c/<collection>/<id>/flows/<flow>/<transition>` with the input
   as its body answers the row. Each row's `_can.transitions` says which
   steps the person may take now (`"status.cancel"`).
+
+## Rows a step makes
+
+An action, a transition or a role's terms of one may make rows in other
+collections as it is taken, in its transaction: approving a shopkeeper's
+request makes their shop and links the request to it, or links the shop
+they already keep.
+
+```yaml
+app: creates-example
+timezone: Asia/Kolkata
+roles:
+  owner: { from: staff }
+  applicant: { from: signed_in }
+collections:
+  shops:
+    fields:
+      slug: { type: slug, from: name, unique: true, taken_message: "Choose a different name for the shop." }
+      name: { type: text, required: "Enter the shop's name.", max: 80 }
+      is_open: { type: bool, default: true }
+      opens_at: { type: time_of_day, default: "07:00" }
+      closes_at: { type: time_of_day, default: "22:00" }
+    access: { list: anyone, get: anyone, create: owner }
+  shop_requests:
+    owner: { field: user, is: me.id }
+    fields:
+      user: { type: user }
+      shop: { type: ref, to: shops, optional: true }      # the shop they keep, where it is there
+      shop_name: { type: text, max: 80 }                   # else the one to make
+    rules:
+      - check: "shop != null || shop_name != ''"
+        message: "Name your shop, or choose the shop you keep."
+    flows:
+      status:
+        initial: pending
+        refused: "This request is already {status}."
+        transitions:
+          approve:
+            from: pending
+            to: approved
+            by: owner
+            input:
+              shop: { type: ref, to: shops, optional: true }  # the owner links this one instead
+            create:
+              new_shop:                                    # made closed, 07:00–22:00, its slug from its name
+                into: shops
+                when: "input.shop == null && shop == null"
+                set: { name: "=shop_name", is_open: false, opens_at: "07:00", closes_at: "22:00" }
+            set:
+              shop: "=input.shop != null ? input.shop : (created.new_shop != null ? created.new_shop : shop)"
+    access: { list: [applicant, owner], get: [applicant, owner], create: applicant }
+```
+
+`create` is a map of names to `{into, when, set}`, made in order, after the
+step's input and `checks` and before its `set`:
+
+- `into` is the collection; `when`, a condition over the step's row as it
+  is, `input`, `me`, `now` and the creates before it: where it does not
+  hold that row is not made (none: always).
+- `set` is the new row's fields, by the `=` rule, over the same. The row
+  is made as any create makes one: each field checked and normalized as a
+  request's (required, bounds, patterns, enums, a ref naming a row that is
+  there), defaults, a slug made `from` a field (with its `max_tries` and
+  `taken_message`), sequences and random digits, a user field and an owner
+  field as the person taking the step, each flow's first state and its
+  history, `keep_when`, its rules, uniques and limits; whatever the
+  person's own access to `into`: the step is theirs, and what it makes is
+  the step's.
+- `created.<name>` is the row made: a ref to it (it compares by its key or
+  id, and `created.new_shop.slug` reads its fields), empty where its `when`
+  did not hold. The step's `set` reads it (`shop: "=created.new_shop"`
+  links the row to it), and so do the creates after it.
+- Linking a row that is there, or making one, is a condition each way: the
+  create's `when`, and the `set`'s `?:` (above).
+- A refusal of a row made is the step's: its field's sentence (`400`, its
+  `field` the made row's), a rule's (`400`), a unique value or a slug past
+  its tries (`409`); and nothing of the step is kept, as with any refusal
+  after it.
+- `set` never names a flow's state (the flow's `initial` is), a sequence,
+  random digits, a user field, the owner field or a snapshot; it gives
+  every required field that has no default (the check names one it
+  lacks). A profile is made at sign-in, never by a step.
+- The schema's action and transition say `creates`: the collections they
+  make a row in.
 
 ## Checkout
 
@@ -904,6 +1037,143 @@ whose words (or runs of words) is a whole word of `text`, lower-cased:
 `keyword_match('Coke 750 ml', lookups.category_keywords, 'other')` is
 `drinks`.
 
+## Accounts: partners, riders, staff
+
+People who sign in, apply, and are given a role by a row of the app's
+that names them: partners and riders, a shop's staff, applicants. One
+example says each part; the whole portal Apni Dukaan's partner.go runs
+(shopkeepers and delivery partners, an approval that makes or links a
+shop, COD cash today, a delivery board) is `testdata/partners.app.yaml`.
+
+```yaml
+app: riders-example
+timezone: Asia/Kolkata
+currency: INR
+roles:
+  owner: { from: staff }
+  rider:
+    from: rider_accounts
+    match: [user]                          # the RAK Kit user who applied: a Google sign-in has no phone
+    where: "status == 'approved'"          # a pending or rejected applicant is no rider
+    scope: { rider: id }                   # me.scope.rider: their own row's id
+  member: { from: signed_in }              # anyone signed in, a rider or not
+collections:
+  rider_accounts:
+    owner: { field: user, is: me.id }      # a member's rows are their own alone
+    fields:
+      user: { type: user, unique: "You have already applied." }
+      name: { type: text, required: "Enter your name.", max: 80 }
+      phone: { type: text, max: 20 }       # typed into the form: not how they sign in
+      reject_reason: { type: text, max: 200 }
+    flows:
+      status:
+        initial: pending
+        refused: "This request is already {status}."
+        transitions:
+          approve: { from: pending, to: approved, by: owner }
+          reject:
+            from: pending
+            to: rejected
+            by: owner
+            input: { reason: { type: text, required: "Write why it is turned down.", cut: 200 } }
+            set: { reject_reason: "=input.reason" }
+    access:
+      list: [member, owner]                # a member's own request, whatever its status; the owner's every one
+      get: [member, owner]
+      create: member
+  orders:
+    fields:
+      code: { type: sequence, prefix: "OR-", start: 1001 }
+      total: money
+      payment_method: { type: enum, values: [cod, upi], required: true }
+      rider: { type: ref, to: rider_accounts, optional: true, on_delete: set_null }
+      taken_at: { type: timestamp, optional: true }
+      delivered_at: { type: timestamp, optional: true }
+    flows:
+      status:
+        initial: packed
+        transitions:
+          deliver:
+            from: packed
+            to: delivered
+            by: rider
+            when: "rider == me.scope.rider"            # theirs alone
+            refused: "This order is not yours."
+            set: { delivered_at: "=now" }
+    actions:
+      take:                                        # first come: the first rider to take it has it
+        by: rider
+        when: "status == 'packed' && rider == null"
+        refused: "Another rider has taken this order."
+        set: { rider: "=me.scope.rider", taken_at: "=now" }
+    access:
+      list:
+        owner: all
+        rider: { where: "rider == me.scope.rider || (status == 'packed' && rider == null)" }
+      get:
+        owner: all
+        rider: { where: "status == 'packed' || rider == me.scope.rider" }   # every packed one: the second rider is told, not 404
+      create: owner
+    filters:
+      mine: "rider == me.scope.rider"
+      today: "taken_at >= now.day"
+reports:
+  my_day:                                          # a rider's today; the owner's every rider's, or ?rider=
+    by: [rider, owner]
+    scope:
+      rider: "rider == me.scope.rider"
+      owner: "input.rider == null || rider == input.rider"
+    values:
+      delivered_today: "orders.filter(o, o.status == 'delivered' && o.delivered_at >= now.day).size()"
+      cod_cash_today: "orders.filter(o, o.status == 'delivered' && o.payment_method == 'cod' && o.delivered_at >= now.day).map(o, o.total).sum()"
+  who_am_i:                                        # new, pending, rejected, rider or owner
+    by: member
+    scope: { member: "user == me.id" }             # their own request, whatever its status
+    values:
+      state: "'owner' in me.roles ? 'owner' : 'rider' in me.roles ? 'rider' : rider_accounts.size() == 0 ? 'new' : rider_accounts[0].status"
+    lists:
+      account: { from: rider_accounts, fields: [id, name, status, reject_reason] }
+```
+
+- **The row names the person by their RAK Kit user.** A field of type
+  `user` is who made the row, filled by the engine at create and never
+  sent or changed. `match: [user]` makes them the role whatever their
+  phone: a Google sign-in has none, and a phone typed into a form is
+  text, not a sign-in. (Match a `phone` or `email` field where the owner
+  types in who the member is, as a shop's shopkeepers.)
+- **The role holds while its row says so.** `where` is a condition on the
+  row (its fields and refs, `now`, `lookups`, and `me.id`, `me.phone`,
+  `me.email`): the oldest row that matches and for which it holds makes
+  the role, and its `scope`. A pending or rejected applicant is no rider.
+- **The row's id.** `scope: { rider: id }` makes `me.scope.rider` the
+  row's id, what a ref to it holds, in every expression: access `where`, a
+  flow's and an action's `when`, `checks` and `set`, a view's `where`, a
+  report's `scope`. `set: { rider: "=me.scope.rider" }` puts the person's
+  own account into a ref; `rider == me.scope.rider` is "mine".
+- **Their own rows, whatever their status.** `owner: { field: user, is:
+  me.id }` and a `from: signed_in` role (with a profile or none): a
+  signed-in person lists and gets their own rows of it alone, and the rows
+  they make are theirs. So an applicant reads their pending or rejected
+  request, which `/api/me` cannot say (it is no role yet), and a second
+  application is the user field's `unique` sentence (`409`).
+- **First come.** An action's `when`, on the row locked for the step: the
+  first to take it has it, each one after is `409` with `refused`. Give
+  `get` the rows a second rider must still see to be told (here every
+  packed order), and `list` what they are shown.
+- **Their day.** A named filter (`?filter=today`, `taken_at >= now.day`),
+  a list's `?rider=<id>` (the owner's tab of one rider), and a report whose
+  `scope` is the rider's own rows, the owner's every rider's or the one
+  `?rider=` names.
+- **Who am I.** A report by the signed-in role, scoped to `user == me.id`,
+  whose value reads `me.roles` and the rows it scoped: `GET
+  /api/reports/who_am_i` is `{"state": "pending", "account": [{…}]}`, and
+  the TypeScript client types `state` as the words it can be (`'owner' |
+  'rider' | 'new' | RiderAccountStatus`). Write it as one choice of words
+  and values, so each branch is typed. (Or read `/api/me`'s `roles` beside
+  a list of their own rows.)
+- **An approval that makes their shop**, or links the one they keep: [rows a
+  step makes](#rows-a-step-makes).
+
 ## Expressions
 
 Every expression is [CEL](https://cel.dev). Conditions are always
@@ -916,6 +1186,8 @@ pieces are.
 |---|---|
 | `computed` | the row, `now`, `lookups` |
 | `rules`, `default`, `keep_when`, access `where`, `filters`, an action's or a transition's `when`, `checks` and `set` | the row, `me`, `now`, `input`, `lookups` |
+| a step's `set`, its creates' `when` and `set` | the above, and `created` (each row the step makes, by its name) |
+| a role's `where` | its member row, `me` (`id`, `phone`, `email`), `now`, `lookups` |
 | a checkout's `require`, `totals`, `set`, `snapshot` | the order, `me`, `now`, `input`, `lookups`, `items`, `lines` |
 | `stock.short` / `short_item` | `list` / a line's `name`, `qty`, `qty_left` |
 | a view's include | its collection's row, `me`, `now`, `input`, `lookups` |
@@ -929,8 +1201,9 @@ pieces are.
   name (an order's `order_items`, a list of its rows).
 - **A ref** compares (`==`, `in`) by its key (or id) and reads the row it
   points to on a field: `shop.open_now`, `address.area.kind`.
-- **`me`**: `me.id`, `me.name`, `me.email`, `me.phone`, `me.roles`,
-  `me.scope.<key>`, `me.profile`, `me.signed_in`.
+- **`me`**: `me.id` (the RAK Kit user), `me.name`, `me.email`,
+  `me.phone`, `me.roles`, `me.scope.<key>` (a member row's field, or its
+  `id`), `me.profile`, `me.signed_in`.
 - **`now`**: the moment (`=now` copies it; `x < now` compares it), with
   `now.at` (the timestamp), `now.time` (`"HH:MM"`), `now.date`
   (`"YYYY-MM-DD"`), `now.day` and `now.month` (the start of today and of
@@ -1000,9 +1273,10 @@ do to it now, as the engine would decide each:
 "_can": {"update": false, "delete": false, "transitions": ["status.ready", "status.cancel"], "actions": ["bill_sent"]}
 ```
 
-Show a button only where `_can` says so; the server still decides. `_can`
-is left out for someone not signed in, and on a collection with no write,
-step or action for the person.
+Show a button only where `_can` says so; the server still decides: a step
+is offered where its `from` and `when` hold, an action where its `when`
+does. `_can` is left out for someone not signed in, and on a collection
+with no write, step or action for the person.
 
 **A refusal** is `{"error": "<the sentence>", "code": "<code>", "field":
 "<field>"}`, the sentence the app.yaml's where it gives one: show it as it
@@ -1028,6 +1302,8 @@ the engine's. The engine makes the tables from the file at start.
 - A ref holds the target's key where it has a single-field key (a
   category's slug), else its id. The database checks refs: insert the rows
   a ref names first.
+- A user field holds the RAK Kit user's id, as text: the old row's
+  `user_id::text`.
 - A sequence's values are written as they were (`AD-1042`); once the import
   has run, the next row made takes the number after the largest.
 
@@ -1775,9 +2051,28 @@ path says where it is (`collections.orders.flows.status.transitions.cancel.by.cu
 - `list: { owner: { fields: [name] } }` → `fields limits what an update may
   change; list takes none.`; `list: { owner: { by: code } }` → `by names a
   row in a path, for get, update and delete; list takes none.`
-- `scope: { me: id }` on a role → `members has no field 'id'.`: a scope
-  names a field of the member row. To be named by it, give the collection a
-  key (`key: slug`) and scope to that.
+- `scope: { me: nme }` on a role → `members has no field 'nme'.`: a scope
+  names a field of the member row, or `id`. `scope: { me: id }` where the
+  collection is named by a key → `A ref to members holds its key slug,
+  not its id: scope to the key (scope: { me: slug }), so me.scope.me
+  compares with a ref to it.`
+- `match: [phone]` where the row's phone is typed into a form: a Google
+  sign-in has no phone, and a typed one is not the person's to prove.
+  Give the row a user field (`user: { type: user }`, the person who made
+  it) and `match: [user]`. `match: [name]` → `members.name is a text; a
+  person is matched by a phone or an email field. A user field (type:
+  user) matches the RAK Kit user who made the row, whatever their phone.`
+- `where:` on a staff or signed_in role → `where is for a role from a
+  collection (a condition on its member row); a signed_in role takes
+  none.`
+- `owner: { field: user, is: me.profile }` where `user` is a user field →
+  `owner.is is me.profile for a ref to the person's profile; user is a
+  user field (the RAK Kit user who made the row), so write is: me.id.`
+- `user: { type: user, default: "=me.id" }` → `A user field is the person
+  who made the row, filled by the engine; it takes no default.`; and
+  `set: { user: "=me.id" }` → `user is the person who made the row, filled
+  by the engine; nothing sets it`: keep who took a step in a ref to their
+  account (`"=me.scope.rider"`) or a text set to `"=me.id"`.
 - A collection with `profile_of: users` and no role naming it →
   `customers is a profile, but no role makes it: give a signed_in role
   profile: customers.`
@@ -1814,6 +2109,12 @@ path says where it is (`collections.orders.flows.status.transitions.cancel.by.cu
 
 **Actions and slugs**
 
+- `refused` on an action with no `when` → `refused is the sentence when
+  the action's when does not hold, but it has no when`; and a claim
+  written as a check (`check: "rider == null"`) answers the second rider
+  `400`, a mistake in what they sent: what the row's state allows is
+  `when` (`409`, with `refused`).
+
 - `empty_message: true` on an action with no `input` → `empty_message
   refuses a request that sends none of the action's input, but the action
   takes no input; leave it out (or give it an input).`
@@ -1824,6 +2125,20 @@ path says where it is (`collections.orders.flows.status.transitions.cancel.by.cu
 - `max_tries: 50` on a text, or a slug with no `from` → `max_tries is for a
   slug made from another field (type: slug, from: <field>): how many slugs
   are tried, and the sentence when they are all taken.`
+
+**Rows a step makes**
+
+- `create: { s: { into: shops, set: { kind: chemist } } }` where shops
+  requires a name → `shops.name is required, and this create gives it no
+  value: set it (set: { name: … }).`
+- `set: { shop: "=created.shp" }` → `created.shp is no row this step makes
+  before this set. Did you mean shop? It makes shop.`; `created.shop` in a
+  step with no `create` → `created.shop is a row this step makes, but it
+  makes none before this set`.
+- `created.shop.nme` → `shops has no field nme`: a created row has its
+  collection's fields.
+- `into:` a profile collection → `customers is a profile, made at a
+  person's first sign-in; a step makes none.`
 
 **Checkout, reports and the file**
 

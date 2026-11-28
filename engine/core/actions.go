@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
@@ -14,9 +15,11 @@ import (
 // row: where the collection says who updates it, through an update grant of
 // that role that holds for the row (a shopkeeper moves their own shop's
 // stock); where it says nobody does (orders), through a role that sees the
-// row. Then a request that sends none of its input is refused where the
+// row. Then its `when` holds of the row as it is (else a 409 with its
+// `refused`), a request that sends none of its input is refused where the
 // action says so (empty_message), its input is checked, then its checks
-// (each a 400 with its message), and its `set` worked out and saved, in one
+// (each a 400 with its message), the rows it makes in other collections
+// are made (`create`), and its `set` worked out and saved, in one
 // transaction.
 
 // flAction is the action of that name of c, nil for none.
@@ -64,6 +67,13 @@ func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string
 				return e.Refused(store.ErrNotFound)
 			}
 		}
+		if ok, err := e.actionHolds(ctx, tx, me, c, a, row); err != nil {
+			return err
+		} else if !ok {
+			// Not possible now: the row's state, in the app's sentence (its
+			// {pieces} read the row as it is).
+			return flConflict(e.message(a.Refused, e.Scope(ctx, tx, me, c, row, in), flMsgNotPossible))
+		}
 		if a.Empty && len(a.Input) > 0 && sentNone(a.Input, in) {
 			return e.emptyRefusal(c, a.EmptyMessage, e.Scope(ctx, tx, me, c, row, in))
 		}
@@ -80,9 +90,17 @@ func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string
 				return err
 			}
 		}
+		scope := e.Scope(ctx, tx, me, c, row, input)
+		if len(a.Creates) > 0 {
+			created, err := e.makeCreates(ctx, tx, me, a.Creates, scope)
+			if err != nil {
+				return err
+			}
+			scope = withCreated(created, scope)
+		}
 		set := store.Row{}
 		if len(a.Set) > 0 {
-			vals, err := e.Assign(ctx, tx, me, c, a.Set, e.Scope(ctx, tx, me, c, row, input))
+			vals, err := e.Assign(ctx, tx, me, c, a.Set, scope)
 			if err != nil {
 				return err
 			}
@@ -137,4 +155,18 @@ func (e *Engine) actsOn(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 		}
 	}
 	return false, nil
+}
+
+// actionHolds says whether a's when holds of row as it is, for me: no
+// when holds always; one that cannot be worked out does not hold.
+func (e *Engine) actionHolds(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, a *spec.Action, row store.Row) (bool, error) {
+	if a.When == "" {
+		return true, nil
+	}
+	ok, err := e.Expr.Bool(a.When, e.Scope(ctx, tx, me, c, row, nil))
+	if err != nil {
+		e.logf(slog.LevelWarn, "an action's when failed to run", "collection", c.Name, "action", a.Name, "when", a.When, "error", err)
+		return false, nil
+	}
+	return ok, nil
 }
