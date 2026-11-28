@@ -191,8 +191,8 @@ func query(kv ...string) string {
 
 // The engine's routes (README). PocketBase's were
 // /api/collections/<coll>/records[/<id>] and /api/engine/<coll>/<id>/….
-func pColl(coll string) string           { return "/api/c/" + url.PathEscape(coll) }
-func pRow(coll, id string) string        { return pColl(coll) + "/" + url.PathEscape(id) }
+func pColl(coll string) string    { return "/api/c/" + url.PathEscape(coll) }
+func pRow(coll, id string) string { return pColl(coll) + "/" + url.PathEscape(id) }
 func pFlow(coll, id, flow, t string) string {
 	return pRow(coll, id) + "/flows/" + url.PathEscape(flow) + "/" + url.PathEscape(t)
 }
