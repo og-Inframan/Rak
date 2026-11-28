@@ -4,12 +4,14 @@ import Icon, { Spinner } from '../../components/Icon.jsx';
 import SdlcLoop from '../../components/SdlcLoop.jsx';
 import { Button, Card, ErrorNote } from '../../components/ui.jsx';
 import { clock, duration } from '../../lib/format.js';
+import { changeStepOfBuild, changeSteps, planProgress } from '../../lib/changes.js';
 import { loopStatesOf } from '../../lib/loop.js';
 import {
   BUILD_STEPS,
   buildStepsMeter,
   buildTitle,
   buildsChange,
+  changeStepLabel,
   buildsFix,
   isActiveBuild,
   isStepsRun,
@@ -43,7 +45,7 @@ function StepIcon({ state }) {
 const STATE_WORDS = { done: 'done', active: 'in progress', failed: 'failed', upcoming: 'not started' };
 
 /** The plan's steps as a strip of lights: lit for live, pulsing for the one being built. */
-function StepsMeter({ steps }) {
+function StepsMeter({ steps, label = "Your plan's steps" }) {
   const live = steps.filter((s) => s.state === 'live').length;
   const building = steps.find((s) => s.state === 'building');
   const words = building
@@ -53,7 +55,7 @@ function StepsMeter({ steps }) {
       : `${live} of ${steps.length} steps live`;
   return (
     <div className="lb-steps">
-      <ol className="lb-steps-bar" aria-label={`Your plan's steps: ${live} of ${steps.length} live`}>
+      <ol className="lb-steps-bar" aria-label={`${label}: ${live} of ${steps.length} live`}>
         {steps.map((s) => (
           <li key={s.n} className={`lb-step is-${s.state}`} title={s.title || undefined}>
             <span className="visually-hidden">
@@ -68,6 +70,23 @@ function StepsMeter({ steps }) {
       </span>
     </div>
   );
+}
+
+/**
+ * A change plan's steps as a build of one of them sees them: live as the api
+ * says, the one it builds being built, the rest later. Null for a build of
+ * no change plan.
+ */
+export function changeStepsMeter(build, change) {
+  if (!changeStepLabel(build, change)) return null;
+  const n = changeStepOfBuild(build);
+  const done = build.status === 'succeeded';
+  return planProgress(change).map((s) => {
+    let state = 'later';
+    if (s.state === 'live' || (done && s.n === n)) state = 'live';
+    else if (s.n === n && isActiveBuild(build)) state = 'building';
+    return { n: s.n, title: s.title, state };
+  });
 }
 
 /**
@@ -90,7 +109,16 @@ function StepsMeter({ steps }) {
  * steps are live; each time one more goes live it says so (onProgress, with
  * the build as it is now), so the page can show the steps live in turn.
  */
-export default function BuildProgress({ projectId, build: initial, spec = null, onFinished, onProgress, pollMs = POLL_MS, title }) {
+export default function BuildProgress({
+  projectId,
+  build: initial,
+  spec = null,
+  change = null,
+  onFinished,
+  onProgress,
+  pollMs = POLL_MS,
+  title,
+}) {
   const [build, setBuild] = useState(initial);
   const [events, setEvents] = useState([]);
   const [error, setError] = useState(null);
@@ -110,6 +138,8 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
   const liveSeen = useRef(liveStepsOf(initial));
   const specRef = useRef(spec);
   specRef.current = spec;
+  const changeRef = useRef(change);
+  changeRef.current = change;
 
   // The build is followed by its ID: a parent that renders again with a newer
   // copy of it does not start the polling over.
@@ -148,7 +178,16 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
             const said = e.message ?? '';
             if (!WENT_LIVE.test(said)) continue;
             if (/^The change\b/.test(said) || (!isStepsRun(next) && buildsChange(next))) {
-              wentLive(`change-${e.id}`, liveMomentWords({ change: true }));
+              // A step of a change plan is told as its step: "Step 2 of 4 is live".
+              const plan = changeStepLabel(next, changeRef.current) ? changeRef.current : null;
+              wentLive(
+                `change-${e.id}`,
+                liveMomentWords({
+                  change: true,
+                  changeStep: plan ? changeStepOfBuild(next) : 0,
+                  changeSteps: plan ? changeSteps(plan).length : 0,
+                }),
+              );
             } else if (!isStepsRun(next)) {
               // A steps run's steps are told by what it has put live, above.
               wentLive(`step-${stepOfBuild(next)}`, liveMomentWords({ step: stepOfBuild(next), spec: specRef.current }));
@@ -216,7 +255,7 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
   const started = build?.started_at || build?.created_at;
   const elapsed = started ? duration(started, build?.finished_at || now) : '';
 
-  const later = build?.kind === 'step' || isStepsRun(build);
+  const later = build?.kind === 'step' || isStepsRun(build) || buildsChange(build);
   const run = stepsRunLine(build, spec);
   let summary;
   if (build?.status === 'queued') summary = 'Waiting for a builder to pick it up.';
@@ -225,7 +264,9 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
   else if (build?.status === 'failed') summary = 'It stopped before it finished.';
   if (summary && run) summary = `${run} ${summary}`;
 
-  const meter = active ? buildStepsMeter(build, spec) : null;
+  const planMeter = active ? buildStepsMeter(build, spec) : null;
+  const changeMeter = active && !planMeter ? changeStepsMeter(build, change) : null;
+  const meter = planMeter ?? changeMeter;
   const left = active ? timeLeftWords(timeLeft(build, spec, view.pace, now)) : '';
   // The builder writes during the run; at every other stage of a build being
   // made, the feed's current line is the stage's own.
@@ -237,7 +278,7 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
       <div className="card-head">
         <div>
           <h2 id={`build-${build?.id}-title`} className="card-title">
-            {title ?? buildTitle(build, spec)}
+            {title ?? buildTitle(build, spec, change)}
           </h2>
           {summary ? <p className="card-sub">{summary}</p> : null}
         </div>
@@ -246,7 +287,7 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
 
       {meter || left ? (
         <div className="lb-progress">
-          {meter ? <StepsMeter steps={meter} /> : null}
+          {meter ? <StepsMeter steps={meter} label={changeMeter ? 'Your change’s steps' : undefined} /> : null}
           {left ? <p className="lb-left">{left}</p> : null}
         </div>
       ) : null}

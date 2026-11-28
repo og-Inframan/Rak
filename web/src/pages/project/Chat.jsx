@@ -52,6 +52,15 @@ export function toolLine(step) {
   return humanize(name) || 'Worked on it';
 }
 
+/** A change the planner proposed, in a line: its title and how many steps, where it has them. */
+export function proposedWords(change) {
+  const title = String(change?.title ?? '').trim();
+  const n = Array.isArray(change?.steps) ? change.steps.length : 0;
+  if (change?.amends) return title ? `Proposed new steps: ${title}` : 'Proposed new steps for your change';
+  if (!title) return 'Proposed a change to your app';
+  return n > 1 ? `Proposed a change: ${title}, in ${n} steps` : `Proposed a change: ${title}`;
+}
+
 function Step({ step, onReview }) {
   if (step.type === 'spec') {
     return (
@@ -73,7 +82,7 @@ function Step({ step, onReview }) {
     return (
       <div className="step-line step-line-card">
         <Icon name="spark" size={14} />
-        <span>Proposed a change to your app</span>
+        <span>{proposedWords(step.change)}</span>
         {onReview ? (
           <button type="button" className="link-btn" onClick={() => onReview('change')}>
             Review the change

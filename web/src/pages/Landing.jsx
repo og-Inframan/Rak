@@ -24,7 +24,7 @@ const STEPS = [
   },
   {
     title: 'Watch it go live',
-    body: 'RAK makes your app and puts it live at its own address; on Pro, step by step. The chat tells you as each part goes live.',
+    body: 'RAK makes your app step by step and puts it live at its own address. The chat tells you as each part goes live.',
   },
 ];
 
@@ -207,7 +207,7 @@ function PricingBand() {
         <h2 id="pricing-title" className="band-title">
           Pricing
         </h2>
-        <p className="band-lede">Start free with one app. Pay when you want it always on, or built step by step with the best AI.</p>
+        <p className="band-lede">Start free with one app. Every plan builds your whole plan, as far as its credits go. Pay for more credits, the best AI, or an app that’s always on.</p>
       </div>
       <PlanCards plans={plans} />
       <p className="band-more">

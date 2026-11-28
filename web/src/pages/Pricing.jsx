@@ -15,6 +15,10 @@ export function pricingFAQ(data) {
       a: 'Credits are how RAK counts the AI work it does for you. Each turn of the planning chat, each build of your app, and each sign-in code sent by SMS spends some. A chat turn usually spends a small part of one credit, and a build spends more. Your account shows what each one spent.',
     },
     {
+      q: 'How much of my app gets built?',
+      a: 'All of it, on every plan. RAK builds your plan step by step, and every change you accept, each step live as soon as it’s made, as far as your credits go. A step that needs more credits than are left waits, and is built once credits come: your next month’s, or a plan with more.',
+    },
+    {
       q: 'Do unused credits carry over?',
       a: 'No. Each month your plan gives its credits again, and they take the place of whatever was left from the month before.',
     },
@@ -49,7 +53,7 @@ export default function Pricing() {
       <div className="page-head">
         <div>
           <h1>Pricing</h1>
-          <p className="muted">Start free with one app. Pay when you want it always on, or built step by step with the best AI.</p>
+          <p className="muted">Start free with one app. Every plan builds your whole plan, as far as its credits go. Pay for more credits, the best AI, or an app that’s always on.</p>
         </div>
       </div>
       <PlanCards plans={plans} />

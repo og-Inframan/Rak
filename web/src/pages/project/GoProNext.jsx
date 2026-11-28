@@ -3,29 +3,35 @@ import { Link } from 'react-router-dom';
 import { buy } from '../../api/razorpay.js';
 import Icon from '../../components/Icon.jsx';
 import { Button, ButtonLink, Card, ErrorNote, Skeleton } from '../../components/ui.jsx';
-import { goLiveWords, numberWord, planGains, planName, priceWords, writeToUs } from '../../lib/plans.js';
-import { isActiveBuild } from '../../lib/words.js';
+import { goLiveWords, nextCreditsPhrase, numberWord, planGains, planName, priceWords, writeToUs } from '../../lib/plans.js';
+import { isActiveBuild, waitsForCredits } from '../../lib/words.js';
 import usePlans, { productsOf } from '../pricing/usePlans.js';
 import { ProPreviewDesigns, useProPreview } from './cards/LockedDesigns.jsx';
 import '../../styles/go-pro.css';
 
-/** The plan's steps after the first, as they are planned: [] for a plan of one step. */
-export function laterSteps(spec) {
-  const steps = Array.isArray(spec?.steps) ? spec.steps : [];
-  return steps.slice(1).map((s, i) => ({ n: i + 2, title: String(s?.title ?? '').trim() })).filter((s) => s.title);
+/**
+ * The plan's steps not built yet, where the newest build waits for credits
+ * (`steps` is the live card's, stepsProgress): what builds once credits
+ * come. [] while nothing waits.
+ */
+export function stepsWaitingForCredits(steps, build) {
+  if (!Array.isArray(steps) || !waitsForCredits(build)) return [];
+  return steps.filter((s) => s.state !== 'live');
 }
 
 /**
- * Whether "What Go Pro builds next" is shown: on Free, once its build is
- * done and the app is live. Paid plans show nothing, and nothing shows while
- * something is built, a build needs attention, or a change waits for the
- * customer: their next step comes first.
+ * Whether "What Pro adds" is shown: on Free, once its app is live and its
+ * build is done, or waits for credits to build the next step. Paid plans
+ * show nothing, and nothing shows while something is built, a build needs
+ * attention for another reason, or a change waits for the customer: their
+ * next step comes first.
  */
 export function showsGoProNext({ plan, project, spec, build, change = null }) {
   if (plan?.id !== 'free') return false;
   if (spec?.status !== 'accepted' || !project?.live_url || project.status === 'failed') return false;
   if (change?.status === 'proposed') return false;
-  return Boolean(build) && build.status === 'succeeded' && !isActiveBuild(build);
+  if (!build || isActiveBuild(build)) return false;
+  return build.status === 'succeeded' || waitsForCredits(build);
 }
 
 /** What a purchase made the customer, said once it is paid. */
@@ -34,26 +40,58 @@ export function GoProThanks({ product, plans = [] }) {
   return (
     <p className="note note-ok go-pro-thanks" role="status">
       <Icon name="check" size={16} />
-      <span>
-        Thank you. You’re on {name} now.
-        {product?.plan === 'pro' ? ' Tell the planner when you’d like the next step built.' : ''}
-      </span>
+      <span>Thank you. You’re on {name} now.</span>
+    </p>
+  );
+}
+
+/** What the card says first: the app as it stands, and what waits for credits. */
+function Lede({ project, steps, waiting, account, plans }) {
+  const name = project?.name || 'Your app';
+  if (waiting.length) {
+    const live = steps.filter((s) => s.state === 'live').length;
+    const next = waiting[0];
+    const when = nextCreditsPhrase(account, plans);
+    const has = live === 1 ? `step 1 of ${steps.length}` : `${live} of ${steps.length} steps`;
+    return (
+      <div className="go-pro-wait">
+        <p className="go-pro-lede">
+          {name} has {has} live. The rest is built as far as your credits go, and they’ve run out for now.
+        </p>
+        <p className="go-pro-next">
+          <Icon name="pause" size={15} />
+          <span>
+            Step {next.n}
+            {next.title ? `, ${next.title},` : ''} builds once credits come: {when ? `${when}, ` : 'your next month’s, '}or at
+            once with a plan that has more.
+          </span>
+        </p>
+      </div>
+    );
+  }
+  const built = steps?.length > 1 ? ` All ${numberWord(steps.length)} steps are built.` : '';
+  return (
+    <p className="go-pro-lede">
+      {name} is live.{built} Every plan builds every step of your plan, and every change, as far as its credits go. Pro gives
+      you more credits, and more besides.
     </p>
   );
 }
 
 /**
- * After a Free build, what the paid plans would build next and how it would
- * be better: the plan's later steps, each locked; or, for a plan of one step,
- * what Pro adds in general. Then the project's Pro preview
+ * After a Free build, what the paid plans add: no more steps (every plan
+ * builds every step, as far as its credits go), but more credits a month,
+ * the best builders, more designs, an app always on with real phone sign-in,
+ * and more apps. Where the next step waits for credits, it says it builds
+ * once they come. Then the project's Pro preview
  * (GET /api/projects/:id/pro-preview): the designs Pro's planner drew of the
  * app, locked, each with Unlock with Pro; with none, a button that asks for
  * it where the api says it can be made, else nothing in their place.
- * Then what Pro makes better, its price and Go Pro, and Go Live for an app
- * the owner wants always on with real phone sign-in. Every number is the
- * api's (GET /api/plans); nothing here repeats one.
+ * Then Pro's price and Go Pro, and Go Live for an app the owner wants always
+ * on with real phone sign-in. Every number is the api's (GET /api/plans,
+ * GET /api/account); nothing here repeats one.
  */
-export default function GoProNext({ project, spec, account, onPaid }) {
+export default function GoProNext({ project, steps = null, build = null, account, onPaid }) {
   const plans = usePlans();
   const proPreview = useProPreview(project?.id);
   const [buying, setBuying] = useState(null);
@@ -66,8 +104,7 @@ export default function GoProNext({ project, spec, account, onPaid }) {
   const gains = planGains(free, pro);
   const goLiveFor = goLiveWords(planGains(free, goLive));
   const ready = Boolean(account?.payments_ready ?? plans.data?.payments_ready);
-  const later = laterSteps(spec);
-  const maxSteps = Number(pro?.max_steps) || 0;
+  const waiting = stepsWaitingForCredits(steps, build);
 
   const start = async (product) => {
     setBuying(product.id);
@@ -85,41 +122,14 @@ export default function GoProNext({ project, spec, account, onPaid }) {
   return (
     <Card className="go-pro-card" aria-labelledby="go-pro-title">
       <span className="card-kicker">
-        <Icon name="lock" size={14} />
-        Waiting for Pro
+        <Icon name="spark" size={14} />
+        {waiting.length ? 'Waiting for credits' : 'Make it better'}
       </span>
       <h2 id="go-pro-title" className="card-title">
-        What Go Pro builds next
+        What Pro adds
       </h2>
 
-      {later.length ? (
-        <>
-          <p className="go-pro-lede">
-            {project?.name ? `${project.name}’s first version is live.` : 'Your first version is live.'} The rest of your plan
-            is ready, and Pro builds {later.length === 1 ? 'it' : 'every step of it'}:
-          </p>
-          <ol className="go-pro-steps" aria-label="Your plan’s next steps">
-            {later.map((step) => (
-              <li key={step.n} className="go-pro-step">
-                <span className="go-pro-step-n" aria-hidden="true">
-                  {step.n}
-                </span>
-                <span className="go-pro-step-title">
-                  {step.title}
-                  <span className="visually-hidden">, step {step.n}: waits for Pro</span>
-                </span>
-                <Icon name="lock" size={15} />
-              </li>
-            ))}
-          </ol>
-        </>
-      ) : (
-        <p className="go-pro-lede">
-          Your app is live, made in one step. Pro plans what your business needs next
-          {maxSteps > 1 ? `, in up to ${numberWord(maxSteps)} steps,` : ' step by step,'} and builds every one, each live as
-          soon as it’s made.
-        </p>
-      )}
+      <Lede project={project} steps={steps ?? []} waiting={waiting} account={account} plans={all} />
 
       {project?.id ? <ProPreviewDesigns projectId={project.id} pro={proPreview} /> : null}
 

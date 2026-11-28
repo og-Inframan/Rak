@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import {
   PALETTES,
   PRO,
+  STEPS,
   USER,
   accountBody,
   build,
@@ -167,7 +168,7 @@ describe('a design on Free', () => {
 });
 
 describe('the plan card on Free', () => {
-  it('names its one step, and that Pro builds step by step', async () => {
+  it('names its one step, with nothing said of steps Free would not build', async () => {
     const one = spec({ steps: [{ title: 'Order a cake', description: 'Pick a cake and a time to collect it.' }] });
     mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: one, builds: [] }) }));
     renderApp('/projects/p1');
@@ -175,8 +176,19 @@ describe('the plan card on Free', () => {
     expect(await within(state).findByRole('heading', { name: 'Built in one step' })).toBeInTheDocument();
     expect(within(state).getByText('Order a cake')).toBeInTheDocument();
     expect(within(state).getByText('Pick a cake and a time to collect it.')).toBeInTheDocument();
-    expect(await within(state).findByText(/Free builds the smallest app that solves your problem, in one step\./)).toBeInTheDocument();
-    expect(within(state).getByRole('link', { name: 'Go Pro to have it built step by step.' })).toHaveAttribute('href', '/pricing');
+    await screen.findByRole('link', { name: /credits/ });
+    expect(within(state).queryByText(/smallest app|in one step\./)).not.toBeInTheDocument();
+    expect(within(state).queryByRole('link', { name: /step by step/ })).not.toBeInTheDocument();
+  });
+
+  it('a plan of several steps says Free builds every one, as far as its credits go', async () => {
+    mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS }), builds: [] }) }));
+    renderApp('/projects/p1');
+    const state = await stateOf();
+    expect(await within(state).findByRole('heading', { name: 'Built in 3 steps' })).toBeInTheDocument();
+    expect(within(state).getByText('Every step is built and put live in turn, as far as your credits go.')).toBeInTheDocument();
+    await screen.findByRole('link', { name: /credits/ });
+    expect(within(state).queryByText(/Go Pro/)).not.toBeInTheDocument();
   });
 
   it('a build the orchestrator stopped for credits says so, with Go Pro', async () => {
