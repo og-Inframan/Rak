@@ -2,6 +2,7 @@ package whatsapp
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -28,6 +29,11 @@ func textMessage(id, from, body string) string {
 func tapMessage(id, from, replyID, title string) string {
 	return `{"from":"` + from + `","id":"` + id + `","timestamp":"1764320000","type":"interactive",
 		"interactive":{"type":"button_reply","button_reply":{"id":` + quote(replyID) + `,"title":` + quote(title) + `}}}`
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 func quote(s string) string {
@@ -81,12 +87,84 @@ func TestAWebhookIsReadAsMetaWritesIt(t *testing.T) {
 	if len(in.Messages) != 0 || in.Others != 1 {
 		t.Fatalf("%+v", in)
 	}
-	// Fast2SMS's own format, and what is not JSON, are not read.
-	if _, err := ParseWebhook([]byte(`{"from":"919876543210","body":"x","webhook_type":"incoming_message"}`), testNumberID, now); err == nil {
-		t.Fatal("the Standard format read")
-	}
+	// What is not JSON is not read.
 	if _, err := ParseWebhook([]byte("nope"), testNumberID, now); err == nil {
 		t.Fatal("not JSON")
+	}
+}
+
+// A webhook is read wherever Meta's body is in it, and in Fast2SMS's
+// Standard format; one that is neither says its keys, never its values.
+func TestAWebhookIsReadInEachShapeFast2SMSSends(t *testing.T) {
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	meta := metaWebhook(testNumberID, textMessage("wamid.1", "919876543210", "Namaste"), "")
+	value := `{"messaging_product":"whatsapp","metadata":{"phone_number_id":"` + testNumberID + `"},
+		"contacts":[{"profile":{"name":"Rosie Baker"},"wa_id":"919876543210"}],"messages":[` + textMessage("wamid.1", "919876543210", "Namaste") + `]}`
+	for name, body := range map[string]string{
+		"at the top":         meta,
+		"under a field":      `{"post_attempt":1,"data":` + meta + `}`,
+		"in a list":          `[` + meta + `]`,
+		"as a string":        `{"payload":` + jsonString(meta) + `}`,
+		"Meta's value alone": value,
+		"its value wrapped":  `{"webhook_type":"incoming_message","value":` + value + `}`,
+	} {
+		in, err := ParseWebhook([]byte(body), testNumberID, now)
+		if err != nil || len(in.Messages) != 1 {
+			t.Fatalf("%s: %+v %v", name, in, err)
+		}
+		if m := in.Messages[0]; m.ID != "wamid.1" || m.Phone != "919876543210" || m.Text != "Namaste" || m.Kind != store.InboundText {
+			t.Fatalf("%s: %+v", name, m)
+		}
+	}
+
+	// Standard: a text, a tap (its words, with no payload of RAK's; its
+	// payload where there is one), a status, and another number's.
+	std := func(fields string) Inbound {
+		t.Helper()
+		in, err := ParseWebhook([]byte(`{"phone_number_id":"`+testNumberID+`","display_phone_number":"919000000001","waba_id":"1",`+fields+`}`), testNumberID, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+	in := std(`"from":"919876543210","message_type":"text","body":"Mera app","context_message_id":"","webhook_type":"incoming_message"`)
+	if len(in.Messages) != 1 || in.Messages[0].Kind != store.InboundText || in.Messages[0].Text != "Mera app" || in.Messages[0].Phone != "919876543210" {
+		t.Fatalf("%+v", in)
+	}
+	again := std(`"from":"919876543210","message_type":"text","body":"Mera app","context_message_id":"","webhook_type":"incoming_message"`)
+	if in.Messages[0].ID == "" || again.Messages[0].ID != in.Messages[0].ID {
+		t.Fatalf("a message sent twice is not one: %q %q", in.Messages[0].ID, again.Messages[0].ID)
+	}
+	if other := std(`"from":"919876543210","message_type":"text","body":"Doosra","webhook_type":"incoming_message"`); other.Messages[0].ID == in.Messages[0].ID {
+		t.Fatal("two messages read as one")
+	}
+	if in := std(`"from":"919876543210","message_type":"text","body":"x","message_id":"wamid.7","webhook_type":"incoming_message"`); in.Messages[0].ID != "wamid.7" {
+		t.Fatalf("its own ID: %+v", in)
+	}
+	in = std(`"from":"919876543210","message_type":"button","body":"Approve","webhook_type":"incoming_message"`)
+	if len(in.Messages) != 1 || in.Messages[0].Kind != store.InboundText || in.Messages[0].Text != "Approve" {
+		t.Fatalf("a tap with no payload: %+v", in)
+	}
+	in = std(`"from":"919876543210","message_type":"button","body":"Status","button_payload":"cmd:status","webhook_type":"incoming_message"`)
+	if len(in.Messages) != 1 || in.Messages[0].Kind != store.InboundReply || in.Messages[0].ReplyID != "cmd:status" {
+		t.Fatalf("a tap with its payload: %+v", in)
+	}
+	in = std(`"request_id":"r1","message_id":"wamid.3","status":"delivered","status_description":"Delivered successfully","recipient_id":"919876543210","webhook_type":"status_update","post_attempt":1`)
+	if len(in.Statuses) != 1 || in.Statuses[0].ID != "wamid.3" || in.Statuses[0].Status != "delivered" {
+		t.Fatalf("a status: %+v", in)
+	}
+	in, err := ParseWebhook([]byte(`{"phone_number_id":"111","from":"919876543210","message_type":"text","body":"x","webhook_type":"incoming_message"}`), testNumberID, now)
+	if err != nil || len(in.Messages) != 0 || in.Others != 1 {
+		t.Fatalf("another number's: %+v %v", in, err)
+	}
+
+	// Neither: its keys are said, not what it holds.
+	_, err = ParseWebhook([]byte(`{"event":"message","payload":{"sender":"919876543210","text":"secret words"}}`), testNumberID, now)
+	if err == nil {
+		t.Fatal("an unknown shape read")
+	}
+	if !strings.Contains(err.Error(), "{event, payload {sender, text}}") || strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "9876") {
+		t.Fatalf("%v", err)
 	}
 }
 

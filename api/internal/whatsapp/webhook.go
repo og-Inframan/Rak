@@ -1,11 +1,16 @@
 package whatsapp
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,9 +28,12 @@ import (
 // [{"profile": {"name"}, "wa_id"}], "messages": [{"from", "id", "timestamp",
 // "type", "text": {"body"}, "interactive": {"type", "button_reply" |
 // "list_reply": {"id", "title"}}, "button": {"payload", "text"}}],
-// "statuses": [{"id", "status", "recipient_id", "errors"}]}}]}]}. Fast2SMS's
-// own "Standard Webhook" format names no message's ID, so it cannot be told
-// apart when sent twice, and is not read.
+// "statuses": [{"id", "status", "recipient_id", "errors"}]}}]}]}. The body
+// RAK got from Fast2SMS on 2026-11-28 was not that at its top, so Meta's body
+// is also found within what carries it, and Fast2SMS's own "Standard
+// Webhook" format, flat (from, message_type, body, webhook_type), is read
+// too: it names no message's ID, so a message is known by a hash of what it
+// says. A body that is none of them is logged by its keys' names alone.
 //
 // How a request is proven Fast2SMS's: the docs give no signature. A webhook
 // may be given "Key-value pairs of custom headers to forward with the
@@ -120,16 +128,105 @@ type Status struct {
 	Code   int
 }
 
-// ParseWebhook reads a META DIRECT webhook. Only what is for phoneNumberID
-// is kept ("" keeps every number's). An error is a body that is not one.
+// ParseWebhook reads a webhook: Meta's own body (META DIRECT), found where
+// it is, at the top or within what carries it (a field, a list, a string of
+// JSON); Meta's value alone (messages and metadata, with no entry around
+// them); or Fast2SMS's Standard body, flat. Only what is for phoneNumberID
+// is kept ("" keeps every number's). An error is a body that is none of
+// them, and says the names of its keys (never a value), so the next one
+// can be read.
 func ParseWebhook(raw []byte, phoneNumberID string, now time.Time) (Inbound, error) {
-	var body webhookBody
-	if err := json.Unmarshal(raw, &body); err != nil {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
 		return Inbound{}, errors.New("the body is not JSON")
 	}
-	if body.Object == "" && len(body.Entry) == 0 {
-		return Inbound{}, errors.New("the body is not Meta's webhook (META DIRECT)")
+	if body, ok := findMeta(v, 0); ok {
+		return parseMeta(body, phoneNumberID, now), nil
 	}
+	if m, ok := v.(map[string]any); ok {
+		if in, ok := parseStandard(m, phoneNumberID, now); ok {
+			return in, nil
+		}
+	}
+	return Inbound{}, fmt.Errorf("the body is neither Meta's webhook (META DIRECT) nor Fast2SMS's Standard one: %s", shapeOf(v))
+}
+
+// maxMetaDepth is how deep within what carries it Meta's body is looked for.
+const maxMetaDepth = 3
+
+// findMeta is Meta's webhook body within v: v itself where it has object or
+// entry, a value of Meta's (messages or statuses, with metadata or
+// messaging_product) wrapped in an entry, else the first found in v's
+// fields (in their names' order), elements, or a string of JSON.
+func findMeta(v any, depth int) (webhookBody, bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		_, object := x["object"]
+		_, entry := x["entry"]
+		if object || entry {
+			var body webhookBody
+			if decodeAs(x, &body) && (body.Object != "" || len(body.Entry) > 0) {
+				return body, true
+			}
+		}
+		_, messages := x["messages"]
+		_, statuses := x["statuses"]
+		_, metadata := x["metadata"]
+		_, product := x["messaging_product"]
+		if (messages || statuses) && (metadata || product) {
+			var body webhookBody
+			wrapped := map[string]any{"entry": []any{map[string]any{"changes": []any{map[string]any{"field": "messages", "value": x}}}}}
+			if decodeAs(wrapped, &body) {
+				return body, true
+			}
+		}
+		if depth >= maxMetaDepth {
+			return webhookBody{}, false
+		}
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if body, ok := findMeta(x[k], depth+1); ok {
+				return body, true
+			}
+		}
+	case []any:
+		if depth >= maxMetaDepth {
+			return webhookBody{}, false
+		}
+		for _, e := range x {
+			if body, ok := findMeta(e, depth+1); ok {
+				return body, true
+			}
+		}
+	case string:
+		t := strings.TrimSpace(x)
+		if depth >= maxMetaDepth || t == "" || (t[0] != '{' && t[0] != '[') {
+			return webhookBody{}, false
+		}
+		var inner any
+		dec := json.NewDecoder(strings.NewReader(t))
+		dec.UseNumber()
+		if dec.Decode(&inner) == nil {
+			return findMeta(inner, depth+1)
+		}
+	}
+	return webhookBody{}, false
+}
+
+// decodeAs reads v (as decoded JSON) into out.
+func decodeAs(v any, out any) bool {
+	b, err := json.Marshal(v)
+	return err == nil && json.Unmarshal(b, out) == nil
+}
+
+// parseMeta is what Meta's webhook body carries for phoneNumberID.
+func parseMeta(body webhookBody, phoneNumberID string, now time.Time) Inbound {
 	var in Inbound
 	for _, e := range body.Entry {
 		for _, ch := range e.Changes {
@@ -166,7 +263,164 @@ func ParseWebhook(raw []byte, phoneNumberID string, now time.Time) (Inbound, err
 			}
 		}
 	}
-	return in, nil
+	return in
+}
+
+// parseStandard reads Fast2SMS's Standard body, a flat object: an incoming
+// message (webhook_type incoming_message, or a from with a body or a
+// message_type: from, message_type, body, phone_number_id and, where the
+// account's payload has them, the message's ID, its timestamp and the
+// sender's name) or a status (webhook_type status_update: status,
+// recipient_id or mobile, and the message's ID where it has one). Its docs
+// name no message ID, so one without it is kept by a hash of what it says,
+// which a second sending of the same message gives again. A button tapped
+// is read as its words where no payload of RAK's comes with it. False for a
+// body that is neither.
+func parseStandard(m map[string]any, phoneNumberID string, now time.Time) (Inbound, bool) {
+	kind := strings.ToLower(strField(m, "webhook_type"))
+	from := digitsOf(strField(m, "from"))
+	_, hasBody := m["body"]
+	_, hasType := m["message_type"]
+	var in Inbound
+	if pn := strField(m, "phone_number_id"); phoneNumberID != "" && pn != "" && pn != phoneNumberID {
+		if kind == "" && from == "" {
+			return in, false
+		}
+		in.Others++
+		return in, true
+	}
+	switch {
+	case kind == "status_update" || (kind == "" && from == "" && strField(m, "status") != "" && (strField(m, "recipient_id") != "" || strField(m, "mobile") != "")):
+		phone := strField(m, "recipient_id")
+		if phone == "" {
+			phone = strField(m, "mobile")
+		}
+		st := Status{ID: firstField(m, "message_id", "wamid", "id", "request_id"), Phone: digitsOf(phone), Status: strings.ToLower(strField(m, "status"))}
+		if st.Status == "failed" {
+			st.Error = cut(strField(m, "status_description"))
+		}
+		if st.ID != "" {
+			in.Statuses = append(in.Statuses, st)
+		} else {
+			in.Others++
+		}
+		return in, true
+	case kind == "incoming_message" || (kind == "" && from != "" && (hasBody || hasType)):
+		if !store.ValidWhatsAppPhone(from) {
+			in.Others++
+			return in, true
+		}
+		text := strField(m, "body")
+		stamp := strField(m, "timestamp")
+		id := firstField(m, "message_id", "wamid", "id", "message_wamid")
+		if id == "" {
+			sum := sha256.Sum256([]byte(from + "\x00" + stamp + "\x00" + strField(m, "message_type") + "\x00" + text + "\x00" + strField(m, "context_message_id")))
+			id = "f2s:" + hex.EncodeToString(sum[:16])
+		}
+		msg := store.WhatsAppInbound{ID: id, Phone: from, Name: firstField(m, "name", "profile_name", "contact_name"), ReceivedAt: now}
+		if secs, err := strconv.ParseInt(stamp, 10, 64); err == nil && secs > 0 {
+			at := time.Unix(secs, 0).UTC()
+			msg.SentAt = &at
+		}
+		switch t := strings.ToLower(strField(m, "message_type")); t {
+		case "", "text":
+			if text == "" {
+				in.Others++
+				return in, true
+			}
+			msg.Kind, msg.Text = store.InboundText, text
+		case "button", "interactive", "button_reply", "list_reply":
+			if reply := firstField(m, "button_payload", "payload", "reply_id", "button_id", "list_reply_id"); reply != "" {
+				msg.Kind, msg.ReplyID, msg.Text = store.InboundReply, reply, text
+			} else if text != "" {
+				msg.Kind, msg.Text = store.InboundText, text
+			} else {
+				in.Others++
+				return in, true
+			}
+		case "reaction", "system", "unsupported":
+			in.Others++
+			return in, true
+		default:
+			msg.Kind = store.InboundOther
+		}
+		in.Messages = append(in.Messages, msg)
+		return in, true
+	}
+	return in, false
+}
+
+// strField is m's field k as text: a string, or a number as written.
+func strField(m map[string]any, k string) string {
+	switch x := m[k].(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case json.Number:
+		return x.String()
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
+	}
+	return ""
+}
+
+// firstField is the first of m's fields ks that holds text.
+func firstField(m map[string]any, ks ...string) string {
+	for _, k := range ks {
+		if s := strField(m, k); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// shapeOf says what v is by the names of its keys alone (never a value): a
+// map's keys, and those of each map within it, one level down; a list's
+// length and its first element's shape.
+func shapeOf(v any) string {
+	return shapeAt(v, 0)
+}
+
+func shapeAt(v any, depth int) string {
+	switch x := v.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		if len(keys) > 30 {
+			keys = keys[:30]
+		}
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			name := cutRunes(k, 40)
+			if depth < 1 {
+				switch inner := x[k].(type) {
+				case map[string]any, []any:
+					name += " " + shapeAt(inner, depth+1)
+				case string:
+					if t := strings.TrimSpace(inner); t != "" && (t[0] == '{' || t[0] == '[') {
+						name += " (a string of JSON)"
+					}
+				}
+			}
+			parts = append(parts, name)
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	case []any:
+		if len(x) == 0 {
+			return "[]"
+		}
+		return fmt.Sprintf("[%d × %s]", len(x), shapeAt(x[0], depth+1))
+	case string:
+		return "a string"
+	case nil:
+		return "null"
+	default:
+		return "a value"
+	}
 }
 
 // inboundOf is a message received as RAK keeps it; false for one RAK does
