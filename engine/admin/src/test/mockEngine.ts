@@ -267,10 +267,16 @@ export class MockEngine {
     this.who = who;
   }
 
+  /** GET /api/me, as the api answers it. */
   me() {
-    if (!this.who) return { signed_in: false, name: '', roles: ['anyone'], scope: {} };
-    return { ...schemaFor(this.who).me, phone: PEOPLE[this.who].phone, email: PEOPLE[this.who].email };
+    if (!this.who) return { signed_in: false, user: null, name: '', roles: ['anyone'], scope: {} };
+    const m = schemaFor(this.who).me;
+    const p = PEOPLE[this.who];
+    return { ...m, user: { id: `u-${this.who}`, name: p.name, email: p.email, phone: p.phone } };
   }
+
+  /** The admin PIN this engine opens to (auth.admin_pin); '' for none. */
+  pin = '4321';
 
   private visible(coll: string, rows: Row[]): Row[] {
     const who = this.who;
@@ -315,10 +321,16 @@ export class MockEngine {
   }
 
   /** The engine's answer to a request. */
-  handle(method: string, url: string, body?: unknown): Answer {
+  handle(method: string, url: string, body?: unknown, headers: Record<string, string> = {}): Answer {
     const u = new URL(url, 'http://admin.test');
     const path = u.pathname;
     this.calls.push({ method, path: path + u.search, body });
+    const pin = headers['X-Admin-PIN'] || headers['x-admin-pin'];
+    if (pin && path.startsWith('/api/') && !path.startsWith('/api/auth/')) {
+      if (!this.pin) return refuse(401, 'no_pin', 'This app has no admin PIN set.');
+      if (pin !== this.pin) return refuse(401, 'wrong_pin', 'That PIN is not right.');
+      if (!this.who) return this.asPIN(method, url, body);
+    }
     const seg = path.split('/').filter(Boolean).map(decodeURIComponent);
     if (seg[0] !== 'api') return refuse(404, 'not_found', 'Not here.');
     const s = schemaFor(this.who);
@@ -372,10 +384,10 @@ export class MockEngine {
         );
       }
       for (const [k, v] of q.entries()) {
-        if (['filter', 'q', 'order', 'limit', 'after'].includes(k)) continue;
+        if (['filter', 'q', 'sort', 'limit', 'after'].includes(k)) continue;
         rows = rows.filter((r) => String(r[k]) === v);
       }
-      const order = q.get('order') || (doc.order || [coll === 'orders' ? '-id' : 'id']).join(',');
+      const order = q.get('sort') || (doc.order || [coll === 'orders' ? '-id' : 'id']).join(',');
       const keys = order.split(',').filter(Boolean);
       rows = [...rows].sort((a, b) => {
         for (const k of keys) {
@@ -579,13 +591,32 @@ export class MockEngine {
     };
   }
 
+  // The PIN opens the admin as the staff (the owner), with no one signed in.
+  private asPIN(method: string, url: string, body?: unknown): Answer {
+    this.who = 'owner';
+    try {
+      const a = this.handle(method, url, body);
+      if (url.startsWith('/api/me')) {
+        const m = a.body as Record<string, unknown>;
+        return { status: 200, body: { ...m, signed_in: false, user: null, name: '', pin: true } };
+      }
+      if (url.startsWith('/api/_schema')) {
+        const d = a.body as { me: Record<string, unknown> };
+        return { status: 200, body: { ...d, me: { ...d.me, signed_in: false, name: '' } } };
+      }
+      return a;
+    } finally {
+      this.who = null;
+    }
+  }
+
   /** A fetch that answers from this engine. */
   fetch = async (input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     const method = (init.method || 'GET').toUpperCase();
     let body: unknown;
     if (typeof init.body === 'string' && init.body) body = JSON.parse(init.body);
-    const a = this.handle(method, url, body);
+    const a = this.handle(method, url, body, (init.headers || {}) as Record<string, string>);
     const headers = { 'Content-Type': 'application/json', ...(a.headers || {}) };
     const text = typeof a.body === 'string' ? a.body : JSON.stringify(a.body);
     return new Response(a.status === 204 ? null : text, { status: a.status, headers });

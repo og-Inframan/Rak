@@ -33,7 +33,7 @@ export function ListPage({ coll }: { coll: CollectionDoc }) {
   const filters = coll.filters || [];
   const tab = query.get('tab') || (filters.length ? filters[0] : ALL);
   const q = query.get('q') || '';
-  const order = query.get('order') || '';
+  const order = query.get('sort') || '';
   const [search, setSearch] = useState(q);
   const [items, setItems] = useState<Row[] | null>(null);
   const [next, setNext] = useState<string | undefined>();
@@ -49,7 +49,7 @@ export function ListPage({ coll }: { coll: CollectionDoc }) {
   // ref field is asked for by its value.
   const scoped = useMemo(() => scopedEq(coll, me.scope || {}), [coll, me.scope]);
   const params = useMemo(
-    () => ({ filter: tab === ALL ? undefined : tab, q: q || undefined, order: order || undefined, limit: PAGE, eq: scoped }),
+    () => ({ filter: tab === ALL ? undefined : tab, q: q || undefined, sort: order || undefined, limit: PAGE, eq: scoped }),
     [tab, q, order, scoped],
   );
 
@@ -139,7 +139,7 @@ export function ListPage({ coll }: { coll: CollectionDoc }) {
           {tabs.map((t) => (
             <Link
               key={t}
-              to={`/c/${coll.name}?${new URLSearchParams({ tab: t, ...(q ? { q } : {}), ...(order ? { order } : {}) })}`}
+              to={`/c/${coll.name}?${new URLSearchParams({ tab: t, ...(q ? { q } : {}), ...(order ? { sort: order } : {}) })}`}
               className="tab"
               aria-current={t === tab ? 'page' : undefined}
             >
@@ -172,7 +172,7 @@ export function ListPage({ coll }: { coll: CollectionDoc }) {
           id="list-order"
           className="input"
           value={order}
-          onChange={(e) => setQuery({ order: e.target.value || undefined })}
+          onChange={(e) => setQuery({ sort: e.target.value || undefined })}
         >
           {orders.map((o) => (
             <option key={o.value} value={o.value}>

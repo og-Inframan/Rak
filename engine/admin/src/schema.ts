@@ -23,7 +23,9 @@ export interface MeDoc {
   profile?: string;
   /** proposed: whether the admin is for this person (a staff role). */
   staff?: boolean;
-  /** what /api/me may also carry */
+  /** what /api/me also carries: the signed-in user, and whether the admin PIN opened the request */
+  user?: { id: string; name: string; email: string; phone: string } | null;
+  pin?: boolean;
   phone?: string;
   email?: string;
 }

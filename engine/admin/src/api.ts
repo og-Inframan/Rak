@@ -33,6 +33,33 @@ export function sentenceFor(status: number): string {
   return 'Something went wrong. Try again in a minute.';
 }
 
+// The admin PIN (auth.admin_pin), where the person opened the admin with it:
+// kept for the browser tab, sent in X-Admin-PIN with every call.
+export const PIN_HEADER = 'X-Admin-PIN';
+const PIN_KEY = 'rak-admin-pin';
+
+export function getPIN(): string {
+  try {
+    return sessionStorage.getItem(PIN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setPIN(pin: string) {
+  try {
+    if (pin) sessionStorage.setItem(PIN_KEY, pin);
+    else sessionStorage.removeItem(PIN_KEY);
+  } catch {
+    // A browser that keeps nothing asks again.
+  }
+}
+
+function withPIN(headers: Record<string, string>): Record<string, string> {
+  const pin = getPIN();
+  return pin ? { ...headers, [PIN_HEADER]: pin } : headers;
+}
+
 type Listener = () => void;
 const signedOutListeners = new Set<Listener>();
 /** Called when an answer says the person is no longer signed in. */
@@ -55,7 +82,7 @@ export async function call<T = unknown>(method: string, path: string, body?: unk
   const init: RequestInit = {
     method,
     credentials: 'same-origin',
-    headers: { Accept: 'application/json' },
+    headers: withPIN({ Accept: 'application/json' }),
   };
   if (body !== undefined) {
     (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
@@ -69,6 +96,8 @@ export async function call<T = unknown>(method: string, path: string, body?: unk
   }
   const data = (await readJSON(res)) as Record<string, unknown>;
   if (!res.ok) {
+    // A PIN that no longer opens is forgotten, and the admin asks again.
+    if (res.status === 401 && (data.code === 'wrong_pin' || data.code === 'no_pin') && getPIN()) setPIN('');
     const sentence = typeof data.error === 'string' && data.error.trim() ? data.error : sentenceFor(res.status);
     if (res.status === 401) signedOutListeners.forEach((l) => l());
     throw new ApiError(
@@ -96,7 +125,8 @@ function query(params: Record<string, string | number | undefined | null>): stri
 export interface ListParams {
   filter?: string;
   q?: string;
-  order?: string;
+  /** "-created_at,name": ?sort= (?order= is a field's value, order_items?order=<id>) */
+  sort?: string;
   limit?: number;
   after?: string;
   eq?: Record<string, string>;
@@ -132,7 +162,7 @@ export function exportURL(name: string, input: Record<string, string>): string {
 export async function download(name: string, input: Record<string, string>, fallbackName: string): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(exportURL(name, input), { credentials: 'same-origin' });
+    res = await fetch(exportURL(name, input), { credentials: 'same-origin', headers: withPIN({}) });
   } catch {
     throw new ApiError(0, OFFLINE, 'offline');
   }
@@ -174,7 +204,7 @@ export async function kitPost(path: string, body?: unknown): Promise<KitAnswer> 
   const init: RequestInit = {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { Accept: 'application/json' },
+    headers: withPIN({ Accept: 'application/json' }),
   };
   if (body !== undefined) {
     (init.headers as Record<string, string>)['Content-Type'] = 'application/json';

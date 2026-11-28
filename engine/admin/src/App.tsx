@@ -2,7 +2,7 @@
 // (/api/_schema), then the screen the path names. It knows no app.
 
 import { useCallback, useEffect, useState } from 'react';
-import { api, onSignedOut } from './api';
+import { api, getPIN, onSignedOut, setPIN } from './api';
 import { applyBrand } from './brand';
 import { Ctx, useApp, type AppCtx } from './ctx';
 import { setLocale } from './format';
@@ -35,8 +35,15 @@ function personOf(schema: SchemaDoc, me: MeDoc | null): MeDoc {
     signed_in: m.signed_in ?? schema.me.signed_in,
     roles: m.roles || schema.me.roles || [],
     scope: m.scope || schema.me.scope || {},
-    name: m.name || schema.me.name || '',
+    name: m.name || m.user?.name || schema.me.name || '',
+    phone: m.phone || m.user?.phone || '',
+    email: m.email || m.user?.email || '',
   };
+}
+
+/** In: signed in, or the admin PIN opened the admin as its staff. */
+function isIn(me: MeDoc): boolean {
+  return me.signed_in || Boolean((me.pin || getPIN()) && me.roles.some((r) => r !== 'anyone'));
 }
 
 export default function App() {
@@ -50,7 +57,7 @@ export default function App() {
       document.title = `${name} · Admin`;
       const person = personOf(schema, me);
       forget();
-      if (!person.signed_in) setBoot({ phase: 'out', name });
+      if (!isIn(person)) setBoot({ phase: 'out', name });
       else setBoot({ phase: 'in', schema, me: person, name });
     } catch (e) {
       setBoot({ phase: 'error', error: e });
@@ -94,7 +101,9 @@ export default function App() {
     name: boot.name,
     reload: load,
     signOut: async () => {
-      await api.signOut();
+      const pinned = Boolean(getPIN());
+      setPIN('');
+      if (boot.me.signed_in || !pinned) await api.signOut();
       await load();
     },
   };

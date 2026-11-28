@@ -82,7 +82,8 @@ createServer(async (req, res) => {
         }
       }
     }
-    const a = engine.handle(req.method || 'GET', url.pathname + url.search, body);
+    const pin = req.headers['x-admin-pin'];
+    const a = engine.handle(req.method || 'GET', url.pathname + url.search, body, typeof pin === 'string' ? { 'X-Admin-PIN': pin } : {});
     const text = typeof a.body === 'string' ? a.body : JSON.stringify(a.body);
     res.writeHead(a.status, { 'Content-Type': 'application/json', ...(a.headers || {}) });
     return res.end(a.status === 204 ? undefined : text);
