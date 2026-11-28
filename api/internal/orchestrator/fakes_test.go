@@ -264,6 +264,8 @@ type runScript struct {
 	// none is the builder's word, as the run ends, that its task needed
 	// no change (rak_next_task's published.none).
 	none string
+	// summary is the run's own report, as it ends.
+	summary string
 }
 
 var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true, files: 12, polls: 3,
@@ -615,7 +617,7 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 	if r.looks <= r.script.polls && !r.stopped {
 		return out
 	}
-	out.Status, out.Error, out.CostMicros = r.script.status, r.script.err, r.script.cost
+	out.Status, out.Error, out.CostMicros, out.Summary = r.script.status, r.script.err, r.script.cost, r.script.summary
 	if r.stopped {
 		out.Status = inframan.RunCancelled
 	}
@@ -931,6 +933,7 @@ type env struct {
 	smoke  *httptest.Server
 	health atomic.Int32 // what /api/health answers
 	page   atomic.Int32 // what / answers
+	schema atomic.Int32 // what /api/_schema answers (200 where unset)
 	// pathsMu guards paths, every path the smoke stage asked, in order.
 	pathsMu sync.Mutex
 	paths   []string
@@ -982,6 +985,16 @@ func newBareEnv(t *testing.T) *env {
 			w.WriteHeader(int(e.page.Load()))
 		case "/api/health":
 			w.WriteHeader(int(e.health.Load()))
+		case "/healthz":
+			w.WriteHeader(200)
+		case "/api/_schema":
+			if code := e.schema.Load(); code != 0 && code != 200 {
+				w.WriteHeader(int(code))
+				_, _ = w.Write([]byte(`{"error":"starting"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"collections":{"products":{},"orders":{}}}`))
 		default:
 			w.WriteHeader(404)
 		}

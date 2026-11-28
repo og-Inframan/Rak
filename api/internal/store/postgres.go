@@ -1030,7 +1030,7 @@ func scanBuild(row pgx.Row) (Build, error) {
 
 func validKind(k BuildKind) bool {
 	switch k {
-	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps:
+	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps, BuildMoveToEngine:
 		return true
 	}
 	return false
@@ -1098,6 +1098,8 @@ func checkBuild(b *Build) error {
 		return fmt.Errorf("store: a step build builds step 2 or later, not step %d", b.Step)
 	case b.Kind == BuildChange && b.Step != 0:
 		return fmt.Errorf("store: a change build builds no step, not step %d", b.Step)
+	case b.Kind == BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("store: a move to the engine builds no step, spec or change")
 	case b.Kind == BuildSteps && b.Step < 2:
 		return fmt.Errorf("store: a steps build begins at step 2 or later, not step %d", b.Step)
 	}

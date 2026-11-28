@@ -689,3 +689,25 @@
   overflow-wrap: anywhere;
   font-size: 15px;
 }
+
+/* Moves onto rak-engine: what a move does, said before it is asked for, and
+   each move's report. */
+.admin-move-points {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.admin-move-report {
+  max-height: 360px;
+}
+
+.admin-move-meta {
+  font-size: 13.5px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}

@@ -64,6 +64,7 @@ func TestEveryAdminRouteIsAnAdminsAlone(t *testing.T) {
 		{"GET", "/api/admin/builds", nil},
 		{"GET", "/api/admin/payments", nil},
 		{"GET", "/api/admin/audit", nil},
+		{"GET", "/api/admin/migrations/engine", nil},
 	}
 	// To a customer, and to no one signed in, every route is not there: it
 	// says nothing of what is behind it, and does nothing.

@@ -57,6 +57,7 @@ const ACTIONS = {
   'conversation.view': 'Read a conversation',
   'gallery.hide': 'Hid from the gallery',
   'gallery.show': 'Showed in the gallery',
+  'engine.move': 'Asked for a move to rak-engine',
   'admin.request': 'Changed something',
 };
 
@@ -70,6 +71,7 @@ export const ACTION_KINDS = [
   { id: 'credits', label: 'Credits changed' },
   { id: 'conversation', label: 'Conversations read' },
   { id: 'gallery', label: 'Gallery' },
+  { id: 'engine', label: 'Moves to rak-engine' },
 ];
 
 /** How an account signs in, in words. */
@@ -169,7 +171,38 @@ export function detailsWords(entry) {
       return 'Hidden from the gallery';
     case 'gallery.show':
       return 'Shown in the gallery again';
+    case 'engine.move':
+      return d.every_go_app ? 'With every app on Go' : 'This app';
     default:
       return d.route ? String(d.route) : '';
   }
+}
+
+/** What serves an app's API, in words, with its tone. */
+const BACKENDS = {
+  '': { label: 'No server', tone: 'neutral' },
+  go: { label: 'Go', tone: 'neutral' },
+  engine: { label: 'rak-engine', tone: 'ok' },
+};
+
+export function backendOf(id) {
+  return BACKENDS[id ?? ''] ?? { label: humanize(id) || 'Unknown', tone: 'neutral' };
+}
+
+/** A move onto rak-engine's state, in words, with its tone. */
+export const MOVE_STATES = [
+  { id: 'queued', label: 'Waiting its turn', tone: 'neutral' },
+  { id: 'running', label: 'Moving', tone: 'progress' },
+  { id: 'live', label: 'Moved', tone: 'ok' },
+  { id: 'failed', label: 'Failed', tone: 'err' },
+  { id: 'stopped', label: 'Stopped', tone: 'neutral' },
+];
+
+export function moveState(id) {
+  return MOVE_STATES.find((s) => s.id === id) ?? { id, label: humanize(id) || 'Unknown', tone: 'neutral' };
+}
+
+/** Whether a move has ended. */
+export function moveEnded(m) {
+  return m?.state === 'live' || m?.state === 'failed' || m?.state === 'stopped';
 }

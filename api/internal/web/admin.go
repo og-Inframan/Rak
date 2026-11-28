@@ -46,6 +46,9 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	m.Handle("GET /api/admin/builds", s.admin(s.handleAdminBuilds))
 	m.Handle("GET /api/admin/payments", s.admin(s.handleAdminPayments))
 	m.Handle("GET /api/admin/audit", s.admin(s.handleAdminAudit))
+	m.Handle("POST /api/admin/migrations/engine", s.admin(s.handleAdminMoveToEngine))
+	m.Handle("GET /api/admin/migrations/engine", s.admin(s.handleAdminMoves))
+	m.Handle("GET /api/admin/migrations/engine/{moveId}", s.admin(s.handleAdminMove))
 }
 
 // ---- Who may, and what is kept of what they do ----
@@ -462,6 +465,11 @@ type adminProjectRow struct {
 	ActiveAt   *time.Time          `json:"active_at,omitempty"`
 	Owner      *adminOwner         `json:"owner,omitempty"`
 	CostMicros *int64              `json:"cost_micros,omitempty"`
+	// Backend is what serves the app's API: "" for none, "go" for a Go
+	// backend the builder wrote, "engine" for rak-engine; Move is its
+	// newest move onto the engine (admin_migrations.go).
+	Backend string     `json:"backend"`
+	Move    *adminMove `json:"move,omitempty"`
 }
 
 // adminOwner is a project's owner, with their plan now.
@@ -633,6 +641,10 @@ func (s *Server) handleAdminPerson(w http.ResponseWriter, r *http.Request) {
 		updated := p.UpdatedAt
 		v.ActiveAt = &updated
 		ps = append(ps, v)
+	}
+	if err := s.withBackends(ctx, ps); err != nil {
+		s.failed(w, "the projects' backends could not be read", err)
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"account": adminAccountOf(row, period, true), "period": adminPeriodOf(period, row),
@@ -845,6 +857,10 @@ func (s *Server) handleAdminProjects(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, v)
 	}
+	if err := s.withBackends(r.Context(), out); err != nil {
+		s.failed(w, "the projects' backends could not be read", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, listAnswer("projects", out, page, total, moreThan(page, total)))
 }
 
@@ -910,6 +926,8 @@ func buildTitle(b store.Build) string {
 		return fmt.Sprintf("Steps from %d", max(b.FirstStep, 1))
 	case b.Kind == store.BuildChange:
 		return "A change"
+	case b.Kind == store.BuildMoveToEngine:
+		return "Moving to rak-engine"
 	case b.Kind == store.BuildFix && b.ChangeID != "":
 		return "Fixing a change"
 	case b.Kind == store.BuildFix:
@@ -1037,6 +1055,19 @@ func (s *Server) handleAdminProject(w http.ResponseWriter, r *http.Request) {
 	project := adminProjectRowOf(row.Project)
 	active, cost := row.ActiveAt, row.CostMicros
 	project.ActiveAt, project.CostMicros, project.Owner = &active, &cost, adminOwnerOf(row)
+	withMove := []adminProjectRow{project}
+	if err := s.withBackends(ctx, withMove); err != nil {
+		s.failed(w, "a project's backend could not be read", err)
+		return
+	}
+	project = withMove[0]
+	if moves := s.moves(); moves != nil && project.Move != nil {
+		// The project's page reads its newest move whole, report and all.
+		if m, err := moves.EngineMigration(ctx, project.Move.ID); err == nil {
+			v := s.adminMoveOf(m, true)
+			project.Move = &v
+		}
+	}
 	tests := make([]map[string]any, 0, len(numbers))
 	for _, n := range numbers {
 		tests = append(tests, map[string]any{"phone": maskPhone(n.Phone), "created_at": n.CreatedAt})

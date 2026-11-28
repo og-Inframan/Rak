@@ -273,7 +273,11 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			f.json(w, 404, map[string]string{"message": "Not Found"})
 			return
 		}
-		f.json(w, 200, map[string]any{"tree": map[string]string{"sha": c.tree}})
+		parents := []map[string]string{}
+		if c.parent != "" {
+			parents = append(parents, map[string]string{"sha": c.parent})
+		}
+		f.json(w, 200, map[string]any{"tree": map[string]string{"sha": c.tree}, "parents": parents})
 	case r.Method == http.MethodGet && strings.HasPrefix(rest, "git/trees/"):
 		if r.URL.Query().Get("recursive") != "1" {
 			f.json(w, 400, map[string]string{"message": "recursive"})
@@ -665,5 +669,37 @@ func TestMergePullRequestSquashes(t *testing.T) {
 	}
 	if _, err := a.MergePullRequest(context.Background(), "acme/app", 5, ""); StatusOf(err) != 405 {
 		t.Fatalf("a second merge: %v", err)
+	}
+}
+
+func TestRevertHeadPutsTheBranchBackAsItWas(t *testing.T) {
+	a, f, _ := newTestApp(t, pkcs1PEM())
+	ctx := context.Background()
+	repo := f.newRepo("acme/app", "Made by RAK")
+	before, err := a.PutFiles(ctx, "acme/app", "main", map[string][]byte{"main.go": []byte("package main\n")}, "the Go server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := a.PutFiles(ctx, "acme/app", "main", map[string][]byte{"backend/app.yaml": []byte("app: bakery\n")}, "Move to rak-engine (#4)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := a.RevertHead(ctx, "acme/app", "main", moved, "RAK: put back")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := repo.commits[back]
+	if back == moved || repo.refs["main"] != back || c.parent != moved || c.message != "RAK: put back" {
+		t.Fatalf("the revert %s %+v, head %s", back, c, repo.refs["main"])
+	}
+	if c.tree != repo.commits[before].tree {
+		t.Fatal("the revert's tree is not the tree before the move")
+	}
+	// Another commit since: refused, the branch left as it is.
+	if _, err := a.RevertHead(ctx, "acme/app", "main", moved, "RAK: put back"); StatusOf(err) != http.StatusConflict {
+		t.Fatalf("a branch that moved on was put back: %v", err)
+	}
+	if repo.refs["main"] != back {
+		t.Fatal("a refused revert moved the branch")
 	}
 }

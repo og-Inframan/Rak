@@ -356,6 +356,12 @@ const (
 	// own pull request, merged and released while the run goes on to the
 	// next. Step is the step it is at, LiveThrough the last it put live.
 	BuildSteps BuildKind = "steps"
+	// BuildMoveToEngine moves a live app's Go backend onto rak-engine
+	// (engine_migrations.go, docs/plans/engine-switch.md): one run of the
+	// project's builder, its pull request merged and released as a change,
+	// and RAK's checks after. It builds no step, is RAK's to pay for, and
+	// leaves the project's status as it is.
+	BuildMoveToEngine BuildKind = "move_to_engine"
 )
 
 // BuildTask is what a steps build's run works on now: a step of the spec, a

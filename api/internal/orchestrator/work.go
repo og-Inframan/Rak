@@ -39,6 +39,9 @@ type work struct {
 	pending      string
 	// feed is the live feed of the run being followed (feed.go).
 	feed *feed
+	// moveLines are a move's checks of its rows, as its smoke stage found
+	// them, for its report (move.go).
+	moveLines []string
 }
 
 // failure is a build that cannot go on: its sentence is the customer's.
@@ -287,7 +290,8 @@ func (w *work) firstBuild(ctx context.Context) (bool, error) {
 // projectStarted puts the project in the status of the build it is having. A
 // background build leaves it as it is: the customer has not built yet.
 func (w *work) projectStarted(ctx context.Context) error {
-	if w.background() {
+	if w.background() || w.moving() {
+		// A move is RAK's own: the app reads as live while it runs.
 		return nil
 	}
 	first, err := w.firstBuild(ctx)
@@ -310,6 +314,10 @@ func (w *work) projectStarted(ctx context.Context) error {
 // after it (a change accepted while it ran). A background build's failure
 // leaves the project alone: Build with this design starts another.
 func (w *work) fail(ctx context.Context, sentence string) error {
+	if w.moving() {
+		// A move that did not make it leaves the app as it was.
+		return w.moveFailed(ctx, sentence)
+	}
 	if err := w.refreshSpec(ctx); err != nil {
 		return err
 	}
@@ -383,7 +391,7 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 // would build on for nothing. Best effort: a run that cannot be stopped ends
 // within its own time and budget.
 func (w *work) stopRun(ctx context.Context) {
-	if w.b.Kind != store.BuildSteps || w.b.RunID == "" {
+	if (w.b.Kind != store.BuildSteps && !w.moving()) || w.b.RunID == "" {
 		return
 	}
 	if o, ok := w.e.infra.(runOwner); ok {
@@ -487,6 +495,9 @@ func sentence(s string) string {
 // The stages.
 
 func (w *work) repo(ctx context.Context) error {
+	if w.moving() {
+		return w.moveRepo(ctx)
+	}
 	if w.b.Kind == store.BuildFix || w.b.Kind == store.BuildStep || w.b.Kind == store.BuildSteps {
 		// The fix, and the steps after the first, are the builder's: the
 		// repository is as the last release left it.
@@ -920,6 +931,10 @@ func (w *work) pullRequest(ctx context.Context) error {
 		return fail("The builder's pull request #%d was closed without being merged.", w.b.PRNumber)
 	case len(pr.Files) == 0:
 		return fail("The builder's pull request #%d changes no files.", w.b.PRNumber)
+	case w.moving():
+		if err := w.movePullRequest(ctx, pr.HeadSHA); err != nil {
+			return err
+		}
 	default:
 		n := "files"
 		if len(pr.Files) == 1 {
@@ -1160,6 +1175,14 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 		text = r.Error
 	}
 	why := failureLine(text)
+	if w.moving() {
+		// A move is not fixed by another build: the release that failed left
+		// the version before it serving, and the move ends there.
+		if why != "" {
+			return fail("The app's release %d on rak-engine failed: %s The version before it goes on serving.", r.Revision, sentence(why))
+		}
+		return fail("The app's release %d on rak-engine failed. The version before it goes on serving.", r.Revision)
+	}
 	if w.b.Kind == store.BuildSteps {
 		return w.stepsReleaseFailed(ctx, r.Revision, why, text)
 	}
@@ -1302,6 +1325,9 @@ func (w *work) smokePaths(ctx context.Context, app inframan.Application) ([]stri
 }
 
 func (w *work) smoke(ctx context.Context) error {
+	if w.moving() {
+		return w.moveChecks(ctx)
+	}
 	start, err := w.stageStart(ctx, w.stageEntry("Checking that the app answers."))
 	if err != nil {
 		return err
@@ -1371,6 +1397,9 @@ func (w *work) ask(ctx context.Context, host, path string) (bool, string) {
 }
 
 func (w *work) done(ctx context.Context) error {
+	if w.moving() {
+		return w.moveDone(ctx)
+	}
 	var app inframan.Application
 	refused, err := w.try(ctx, func() error {
 		var err error

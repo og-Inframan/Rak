@@ -5,7 +5,7 @@ import { Badge } from '../../components/ui.jsx';
 import { displayURL, safeHref, timeAgo } from '../../lib/format.js';
 import { planName } from '../../lib/plans.js';
 import { AdminEmpty, AdminError, AdminHead, FilterSelect, ListSkeleton, Pager, SearchForm, useAdminRead } from './AdminBits.jsx';
-import { dollars, periodLabel, PERIODS, STATES, stateOf } from './adminWords.js';
+import { backendOf, dollars, moveState, periodLabel, PERIODS, STATES, stateOf } from './adminWords.js';
 
 const STATE_OPTIONS = [{ value: '', label: 'Any state' }, ...STATES.map((s) => ({ value: s.id, label: s.label }))];
 const PLAN_OPTIONS = [
@@ -45,6 +45,20 @@ function ProjectRow({ p, sorted, period }) {
         <div>
           <dt>Plan</dt>
           <dd>{planName(p.owner?.plan)}</dd>
+        </div>
+        <div>
+          <dt>Backend</dt>
+          <dd>
+            {backendOf(p.backend).label}
+            {p.move && p.move.state !== 'live' ? (
+              <>
+                {' '}
+                <Badge tone={moveState(p.move.state).tone} pulse={p.move.state === 'running'}>
+                  {moveState(p.move.state).label}
+                </Badge>
+              </>
+            ) : null}
+          </dd>
         </div>
         <div>
           <dt>Last active</dt>

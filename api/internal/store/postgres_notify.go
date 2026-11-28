@@ -212,7 +212,7 @@ func (p *Postgres) MomentSources(ctx context.Context, since time.Time, limit int
 
 func validMomentKind(k MomentKind) bool {
 	switch k {
-	case MomentLive, MomentAllLive, MomentChangeLive, MomentFailed, MomentCredits, MomentWaits, MomentNone:
+	case MomentLive, MomentAllLive, MomentChangeLive, MomentFailed, MomentCredits, MomentWaits, MomentMoved, MomentNone:
 		return true
 	}
 	return false

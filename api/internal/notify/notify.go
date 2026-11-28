@@ -165,11 +165,12 @@ func (n *Notifier) Tick(ctx context.Context) {
 
 // pushedAnyway are the moments pushed whatever the project's pushes this
 // hour, and emailed even where a push reached the customer: the app live,
-// and a build stopped for good (failed, or waiting for credits). A step or a
-// change live, and the planner's question, are pushed or emailed, not both:
-// the push is the ping, and the next email says it all.
+// a build stopped for good (failed, or waiting for credits), and the app
+// moved onto RAK's engine, which happens once. A step or a change live, and
+// the planner's question, are pushed or emailed, not both: the push is the
+// ping, and the next email says it all.
 func pushedAnyway(k store.MomentKind) bool {
-	return k == store.MomentAllLive || k == store.MomentFailed || k == store.MomentCredits
+	return k == store.MomentAllLive || k == store.MomentFailed || k == store.MomentCredits || k == store.MomentMoved
 }
 
 func (n *Notifier) moments(ctx context.Context) error {

@@ -7,6 +7,7 @@ const TONES = {
   live: { tone: 'ok', icon: 'check', label: 'Live' },
   all_live: { tone: 'ok', icon: 'rocket', label: 'All live' },
   change_live: { tone: 'ok', icon: 'check', label: 'Change live' },
+  moved: { tone: 'ok', icon: 'rocket', label: 'Moved' },
   failed: { tone: 'err', icon: 'alert', label: 'Didn’t go live' },
 };
 
