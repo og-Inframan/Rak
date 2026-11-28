@@ -819,16 +819,16 @@ func (v *validator) collection(c *Collection) {
 	}
 
 	v.access(path, c)
-	if c.EmptyMessage != "" {
+	if c.Empty {
 		ep := join(path, "empty_message")
 		takes := len(c.Access.Update) > 0 && c.Access.Via == ""
 		for _, a := range c.Actions {
-			if a != nil && a.Empty && a.EmptyMessage == "" {
+			if a != nil && a.Empty && a.EmptyMessage == "" && c.EmptyMessage != "" {
 				takes = true
 			}
 		}
 		if !takes {
-			v.add(ep, "empty_message is the sentence for an update that sends nothing to change (and for an action with empty_message: true), but no one updates %s and none of its actions takes it; leave it out.", c.Name)
+			v.add(ep, "empty_message refuses an update that sends nothing to change (and is the sentence of an action with empty_message: true), but no one updates %s and none of its actions takes it; leave it out.", c.Name)
 		}
 		v.message(ep, c.EmptyMessage)
 	}

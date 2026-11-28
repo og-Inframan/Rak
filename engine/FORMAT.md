@@ -206,7 +206,7 @@ A collection is a table: its rows, their fields and their rules.
 | `order` | a list's default order: a field, or a list; `-` first for the other way (`-created_at`); `id` is the order rows were made in |
 | `timestamps` | `true`: an `updated_at` beside `created_at` |
 | `seed` | rows put in once, when the collection is empty at start |
-| `empty_message` | the sentence for an update that sends nothing to change (and an action's `empty_message: true`): `Nothing to change.` unset |
+| `empty_message` | `true`, or the sentence: an update that sends nothing to change is refused with it (`Nothing to change.` for `true`), and it is the sentence of an action's `empty_message: true`; unset, such an update changes nothing and answers the row |
 
 **Every row has** `id` (a uuid, text) and `created_at`; with `timestamps:
 true`, `updated_at`; each flow's state, named as the flow, and
@@ -410,9 +410,10 @@ map of
   row of the collection: keep that off a collection that grows.
 - `fields`: `update` only: the fields the role may change. The others it
   sends keep their values; they are not refused. An update that sends none
-  of the fields the person may change is `400 Nothing to change.` (the
-  collection's `empty_message` where it gives one); a `null` sends one,
-  emptying it.
+  of the fields the person may change answers the row as it is, unless the
+  collection says `empty_message`: then it is a `400` with its sentence
+  (`Nothing to change.` for `true`). A `null` sends one, emptying it (a
+  number emptied is 0, refused where its bounds refuse 0).
 - `order`, `limit` (1 to 200): `list` only: the role's order and page size.
 - `by`: `get`, `update` and `delete`: a field the row may be named by in
   the path, beside its id (`by: order_code`: `/api/c/orders/AD-1001`).
@@ -976,7 +977,7 @@ A row is named in a path by its id, its single-field key, or a get grant's
 | `GET /api/c/<coll>` | a list: `{"items": [...], "next": "…"}`. `?filter=<name>`, `?q=<words>` (each in a text field), `?sort=-created_at,name`, `?limit=` (200 at most), `?after=<next>`, `?<field>=<value>` |
 | `POST /api/c/<coll>` | a create: `201` and the row |
 | `GET /api/c/<coll>/<id>` | a row |
-| `PATCH /api/c/<coll>/<id>` | an update: the row (`400 Nothing to change.` where it sends no field the person may change) |
+| `PATCH /api/c/<coll>/<id>` | an update: the row (a `400` with the collection's `empty_message`, where it says one, when it sends no field the person may change) |
 | `DELETE /api/c/<coll>/<id>` | `204` |
 | `POST /api/c/<coll>/checkout` | a checkout: `201`, `{id, …answer}` |
 | `POST /api/c/<coll>/<id>/flows/<flow>/<step>` | a step, its input as the body: the row |

@@ -478,7 +478,11 @@ func (g *gen) collectionTypes(c *spec.Collection) {
 		g.line("}\n")
 	}
 	if g.grants(c.Access.Update) {
-		g.p("/** What an update of %s may send (a role's grant may take fewer: the others keep their values). One that sends none of the fields the person may change is refused: %s */\nexport interface %sUpdate {\n", c.Name, comment(quoteSentence(firstOf(c.EmptyMessage, nothingToChange))), row)
+		refused := ""
+		if c.Empty {
+			refused = " One that sends none of the fields the person may change is refused: " + comment(quoteSentence(firstOf(c.EmptyMessage, nothingToChange)))
+		}
+		g.p("/** What an update of %s may send (a role's grant may take fewer: the others keep their values).%s */\nexport interface %sUpdate {\n", c.Name, refused, row)
 		for _, f := range c.Fields {
 			if g.engineMade(c, f) || f.Readonly {
 				continue

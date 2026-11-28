@@ -78,11 +78,14 @@ type Collection struct {
 	Order      []string     // default list order, "position", "-id"
 	Timestamps bool         // created_at and updated_at; every collection has created_at
 	Seed       []map[string]any
-	// EmptyMessage is the sentence for an update that sends none of the
-	// fields the person may change ("Nothing to change." where unset), and
-	// for an action of the collection that refuses a request sending none
-	// of its input (Action.Empty) where the action gives no sentence of its
-	// own. Added additively.
+	// Empty (empty_message: true, or the sentence): an update that sends
+	// none of the fields the person may change is refused with
+	// EmptyMessage, "Nothing to change." where it gives none; without it
+	// such an update changes nothing and answers the row. EmptyMessage is
+	// also the sentence of an action of the collection that refuses a
+	// request sending none of its input (Action.Empty) where the action
+	// gives none of its own. Added additively.
+	Empty        bool
 	EmptyMessage string
 }
 

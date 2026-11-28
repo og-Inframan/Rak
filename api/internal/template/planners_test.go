@@ -154,13 +154,17 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 		t.Errorf("the plans' rates are %+v, not what RAK's inframan.yaml sets", d)
 	}
 	apiEnv := map[string]string{
-		"RAK_KNATIVE_READY": "true", "RAK_FREE_DB_INSTALL": "rak-free-db", "RAK_ADMIN_EMAILS": "", "RAK_FREE_DAY_CAP_RUPEES": "500",
+		"RAK_KNATIVE_READY": "true", "RAK_FREE_DB_INSTALL": "rak-free-db", "RAK_FREE_DAY_CAP_RUPEES": "500",
 		"RAK_FREE_MONTH_CAP_RUPEES": "10000", "RAK_PLAN_SYNC_EVERY": "5m",
 		// The origin a new app lets frame its pages, where none is set.
 		"RAK_PUBLIC_URL": config.DefaultPublicURL,
 	}
 	for k, v := range rates {
 		apiEnv[k] = v
+	}
+	// The admin console has its admins, named by address.
+	if got := api.Env["RAK_ADMIN_EMAILS"]; !strings.Contains(got, "@") {
+		t.Errorf("the api's RAK_ADMIN_EMAILS is %q, not the admins' addresses", got)
 	}
 	for k, v := range apiEnv {
 		if got, ok := api.Env[k]; !ok || got != v {

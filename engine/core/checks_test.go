@@ -32,7 +32,7 @@ collections:
     fields:
       slug: { type: slug, from: name, max_tries: 2 }
       name: { type: text, required: true }
-    access: { list: anyone, create: owner }
+    access: { list: anyone, create: owner, update: owner }
   shopkeepers:
     fields:
       shop: { type: ref, to: shops }
@@ -40,6 +40,7 @@ collections:
       phone: { type: phone, unique: "{phone} is already {shop.name}'s shopkeeper." }
     access: { list: owner, create: owner }
   products:
+    empty_message: true
     fields:
       shop: { type: ref, to: shops }
       name: { type: text, required: "Name the product for {shop.name}." }
@@ -222,10 +223,23 @@ func TestAnUpdateThatChangesNothingIsRefused(t *testing.T) {
 		t.Fatalf("the field it may change, the other kept: %v %v", rec, err)
 	}
 
-	// A null is a change: the field is emptied.
+	// A null is a change: the field is emptied, where its bounds allow
+	// that (a price emptied is 0, which min_exclusive: 0 refuses).
 	h.update(owner, "products", id, Record{"mrp": 45})
 	if rec := h.update(owner, "products", id, Record{"mrp": nil}); rec["mrp"] != nil {
 		t.Fatalf("mrp: null empties it: %v", rec)
+	}
+	_, err = h.e.Update(h.ctx, owner, "products", id, Record{"price": nil})
+	refusedAt(t, err, 400, "Enter a price above ₹0.", "price")
+	if got := h.rowBy("products", "id", id); got["price"] != 40.0 {
+		t.Fatalf("a refused null changed the price: %v", got)
+	}
+
+	// A collection that does not say empty_message takes an update that
+	// sends nothing, and answers the row as it is.
+	stall := h.create(owner, "stalls", Record{"name": "Corner"})
+	if rec, err := h.e.Update(h.ctx, owner, "stalls", stall["id"].(string), Record{}); err != nil || rec["name"] != "Corner" {
+		t.Fatalf("an empty update where empty_message is not said: %v %v", rec, err)
 	}
 
 	// Who may not update it is told that, not that nothing changes.

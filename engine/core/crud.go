@@ -1078,8 +1078,8 @@ func (e *Engine) update(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 		}
 		sent[k] = v
 	}
-	if len(sent) == 0 {
-		// Nothing it may change: the request is a mistake, never a save.
+	if len(sent) == 0 && c.Empty {
+		// Nothing it may change, where the collection refuses that.
 		return nil, e.emptyRefusal(c, "", e.newScope(ctx, tx, me, c, row, in, refDepth))
 	}
 	set, err := e.checkInput(ctx, tx, me, c, c.Fields, sent, false)

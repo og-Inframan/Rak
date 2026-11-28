@@ -365,7 +365,14 @@ func (e *Engine) checkInput(ctx context.Context, tx store.Tx, me Me, coll *spec.
 				fail(i, enumRefusal(f))
 				continue
 			}
-			out[f.Name] = zero(f)
+			z := zero(f)
+			if n, ok := toFloat(z); ok && number(f.Type) {
+				if err := bounds(f, n); err != nil {
+					fail(i, err) // emptied to a number its bounds refuse (a price of 0), as a create's
+					continue
+				}
+			}
+			out[f.Name] = z
 			continue
 		}
 		out[f.Name] = v

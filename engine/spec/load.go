@@ -662,7 +662,9 @@ func (p *parser) collection(path, name string, n *yaml.Node) *Collection {
 	c.Filters = p.namedExprs(join(path, "filters"), o["filters"], "Filters")
 	c.Order = p.words(join(path, "order"), o["order"])
 	c.Timestamps = p.boolean(join(path, "timestamps"), o["timestamps"])
-	c.EmptyMessage = p.str(join(path, "empty_message"), o["empty_message"])
+	if v, ok := o["empty_message"]; ok {
+		c.Empty, c.EmptyMessage = p.flagOrSentence(join(path, "empty_message"), v)
+	}
 	if sn := o["seed"]; sn != nil {
 		c.Seed = p.seed(join(path, "seed"), sn, c)
 	}
