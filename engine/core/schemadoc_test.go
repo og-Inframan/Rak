@@ -102,3 +102,21 @@ func TestSchemaIsStable(t *testing.T) {
 		}
 	}
 }
+func TestHumanize(t *testing.T) {
+	for in, want := range map[string]string{
+		"stock_count":           "Stock count",
+		"delivery_areas":        "Delivery areas",
+		"upi_id":                "UPI ID",
+		"is_open":               "Open",
+		"is":                    "Is",
+		"mrp":                   "MRP",
+		"whatsapp_bill_sent_at": "WhatsApp bill sent at",
+		"mark_paid":             "Mark paid",
+		"name_hindi":            "Name Hindi",
+		"order-code":            "Order code",
+	} {
+		if got := Humanize(in); got != want {
+			t.Errorf("Humanize(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
