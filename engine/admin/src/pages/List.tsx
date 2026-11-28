@@ -272,7 +272,7 @@ export function RowCard({
   const [dialog, setDialog] = useState<Move | null>(null);
 
   const moves: Move[] = [
-    ...openSteps(coll, row).map((s) => ({ kind: 'step' as const, flow: s.flow, transition: s.transition })),
+    ...openSteps(coll, row, me).map((s) => ({ kind: 'step' as const, flow: s.flow, transition: s.transition })),
     ...openActions(coll, row)
       .filter((a) => a !== stepper?.action)
       .map((a) => ({ kind: 'action' as const, action: a })),
@@ -339,7 +339,7 @@ export function RowCard({
       }
       return plain(f, v);
     })
-    .filter((s) => s && s !== '—')
+    .filter((s, i, all) => s && s !== '—' && all.indexOf(s) === i)
     .slice(0, 3);
   const when = coll.flows?.length && typeof row.created_at === 'string' ? ago(row.created_at) : '';
 
@@ -359,10 +359,14 @@ export function RowCard({
           )
         ) : null}
         <div className="rowcard__main">
-          <Link className="rowcard__title" to={`/c/${coll.name}/${encodeURIComponent(id)}`}>
-            {name}
-            {fresh ? <span className="visually-hidden"> (new)</span> : null}
-          </Link>
+          {coll.can.get ? (
+            <Link className="rowcard__title" to={`/c/${coll.name}/${encodeURIComponent(id)}`}>
+              {name}
+              {fresh ? <span className="visually-hidden"> (new)</span> : null}
+            </Link>
+          ) : (
+            <strong className="report-title">{name}</strong>
+          )}
           {meta.length ? <p className="rowcard__meta">{meta.join(' · ')}</p> : null}
           {when ? <p className="rowcard__when">{when}</p> : null}
         </div>

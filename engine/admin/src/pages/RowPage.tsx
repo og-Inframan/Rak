@@ -12,6 +12,7 @@ import {
   expanded,
   flowFieldNames,
   idOf,
+  isOwn,
   openActions,
   openSteps,
   photoField,
@@ -92,7 +93,7 @@ export function RowView({
   const [notice, setNotice] = useState('');
 
   const moves: Move[] = [
-    ...openSteps(coll, row).map((s) => ({ kind: 'step' as const, flow: s.flow, transition: s.transition })),
+    ...openSteps(coll, row, me).map((s) => ({ kind: 'step' as const, flow: s.flow, transition: s.transition })),
     ...openActions(coll, row).map((a) => ({ kind: 'action' as const, action: a })),
   ];
   const forward = moves.filter((m) => m.kind === 'step' && !moveIsGrave(m));
@@ -117,7 +118,17 @@ export function RowView({
 
   const flows = flowFieldNames(coll);
   const empty = (v: unknown) => v === null || v === undefined || v === '';
-  const fields = coll.fields.filter((f) => !flows.has(f.name) && f.name !== photo?.name && f.name !== amount?.name);
+  // A ref whose row the person cannot name (a customer's own record, an address) says nothing: it is left out.
+  const unnamed = (f: FieldDoc) => {
+    if (f.type !== 'ref') return false;
+    const v = expanded(row, f.name) ?? row[f.name];
+    if (v && typeof v === 'object') return false;
+    const to = f.to ? collection(schema, f.to) : undefined;
+    return !to || !to.can.list || isOwn(schema, to);
+  };
+  const fields = coll.fields.filter(
+    (f) => f.type !== 'id' && !flows.has(f.name) && f.name !== photo?.name && f.name !== amount?.name && !unnamed(f),
+  );
   const filled = fields.filter((f) => !empty(expanded(row, f.name) ?? row[f.name]));
   const blank = fields.filter((f) => empty(expanded(row, f.name) ?? row[f.name]));
   const [showBlank, setShowBlank] = useState(false);

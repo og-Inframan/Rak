@@ -5,7 +5,7 @@
 import type { ActionDoc, CollectionDoc, FieldDoc, FlowDoc, MeDoc, Row, SchemaDoc, TransitionDoc } from './schema';
 import { evalWhen } from './when';
 
-export const ENGINE_SET = new Set(['sequence', 'random_digits']);
+export const ENGINE_SET = new Set(['id', 'sequence', 'random_digits']);
 
 export function idOf(row: Row | undefined | null): string {
   if (!row) return '';
@@ -79,16 +79,18 @@ export interface OpenStep {
 }
 
 /** The transitions row may take now, as far as the admin can tell. */
-export function openSteps(coll: CollectionDoc, row: Row): OpenStep[] {
+export function openSteps(coll: CollectionDoc, row: Row, me?: MeDoc): OpenStep[] {
   const out: OpenStep[] = [];
+  const role = me ? actingRole(coll, me) : undefined;
   for (const flow of coll.flows || []) {
     const state = row[flow.name];
-    const served = row._can?.transitions?.[flow.name];
+    const served = row._can?.transitions ? row._can.transitions[flow.name] || [] : undefined;
     for (const t of flow.transitions) {
       if (served) {
         if (served.includes(t.name)) out.push({ flow, transition: t });
         continue;
       }
+      if (role && t.as && t.as.length && !t.as.includes(role)) continue;
       if (state !== undefined && t.to === state) continue;
       if (t.from && t.from.length && state !== undefined && !t.from.includes(String(state))) continue;
       if (evalWhen(t.when, row) === false) continue;
@@ -157,11 +159,13 @@ export function summaryFields(schema: SchemaDoc, coll: CollectionDoc, me: MeDoc,
     if (f.type === 'ref') {
       if (me.scope && me.scope[f.name] !== undefined) return 99; // the person's own shop: said once, not on every row
       const to = f.to ? collection(schema, f.to) : undefined;
-      return to && to.can.list ? 1 : 99; // a ref with no name to show says nothing
+      // A ref with no name to show says nothing; nor does one to the person's own rows (their addresses), on others' rows.
+      return to && to.can.list && !isOwn(schema, to) ? 1 : 99;
     }
     if (f.type === 'text' && /(^|_)name$/.test(f.name)) return 2;
     if (f.type === 'phone') return 3;
     if (f.type === 'enum') return 4;
+    if (f.type === 'text' && !f.readonly && f.max !== undefined && f.max <= 40) return 4.5; // a short attribute: a unit, a size
     if (f.type === 'text' && !f.readonly && (f.max === undefined || f.max <= 100)) return 5;
     if (f.type === 'int' || f.type === 'money' || f.type === 'time_of_day') return 6;
     return 99;
@@ -213,6 +217,7 @@ export function navSections(schema: SchemaDoc): NavSections {
   const out: NavSections = { work: [], manage: [], reference: [], own: [] };
   for (const c of schema.collections) {
     if (!c.can.list && !c.can.get && !c.singleton) continue;
+    if (c.via) continue; // read with the row it belongs to
     if (!c.can.list && !c.singleton && !isProfile(c)) continue; // read only with another row
     if (isOwn(schema, c)) out.own.push(c);
     else if (c.flows?.some((f) => f.transitions.length) && c.can.list) out.work.push(c);
@@ -269,4 +274,39 @@ export function orderChoices(coll: CollectionDoc, titleName?: string): { value: 
     out.push({ value: amount.name, label: `${amount.label}, lowest first` });
   }
   return out;
+}
+
+/**
+ * A report's or an export's query values (?shop=) as fields of a form: a
+ * value named as a collection the person lists ("shop" for shops) is picked
+ * from its rows. From and to are the range's, and a value the person's scope
+ * fixes (a shopkeeper's shop) is not asked.
+ */
+export function inputFields(schema: SchemaDoc, names: string[] | undefined): FieldDoc[] {
+  const scope = schema.me.scope || {};
+  return (names || [])
+    .filter((n) => n !== 'from' && n !== 'to' && scope[n] === undefined)
+    .map((n) => {
+      const to = [n, `${n}s`, `${n}es`, n.replace(/y$/, 'ies')].map((c) => collection(schema, c)).find((c) => c && c.can.list);
+      return to
+        ? { name: n, label: singularLabel(to.label), type: 'ref', to: to.name, optional: true }
+        : { name: n, label: n.charAt(0).toUpperCase() + n.slice(1).replace(/_/g, ' '), type: 'text' };
+    });
+}
+
+function singularLabel(label: string): string {
+  if (/ies$/i.test(label)) return label.replace(/ies$/i, 'y');
+  return label.replace(/s$/i, '');
+}
+
+/**
+ * The role the person acts through on coll's rows: the first of their roles
+ * any of its steps is theirs through. A shop's owner who is also a customer
+ * keeps the shop's steps and not the customer's ("I have paid").
+ */
+export function actingRole(coll: CollectionDoc, me: MeDoc): string | undefined {
+  const through = new Set<string>();
+  for (const f of coll.flows || []) for (const t of f.transitions) for (const r of t.as || []) through.add(r);
+  if (!through.size) return undefined;
+  return (me.roles || []).find((r) => through.has(r));
 }

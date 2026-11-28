@@ -58,6 +58,8 @@ interface InputProps {
   inputRef?: (el: HTMLElement | null) => void;
   /** A ref the person's scope fixes: shown, never chosen. */
   locked?: string;
+  /** What a ref's empty choice says ("All shops"); "Choose…" otherwise. */
+  empty?: string;
 }
 
 /** A field with its label, its input and the refusal that is about it. */
@@ -175,7 +177,7 @@ function Control(props: InputProps & { id: string; errId: string }) {
           value={str}
           onChange={(e) => onChange(e.target.value)}
         >
-          {!field.values?.includes('') ? <option value="">Choose…</option> : null}
+          {!field.values?.includes('') ? <option value="">{props.empty || 'Choose…'}</option> : null}
           {(field.values || []).map((v) => (
             <option key={v} value={v}>
               {v === '' ? 'None' : humanize(v)}
@@ -349,7 +351,7 @@ function RefPicker(props: InputProps & { id: string; errId: string }) {
         aria-describedby={error ? errId : undefined}
         ref={props.inputRef as (el: HTMLSelectElement | null) => void}
       >
-        <option value="">Choose…</option>
+        <option value="">{props.empty || 'Choose…'}</option>
         {rows.map((r) => {
           const v = refValueOf(r, target);
           return (

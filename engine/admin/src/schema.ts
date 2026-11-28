@@ -42,8 +42,22 @@ export interface CollectionDoc {
   checkout?: boolean;
   expand?: string[];
   order?: string[];
+  /** The ref field the rows are read with (order_items with their order): read only through it. */
+  via?: string;
+  /** What a checkout is sent, where checkout is true. */
+  checkout_input?: CheckoutDoc;
   /** proposed: the rows are the person's own (an owner field, or a profile). */
   own?: boolean;
+}
+
+export interface CheckoutDoc {
+  fields: FieldDoc[];
+  lines: string;
+  product: string;
+  max_qty?: number;
+  totals?: string[];
+  answer?: string[];
+  item?: FieldDoc[];
 }
 
 export interface CanDoc {
@@ -68,6 +82,12 @@ export interface FieldDoc {
   readonly?: boolean;
   default?: unknown;
   hint?: string;
+  /** a number above this, not at it */
+  min_exclusive?: number;
+  /** a number or ref that may be empty (null) */
+  optional?: boolean;
+  /** a regular expression the value must match */
+  pattern?: string;
 }
 
 export interface ActionDoc {
@@ -88,20 +108,25 @@ export interface TransitionDoc {
   from?: string[];
   to: string;
   input?: FieldDoc[];
+  /** the person's roles it is theirs through */
+  as?: string[];
   /** proposed: the transition's `when`, as the app.yaml writes it. */
   when?: string;
 }
 
 export interface NamedDoc {
   name: string;
+  include?: { collection: string; fields: string[] }[];
 }
 
 export interface ReportDoc {
   name: string;
   values: string[];
   lists: string[];
-  /** proposed: what the report may be asked for (?shop=). */
-  input?: FieldDoc[];
+  /** the query values it reads (?shop=) */
+  input?: string[];
+  /** each list's item keys */
+  list_fields?: Record<string, string[]>;
   /** proposed: each value's type (int, money). */
   types?: Record<string, string>;
 }
@@ -111,8 +136,10 @@ export interface ExportDoc {
   format: string;
   range: boolean;
   columns: string[];
-  /** proposed: what the export may be asked for beside the range (?shop=). */
-  input?: FieldDoc[];
+  /** the query values it reads, from and to first where range */
+  input?: string[];
+  /** the longest range, in days */
+  max_days?: number;
 }
 
 /** A row as the engine answers it. */

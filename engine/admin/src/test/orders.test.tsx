@@ -45,7 +45,7 @@ describe('the owner’s orders', () => {
     await userEvent.click(within(card).getByRole('button', { name: 'Confirm' }));
     await screen.findByText('AD-1007: Confirm.');
     expect(callsOf(engine)).toContain('POST /api/c/orders/7/flows/status/confirm');
-    expect(engine.db.orders.find((o) => o.id === 7)!.status).toBe('confirmed');
+    expect(engine.db.orders.find((o) => o.id === '7')!.status).toBe('confirmed');
     await waitFor(() => expect(titles()).toEqual(['AD-1008', 'AD-1006']));
   });
 
@@ -68,12 +68,12 @@ describe('the owner’s orders', () => {
     expect(reason).toHaveAttribute('aria-invalid', 'true');
     expect(reason.getAttribute('aria-describedby')).toBe(error.id);
     expect(reason).toHaveFocus();
-    expect(engine.db.orders.find((o) => o.id === 7)!.status).toBe('pending');
+    expect(engine.db.orders.find((o) => o.id === '7')!.status).toBe('pending');
 
     await userEvent.type(reason, 'Customer asked on the phone');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(engine.db.orders.find((o) => o.id === 7)).toMatchObject({ status: 'cancelled', cancel_reason: 'Customer asked on the phone' });
+    expect(engine.db.orders.find((o) => o.id === '7')).toMatchObject({ status: 'cancelled', cancel_reason: 'Customer asked on the phone' });
     expect(callsOf(engine)).toContain('POST /api/c/orders/7/flows/status/cancel');
     await waitFor(() => expect(screen.getAllByText('Cancelled').length).toBeGreaterThan(0));
   });
@@ -86,7 +86,7 @@ describe('the owner’s orders', () => {
     expect(within(items).getByText('Items total').closest('tr')).toHaveTextContent('₹160');
     const history = screen.getByRole('heading', { name: 'History' }).closest('section')!;
     expect(within(history).getByText('Pending')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Tanya Agency' })).toHaveAttribute('href', '/admin/c/shops/1');
+    expect(screen.getByRole('link', { name: 'Tanya Agency' })).toHaveAttribute('href', '/admin/c/shops/shop-tanya');
     // A UPI order the customer says is paid can be marked paid.
     expect(screen.getByRole('button', { name: 'Mark paid' })).toBeInTheDocument();
   });
@@ -96,8 +96,8 @@ describe('the owner’s orders', () => {
     await screen.findByRole('heading', { name: 'AD-1004', level: 1 });
     // Packed, for delivery: both next steps show (the schema has no `when`),
     // and the engine refuses the one that is not this order's.
-    await userEvent.click(screen.getByRole('button', { name: 'Ready for pickup' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Ready' }));
     expect(await screen.findByText('This order cannot move to that status now.')).toBeInTheDocument();
-    expect(engine.db.orders.find((o) => o.id === 4)!.status).toBe('packed');
+    expect(engine.db.orders.find((o) => o.id === '4')!.status).toBe('packed');
   });
 });

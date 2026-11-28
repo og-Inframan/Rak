@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
+import { useApp } from '../ctx';
 import { Field, fromForm, type FormValue } from '../fields';
+import { inputFields } from '../model';
 import { guessType, humanize, plain } from '../format';
 import type { ReportDoc, Row } from '../schema';
 import { Badge, Empty, ErrorBox, Sk } from '../ui';
@@ -21,12 +23,13 @@ export interface ReportState {
 
 /** Reads a report, again each minute while it is in view. */
 export function useReport(report: ReportDoc): ReportState {
+  const { schema } = useApp();
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [input, setInputs] = useState<Record<string, FormValue>>({});
 
   const query = Object.fromEntries(
-    (report.input || [])
+    inputFields(schema, report.input)
       .map((f) => [f.name, fromForm(f, input[f.name] ?? '')])
       .filter(([, v]) => v !== null && v !== '')
       .map(([k, v]) => [k, String(v)]),
@@ -66,13 +69,16 @@ export function ReportPage({ report }: { report: ReportDoc }) {
   );
 }
 
+/** What a report may be narrowed to (the owner's "which shop"). */
 export function ReportInputs({ report, state }: { report: ReportDoc; state: ReportState }) {
-  if (!report.input?.length) return null;
+  const { schema } = useApp();
+  const fields = inputFields(schema, report.input);
+  if (!fields.length) return null;
   return (
     <div className="tools" style={{ maxWidth: 420 }}>
-      {report.input.map((f) => (
+      {fields.map((f) => (
         <div key={f.name} style={{ flex: 1 }}>
-          <Field field={{ ...f, required: false }} value={state.input[f.name] ?? ''} onChange={(v) => state.setInput(f.name, v)} />
+          <Field field={f} value={state.input[f.name] ?? ''} onChange={(v) => state.setInput(f.name, v)} empty={`All ${schema.collections.find((c) => c.name === f.to)?.label.toLowerCase() || ''}`.trim()} />
         </div>
       ))}
     </div>
@@ -129,9 +135,9 @@ export function ReportLists({ report, state }: { report: ReportDoc; state: Repor
 function ReportList({ name, rows, report }: { name: string; rows: Row[] | null; report: ReportDoc }) {
   if (rows === null) return null; // not given to this person
   const label = humanize(name);
-  const keys = rows.length ? Object.keys(rows[0]).filter((k) => k !== 'id' && !/(^|_)id$/.test(k)) : [];
+  const keys = (report.list_fields?.[name] || (rows.length ? Object.keys(rows[0]) : [])).filter((k) => k !== 'id' && !/(^|_)id$/.test(k));
   const isNum = (k: string) => {
-    const t = typeOf(report, k, rows[0][k]);
+    const t = typeOf(report, k, rows.find((r) => r[k] !== null && r[k] !== undefined)?.[k]);
     return t === 'int' || t === 'money';
   };
   const titleKey = keys.find((k) => !isNum(k)) || keys[0];
