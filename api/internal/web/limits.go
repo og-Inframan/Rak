@@ -47,14 +47,16 @@ func (s *Server) projectLimit(p plans.Plan) (max int, byPlan bool) {
 
 // planLimitWords is the plan_limit sentence of a plan whose projects are
 // all made: how many it has room for, and the plan that has room for more.
-func (s *Server) planLimitWords(p plans.Plan) string {
-	words := fmt.Sprintf("Your %s plan has room for %s.", p.Name, countWords(p.MaxProjects, "project", "projects"))
+// upgrade says there is such a plan; for the plan with the most room there
+// is none, and the sentence says to delete a project instead.
+func (s *Server) planLimitWords(p plans.Plan) (words string, upgrade bool) {
+	words = fmt.Sprintf("Your %s plan has room for %s.", p.Name, countWords(p.MaxProjects, "project", "projects"))
 	for _, other := range plans.All() {
 		if more := min(other.MaxProjects, s.cfg.MaxProjects); more > p.MaxProjects {
-			return words + fmt.Sprintf(" %s has room for %d: upgrade to make another.", other.Name, more)
+			return words + fmt.Sprintf(" %s has room for %d: upgrade to make another.", other.Name, more), true
 		}
 	}
-	return words
+	return words + " Delete one to make another.", false
 }
 
 // countWords is n of a thing: "1 project", "5 projects".

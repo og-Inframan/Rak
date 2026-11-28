@@ -75,7 +75,8 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case errors.Is(err, store.ErrLimit) && byPlan:
-		writePlanLimit(w, s.planLimitWords(plan))
+		words, upgrade := s.planLimitWords(plan)
+		writePlanLimit(w, words, upgrade)
 		return
 	case errors.Is(err, store.ErrLimit):
 		writeError(w, http.StatusConflict, "project_limit", fmt.Sprintf("You can have %d projects at most.", max))

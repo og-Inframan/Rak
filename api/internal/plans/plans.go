@@ -27,7 +27,7 @@ const (
 	// 30 credits a month.
 	GoLive ID = "go_live"
 	// Pro is the best agents, three designs, an app built in up to six
-	// steps, always on, 100 credits a month and up to five projects.
+	// steps, always on, 100 credits a month and up to three projects.
 	Pro ID = "pro"
 )
 
@@ -99,7 +99,7 @@ var plans = map[ID]Plan{
 		Designs: 1, MaxSteps: 1, PhoneCodes: true, TestNumbers: 10,
 	},
 	Pro: {
-		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxProjects: 5,
+		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxProjects: 3,
 		Agents: AgentsFull, Hosting: HostingAlwaysOn,
 		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10,
 	},
