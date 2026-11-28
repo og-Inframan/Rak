@@ -205,16 +205,7 @@ func (s stepOf) refused() string {
 	return flFirst(s.tm.Refused, s.fl.Refused, flMsgNotPossible)
 }
 
-func flFirst(ss ...string) string {
-	for _, s := range ss {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-// scope is row as the step's expressions read it.
+// stepScope is row as the step's expressions read it.
 func (e *Engine) stepScope(ctx context.Context, tx store.Tx, s stepOf, row store.Row, input Record) expr.Scope {
 	sc := e.Scope(ctx, tx, s.me, s.c, row, input)
 	if s.over != nil {
@@ -278,8 +269,8 @@ func (e *Engine) takeStep(ctx context.Context, tx store.Tx, s stepOf, row store.
 	return e.enterState(ctx, tx, s, saved)
 }
 
-// enterState does what entering s's state does, in order, and answers the row
-// as it is after.
+// enterState does what entering s's state does, in order, and answers the
+// row as it is after.
 func (e *Engine) enterState(ctx context.Context, tx store.Tx, s stepOf, row store.Row) (store.Row, error) {
 	effects := s.fl.OnEnter[s.t.To]
 	if len(effects) == 0 {
