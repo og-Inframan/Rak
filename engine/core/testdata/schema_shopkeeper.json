@@ -1,0 +1,1337 @@
+{
+  "app": "apni-dukaan",
+  "timezone": "Asia/Kolkata",
+  "currency": "INR",
+  "me": {
+    "signed_in": true,
+    "name": "Tanya Keeper",
+    "roles": [
+      "shopkeeper",
+      "customer",
+      "anyone"
+    ],
+    "scope": {
+      "shop": "shop-tanya"
+    },
+    "profile": "p-keeper"
+  },
+  "collections": [
+    {
+      "name": "categories",
+      "label": "Categories",
+      "key": [
+        "slug"
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "slug",
+          "label": "Slug",
+          "type": "slug"
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "max": 60
+        },
+        {
+          "name": "short",
+          "label": "Short",
+          "type": "text",
+          "max": 30
+        },
+        {
+          "name": "name_hindi",
+          "label": "Name Hindi",
+          "type": "text",
+          "max": 60
+        },
+        {
+          "name": "short_hindi",
+          "label": "Short Hindi",
+          "type": "text",
+          "max": 30
+        },
+        {
+          "name": "position",
+          "label": "Position",
+          "type": "int"
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "order": [
+        "position"
+      ]
+    },
+    {
+      "name": "shops",
+      "label": "Shops",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "slug",
+          "label": "Slug",
+          "type": "slug",
+          "readonly": true
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "max": 80,
+          "hint": "Enter the shop's name."
+        },
+        {
+          "name": "photo",
+          "label": "Photo",
+          "type": "photo"
+        },
+        {
+          "name": "description",
+          "label": "Description",
+          "type": "text",
+          "max": 300
+        },
+        {
+          "name": "address",
+          "label": "Address",
+          "type": "text",
+          "required": true,
+          "max": 200,
+          "hint": "Enter the shop's address."
+        },
+        {
+          "name": "area",
+          "label": "Area",
+          "type": "text",
+          "required": true,
+          "max": 100,
+          "hint": "Enter the shop's area."
+        },
+        {
+          "name": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "hint": "Enter a 10-digit mobile number for the phone and WhatsApp."
+        },
+        {
+          "name": "whatsapp",
+          "label": "WhatsApp",
+          "type": "phone",
+          "hint": "Enter a 10-digit mobile number for the phone and WhatsApp."
+        },
+        {
+          "name": "upi_id",
+          "label": "UPI ID",
+          "type": "upi_id",
+          "hint": "That UPI ID does not look right. It is like name@bank."
+        },
+        {
+          "name": "opens_at",
+          "label": "Opens at",
+          "type": "time_of_day",
+          "default": "07:00",
+          "hint": "Enter the opening and closing time as hours and minutes, like 07:00."
+        },
+        {
+          "name": "closes_at",
+          "label": "Closes at",
+          "type": "time_of_day",
+          "default": "22:00",
+          "hint": "Enter the opening and closing time as hours and minutes, like 07:00."
+        },
+        {
+          "name": "is_open",
+          "label": "Open",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "pickup_available",
+          "label": "Pickup available",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "delivery_available",
+          "label": "Delivery available",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "computed": [
+        "open_now"
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": true,
+        "delete": false,
+        "fields": [
+          "photo",
+          "phone",
+          "whatsapp",
+          "upi_id",
+          "opens_at",
+          "closes_at",
+          "is_open",
+          "pickup_available",
+          "delivery_available"
+        ]
+      }
+    },
+    {
+      "name": "products",
+      "label": "Products",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "shop",
+          "label": "Shop",
+          "type": "ref",
+          "to": "shops",
+          "by": "slug"
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "max": 80,
+          "hint": "Enter the product's name."
+        },
+        {
+          "name": "name_hindi",
+          "label": "Name Hindi",
+          "type": "text",
+          "max": 80
+        },
+        {
+          "name": "category",
+          "label": "Category",
+          "type": "ref",
+          "to": "categories",
+          "hint": "Choose one of the categories."
+        },
+        {
+          "name": "unit",
+          "label": "Unit",
+          "type": "text",
+          "required": true,
+          "max": 30,
+          "hint": "Enter the unit, like 750 ml or 1 kg."
+        },
+        {
+          "name": "price",
+          "label": "Price",
+          "type": "money",
+          "max": 100000,
+          "hint": "Enter a price above ₹0.",
+          "min_exclusive": 0
+        },
+        {
+          "name": "mrp",
+          "label": "MRP",
+          "type": "money",
+          "optional": true
+        },
+        {
+          "name": "stock_count",
+          "label": "Stock count",
+          "type": "int",
+          "min": 0,
+          "max": 100000,
+          "default": 0,
+          "hint": "Stock must be 0 or more."
+        },
+        {
+          "name": "is_active",
+          "label": "Active",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "photo",
+          "label": "Photo",
+          "type": "photo"
+        },
+        {
+          "name": "featured",
+          "label": "Featured",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "computed": [
+        "pack"
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": true,
+        "update": true,
+        "delete": true
+      },
+      "actions": [
+        {
+          "name": "adjust_stock",
+          "label": "Adjust stock",
+          "input": [
+            {
+              "name": "delta",
+              "label": "Delta",
+              "type": "int",
+              "min": -100000,
+              "max": 100000
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "delivery_areas",
+      "label": "Delivery areas",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "max": 80,
+          "hint": "Enter the area's name."
+        },
+        {
+          "name": "kind",
+          "label": "Kind",
+          "type": "enum",
+          "values": [
+            "town",
+            "village"
+          ],
+          "hint": "Choose town or village."
+        },
+        {
+          "name": "position",
+          "label": "Position",
+          "type": "int",
+          "default": 0
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "order": [
+        "position",
+        "id"
+      ]
+    },
+    {
+      "name": "business",
+      "label": "Business",
+      "singleton": true,
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "hint": "Enter a 10-digit mobile number for the phone and WhatsApp."
+        },
+        {
+          "name": "whatsapp",
+          "label": "WhatsApp",
+          "type": "phone",
+          "hint": "Enter a 10-digit mobile number for the phone and WhatsApp."
+        },
+        {
+          "name": "email",
+          "label": "Email",
+          "type": "email",
+          "hint": "That email does not look right."
+        },
+        {
+          "name": "address",
+          "label": "Address",
+          "type": "text",
+          "max": 300
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": false,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      }
+    },
+    {
+      "name": "customers",
+      "label": "Customers",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "max": 80,
+          "hint": "Please tell us your name."
+        },
+        {
+          "name": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "hint": "Enter a 10-digit Indian mobile number."
+        },
+        {
+          "name": "email",
+          "label": "Email",
+          "type": "email",
+          "readonly": true
+        },
+        {
+          "name": "language",
+          "label": "Language",
+          "type": "enum",
+          "values": [
+            "hinglish",
+            "hindi"
+          ],
+          "default": "hinglish",
+          "hint": "Choose Hinglish or Hindi."
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": false,
+        "get": true,
+        "create": false,
+        "update": true,
+        "delete": false,
+        "fields": [
+          "name",
+          "phone",
+          "language"
+        ]
+      }
+    },
+    {
+      "name": "addresses",
+      "label": "Addresses",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "customer",
+          "label": "Customer",
+          "type": "ref",
+          "to": "customers",
+          "readonly": true
+        },
+        {
+          "name": "label",
+          "label": "Label",
+          "type": "enum",
+          "values": [
+            "Home",
+            "Work",
+            "Other"
+          ],
+          "hint": "Choose Home, Work or Other as the label."
+        },
+        {
+          "name": "custom_label",
+          "label": "Custom label",
+          "type": "text",
+          "max": 30
+        },
+        {
+          "name": "house_street",
+          "label": "House street",
+          "type": "text",
+          "required": true,
+          "max": 200,
+          "hint": "Please enter the house or street."
+        },
+        {
+          "name": "area",
+          "label": "Area",
+          "type": "ref",
+          "required": true,
+          "to": "delivery_areas",
+          "by": "name",
+          "hint": "Choose an area from the list."
+        },
+        {
+          "name": "village",
+          "label": "Village",
+          "type": "text",
+          "max": 60
+        },
+        {
+          "name": "landmark",
+          "label": "Landmark",
+          "type": "text",
+          "max": 120
+        },
+        {
+          "name": "pincode",
+          "label": "Pincode",
+          "type": "text",
+          "default": "207246",
+          "hint": "The pincode must be 6 digits.",
+          "pattern": "^\\d{6}$"
+        },
+        {
+          "name": "is_default",
+          "label": "Default",
+          "type": "bool"
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": true,
+        "update": true,
+        "delete": true
+      }
+    },
+    {
+      "name": "wishlist",
+      "label": "Wishlist",
+      "key": [
+        "customer",
+        "product"
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "customer",
+          "label": "Customer",
+          "type": "ref",
+          "to": "customers",
+          "readonly": true
+        },
+        {
+          "name": "product",
+          "label": "Product",
+          "type": "ref",
+          "to": "products",
+          "hint": "That product was not found."
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": true,
+        "get": false,
+        "create": true,
+        "update": false,
+        "delete": true
+      }
+    },
+    {
+      "name": "orders",
+      "label": "Orders",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "order_code",
+          "label": "Order code",
+          "type": "sequence",
+          "readonly": true
+        },
+        {
+          "name": "customer",
+          "label": "Customer",
+          "type": "ref",
+          "to": "customers",
+          "readonly": true
+        },
+        {
+          "name": "shop",
+          "label": "Shop",
+          "type": "ref",
+          "to": "shops",
+          "by": "slug",
+          "hint": "We could not find that shop."
+        },
+        {
+          "name": "customer_name",
+          "label": "Customer name",
+          "type": "text",
+          "required": true,
+          "max": 80,
+          "hint": "Please tell us your name."
+        },
+        {
+          "name": "customer_phone",
+          "label": "Customer phone",
+          "type": "phone",
+          "required": true,
+          "hint": "Enter a 10-digit Indian mobile number."
+        },
+        {
+          "name": "fulfilment",
+          "label": "Fulfilment",
+          "type": "enum",
+          "values": [
+            "delivery",
+            "pickup"
+          ],
+          "hint": "Choose delivery or pickup."
+        },
+        {
+          "name": "address",
+          "label": "Address",
+          "type": "ref",
+          "to": "addresses",
+          "hint": "Choose one of your saved addresses.",
+          "optional": true
+        },
+        {
+          "name": "address_text",
+          "label": "Address text",
+          "type": "text",
+          "readonly": true
+        },
+        {
+          "name": "note",
+          "label": "Note",
+          "type": "text",
+          "max": 200,
+          "hint": "The note is too long (200 letters at most)."
+        },
+        {
+          "name": "payment_method",
+          "label": "Payment method",
+          "type": "enum",
+          "values": [
+            "cod",
+            "upi"
+          ],
+          "hint": "Choose how you will pay."
+        },
+        {
+          "name": "upi_reference",
+          "label": "UPI reference",
+          "type": "text",
+          "readonly": true,
+          "hint": "The UTR is 6 to 30 letters and digits. Leave it empty if you do not have it.",
+          "pattern": "^[A-Z0-9]{6,30}$"
+        },
+        {
+          "name": "cancelled_by",
+          "label": "Cancelled by",
+          "type": "enum",
+          "values": [
+            "",
+            "customer",
+            "shop",
+            "system"
+          ],
+          "readonly": true,
+          "default": ""
+        },
+        {
+          "name": "cancel_reason",
+          "label": "Cancel reason",
+          "type": "text",
+          "max": 200,
+          "readonly": true
+        },
+        {
+          "name": "promise_min",
+          "label": "Promise min",
+          "type": "int",
+          "readonly": true
+        },
+        {
+          "name": "promise_max",
+          "label": "Promise max",
+          "type": "int",
+          "readonly": true
+        },
+        {
+          "name": "delivery_otp",
+          "label": "Delivery OTP",
+          "type": "random_digits",
+          "readonly": true
+        },
+        {
+          "name": "whatsapp_bill_sent_at",
+          "label": "WhatsApp bill sent at",
+          "type": "timestamp",
+          "optional": true
+        },
+        {
+          "name": "status",
+          "label": "Status",
+          "type": "enum",
+          "values": [
+            "pending",
+            "confirmed",
+            "packed",
+            "out_for_delivery",
+            "ready_for_pickup",
+            "delivered",
+            "cancelled"
+          ],
+          "readonly": true
+        },
+        {
+          "name": "status_since",
+          "label": "Status since",
+          "type": "timestamp",
+          "readonly": true
+        },
+        {
+          "name": "payment_status",
+          "label": "Payment status",
+          "type": "enum",
+          "values": [
+            "upi_pending",
+            "cod_due",
+            "upi_claimed",
+            "paid",
+            "refund_due",
+            "refunded"
+          ],
+          "readonly": true
+        },
+        {
+          "name": "payment_status_since",
+          "label": "Payment status since",
+          "type": "timestamp",
+          "readonly": true
+        },
+        {
+          "name": "items_total",
+          "label": "Items total",
+          "type": "money",
+          "readonly": true
+        },
+        {
+          "name": "delivery_fee",
+          "label": "Delivery fee",
+          "type": "money",
+          "readonly": true
+        },
+        {
+          "name": "grand_total",
+          "label": "Grand total",
+          "type": "money",
+          "readonly": true
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        },
+        {
+          "name": "updated_at",
+          "label": "Updated at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "filters": [
+        "new",
+        "progress",
+        "done",
+        "cancelled"
+      ],
+      "actions": [
+        {
+          "name": "bill_sent",
+          "label": "Bill sent"
+        }
+      ],
+      "flows": [
+        {
+          "name": "status",
+          "states": [
+            "pending",
+            "confirmed",
+            "packed",
+            "out_for_delivery",
+            "ready_for_pickup",
+            "delivered",
+            "cancelled"
+          ],
+          "transitions": [
+            {
+              "name": "confirm",
+              "label": "Confirm",
+              "from": [
+                "pending"
+              ],
+              "to": "confirmed",
+              "as": [
+                "shopkeeper"
+              ]
+            },
+            {
+              "name": "pack",
+              "label": "Pack",
+              "from": [
+                "confirmed"
+              ],
+              "to": "packed",
+              "as": [
+                "shopkeeper"
+              ]
+            },
+            {
+              "name": "dispatch",
+              "label": "Dispatch",
+              "from": [
+                "packed"
+              ],
+              "to": "out_for_delivery",
+              "as": [
+                "shopkeeper"
+              ]
+            },
+            {
+              "name": "ready",
+              "label": "Ready",
+              "from": [
+                "packed"
+              ],
+              "to": "ready_for_pickup",
+              "as": [
+                "shopkeeper"
+              ]
+            },
+            {
+              "name": "deliver",
+              "label": "Deliver",
+              "from": [
+                "out_for_delivery",
+                "ready_for_pickup"
+              ],
+              "to": "delivered",
+              "as": [
+                "shopkeeper"
+              ]
+            },
+            {
+              "name": "cancel",
+              "label": "Cancel",
+              "from": [
+                "pending",
+                "confirmed",
+                "packed",
+                "out_for_delivery",
+                "ready_for_pickup"
+              ],
+              "to": "cancelled",
+              "input": [
+                {
+                  "name": "reason",
+                  "label": "Reason",
+                  "type": "text",
+                  "required": true,
+                  "hint": "Write a reason for cancelling."
+                }
+              ],
+              "as": [
+                "customer",
+                "shopkeeper"
+              ]
+            }
+          ]
+        },
+        {
+          "name": "payment_status",
+          "states": [
+            "upi_pending",
+            "cod_due",
+            "upi_claimed",
+            "paid",
+            "refund_due",
+            "refunded"
+          ],
+          "transitions": [
+            {
+              "name": "claim",
+              "label": "Claim",
+              "from": [
+                "upi_pending",
+                "upi_claimed"
+              ],
+              "to": "upi_claimed",
+              "input": [
+                {
+                  "name": "utr",
+                  "label": "UTR",
+                  "type": "text",
+                  "hint": "The UTR is 6 to 30 letters and digits. Leave it empty if you do not have it.",
+                  "optional": true,
+                  "pattern": "^[A-Z0-9]{6,30}$"
+                }
+              ],
+              "as": [
+                "customer"
+              ]
+            },
+            {
+              "name": "mark_paid",
+              "label": "Mark paid",
+              "from": [
+                "upi_pending",
+                "upi_claimed"
+              ],
+              "to": "paid",
+              "as": [
+                "shopkeeper"
+              ]
+            },
+            {
+              "name": "refunded",
+              "label": "Refunded",
+              "from": [
+                "refund_due"
+              ],
+              "to": "refunded",
+              "as": [
+                "shopkeeper"
+              ]
+            }
+          ]
+        }
+      ],
+      "checkout": true,
+      "expand": [
+        "shop",
+        "order_items",
+        "order_events"
+      ],
+      "checkout_input": {
+        "fields": [
+          {
+            "name": "shop",
+            "label": "Shop",
+            "type": "ref",
+            "to": "shops",
+            "by": "slug",
+            "hint": "We could not find that shop."
+          },
+          {
+            "name": "customer_name",
+            "label": "Customer name",
+            "type": "text",
+            "required": true,
+            "max": 80,
+            "hint": "Please tell us your name."
+          },
+          {
+            "name": "customer_phone",
+            "label": "Customer phone",
+            "type": "phone",
+            "required": true,
+            "hint": "Enter a 10-digit Indian mobile number."
+          },
+          {
+            "name": "fulfilment",
+            "label": "Fulfilment",
+            "type": "enum",
+            "values": [
+              "delivery",
+              "pickup"
+            ],
+            "hint": "Choose delivery or pickup."
+          },
+          {
+            "name": "address",
+            "label": "Address",
+            "type": "ref",
+            "to": "addresses",
+            "hint": "Choose one of your saved addresses.",
+            "optional": true
+          },
+          {
+            "name": "note",
+            "label": "Note",
+            "type": "text",
+            "max": 200,
+            "hint": "The note is too long (200 letters at most)."
+          },
+          {
+            "name": "payment_method",
+            "label": "Payment method",
+            "type": "enum",
+            "values": [
+              "cod",
+              "upi"
+            ],
+            "hint": "Choose how you will pay."
+          }
+        ],
+        "lines": "order_items",
+        "product": "products",
+        "max_qty": 99,
+        "totals": [
+          "items_total",
+          "delivery_fee",
+          "grand_total"
+        ],
+        "answer": [
+          "order_code"
+        ],
+        "item": [
+          {
+            "name": "product",
+            "label": "Product",
+            "type": "ref",
+            "required": true,
+            "to": "products",
+            "hint": "An item in your cart is no longer available. Please check your cart."
+          },
+          {
+            "name": "quantity",
+            "label": "Quantity",
+            "type": "int",
+            "required": true,
+            "min": 1,
+            "max": 99
+          }
+        ]
+      }
+    },
+    {
+      "name": "order_items",
+      "label": "Order items",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "order",
+          "label": "Order",
+          "type": "ref",
+          "to": "orders"
+        },
+        {
+          "name": "product",
+          "label": "Product",
+          "type": "ref",
+          "to": "products"
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text"
+        },
+        {
+          "name": "unit",
+          "label": "Unit",
+          "type": "text"
+        },
+        {
+          "name": "price",
+          "label": "Price",
+          "type": "money"
+        },
+        {
+          "name": "quantity",
+          "label": "Quantity",
+          "type": "int",
+          "min": 1
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "via": "order"
+    },
+    {
+      "name": "order_events",
+      "label": "Order events",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "order",
+          "label": "Order",
+          "type": "ref",
+          "to": "orders"
+        },
+        {
+          "name": "status",
+          "label": "Status",
+          "type": "text"
+        },
+        {
+          "name": "at",
+          "label": "At",
+          "type": "timestamp"
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "via": "order"
+    }
+  ],
+  "views": [
+    {
+      "name": "catalog",
+      "include": [
+        {
+          "collection": "categories",
+          "fields": [
+            "id",
+            "slug",
+            "name",
+            "short",
+            "name_hindi",
+            "short_hindi",
+            "position",
+            "created_at"
+          ]
+        },
+        {
+          "collection": "shops",
+          "fields": [
+            "id",
+            "slug",
+            "name",
+            "photo",
+            "description",
+            "address",
+            "area",
+            "phone",
+            "whatsapp",
+            "upi_id",
+            "opens_at",
+            "closes_at",
+            "is_open",
+            "pickup_available",
+            "delivery_available",
+            "created_at",
+            "open_now"
+          ]
+        },
+        {
+          "collection": "products",
+          "fields": [
+            "id",
+            "shop",
+            "name",
+            "name_hindi",
+            "category",
+            "unit",
+            "price",
+            "mrp",
+            "stock_count",
+            "is_active",
+            "photo",
+            "pack",
+            "featured"
+          ]
+        }
+      ]
+    }
+  ],
+  "reports": [
+    {
+      "name": "dashboard",
+      "values": [
+        "today_orders",
+        "today_sales",
+        "cod_to_collect",
+        "upi_received",
+        "new_orders"
+      ],
+      "lists": [
+        "low_stock"
+      ],
+      "input": [
+        "shop"
+      ],
+      "list_fields": {
+        "low_stock": [
+          "id",
+          "name",
+          "unit",
+          "shop",
+          "stock_count"
+        ]
+      }
+    }
+  ],
+  "exports": [
+    {
+      "name": "orders",
+      "format": "csv",
+      "range": true,
+      "columns": [
+        "Order ID",
+        "Date",
+        "Time",
+        "Shop",
+        "Customer",
+        "Phone",
+        "Type",
+        "Address",
+        "Items",
+        "Items total",
+        "Delivery fee",
+        "Total",
+        "Payment method",
+        "Payment status",
+        "UTR",
+        "Status",
+        "Cancelled by",
+        "Cancel reason"
+      ],
+      "input": [
+        "from",
+        "to",
+        "shop"
+      ],
+      "max_days": 366
+    }
+  ],
+  "uploads": true
+}
