@@ -86,22 +86,28 @@ func flParseAfter(s string) (time.Duration, error) {
 func (t flowTimer) cutoff(at time.Time) time.Time { return at.UTC().Add(-t.after) }
 
 // due is the filter of the rows due at at: in one of the timer's states
-// (any, where it names none) since before its cutoff.
+// (any, where it names none) since before its cutoff, and not already
+// where it goes (`<flow>_since` moves only when the state does, so such a
+// row would be due again at every run).
 func (t flowTimer) due(at time.Time) *filter.Filter {
 	since := &filter.Filter{Op: filter.Lt, Field: t.fl.Name + "_since", Value: t.cutoff(at)}
+	there := &filter.Filter{Op: filter.Ne, Field: t.fl.Name, Value: t.t.To}
 	if len(t.tm.From) == 0 {
-		return since
+		return filter.AndOf(since, there)
 	}
 	in := &filter.Filter{Op: filter.In, Field: t.fl.Name}
 	for _, s := range t.tm.From {
-		in.Values = append(in.Values, s)
+		if s != t.t.To {
+			in.Values = append(in.Values, s)
+		}
 	}
 	return filter.AndOf(in, since)
 }
 
 // isDue says whether row, as it is now, is due at at.
 func (t flowTimer) isDue(row store.Row, at time.Time) bool {
-	if len(t.tm.From) > 0 && !flHas(t.tm.From, flString(row[t.fl.Name])) {
+	state := flString(row[t.fl.Name])
+	if state == t.t.To || (len(t.tm.From) > 0 && !flHas(t.tm.From, state)) {
 		return false
 	}
 	since, ok := row[t.fl.Name+"_since"].(time.Time)
