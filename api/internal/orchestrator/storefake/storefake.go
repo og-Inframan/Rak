@@ -293,6 +293,38 @@ func (s *Store) UpdateProject(_ context.Context, p store.Project) error {
 	return nil
 }
 
+// SetProjectBackend writes the project's backend alone.
+func (s *Store) SetProjectBackend(_ context.Context, projectID string, b store.Backend) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("SetProjectBackend"); err != nil {
+		return err
+	}
+	if !b.Valid() {
+		return fmt.Errorf("storefake: %q is no backend", b)
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if p.Backend != b {
+		p.Backend, p.UpdatedAt = b, s.now()
+	}
+	return nil
+}
+
+// ProjectBySlug is the project of a slug.
+func (s *Store) ProjectBySlug(_ context.Context, slug string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.projects {
+		if p.Slug == slug && slug != "" {
+			return *p, nil
+		}
+	}
+	return store.Project{}, store.ErrNotFound
+}
+
 func (s *Store) AddConversation(_ context.Context, projectID, conversationID string) (store.Conversation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
