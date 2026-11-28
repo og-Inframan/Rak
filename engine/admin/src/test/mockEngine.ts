@@ -275,6 +275,9 @@ export class MockEngine {
     return { ...m, user: { id: `u-${this.who}`, name: p.name, email: p.email, phone: p.phone } };
   }
 
+  /** The brand the schema carries (none until the engine reads the app's DESIGN). */
+  brand: Record<string, string> | undefined;
+
   /** The admin PIN this engine opens to (auth.admin_pin); '' for none. */
   pin = '4321';
 
@@ -335,7 +338,7 @@ export class MockEngine {
     if (seg[0] !== 'api') return refuse(404, 'not_found', 'Not here.');
     const s = schemaFor(this.who);
 
-    if (path === '/api/_schema') return { status: 200, body: s };
+    if (path === '/api/_schema') return { status: 200, body: this.brand ? { ...s, brand: this.brand } : s };
     if (path === '/api/me') return { status: 200, body: this.me() };
     if (path === '/api/auth/logout') {
       this.who = null;

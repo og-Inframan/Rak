@@ -20,7 +20,7 @@ export function toForm(field: FieldDoc, v: unknown): FormValue {
   if (v === null || v === undefined) return '';
   if (field.type === 'ref') return refKey(v);
   if (typeof v === 'object') return '';
-  if (field.type === 'phone') return phone(v);
+  if (field.type === 'phone') return phone(v).replace(/\u00a0/g, ' ');
   return String(v);
 }
 

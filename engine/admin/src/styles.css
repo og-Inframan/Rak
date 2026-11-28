@@ -209,6 +209,9 @@ textarea {
 }
 .topbar__name {
   flex: 1;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   min-width: 0;
   font-family: var(--font-head);
   font-weight: 750;
