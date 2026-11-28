@@ -10,7 +10,9 @@ import { creditsWords, dayWords, planName, rupees } from '../../lib/plans.js';
 import { stageLabel } from '../../lib/words.js';
 import { AuditList } from './AdminAccount.jsx';
 import { AdminError, useAdminRead } from './AdminBits.jsx';
-import { buildStatus, dollars, secondsWords, stateOf, when } from './adminWords.js';
+import { backendOf, buildStatus, dollars, moveEnded, moveState, secondsWords, stateOf, when } from './adminWords.js';
+import { MoveReport, moveWhen } from './AdminMoves.jsx';
+import MoveDialog from './MoveDialog.jsx';
 
 function ProjectSkeleton() {
   return (
@@ -301,6 +303,65 @@ function Builds({ projectId, first, firstMore }) {
 }
 
 /**
+ * What serves the app's API, and its move onto rak-engine: Move to the
+ * engine where it runs a Go backend and no move is under way, and the newest
+ * move with its report.
+ */
+function EngineCard({ project, onMove }) {
+  const [showReport, setShowReport] = useState(false);
+  const backend = backendOf(project.backend);
+  const move = project.move;
+  const open = move && !moveEnded(move);
+  const state = move ? moveState(move.state) : null;
+  return (
+    <Card aria-label="Its backend">
+      <h2 className="card-title">Its backend</h2>
+      <p>
+        <Badge tone={backend.tone}>{backend.label}</Badge>{' '}
+        <span className="muted small">
+          {project.backend === 'go'
+            ? 'A Go backend the builder wrote.'
+            : project.backend === 'engine'
+              ? 'backend/app.yaml, run by rak-engine.'
+              : 'The app has no server.'}
+        </span>
+      </p>
+      {move ? (
+        <div className="stack">
+          <p>
+            <Badge tone={state.tone} pulse={move.state === 'running'}>
+              {state.label}
+            </Badge>{' '}
+            <span className="admin-move-meta">{moveWhen(move)}</span>
+          </p>
+          {move.reason ? <p className="admin-move-meta">Why: {move.reason}</p> : null}
+          {move.error ? <p className="admin-reason">{move.error}</p> : null}
+          {move.state !== 'queued' ? (
+            <button type="button" className="disclosure" aria-expanded={showReport} onClick={() => setShowReport((v) => !v)}>
+              <Icon name="chevronDown" size={16} className={showReport ? 'rot-180' : ''} />
+              <span>{showReport ? 'Hide the report' : 'The move’s report'}</span>
+            </button>
+          ) : null}
+          {showReport ? <MoveReport move={move} /> : null}
+        </div>
+      ) : null}
+      <div className="admin-actions">
+        {project.backend === 'go' && !open ? (
+          <Button variant="primary" size="sm" icon="rocket" onClick={onMove}>
+            Move to the engine
+          </Button>
+        ) : null}
+        {move ? (
+          <Link className="btn btn-ghost btn-sm" to="/admin/migrations">
+            <span>Every move</span>
+          </Link>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+/**
  * One project, for an admin: whose it is and on what plan, where it is, the
  * spec it was built from, every build with what it cost, its place in the
  * gallery, and how much its conversation holds. The conversation itself is
@@ -310,6 +371,7 @@ function Builds({ projectId, first, firstMore }) {
 export default function AdminProject() {
   const { projectId } = useParams();
   const [reading, setReading] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [showSpec, setShowSpec] = useState(false);
   const { data, error, loading, reload } = useAdminRead((signal) => getAdminProject(projectId, { signal }), [projectId]);
 
@@ -394,6 +456,10 @@ export default function AdminProject() {
               <dd>{timeAgo(p.active_at)}</dd>
             </div>
             <div>
+              <dt>Backend</dt>
+              <dd>{backendOf(p.backend).label}</dd>
+            </div>
+            <div>
               <dt>Builds cost</dt>
               <dd>
                 {dollars(p.cost_micros)} <span className="admin-until">≈ {rupees(data.cost_paise)}</span>
@@ -416,6 +482,8 @@ export default function AdminProject() {
           </div>
         </Card>
       </div>
+
+      <EngineCard project={p} onMove={() => setMoving(true)} />
 
       <Card aria-label="The spec">
         <h2 className="card-title">The spec</h2>
@@ -470,6 +538,15 @@ export default function AdminProject() {
       </Card>
 
       <ConversationDialog open={reading} project={p} onClose={() => setReading(false)} onRead={reload} />
+      <MoveDialog
+        open={moving}
+        project={p}
+        onClose={() => setMoving(false)}
+        onMoved={() => {
+          setMoving(false);
+          reload();
+        }}
+      />
     </>
   );
 }

@@ -14,6 +14,7 @@ export const ADMIN_NAV = [
   { to: '/admin/builds', label: 'Builds' },
   { to: '/admin/payments', label: 'Payments' },
   { to: '/admin/gallery', label: 'Gallery' },
+  { to: '/admin/migrations', label: 'Moves' },
   { to: '/admin/audit', label: 'Audit' },
 ];
 

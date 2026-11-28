@@ -166,6 +166,8 @@ export function buildTitle(build, spec) {
   switch (build?.kind) {
     case 'change':
       return 'Making your change';
+    case 'move_to_engine':
+      return 'Moving your app to RAK’s new engine';
     case 'fix':
       return step ? fixing(step) : 'Fixing your app';
     case 'steps':
