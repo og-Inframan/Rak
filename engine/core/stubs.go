@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"time"
 
 	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
@@ -43,22 +42,6 @@ func (e *Engine) Update(ctx context.Context, me Me, coll, id string, in Record) 
 	return nil, notBuilt()
 }
 func (e *Engine) Delete(ctx context.Context, me Me, coll, id string) error { return notBuilt() }
-
-// --- the flows agent ---
-
-func (e *Engine) Transition(ctx context.Context, me Me, coll, idOrKey, flow, transition string, in Record) (Record, error) {
-	return nil, notBuilt()
-}
-func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string, in Record) (Record, error) {
-	return nil, notBuilt()
-}
-func (e *Engine) Checkout(ctx context.Context, me Me, coll string, in Record) (Record, error) {
-	return nil, notBuilt()
-}
-
-// RunTimers takes every system transition whose `after` has passed at at,
-// once across replicas (an advisory lock), and answers how many.
-func (e *Engine) RunTimers(ctx context.Context, at time.Time) (int, error) { return 0, notBuilt() }
 
 // --- the reads agent ---
 
