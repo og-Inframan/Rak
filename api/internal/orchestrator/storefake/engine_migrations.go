@@ -18,14 +18,13 @@ import (
 var _ store.EngineMigrations = (*Store)(nil)
 
 type moveFake struct {
-	moves    []*store.EngineMigration // in the order asked
-	backends map[string]string
+	moves []*store.EngineMigration // in the order asked
 }
 
 // movesLocked is the fake's moves, made on first use, under the lock.
 func (s *Store) movesLocked() *moveFake {
 	if s.moves == nil {
-		s.moves = &moveFake{backends: map[string]string{}}
+		s.moves = &moveFake{}
 	}
 	return s.moves
 }
@@ -53,7 +52,7 @@ func (s *Store) QueueEngineMigrations(_ context.Context, asks []store.MigrationA
 				return nil, fmt.Errorf("%w: engine_migrations_one_open", store.ErrConflict)
 			}
 		}
-		if b := mf.backends[a.ProjectID]; b != store.BackendGo {
+		if b := s.projects[a.ProjectID].Backend; b != store.BackendGo {
 			return nil, fmt.Errorf("%w: project %s's backend is %q, not go", store.ErrConflict, a.ProjectID, b)
 		}
 		now := s.now()
@@ -185,7 +184,7 @@ func (s *Store) StartNextEngineMigration(context.Context) (store.EngineMigration
 			continue
 		}
 		now := s.now()
-		if b := mf.backends[m.ProjectID]; b != store.BackendGo {
+		if b := s.projects[m.ProjectID].Backend; b != store.BackendGo {
 			m.State, m.Error, m.Waiting = store.MigrationFailed, "The app's backend is not the Go backend a move takes it from.", ""
 			m.FinishedAt, m.UpdatedAt = &now, now
 			continue
@@ -240,7 +239,9 @@ func (s *Store) FinishEngineMigration(_ context.Context, id string, state store.
 	}
 	if state == store.MigrationLive {
 		why = ""
-		mf.backends[m.ProjectID] = store.BackendEngine
+		if p, ok := s.projects[m.ProjectID]; ok {
+			p.Backend, p.UpdatedAt = store.BackendEngine, s.now()
+		}
 	}
 	now := s.now()
 	m.State, m.Report, m.Error, m.CostMicros, m.Waiting = state, report, strings.TrimSpace(why), max(costMicros, 0), ""
@@ -248,38 +249,23 @@ func (s *Store) FinishEngineMigration(_ context.Context, id string, state store.
 	return nil
 }
 
-func (s *Store) ProjectBackend(_ context.Context, projectID string) (string, error) {
+func (s *Store) ProjectBackend(_ context.Context, projectID string) (store.Backend, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.projects[projectID]; !ok {
-		return "", store.ErrNotFound
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.BackendNone, store.ErrNotFound
 	}
-	return s.movesLocked().backends[projectID], nil
+	return p.Backend, nil
 }
 
-func (s *Store) SetProjectBackend(_ context.Context, projectID, backend string) error {
+func (s *Store) ProjectBackends(_ context.Context, projectIDs []string) (map[string]store.Backend, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.fail("SetProjectBackend"); err != nil {
-		return err
-	}
-	if !store.KnownBackend(backend) {
-		return fmt.Errorf("storefake: %q is no backend", backend)
-	}
-	if _, ok := s.projects[projectID]; !ok {
-		return store.ErrNotFound
-	}
-	s.movesLocked().backends[projectID] = backend
-	return nil
-}
-
-func (s *Store) ProjectBackends(_ context.Context, projectIDs []string) (map[string]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := map[string]string{}
+	out := map[string]store.Backend{}
 	for _, id := range projectIDs {
-		if _, ok := s.projects[id]; ok {
-			out[id] = s.movesLocked().backends[id]
+		if p, ok := s.projects[id]; ok {
+			out[id] = p.Backend
 		}
 	}
 	return out, nil
@@ -289,8 +275,8 @@ func (s *Store) GoProjectIDs(context.Context) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var ps []*store.Project
-	for id, p := range s.projects {
-		if s.movesLocked().backends[id] == store.BackendGo && p.RepoFullName != "" {
+	for _, p := range s.projects {
+		if p.Backend == store.BackendGo && p.RepoFullName != "" {
 			ps = append(ps, p)
 		}
 	}

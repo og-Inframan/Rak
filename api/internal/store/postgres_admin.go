@@ -195,7 +195,7 @@ func (p *Postgres) AdminLedger(ctx context.Context, userID string, page Page) ([
 // adminProjectCols reads a project (p) and its owner (u).
 const adminProjectCols = `p.id::text, p.user_id::text, p.name, p.slug, p.status, p.repo_full_name, p.app_id,
 	p.builder_app_id, p.builder_service_id, p.steps_service_id, p.applied_shape, p.live_url, p.error, p.created_at, p.updated_at,
-	u.id::text, u.email, u.name, u.google_sub, u.created_at, u.plan, u.plan_until`
+	p.backend, u.id::text, u.email, u.name, u.google_sub, u.created_at, u.plan, u.plan_until`
 
 // projectActive is when project p was last active: written, messaged in,
 // or a build of it written. Each is an index's newest row.
@@ -209,17 +209,17 @@ const projectCost = `COALESCE((SELECT sum(b.cost_micros) FROM builds b
 
 func scanAdminProject(row pgx.Row, now time.Time) (AdminProject, error) {
 	var a AdminProject
-	var status, plan string
+	var status, backend, plan string
 	var until *time.Time
 	err := row.Scan(&a.Project.ID, &a.Project.UserID, &a.Project.Name, &a.Project.Slug, &status, &a.Project.RepoFullName,
 		&a.Project.AppID, &a.Project.BuilderAppID, &a.Project.BuilderServiceID, &a.Project.StepsServiceID,
 		&a.Project.AppliedShape, &a.Project.LiveURL, &a.Project.Error, &a.Project.CreatedAt, &a.Project.UpdatedAt,
-		&a.Owner.ID, &a.Owner.Email, &a.Owner.Name, &a.Owner.GoogleSub, &a.Owner.CreatedAt, &plan, &until,
+		&backend, &a.Owner.ID, &a.Owner.Email, &a.Owner.Name, &a.Owner.GoogleSub, &a.Owner.CreatedAt, &plan, &until,
 		&a.ActiveAt, &a.CostMicros)
 	if err != nil {
 		return AdminProject{}, mapErr(err)
 	}
-	a.Project.Status = ProjectStatus(status)
+	a.Project.Status, a.Project.Backend = ProjectStatus(status), Backend(backend)
 	a.OwnerAccount = accountAt(a.Owner.ID, plan, until, now)
 	return a, nil
 }

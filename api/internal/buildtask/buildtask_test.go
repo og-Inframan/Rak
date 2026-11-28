@@ -48,6 +48,43 @@ func TestAStepsWords(t *testing.T) {
 	}
 }
 
+// A step that needs the server is told the form the app has it in: an
+// engine app's, its app.yaml and the client made from it; any other's, the
+// Go backend's. A step of the frontend alone is told the same either way.
+func TestAStepIsToldItsServersForm(t *testing.T) {
+	sp := store.Spec{ID: "s1", Steps: []store.Step{
+		{Title: "Browse cakes"},
+		{Title: "Order a cake", Description: "A form, saved.", Backend: true},
+	}}
+	goStep := Step(sp, 2)
+	if !strings.Contains(goStep.WhatToDo, ServerLine) {
+		t.Fatalf("a step on the server: %q", goStep.WhatToDo)
+	}
+	for _, b := range []store.Backend{store.BackendNone, store.BackendGo} {
+		if got := goStep.ForBackend(b); got.WhatToDo != goStep.WhatToDo {
+			t.Fatalf("%q's step: %q", b, got.WhatToDo)
+		}
+	}
+	engine := goStep.ForBackend(store.BackendEngine)
+	if strings.Contains(engine.WhatToDo, ServerLine) || !strings.Contains(engine.WhatToDo, EngineServerLine) ||
+		strings.Replace(engine.WhatToDo, EngineServerLine, ServerLine, 1) != goStep.WhatToDo {
+		t.Fatalf("an engine app's step: %q", engine.WhatToDo)
+	}
+	for _, want := range []string{"backend/app.yaml is its whole backend", "rak_check_app_yaml", "rak_engine_client",
+		"frontend/src/rak/engine.ts", "calling the server only through that client", "/admin: build none"} {
+		if !strings.Contains(EngineServerLine, want) {
+			t.Errorf("the engine's line does not say %q", want)
+		}
+	}
+	if pages := Step(sp, 1); pages.ForBackend(store.BackendEngine).WhatToDo != pages.WhatToDo {
+		t.Fatal("a step of the frontend alone is told otherwise on the engine")
+	}
+	if ServerLineFor(store.BackendEngine) != EngineServerLine || ServerLineFor(store.BackendGo) != ServerLine ||
+		ServerLineFor(store.BackendNone) != ServerLine {
+		t.Fatal("the server lines by backend")
+	}
+}
+
 // A fix quotes its failure, cut at MaxError, and names the step it mends;
 // a change's names none.
 func TestAFixsWords(t *testing.T) {

@@ -249,6 +249,34 @@ func (s *memStore) UpdateProject(_ context.Context, p store.Project) error {
 	return nil
 }
 
+// SetProjectBackend writes the project's backend alone.
+func (s *memStore) SetProjectBackend(_ context.Context, projectID string, b store.Backend) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !b.Valid() {
+		return fmt.Errorf("memstore: %q is no backend", b)
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	p.Backend, p.UpdatedAt = b, s.now()
+	s.projects[projectID] = p
+	return nil
+}
+
+// ProjectBySlug is the project of a slug.
+func (s *memStore) ProjectBySlug(_ context.Context, slug string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.projects {
+		if p.Slug == slug && slug != "" {
+			return p, nil
+		}
+	}
+	return store.Project{}, store.ErrNotFound
+}
+
 // Conversations and messages.
 
 func (s *memStore) AddConversation(_ context.Context, projectID, conversationID string) (store.Conversation, error) {

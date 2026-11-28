@@ -12,6 +12,8 @@ set -eu
 go_too=1
 [ "${1:-} ${2:-}" != "setup frontend" ] || go_too=0
 W=/workspace
+# Nor for an app whose server is rak-engine: its backend is app.yaml alone.
+[ -f "$W/backend/go.mod" ] || go_too=0
 T=$W/.toolchain
 mkdir -p "$T"
 grep -qx '/.toolchain/' "$W/.git/info/exclude" 2>/dev/null || echo '/.toolchain/' >> "$W/.git/info/exclude"

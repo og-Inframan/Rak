@@ -110,8 +110,8 @@ func TestRowCanOffersOnlyTheStepsThatApply(t *testing.T) {
 		{w.packedPickup, []string{"status.ready", "status.cancel"}},
 		{w.claimed, []string{"status.confirm", "status.cancel", "payment_status.mark_paid"}},
 		{"AD-1002", []string{"status.confirm", "status.cancel"}}, // pending, cash
-		{"AD-1001", []string{}},                                  // delivered, cash: nothing more
-		{"AD-1004", []string{"payment_status.refunded"}},         // cancelled, a refund due
+		{"AD-1001", []string{}},                          // delivered, cash: nothing more
+		{"AD-1004", []string{"payment_status.refunded"}}, // cancelled, a refund due
 	} {
 		can, ok := canOf(t, byCode(t, page.Items, c.code))
 		if !ok {

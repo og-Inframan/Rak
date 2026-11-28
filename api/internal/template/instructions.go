@@ -51,7 +51,12 @@ const (
 	promptKey    = "prompt"
 	limitsKey    = "limits"
 	compactAtKey = "compact_at"
+	mcpKey       = "mcp"
+	toolsKey     = "tools"
 )
+
+// rakMCPServer is the name of RAK's own MCP server among a builder's.
+const rakMCPServer = "rak"
 
 // templateBuilders is the template's inframan.yaml for the app, and its
 // builders as locate reads them.
@@ -66,10 +71,11 @@ func templateBuilders(app string) ([]byte, located, error) {
 }
 
 // ApplyInstructions brings file's builder agents, builder-<app> and
-// steps-<app>, to the template's instructions (their prompt) and their
-// limits' compact_at, editing those lines alone: everything else of the
-// file is left as it is, its other limits included, and a file in the
-// template's already is returned unchanged. The one builder of a project
+// steps-<app>, to the template's instructions (their prompt), their
+// limits' compact_at and the tools they may call of RAK's MCP server (its
+// rak entry's tools, written on one line), editing those lines alone:
+// everything else of the file is left as it is, its other limits included,
+// and a file in the template's already is returned unchanged. The one builder of a project
 // made before the steps agent is left as it is: no prompt of the template's
 // is its. The result is read back and compared with the file.
 func ApplyInstructions(file []byte, app string) (out []byte, changed bool, err error) {
@@ -102,6 +108,9 @@ func ApplyInstructions(file []byte, app string) (out []byte, changed bool, err e
 		// Limits added go before the prompt that follows them: an edit at
 		// the prompt's first line comes first.
 		if err := e.setCompactAt(b.agent, te, t.agent, what); err != nil {
+			return nil, false, err
+		}
+		if err := e.setMCPTools(b.agent, t.agent, what); err != nil {
 			return nil, false, err
 		}
 		if err := e.setPrompt(b.agent, te, t.agent, what); err != nil {
@@ -239,6 +248,63 @@ func (e *editor) setCompactAt(agent *yaml.Node, te *editor, tAgent *yaml.Node, w
 	return e.replaceToken(c, tc.Value, name+"' "+compactAtKey)
 }
 
+// rakTools is the tools: value of the rak entry of an agent's mcp: list,
+// and that entry; nil where it has none.
+func rakTools(agent *yaml.Node) (entry, tools *yaml.Node) {
+	list := valueOf(agent, mcpKey)
+	if list == nil || list.Kind != yaml.SequenceNode {
+		return nil, nil
+	}
+	for _, e := range list.Content {
+		if e.Kind != yaml.MappingNode {
+			continue
+		}
+		if n := valueOf(e, "name"); n != nil && n.Kind == yaml.ScalarNode && n.Value == rakMCPServer {
+			return e, valueOf(e, toolsKey)
+		}
+	}
+	return nil, nil
+}
+
+// toolNames are a tools: sequence's names, ok false where it is not a
+// sequence of names.
+func toolNames(v *yaml.Node) (names []string, ok bool) {
+	if v == nil || v.Kind != yaml.SequenceNode {
+		return nil, false
+	}
+	for _, n := range v.Content {
+		if n.Kind != yaml.ScalarNode {
+			return nil, false
+		}
+		names = append(names, n.Value)
+	}
+	return names, true
+}
+
+// setMCPTools makes the tools the agent may call of RAK's MCP server the
+// template's, where it calls the server: the one line of them written over.
+// An agent that names no rak server, or names its tools other than on one
+// line, is left as it is.
+func (e *editor) setMCPTools(agent, tAgent *yaml.Node, what string) error {
+	_, tv := rakTools(tAgent)
+	want, ok := toolNames(tv)
+	if !ok {
+		return nil
+	}
+	entry, v := rakTools(agent)
+	if entry == nil || v == nil {
+		return nil
+	}
+	have, ok := toolNames(v)
+	if ok && strings.Join(have, ",") == strings.Join(want, ",") {
+		return nil
+	}
+	if !ok || v.Style&yaml.FlowStyle == 0 || v.Anchor != "" {
+		return fmt.Errorf("template: cannot rewrite inframan.yaml: %s's tools of RAK's MCP server are not written on one line", what)
+	}
+	return e.replaceFlow(v, "["+strings.Join(want, ", ")+"]", what+"'s tools of RAK's MCP server")
+}
+
 // checkInstructions reads out back: each builder the template has is in
 // its instructions and compacts where it does, and nothing else of the file
 // differs.
@@ -264,6 +330,14 @@ func checkInstructions(file, out []byte, app string, before, want located) error
 			if c, tc := valueOf(valueOf(b.agent, limitsKey), compactAtKey), valueOf(valueOf(t.agent, limitsKey), compactAtKey); tc != nil && (c == nil || c.Value != tc.Value) {
 				return fmt.Errorf("the agent %s does not compact at %s", b.name, tc.Value)
 			}
+			if entry, v := rakTools(b.agent); entry != nil {
+				_, tv := rakTools(t.agent)
+				have, _ := toolNames(v)
+				want, _ := toolNames(tv)
+				if strings.Join(have, ",") != strings.Join(want, ",") {
+					return fmt.Errorf("the agent %s's tools of RAK's MCP server are not the template's", b.name)
+				}
+			}
 		}
 	}
 	var was, is any
@@ -279,6 +353,7 @@ func checkInstructions(file, out []byte, app string, before, want located) error
 				continue
 			}
 			drop(doc, b.path, promptKey)
+			dropRAKTools(doc, b.path)
 			drop(doc, append(append([]string{}, b.path...), limitsKey), compactAtKey)
 			// Limits that held compact_at alone go with it.
 			if l := dig(doc, append(append([]string{}, b.path...), limitsKey)...); l != nil {
@@ -292,4 +367,16 @@ func checkInstructions(file, out []byte, app string, before, want located) error
 		return fmt.Errorf("more of it changed than the builders' prompts and limits")
 	}
 	return nil
+}
+
+// dropRAKTools takes the tools of RAK's MCP server out of the agent at path
+// of a decoded document, for comparing what else of it changed.
+func dropRAKTools(doc any, path []string) {
+	agent, _ := dig(doc, path...).(map[string]any)
+	list, _ := agent[mcpKey].([]any)
+	for _, e := range list {
+		if m, ok := e.(map[string]any); ok && m["name"] == rakMCPServer {
+			delete(m, toolsKey)
+		}
+	}
 }

@@ -41,6 +41,26 @@ const (
 	ProjectFailed       ProjectStatus = "failed"        // the first build failed; Error says why
 )
 
+// Backend is what a project's app has for a server
+// (docs/plans/engine-switch.md).
+type Backend string
+
+const (
+	// BackendNone is no server yet: the app is the frontend alone.
+	BackendNone Backend = ""
+	// BackendGo is a Go backend the builder writes in backend/: every app
+	// with a server before the engine, until it moves over.
+	BackendGo Backend = "go"
+	// BackendEngine is rak-engine running the app's backend/app.yaml: what
+	// RAK gives a new app where a step first needs the server.
+	BackendEngine Backend = "engine"
+)
+
+// Valid says b is one of the backends.
+func (b Backend) Valid() bool {
+	return b == BackendNone || b == BackendGo || b == BackendEngine
+}
+
 type Project struct {
 	ID     string        `json:"id"`
 	UserID string        `json:"user_id"`
@@ -69,11 +89,14 @@ type Project struct {
 	// was last rendered or rewritten with: the agents that build it and how
 	// its app runs. "" for a project made before plans, or with no
 	// repository yet (docs/plans/plans-and-credits.md, Plan sync).
-	AppliedShape string    `json:"applied_shape,omitempty"`
-	LiveURL      string    `json:"live_url,omitempty"`
-	Error        string    `json:"error,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	AppliedShape string `json:"applied_shape,omitempty"`
+	// Backend is what the app has for a server: none yet, Go or the engine.
+	// UpdateProject never writes it; SetProjectBackend does.
+	Backend   Backend   `json:"backend,omitempty"`
+	LiveURL   string    `json:"live_url,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Conversation is one of the planner's conversations about a project. Its ID
@@ -569,6 +592,12 @@ type Store interface {
 	// BuilderServiceID, StepsServiceID, AppliedShape ("" or a plans.Shape's
 	// String), LiveURL and Error.
 	UpdateProject(ctx context.Context, p Project) error
+	// SetProjectBackend writes the project's Backend alone, which no other
+	// write takes away; one that is not a Backend is refused.
+	SetProjectBackend(ctx context.Context, projectID string, b Backend) error
+	// ProjectBySlug is the project of a slug: how the MCP server knows a
+	// builder's project from the agent's name. ErrNotFound for none.
+	ProjectBySlug(ctx context.Context, slug string) (Project, error)
 	// RenameProjectSlug names a project from its plan's title, before
 	// anything is made under its slug: name is written as the project's
 	// name, and the slug made from it as CreateProject makes one, free of

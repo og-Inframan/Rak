@@ -358,13 +358,19 @@ func repoPath(repo string) (string, error) {
 // content a minute. A file that is not UTF-8 text, or past what one tree
 // takes inline (inlineFileMax, inlineTotalMax), is a blob of its own.
 func (a *App) PutFiles(ctx context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+	return a.CommitFiles(ctx, repo, branch, files, nil, message)
+}
+
+// CommitFiles is PutFiles that also deletes each path of remove the branch
+// has, in the same commit (a tree entry of no blob takes a path out).
+func (a *App) CommitFiles(ctx context.Context, repo, branch string, files map[string][]byte, remove []string, message string) (string, error) {
 	rp, err := repoPath(repo)
 	if err != nil {
 		return "", err
 	}
 	var lastErr error
 	for try := 0; try < 3; try++ {
-		sha, err := a.putFilesOnce(ctx, rp, branch, files, message)
+		sha, err := a.putFilesOnce(ctx, rp, branch, files, remove, message)
 		if err == nil {
 			return sha, nil
 		}
@@ -384,7 +390,7 @@ type errMoved struct{ err error }
 func (e errMoved) Error() string { return e.err.Error() }
 func (e errMoved) Unwrap() error { return e.err }
 
-func (a *App) putFilesOnce(ctx context.Context, rp, branch string, files map[string][]byte, message string) (string, error) {
+func (a *App) putFilesOnce(ctx context.Context, rp, branch string, files map[string][]byte, remove []string, message string) (string, error) {
 	refPath := rp + "/git/ref/heads/" + escapeRef(branch)
 	var ref struct {
 		Object struct {
@@ -459,6 +465,20 @@ func (a *App) putFilesOnce(ctx context.Context, rp, branch string, files map[str
 			return "", err
 		}
 		entries = append(entries, map[string]any{"path": p, "mode": "100644", "type": "blob", "sha": blob.SHA})
+	}
+	gone := append([]string{}, remove...)
+	sort.Strings(gone)
+	for i, p := range gone {
+		if _, put := files[p]; put || (i > 0 && gone[i-1] == p) {
+			continue
+		}
+		if _, there := have[p]; !there {
+			// Not on the branch (as far as its tree is listed): deleting it
+			// would be refused.
+			continue
+		}
+		// A blob of null takes the path out of the tree.
+		entries = append(entries, map[string]any{"path": p, "mode": "100644", "type": "blob", "sha": nil})
 	}
 	if len(entries) == 0 {
 		return head, nil

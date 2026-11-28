@@ -69,6 +69,13 @@ type Config struct {
 	// MCPToken is the bearer token the agent gateway adds to the planner's
 	// calls of RAK's MCP server (RAK_MCP_TOKEN).
 	MCPToken string
+	// EngineToolsURL is RAK's engine service's address (ENGINE_TOOLS_URL,
+	// its connection; docs/plans/engine-switch.md), whose tools an engine
+	// app's builders call through the MCP server's rak_check_app_yaml and
+	// rak_engine_client, and a move onto the engine checks an app's
+	// app.yaml with (the api). Unset, those tools are listed to no one, and
+	// a move fails at once.
+	EngineToolsURL string
 	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS,
 	// 5).
 	MaxProjects int
@@ -344,6 +351,9 @@ func LoadAPI(getenv Getenv) (Config, error) {
 	c.VAPIDPrivateKey, c.VAPIDSubject, c.SMTP, c.NotifyProblems = notifications(getenv, c.PublicURL, c.SessionSecret)
 	c.WhatsApp, c.WhatsAppProblems = whatsapp(getenv)
 	c.Inframan, c.GitHub, c.EngineProblems = engine(getenv)
+	// The engine's tools, which a move onto rak-engine checks the app's
+	// app.yaml with and reads the format from; unset, a move fails at once.
+	c.EngineToolsURL = r.engineTools()
 	if len(c.SessionSecret) == 0 {
 		// Each app's RAK Kit key is made from it: an app built without it
 		// could use none of the kit.
@@ -369,10 +379,26 @@ func LoadMCP(getenv Getenv) (Config, error) {
 	case len(c.MCPToken) < MinSecretLen:
 		r.fail(fmt.Sprintf("RAK_MCP_TOKEN is %d characters; it must be %d at least", len(c.MCPToken), MinSecretLen))
 	}
+	c.EngineToolsURL = r.engineTools()
 	if len(r.problems) > 0 {
 		return Config{}, r.problems
 	}
 	return c, nil
+}
+
+// engineTools is ENGINE_TOOLS_URL, RAK's engine service's address (its
+// connection), or "" where it is not set.
+func (r *reader) engineTools() string {
+	raw := strings.TrimSpace(r.get("ENGINE_TOOLS_URL"))
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		r.fail(fmt.Sprintf("ENGINE_TOOLS_URL is %q: it must be the engine service's address, http or https with a host", raw))
+		return ""
+	}
+	return raw
 }
 
 // whatsappSecret is what a webhook's secret may be written in: it may be the

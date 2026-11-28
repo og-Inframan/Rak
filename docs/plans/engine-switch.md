@@ -120,3 +120,37 @@ file on the integration branch.
   - A Migrations page lists each with its state and report.
 - **Credits:** a move is RAK's, never charged to the owner.
 - **Notice:** the owner is told once their app has moved.
+
+## What integration settled
+
+- **The engine service runs its tools by its image's command.** Inframan
+  runs a start command through `/bin/sh`, and the engine's image is
+  distroless, so the service builds `engine/Dockerfile.tools`, which is the
+  engine's Dockerfile with `CMD ["tools"]`. A test holds the two files
+  alike. Each app's Dockerfile says `serve` itself.
+- **One backend type.** `projects.backend` is `store.Backend`, read from
+  the project's own field everywhere. The moves read it through
+  `EngineMigrations.ProjectBackend`, and it is written by
+  `Store.SetProjectBackend`, or by a move that ends live.
+- **The api calls the engine's tools too.** RAK's api has
+  `ENGINE_TOOLS_URL: service/rak/engine`, as the mcp server does. A move
+  reads the format from it and checks the app.yaml it is given. Without
+  it, a move fails at once and changes nothing. The move is made with
+  `cmd/api`'s `moveEngine`: the image from `engine.Images`, the check and
+  format from `engine.Tools`, and the Dockerfile from
+  `template.EngineDockerfileImporting`.
+- **A moving app's builders get the engine's tools.** The MCP server
+  lists `rak_check_app_yaml` and `rak_engine_client` to an engine app's
+  builders, and to a Go app's builders while it has a move queued or
+  running.
+- **Only the current form moves.** A move is made only where web is the
+  app's one server, built from the repository's root
+  (`template.MoveEngineEnv`). An app of the older form, with an `api`
+  service of its own or a file of one application, fails at once, saying
+  so, and writes nothing. Moving it would take a service out, which a
+  release refuses without an approved deletion.
+- **The engine's env reaches a moved app.** The move's first commit
+  (`[skip ci]`) also gives web `RAK_ORIGIN` and `ENGINE_DB_MAX_CONNS` in
+  inframan.yaml, beside its kit settings. RAK's live view may then frame
+  the moved app, and the merge releases it with the engine's pool. A Go
+  server ignores both.

@@ -18,18 +18,6 @@ import (
 // EngineMigrations is apart from Store, as Admin is: the Postgres store and
 // storefake have it, and the orchestrator and the admin console ask for it.
 
-// A project's backend: what runs its app's server (projects.backend, part
-// T's migration 0021).
-const (
-	// BackendNone is an app with no server yet: the frontend alone.
-	BackendNone = ""
-	// BackendGo is a Go backend the builder wrote, every app with a server
-	// before the engine.
-	BackendGo = "go"
-	// BackendEngine is rak-engine running the app's backend/app.yaml.
-	BackendEngine = "engine"
-)
-
 // MigrationState is where a move is.
 type MigrationState string
 
@@ -160,17 +148,11 @@ type EngineMigrations interface {
 
 	// ProjectBackend is the project's backend (projects.backend); "" for
 	// none. ErrNotFound for no such project.
-	ProjectBackend(ctx context.Context, projectID string) (string, error)
-	// SetProjectBackend writes it: BackendNone, BackendGo or BackendEngine.
-	SetProjectBackend(ctx context.Context, projectID, backend string) error
-	// ProjectBackends is each project's backend, by project.
-	ProjectBackends(ctx context.Context, projectIDs []string) (map[string]string, error)
+	ProjectBackend(ctx context.Context, projectID string) (Backend, error)
+	// ProjectBackends is each project's backend, by project. (A backend is
+	// written by Store's SetProjectBackend.)
+	ProjectBackends(ctx context.Context, projectIDs []string) (map[string]Backend, error)
 	// GoProjectIDs is every project on a Go backend with a repository,
 	// oldest first: what a move of every Go app asks for.
 	GoProjectIDs(ctx context.Context) ([]string, error)
-}
-
-// KnownBackend says backend is one a project can have.
-func KnownBackend(backend string) bool {
-	return backend == BackendNone || backend == BackendGo || backend == BackendEngine
 }

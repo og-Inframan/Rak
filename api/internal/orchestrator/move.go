@@ -16,6 +16,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
 )
 
 // Moving a live app's Go backend onto rak-engine (docs/plans/
@@ -147,8 +148,31 @@ func (w *work) moveRepo(ctx context.Context) error {
 	if eng == nil {
 		return fail("RAK cannot move an app onto the engine yet: it has no engine image or tools to move it with.")
 	}
-	var src []byte
+	// Its inframan.yaml: web must be the app's one server, built by the
+	// root Dockerfile the move replaces, and it is given the env the
+	// engine's server is given (RAK's origin, the engine's pool), committed
+	// with the move's files so the move's merge releases the app with it.
+	var shape []byte
 	refused, err := w.try(ctx, func() error {
+		var err error
+		shape, err = w.e.github.File(ctx, w.p.RepoFullName, w.e.cfg.Branch, shapeFile)
+		return err
+	})
+	if refused != nil {
+		return fail("RAK could not read the app's inframan.yaml: %s.", cause(refused))
+	}
+	if err != nil {
+		return err
+	}
+	moved, shapeChanged, err := template.MoveEngineEnv(shape, w.p.Slug, w.e.cfg.RAKOrigin)
+	if errors.Is(err, template.ErrNotMovable) {
+		return fail("RAK moves an app whose web service is its one server; this app's server is a service of its own from before, which a move cannot take out.")
+	}
+	if err != nil {
+		return fail("RAK could not give the app's inframan.yaml the engine's settings: %s", sentenceOf(err.Error()))
+	}
+	var src []byte
+	refused, err = w.try(ctx, func() error {
 		var err error
 		src, err = w.e.github.File(ctx, w.p.RepoFullName, w.e.cfg.Branch, buildtask.GoMigrations)
 		if isNotFound(err) {
@@ -189,6 +213,9 @@ func (w *work) moveRepo(ctx context.Context) error {
 		return fail("RAK could not ready the engine for the move: its format or its Dockerfile came back empty.")
 	}
 	files := map[string][]byte{buildtask.EngineFormat: []byte(format), buildtask.MoveDockerfile: dockerfile}
+	if shapeChanged {
+		files[shapeFile] = moved
+	}
 	refused, err = w.try(ctx, func() error {
 		_, err := w.e.github.PutFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch, files, moveCommitMessage)
 		return err
@@ -203,15 +230,19 @@ func (w *work) moveRepo(ctx context.Context) error {
 	if len(tables) > 0 {
 		what = fmt.Sprintf("its tables are %s", strings.Join(tables, ", "))
 	}
-	if err := w.eventOnce(ctx, fmt.Sprintf("Readied the move to rak-engine: wrote %s and %s to %s; %s.",
-		buildtask.EngineFormat, buildtask.MoveDockerfile, w.p.RepoFullName, what)); err != nil {
+	wrote := buildtask.EngineFormat + " and " + buildtask.MoveDockerfile
+	if shapeChanged {
+		wrote = buildtask.EngineFormat + ", " + buildtask.MoveDockerfile + " and the engine's settings in " + shapeFile
+	}
+	if err := w.eventOnce(ctx, fmt.Sprintf("Readied the move to rak-engine: wrote %s to %s; %s.",
+		wrote, w.p.RepoFullName, what)); err != nil {
 		return err
 	}
 	return w.advance(ctx, store.StageApp)
 }
 
 // backendName is a backend as a sentence names it.
-func backendName(backend string) string {
+func backendName(backend store.Backend) string {
 	switch backend {
 	case store.BackendNone:
 		return "none yet"

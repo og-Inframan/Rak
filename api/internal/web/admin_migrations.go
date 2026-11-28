@@ -98,7 +98,7 @@ func (s *Server) withBackends(ctx context.Context, rows []adminProjectRow) error
 		return err
 	}
 	for i := range rows {
-		rows[i].Backend = backends[rows[i].ID]
+		rows[i].Backend = string(backends[rows[i].ID])
 		if m, ok := latest[rows[i].ID]; ok {
 			v := s.adminMoveOf(m, false)
 			rows[i].Move = &v

@@ -115,7 +115,11 @@ func (g *fakeGitHub) CreateRepo(_ context.Context, name, description string) (gi
 	return githubapp.Repo{FullName: full, DefaultBranch: "main", HTMLURL: "https://github.com/" + full}, nil
 }
 
-func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+func (g *fakeGitHub) PutFiles(ctx context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+	return g.CommitFiles(ctx, repo, branch, files, nil, message)
+}
+
+func (g *fakeGitHub) CommitFiles(_ context.Context, repo, branch string, files map[string][]byte, remove []string, message string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r, ok := g.repos[repo]
@@ -129,6 +133,16 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 			changed = true
 		}
 	}
+	var gone []string
+	for _, p := range remove {
+		if _, put := files[p]; put {
+			continue
+		}
+		if _, there := r.files[p]; there {
+			gone = append(gone, p)
+			changed = true
+		}
+	}
 	if !changed {
 		return r.head, nil
 	}
@@ -136,6 +150,10 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 	for p, c := range files {
 		r.files[p] = c
 		paths = append(paths, p)
+	}
+	for _, p := range gone {
+		delete(r.files, p)
+		paths = append(paths, "-"+p)
 	}
 	sort.Strings(paths)
 	g.messages = append(g.messages, message)
@@ -946,7 +964,16 @@ type env struct {
 	stepsInOneRun bool
 	// freeDB is Config.FreeDBInstall.
 	freeDB string
+	// engineImage is what Config.EngineImage answers (testEngineImage
+	// where ""), and engineErr its error where set.
+	engineImage string
+	engineErr   error
+	engineReads atomic.Int32
 }
+
+// testEngineImage is RAK's engine's image as its engine service serves it.
+const testEngineImage = "asia-south1-docker.pkg.dev/og-inframan/prod-f498af8b-registry/engine:019c91af658d45cc@sha256:" +
+	"b4f7fb808552e88f4ab04a421f3858fdb8a0fa43657966d3343900511caa242d"
 
 const specMarkdown = "# Ana's Bakery\n\nCustomers order cakes online; Ana sees the orders.\n"
 
@@ -1040,6 +1067,16 @@ func (e *env) config(worker string) Config {
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",
 		KitURL: testKitURL, KitKeySecret: []byte(testKitSecret),
+		EngineImage: func(context.Context) (string, error) {
+			e.engineReads.Add(1)
+			if e.engineErr != nil {
+				return "", e.engineErr
+			}
+			if e.engineImage != "" {
+				return e.engineImage, nil
+			}
+			return testEngineImage, nil
+		},
 		Now: e.clock.Now, Sleep: e.clock.Sleep,
 		HTTP: e.smoke.Client(),
 		SmokeURL: func(host, path string) string {

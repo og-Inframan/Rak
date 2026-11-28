@@ -318,6 +318,15 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 				f.json(w, 422, map[string]string{"message": "entry"})
 				return
 			}
+			// An entry of a null blob takes its path out, as GitHub's does.
+			if v, named := m["sha"]; named && v == nil {
+				if _, hasContent := m["content"]; hasContent {
+					f.json(w, 422, map[string]string{"message": "sha or content"})
+					return
+				}
+				delete(files, m["path"].(string))
+				continue
+			}
 			// An entry names its blob, or carries its content, which GitHub
 			// makes the blob of; never both.
 			sha, hasSHA := m["sha"].(string)
@@ -604,6 +613,49 @@ func TestPutFilesWritesTextInTheTree(t *testing.T) {
 		if got := repo.blobs[tree[name]]; !bytes.Equal(got, want) {
 			t.Errorf("%s is %q, want %q", name, got, want)
 		}
+	}
+}
+
+// CommitFiles takes paths out in the commit that puts the others: one the
+// branch has is deleted, one it has not passed over, and one put too is put.
+func TestCommitFilesRemovesInTheSameCommit(t *testing.T) {
+	a, f, _ := newTestApp(t, pkcs1PEM())
+	ctx := context.Background()
+	repo := f.newRepo("acme/app", "Made by RAK")
+	start, err := a.PutFiles(ctx, "acme/app", "main", map[string][]byte{
+		"backend/main.go": []byte("package main\n"), "backend/go.mod": []byte("module app\n"), "README.md": []byte("# app\n"),
+	}, "RAK: the template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, err := a.CommitFiles(ctx, "acme/app", "main", map[string][]byte{
+		"backend/app.yaml": []byte("app: app\n"), "README.md": []byte("# app, again\n"),
+	}, []string{"backend/main.go", "backend/go.mod", "backend/go.mod", "backend/not-there.go", "README.md"}, "RAK: the engine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := repo.commits[sha]
+	if c.parent != start || c.message != "RAK: the engine" {
+		t.Fatalf("commit = %+v", c)
+	}
+	tree := repo.trees[c.tree]
+	if _, ok := tree["backend/main.go"]; ok {
+		t.Fatalf("backend/main.go is still there: %v", tree)
+	}
+	if _, ok := tree["backend/go.mod"]; ok {
+		t.Fatalf("backend/go.mod is still there: %v", tree)
+	}
+	if string(repo.blobs[tree["backend/app.yaml"]]) != "app: app\n" || string(repo.blobs[tree["README.md"]]) != "# app, again\n" {
+		t.Fatalf("tree = %v", tree)
+	}
+	if n := f.count("POST /repos/acme/app/git/trees"); n != 2 {
+		t.Fatalf("trees written = %d, want one a commit", n)
+	}
+	// Nothing left to put or take out: no commit.
+	again, err := a.CommitFiles(ctx, "acme/app", "main", map[string][]byte{"backend/app.yaml": []byte("app: app\n")},
+		[]string{"backend/main.go"}, "RAK: the engine")
+	if err != nil || again != sha {
+		t.Fatalf("again = %s, %v", again, err)
 	}
 }
 

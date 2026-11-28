@@ -6,10 +6,13 @@ import (
 	"sync"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
 )
 
 // moveGitHub is the fake GitHub a move reads and writes: the builder's pull
@@ -180,6 +183,15 @@ func newMoveRig(t *testing.T) *moveRig {
 	files[buildtask.GoModule] = []byte("module bakery\n")
 	files["backend/main.go"] = []byte("package main\n")
 	files["Dockerfile"] = []byte("FROM golang:1.26 AS build\n")
+	// web the app's one server, as RAK declared it where a step first
+	// needed the server: the form a live Go app has.
+	served, changed, err := template.ApplyBackend(files["inframan.yaml"], "bakery", template.Backend{Vars: template.Vars{
+		template.VarKitURL: "https://kit.rak.example", template.VarKitKey: "rkp_bakery_key"}})
+	if err != nil || !changed {
+		e.gh.mu.Unlock()
+		t.Fatalf("the rig's app could not be given its Go server: changed %v, %v", changed, err)
+	}
+	files["inframan.yaml"] = served
 	e.gh.mu.Unlock()
 	if err := e.st.SetProjectBackend(ctx, e.project.ID, store.BackendGo); err != nil {
 		t.Fatal(err)
@@ -246,7 +258,7 @@ func (r *moveRig) moved() store.EngineMigration {
 	return m
 }
 
-func (r *moveRig) backend() string {
+func (r *moveRig) backend() store.Backend {
 	b, _ := r.st.ProjectBackend(context.Background(), r.project.ID)
 	return b
 }
@@ -322,6 +334,22 @@ func TestAMoveTheBuilderMapsGoesLiveOnTheEngine(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("no commit of the engine's files: %v", r.gh.messages)
+	}
+	// web, the app's one server, was given the engine's env with them: RAK's
+	// origin, which may frame its pages, and the engine's pool.
+	var shape struct {
+		Applications map[string]struct {
+			Services map[string]struct {
+				Env map[string]string `yaml:"env"`
+			} `yaml:"services"`
+		} `yaml:"applications"`
+	}
+	if err := yaml.Unmarshal([]byte(r.gh.file("rak-apps/bakery", "inframan.yaml")), &shape); err != nil {
+		t.Fatal(err)
+	}
+	if env := shape.Applications["bakery"].Services["web"].Env; env["RAK_ORIGIN"] != eng.cfg.RAKOrigin ||
+		env["ENGINE_DB_MAX_CONNS"] != "4" || env["RAK_KIT_KEY"] == "" {
+		t.Fatalf("web's env on main is %v", env)
 	}
 	// Main is the engine's: app.yaml and the import, the Go module gone.
 	if r.gh.file("rak-apps/bakery", buildtask.AppYAML) != movedAppYAML || r.gh.file("rak-apps/bakery", buildtask.GoModule) != "" ||
@@ -550,6 +578,38 @@ func TestAMoveWithNoEngineToMoveWithFailsAtOnce(t *testing.T) {
 	}
 	if len(r.pf.inputs()) != runs || r.backend() != store.BackendGo {
 		t.Fatal("a move with no engine ran the builder")
+	}
+}
+
+// An app whose server is an api service of its own, from before web was
+// the app's one server, is not moved: the engine's image at the root would
+// not be what web builds, and a move cannot take a service out. It fails at
+// once, saying so, and writes nothing to the repository.
+func TestAMoveOfAnAppWithAnAPIServiceFailsAtOnce(t *testing.T) {
+	r := newMoveRig(t)
+	r.gh.mu.Lock()
+	r.gh.repos["rak-apps/bakery"].files["inframan.yaml"] = []byte("version: v1\napplications:\n  bakery:\n    services:\n" +
+		"      api:\n        type: web\n        path: backend\n      web:\n        type: web\n        path: frontend\n")
+	commits := len(r.gh.messages)
+	r.gh.mu.Unlock()
+	eng := r.orchestrator()
+	r.ask(eng)
+	runs := len(r.pf.inputs())
+	r.runAll(eng)
+	m := r.moved()
+	if m.State != store.MigrationFailed || !strings.Contains(m.Error, "a service of its own from before") {
+		t.Fatalf("the move %+v", m)
+	}
+	r.gh.mu.Lock()
+	wrote := r.gh.messages[commits:]
+	r.gh.mu.Unlock()
+	for _, msg := range wrote {
+		if msg == moveCommitMessage {
+			t.Fatalf("the move wrote to the repository: %v", wrote)
+		}
+	}
+	if len(r.pf.inputs()) != runs || r.backend() != store.BackendGo || r.gh.merges != r.merges {
+		t.Fatal("a move of an app with an api service ran the builder or merged")
 	}
 }
 

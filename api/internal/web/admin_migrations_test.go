@@ -162,7 +162,7 @@ func TestAMoveIsAskedForWithWhyAndKeptInTheAuditLog(t *testing.T) {
 	}
 	var page struct{ Project adminProjectRow }
 	if status := boss.do("GET", "/api/admin/projects/"+bakery.ID, nil, &page); status != 200 ||
-		page.Project.Backend != store.BackendEngine || page.Project.Move == nil || page.Project.Move.Report == "" {
+		page.Project.Backend != string(store.BackendEngine) || page.Project.Move == nil || page.Project.Move.Report == "" {
 		t.Fatalf("the project's page %d %+v", status, page.Project)
 	}
 	var projects struct{ Projects []adminProjectRow }

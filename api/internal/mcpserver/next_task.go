@@ -77,6 +77,9 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			return refusal(unreadable)
 		}
 		if ready {
+			// An engine app's builder is told its server's form, as its
+			// run's input was (steps_run.go).
+			a = a.ForBackend(p.Backend)
 			a.WhatToDo = note + a.WhatToDo
 			return result(a)
 		}

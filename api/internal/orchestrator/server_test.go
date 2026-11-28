@@ -85,9 +85,30 @@ func TestTheServerIsDeclaredBeforeTheFirstStepThatNeedsIt(t *testing.T) {
 	if n := e.serverCommits(); n != 1 {
 		t.Fatalf("the server was committed %d times", n)
 	}
-	// What each step's builder is told.
+	// The server is rak-engine: the root Dockerfile FROM its image, the
+	// app's backend its app.yaml, the Go starter's backend gone, and the
+	// project recorded as an engine app.
+	repo := e.project1().RepoFullName
+	if docker := e.gh.file(repo, "Dockerfile"); !strings.Contains(docker, "FROM "+testEngineImage+" AS engine\n") ||
+		!strings.Contains(docker, "rak-engine client /app.yaml -o src/rak/engine.ts") {
+		t.Fatalf("the root Dockerfile:\n%s", docker)
+	}
+	if app := e.gh.file(repo, "backend/app.yaml"); !strings.Contains(app, "\napp: bakery\n") {
+		t.Fatalf("backend/app.yaml:\n%s", app)
+	}
+	if e.gh.file(repo, "backend/go.mod") != "" || e.gh.file(repo, "backend/main.go") != "" || e.gh.file(repo, ".rak/engine.md") == "" {
+		t.Fatal("the Go starter's backend is still there, or the engine's format is not")
+	}
+	if !strings.Contains(yaml, "ENGINE_DB_MAX_CONNS: \"4\"") || !strings.Contains(yaml, "RAK_ORIGIN: \"") {
+		t.Fatalf("web's env has not what the engine reads:\n%s", yaml)
+	}
+	if b := e.project1().Backend; b != store.BackendEngine {
+		t.Fatalf("the project's backend is %q", b)
+	}
+	// What each step's builder is told: an engine app's server line.
 	in := e.pf.inputs()
-	if strings.Contains(in[0], buildtask.ServerLine) || !strings.Contains(in[1], buildtask.ServerLine) || !strings.Contains(in[2], buildtask.ServerLine) {
+	if strings.Contains(in[0], buildtask.EngineServerLine) || !strings.Contains(in[1], buildtask.EngineServerLine) ||
+		!strings.Contains(in[2], buildtask.EngineServerLine) || strings.Contains(in[1], buildtask.ServerLine) {
 		t.Fatalf("the inputs:\n%s", strings.Join(in, "\n---\n"))
 	}
 	// Step 1 is told it is the frontend alone, so its run never builds or
@@ -146,7 +167,7 @@ func TestAFreeAppThatMustSaveUsesTheSharedDatabase(t *testing.T) {
 	if !has || !strings.Contains(yaml, "DATABASE_URL: postgres/rak-free-apps") || strings.Contains(yaml, "\n    appstore:\n") {
 		t.Fatalf("the checkout:\n%s", yaml)
 	}
-	if !strings.Contains(e.pf.inputs()[0], buildtask.ServerLine) {
+	if !strings.Contains(e.pf.inputs()[0], buildtask.EngineServerLine) {
 		t.Fatalf("the input: %s", e.pf.inputs()[0])
 	}
 	if !slices.Contains(e.askedPaths(), "/api/health") {
@@ -170,7 +191,8 @@ func TestAFreeAppWithNoSharedDatabaseIsItsPagesAlone(t *testing.T) {
 		t.Fatalf("the server was committed %d times", n)
 	}
 	in := e.pf.inputs()[0]
-	if !strings.Contains(in, buildtask.NoServerLine) || strings.Contains(in, buildtask.ServerLine) {
+	if !strings.Contains(in, buildtask.NoServerLine) || strings.Contains(in, buildtask.ServerLine) ||
+		strings.Contains(in, buildtask.EngineServerLine) {
 		t.Fatalf("the input: %s", in)
 	}
 	if !hasLine(e.messages(e.build.ID), "run: Step 1 of 2, Order a cake, is built as the app's pages alone: its plan gives the app no server yet.") {
@@ -241,6 +263,10 @@ func TestAStepsRunEndsBeforeAStepThatNeedsTheServer(t *testing.T) {
 	}
 	if n := e.serverCommits(); n != 1 {
 		t.Fatalf("the server was committed %d times", n)
+	}
+	// The second run's first task is told the server is the engine's.
+	if in := e.pf.inputs(); !strings.Contains(in[len(in)-1], buildtask.EngineServerLine) {
+		t.Fatalf("the second steps run's input: %s", in[len(in)-1])
 	}
 	first := e.builds()[1]
 	if !hasLine(e.messages(first.ID), "Step 3 of 4, Order a cake, needs the app's server: RAK gives the app one before a new run builds it.") {

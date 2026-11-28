@@ -67,9 +67,18 @@ func TestApplyInstructionsBringsABuilderFromBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, agent := range []string{BuilderAgent(slug), StepsAgent(slug)} {
-		if c := m.Applications[BuilderApplication(slug)].Services[agent].Agent.Limits.CompactAt; c != 96000 {
+		ag := m.Applications[BuilderApplication(slug)].Services[agent].Agent
+		if c := ag.Limits.CompactAt; c != 96000 {
 			t.Errorf("%s compacts at %d", agent, c)
 		}
+		// The tools of RAK's MCP server are the template's: the engine's
+		// check and client beside rak_next_task, on the line they were.
+		if tools := ag.MCP[0].Tools; strings.Join(tools, " ") != "next_task check_app_yaml engine_client" {
+			t.Errorf("%s calls %v of RAK's MCP server", agent, tools)
+		}
+	}
+	if strings.Count(string(out), "              tools: [next_task, check_app_yaml, engine_client]\n") != 2 {
+		t.Errorf("the builders' tools are not written on their line:\n%s", out)
 	}
 	// The owner's limit is kept, and the comment comes with limits added.
 	if !strings.Contains(string(out), "          limits:\n            concurrency: 1\n            compact_at: 96000\n") ||

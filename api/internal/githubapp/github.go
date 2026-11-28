@@ -34,6 +34,10 @@ type GitHub interface {
 	// PutFiles commits files (path → content) to branch in one commit, and
 	// returns the commit's SHA. A file whose content is already there is left.
 	PutFiles(ctx context.Context, repo, branch string, files map[string][]byte, message string) (string, error)
+	// CommitFiles is PutFiles that also takes paths out, in the same one
+	// commit: each of remove the branch has is deleted, and one it has not
+	// is passed over. A path both put and removed is put.
+	CommitFiles(ctx context.Context, repo, branch string, files map[string][]byte, remove []string, message string) (string, error)
 	PullRequest(ctx context.Context, repo string, number int) (PullRequest, error)
 	// MergePullRequest squash-merges and returns the merge commit's SHA.
 	MergePullRequest(ctx context.Context, repo string, number int, title string) (string, error)

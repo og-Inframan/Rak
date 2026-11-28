@@ -140,7 +140,7 @@ func (w *work) task(ctx context.Context) (buildtask.Answer, error) {
 		}
 		change = &c
 	}
-	return buildtask.OfBuild(w.b, &sp, change), nil
+	return buildtask.OfBuild(w.b, &sp, change).ForBackend(w.p.Backend), nil
 }
 
 // stepsRunInput is what a steps build's run is asked: the steps it builds,

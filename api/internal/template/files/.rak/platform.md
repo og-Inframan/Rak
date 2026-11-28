@@ -8,7 +8,8 @@ its pages and there is nothing of this file's to allow for but the page's
 policy, below. Once a step needs the server, `web` is one server: the
 backend, with the frontend's build in it (backend/internal/web), serving
 `/api/` and the pages on one port. The rest of this file is about that
-server.
+server. Where it is rak-engine (backend/app.yaml), the engine keeps all of
+it itself: its timers run once, and its pages' policy is its own.
 
 ## More than one server at once
 

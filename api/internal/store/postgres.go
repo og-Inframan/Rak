@@ -324,15 +324,15 @@ func (p *Postgres) DeleteSession(ctx context.Context, secret string) error {
 // ---- Projects ----
 
 const projectCols = `id::text, user_id::text, name, slug, status, repo_full_name, app_id,
-	builder_app_id, builder_service_id, steps_service_id, applied_shape, live_url, error, created_at, updated_at`
+	builder_app_id, builder_service_id, steps_service_id, applied_shape, live_url, error, created_at, updated_at, backend`
 
 func scanProject(row pgx.Row) (Project, error) {
 	var pr Project
-	var status string
+	var status, backend string
 	err := row.Scan(&pr.ID, &pr.UserID, &pr.Name, &pr.Slug, &status, &pr.RepoFullName, &pr.AppID,
 		&pr.BuilderAppID, &pr.BuilderServiceID, &pr.StepsServiceID, &pr.AppliedShape, &pr.LiveURL, &pr.Error,
-		&pr.CreatedAt, &pr.UpdatedAt)
-	pr.Status = ProjectStatus(status)
+		&pr.CreatedAt, &pr.UpdatedAt, &backend)
+	pr.Status, pr.Backend = ProjectStatus(status), Backend(backend)
 	return pr, mapErr(err)
 }
 
@@ -404,6 +404,35 @@ func (p *Postgres) Project(ctx context.Context, id string) (Project, error) {
 		return Project{}, ErrNotFound
 	}
 	return scanProject(p.pool.QueryRow(ctx, "SELECT "+projectCols+" FROM projects WHERE id = $1", id))
+}
+
+// ProjectBySlug is the project of a slug.
+func (p *Postgres) ProjectBySlug(ctx context.Context, slug string) (Project, error) {
+	if slug == "" {
+		return Project{}, ErrNotFound
+	}
+	return scanProject(p.pool.QueryRow(ctx, "SELECT "+projectCols+" FROM projects WHERE slug = $1", slug))
+}
+
+// SetProjectBackend writes the project's backend alone.
+func (p *Postgres) SetProjectBackend(ctx context.Context, projectID string, b Backend) error {
+	if !isID(projectID) {
+		return ErrNotFound
+	}
+	if !b.Valid() {
+		return fmt.Errorf("store: %q is no backend", b)
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE projects SET backend = $2, updated_at = clock_timestamp()
+		WHERE id = $1 AND backend <> $2`, projectID, string(b))
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		// The backend it has already, or no project.
+		var one int
+		return mapErr(p.pool.QueryRow(ctx, "SELECT 1 FROM projects WHERE id = $1", projectID).Scan(&one))
+	}
+	return nil
 }
 
 // ProjectsOf is the customer's projects, newest first.
@@ -565,7 +594,7 @@ func (p *Postgres) ProjectOfConversation(ctx context.Context, conversationID str
 	}
 	return scanProject(p.pool.QueryRow(ctx, `SELECT p.id::text, p.user_id::text, p.name, p.slug, p.status,
 		p.repo_full_name, p.app_id, p.builder_app_id, p.builder_service_id, p.steps_service_id, p.applied_shape,
-		p.live_url, p.error, p.created_at, p.updated_at
+		p.live_url, p.error, p.created_at, p.updated_at, p.backend
 		FROM conversations c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`, conversationID))
 }
 

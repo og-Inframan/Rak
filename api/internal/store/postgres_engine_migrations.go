@@ -88,7 +88,7 @@ func (p *Postgres) QueueEngineMigrations(ctx context.Context, asks []MigrationAs
 		case !errors.Is(err, ErrNotFound):
 			return nil, err
 		}
-		if backend != BackendGo {
+		if Backend(backend) != BackendGo {
 			return nil, fmt.Errorf("%w: project %s's backend is %q, not go", ErrConflict, a.ProjectID, backend)
 		}
 		var askedBy any
@@ -241,7 +241,7 @@ func (p *Postgres) StartNextEngineMigration(ctx context.Context) (EngineMigratio
 		if err := tx.QueryRow(ctx, "SELECT backend FROM projects WHERE id = $1 FOR UPDATE", m.ProjectID).Scan(&backend); err != nil {
 			return EngineMigration{}, false, mapErr(err)
 		}
-		if backend != BackendGo {
+		if Backend(backend) != BackendGo {
 			why := fmt.Sprintf("The app's backend is %s, not the Go backend a move takes it from.", backendWords(backend))
 			if _, err := tx.Exec(ctx, `UPDATE engine_migrations SET state = 'failed', error = $2, waiting = '',
 				finished_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = $1`, m.ID, why); err != nil {
@@ -282,7 +282,7 @@ func (p *Postgres) StartNextEngineMigration(ctx context.Context) (EngineMigratio
 
 // backendWords is a backend as a sentence names it.
 func backendWords(backend string) string {
-	switch backend {
+	switch Backend(backend) {
 	case BackendNone:
 		return "none yet"
 	case BackendEngine:
@@ -348,34 +348,17 @@ func (p *Postgres) FinishEngineMigration(ctx context.Context, id string, state M
 	return mapErr(tx.Commit(ctx))
 }
 
-func (p *Postgres) ProjectBackend(ctx context.Context, projectID string) (string, error) {
+func (p *Postgres) ProjectBackend(ctx context.Context, projectID string) (Backend, error) {
 	if !isID(projectID) {
-		return "", ErrNotFound
+		return BackendNone, ErrNotFound
 	}
 	var backend string
 	err := p.pool.QueryRow(ctx, "SELECT backend FROM projects WHERE id = $1", projectID).Scan(&backend)
-	return backend, mapErr(err)
+	return Backend(backend), mapErr(err)
 }
 
-func (p *Postgres) SetProjectBackend(ctx context.Context, projectID, backend string) error {
-	if !KnownBackend(backend) {
-		return fmt.Errorf("store: %q is no backend", backend)
-	}
-	if !isID(projectID) {
-		return ErrNotFound
-	}
-	tag, err := p.pool.Exec(ctx, "UPDATE projects SET backend = $2, updated_at = clock_timestamp() WHERE id = $1", projectID, backend)
-	if err != nil {
-		return mapErr(err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (p *Postgres) ProjectBackends(ctx context.Context, projectIDs []string) (map[string]string, error) {
-	out := map[string]string{}
+func (p *Postgres) ProjectBackends(ctx context.Context, projectIDs []string) (map[string]Backend, error) {
+	out := map[string]Backend{}
 	ids := validIDs(projectIDs)
 	if len(ids) == 0 {
 		return out, nil
@@ -390,7 +373,7 @@ func (p *Postgres) ProjectBackends(ctx context.Context, projectIDs []string) (ma
 		if err := rows.Scan(&id, &backend); err != nil {
 			return nil, err
 		}
-		out[id] = backend
+		out[id] = Backend(backend)
 	}
 	return out, rows.Err()
 }

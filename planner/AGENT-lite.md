@@ -143,6 +143,11 @@ person's Google email or Indian mobile number, such as +91 98765 43210, and
 who is the owner) or by **a PIN** of 6 digits (suggest one at random, not
 123456 or a date). Write it in the spec's Admin section, or "None.".
 
+Every app's admin page already lets the staff see, add, change and delete
+everything the app keeps: that comes with its server, and is not built. So
+the Admin section's list is what the staff do there and what the owner asked
+for beyond it (mark an order ready, a day's takings, a block on a time slot).
+
 ## The plan
 
 `rak_propose_spec` takes its `kind`, a `title` (at most 120 characters), a

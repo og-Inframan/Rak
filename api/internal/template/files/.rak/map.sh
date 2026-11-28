@@ -147,6 +147,30 @@ if [ -n "$gofiles" ]; then
 	if [ -d backend/internal/rakkit ]; then echo " internal/rakkit/: RAK Kit, its doc.go says how"; fi
 fi
 
+# An app whose server is rak-engine: backend/app.yaml's sections by their
+# lines, each of their parts (a role, a collection, a view) by its own. A
+# section of one line is named alone.
+if [ -f backend/app.yaml ]; then
+	awk '
+	/^[ \t]*#/ || /^[ \t]*$/ { next }
+	/^[a-z_]+:/ {
+		n++; t = $0; sub(/:.*/, "", t); tn[n] = t; tl[n] = NR; kids[n] = ""; last[n] = NR; next
+	}
+	n { last[n] = NR }
+	/^  [A-Za-z_][A-Za-z0-9_-]*:/ && n && tn[n] ~ /^(roles|collections|views|reports|exports|lookups|hooks)$/ {
+		k = $0; sub(/^  /, "", k); sub(/:.*/, "", k); kids[n] = kids[n] " " k ":" NR
+	}
+	END {
+		printf "Backend (backend/app.yaml %d, rak-engine; .rak/engine.md is its format):", NR
+		for (i = 1; i <= n; i++) {
+			if (last[i] == tl[i]) { one = one " " tn[i] ":" tl[i]; continue }
+			printf "\n %s %d-%d%s", tn[i], tl[i], last[i], kids[i]
+		}
+		if (one != "") printf "\n settings:%s", one
+		printf "\n"
+	}' backend/app.yaml
+fi
+
 # The frontend: each file's routes (at the component they render), and its
 # components and functions of some length.
 jsfiles=$(pick '^frontend/src/.*\.(jsx|js)$' '\.test\.(jsx|js)$|^frontend/src/rak/|^frontend/src/test/')
