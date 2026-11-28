@@ -175,12 +175,42 @@ export function AdminError({ error, title, onRetry }) {
   return <ErrorNote error={error} title={title} onRetry={onRetry} />;
 }
 
-/** A number the overview counts, opening the list it counts. */
-export function Stat({ label, value, to, hint, tone }) {
+/**
+ * How wide a stat's number is, in characters, for its size (admin.css's
+ * --chars): a digit or a sign is one, a separator (",", ".") 0.4, as the
+ * display face draws them at about a third of a digit.
+ */
+export function statChars(text) {
+  let n = 0;
+  for (const ch of String(text ?? '')) n += ch === ',' || ch === '.' ? 0.4 : 1;
+  return Math.max(1, Math.round(n * 10) / 10);
+}
+
+/**
+ * A number the overview counts, opening the list it counts. The number never
+ * wraps: its size follows its length (--chars) to fit the tile's width
+ * (admin.css). exact is the amount a rounded value stands for ("₹8,585.68"
+ * under "₹8,586"): the value's title, and what a screen reader reads.
+ */
+export function Stat({ label, value, exact, to, hint, tone }) {
+  const text = String(value ?? '');
   const body = (
     <>
       <span className="admin-stat-label">{label}</span>
-      <span className={`admin-stat-value${tone ? ` is-${tone}` : ''}`}>{value}</span>
+      <span
+        className={`admin-stat-value${tone ? ` is-${tone}` : ''}`}
+        style={{ '--chars': statChars(text) }}
+        title={exact || undefined}
+      >
+        {exact ? (
+          <>
+            <span aria-hidden="true">{text}</span>
+            <span className="visually-hidden">{exact}</span>
+          </>
+        ) : (
+          text
+        )}
+      </span>
       {hint ? <span className="admin-stat-hint">{hint}</span> : null}
     </>
   );

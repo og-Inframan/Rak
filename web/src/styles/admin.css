@@ -388,6 +388,8 @@
   color: var(--text);
   text-decoration: none;
   min-width: 0;
+  /* Its number is sized to its width: 100cqi below is the tile's. */
+  container-type: inline-size;
 }
 
 .admin-stat-link {
@@ -404,12 +406,23 @@
   color: var(--text-3);
 }
 
+/*
+ * A tile's number never wraps. It is 30px where the tile holds it, and
+ * smaller as it grows longer: --chars (Stat's statChars) is its width in
+ * characters, a separator counted as 0.4, and each is given 0.62em. Bodoni
+ * Moda draws a digit 0.58em wide, ₹ 0.54em, $ 0.55em and a separator
+ * 0.21em (measured in Chrome), so the number fits the tile's width.
+ */
 .admin-stat-value {
+  display: block;
   font-family: var(--display);
   font-size: 30px;
+  font-size: clamp(14px, calc(100cqi / (var(--chars, 1) * 0.62)), 30px);
   line-height: 1.05;
   font-variant-numeric: lining-nums tabular-nums;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .admin-stat-value.is-err {

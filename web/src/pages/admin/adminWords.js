@@ -1,6 +1,6 @@
 // What the admin console says of RAK's numbers and states.
 
-import { planName } from '../../lib/plans.js';
+import { planName, rupees } from '../../lib/plans.js';
 import { humanize } from '../../lib/words.js';
 
 /** The periods the overview, and the lists it links to, count by. */
@@ -95,6 +95,37 @@ export function count(n) {
 export function creditsSum(n) {
   const v = Number(n) || 0;
   return v.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+}
+
+/**
+ * Money and credits in a stat tile: at four digits or more, whole units
+ * ("₹8,586"), so a tile's number stays short enough to fit it on a phone.
+ * exact is the amount as it is ("₹8,585.68"), for the tile's title and for
+ * screen readers; absent where the two read alike.
+ */
+function tileValue(value, exact) {
+  return value === exact ? { value } : { value, exact };
+}
+
+export function tileRupees(paise) {
+  const exact = rupees(paise);
+  const n = (Number(paise) || 0) / 100;
+  if (Math.abs(n) < 1000) return { value: exact };
+  return tileValue(`₹${Math.round(n).toLocaleString('en-IN')}`, exact);
+}
+
+export function tileDollars(micros) {
+  const exact = dollars(micros);
+  const n = (Number(micros) || 0) / 1_000_000;
+  if (Math.abs(n) < 1000) return { value: exact };
+  return tileValue(`$${Math.round(n).toLocaleString('en-US')}`, exact);
+}
+
+export function tileCredits(credits) {
+  const exact = creditsSum(credits);
+  const n = Number(credits) || 0;
+  if (Math.abs(n) < 1000) return { value: exact };
+  return tileValue(Math.round(n).toLocaleString('en-IN'), exact);
 }
 
 /** Seconds as a length of time: "45 s", "4 min 12 s", "1 h 5 min". */

@@ -5,7 +5,7 @@ import { Badge, Skeleton } from '../../components/ui.jsx';
 import { timeAgo } from '../../lib/format.js';
 import { rupees } from '../../lib/plans.js';
 import { AdminEmpty, AdminError, AdminHead, PeriodPicker, Stat, useAdminRead } from './AdminBits.jsx';
-import { count, creditsSum, dollars, periodLabel, PERIODS } from './adminWords.js';
+import { count, creditsSum, periodLabel, PERIODS, tileCredits, tileDollars, tileRupees } from './adminWords.js';
 
 const KNOWN = new Set(PERIODS.map((p) => p.id));
 
@@ -91,29 +91,29 @@ export default function AdminOverview() {
           >
             <Stat
               label="Revenue"
-              value={rupees(o.revenue.paise)}
+              {...tileRupees(o.revenue.paise)}
               hint={`${count(o.revenue.payments)} payment${o.revenue.payments === 1 ? '' : 's'}, ${rupees(o.revenue.gst_paise)} GST`}
               to={`/admin/payments?status=paid${qp}`}
             />
             <Stat
               label="Credits spent"
-              value={creditsSum(o.credits.spent)}
+              {...tileCredits(o.credits.spent)}
               hint={`planner ${creditsSum(o.credits.spent_by.planner)} · builds ${creditsSum(o.credits.spent_by.builds)} · SMS ${creditsSum(o.credits.spent_by.sms)}`}
               to={`/admin/accounts?sort=spent${period === 'all' ? '&period=all' : qp}`}
             />
             <Stat
               label="Credits granted"
-              value={creditsSum(o.credits.granted)}
+              {...tileCredits(o.credits.granted)}
               hint={`plans’ months; admins gave ${creditsSum(o.credits.given)}, took ${creditsSum(o.credits.taken)}`}
               to="/admin/accounts"
             />
             <Stat
               label="Model cost, builds"
-              value={dollars(o.cost.builds_micros + o.cost.previews_micros)}
+              {...tileDollars(o.cost.builds_micros + o.cost.previews_micros)}
               hint={`≈ ${rupees(o.cost.paise)}, recorded per run`}
               to={`/admin/projects?sort=cost${period === 'all' ? '&period=all' : qp}`}
             />
-            <Stat label="Model cost, planner" value={rupees(o.cost.planner_paise)} hint="from its credits" />
+            <Stat label="Model cost, planner" {...tileRupees(o.cost.planner_paise)} hint="from its credits" />
           </Section>
 
           <Section title="Projects">
