@@ -67,6 +67,9 @@ type CheckoutDoc struct {
 	MaxQty  int        `json:"max_qty,omitempty"` // a line's quantity is cut to this
 	Totals  []string   `json:"totals,omitempty"`  // money columns worked out from the lines
 	Answer  []string   `json:"answer,omitempty"`  // the new row's fields the answer carries
+	// Item is one line of the body's `items` list: the product (by id, or
+	// its key) and how many (added, additive).
+	Item []FieldDoc `json:"item,omitempty"`
 }
 
 // CanDoc is what the person may do to a collection's rows (some rows, by
