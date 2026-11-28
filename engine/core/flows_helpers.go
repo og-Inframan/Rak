@@ -257,6 +257,16 @@ func flLayer(names map[string]any, scope expr.Scope) expr.Scope {
 	return expr.Layered{expr.Map(names), scope}
 }
 
+// flFirst is the first of ss that is not "".
+func flFirst(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 // flHas says whether roles names role.
 func flHas(roles []string, role string) bool {
 	for _, r := range roles {

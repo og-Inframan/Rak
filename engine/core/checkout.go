@@ -287,7 +287,7 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 	for _, fl := range c.Flows {
 		v := fl.Initial.Literal
 		if fl.Initial.IsExpr() {
-			if v, err = e.Expr.Value(fl.Initial.Expr, scope()); err != nil {
+			if v, err = e.Expr.Value(strings.TrimPrefix(fl.Initial.Expr, "="), scope()); err != nil {
 				return nil, fmt.Errorf("core: the first state of %s: %w", fl.Name, err)
 			}
 		}
@@ -300,6 +300,10 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 		return nil, err
 	}
 	parent := flRefValue(c, saved)
+	left := map[string]int64{} // a product's stock as each line takes from it
+	for _, l := range lines {
+		left[l.id] = l.left
+	}
 	for _, l := range lines {
 		r := store.Row{lf.parent: parent, lf.ref: l.ref, lf.qty: l.qty}
 		for _, f := range co.Lines.Snapshot {
@@ -309,7 +313,8 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 			return nil, err
 		}
 		if lf.stock != "" {
-			if _, err := tx.Update(ctx, lf.product.Name, l.id, store.Row{lf.stock: l.left - l.qty}); err != nil {
+			left[l.id] -= l.qty
+			if _, err := tx.Update(ctx, lf.product.Name, l.id, store.Row{lf.stock: left[l.id]}); err != nil {
 				return nil, err
 			}
 		}
