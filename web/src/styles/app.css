@@ -5425,6 +5425,16 @@ span.project-card-live {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--surface-2);
+  /* The chat is a fixed height that hides what overflows it, and the form
+     sits between the conversation and the composer: it takes at most two
+     thirds of the chat and scrolls within it, so its private repository's
+     steps and token field stay reachable on a phone. */
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 66%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .attach-app-head {
