@@ -20,10 +20,14 @@ type App struct {
 	Timezone string // an IANA zone, "Asia/Kolkata"
 	Currency string // "INR"
 
-	Auth        Auth
-	Roles       []*Role        // in file order: a person's roles are listed in this order
-	Lookups     map[string]any // constant tables an expression reads as lookups.<name>
-	Collections []*Collection  // in file order
+	Auth    Auth
+	Roles   []*Role        // in file order: a person's roles are listed in this order
+	Lookups map[string]any // constant tables an expression reads as lookups.<name>
+	// LookupKeys are the keys of every map in Lookups in file order, by its
+	// path ("category_keywords", "a.b", "a[0]"): a Go map has none, and
+	// keyword_match's first match wins. Added by the spec agent.
+	LookupKeys  map[string][]string
+	Collections []*Collection // in file order
 	Views       []*View
 	Reports     []*Report
 	Exports     []*Export
@@ -142,6 +146,12 @@ type Field struct {
 	Start  int64
 	// Random digits.
 	Length int
+
+	// Like is, on an input, the collection's field whose definition it
+	// takes (`utr: { field: upi_reference, optional: true }`): Load copies
+	// that field's terms into this one and the input's own keys override
+	// them. Added by the spec agent.
+	Like string
 }
 
 // Value is a literal, or an expression where the file wrote "=…".
@@ -226,6 +236,12 @@ type Flow struct {
 	Refused     string // the default sentence when a step is not possible now
 	Transitions []*Transition
 	OnEnter     map[string][]*Effect // what entering a state does
+	// States are every state the flow names, in the order the file first
+	// names them: the values of its field where the collection declares it
+	// as an enum; otherwise its initial state (a literal, or the quoted
+	// words its expression may answer), each transition's from and to, then
+	// the on_enter states. Worked out by Load. Added by the spec agent.
+	States []string
 }
 
 // Transition is one step of a flow. Its terms are per role where the file
@@ -377,7 +393,7 @@ type Hook struct {
 // Collection is the collection of that name, nil where there is none.
 func (a *App) Collection(name string) *Collection {
 	for _, c := range a.Collections {
-		if c.Name == name {
+		if c != nil && c.Name == name {
 			return c
 		}
 	}
@@ -387,7 +403,7 @@ func (a *App) Collection(name string) *Collection {
 // Role is the role of that name, nil where there is none.
 func (a *App) Role(name string) *Role {
 	for _, r := range a.Roles {
-		if r.Name == name {
+		if r != nil && r.Name == name {
 			return r
 		}
 	}
@@ -397,7 +413,7 @@ func (a *App) Role(name string) *Role {
 // Field is the field of that name, nil where there is none.
 func (c *Collection) Field(name string) *Field {
 	for _, f := range c.Fields {
-		if f.Name == name {
+		if f != nil && f.Name == name {
 			return f
 		}
 	}
@@ -407,7 +423,7 @@ func (c *Collection) Field(name string) *Field {
 // Flow is the flow of that name, nil where there is none.
 func (c *Collection) Flow(name string) *Flow {
 	for _, f := range c.Flows {
-		if f.Name == name {
+		if f != nil && f.Name == name {
 			return f
 		}
 	}
