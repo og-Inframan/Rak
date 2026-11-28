@@ -117,6 +117,11 @@ type Options struct {
 	Staff []string // ADMIN_STAFF parsed: phones (+91…) and emails, lower-cased
 	Clock func() time.Time
 	Log   *slog.Logger
+
+	// Import is SQL Boot runs once, after Migrate and before the seeds
+	// (ENGINE_IMPORT_SQL, while an app moves over): store.Importer says how.
+	// Its store must be one that runs SQL (pg). Added additively.
+	Import *store.Import
 }
 
 // Engine runs one app.
@@ -127,4 +132,6 @@ type Engine struct {
 	Staff []string
 	Clock func() time.Time
 	Log   *slog.Logger
+
+	imp *store.Import // Options.Import (added additively)
 }

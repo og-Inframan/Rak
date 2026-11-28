@@ -21,7 +21,8 @@ var migrateLock = func() int64 {
 	return int64(h.Sum64() >> 1)
 }()
 
-// The engine's own tables.
+// The engine's own tables. A row of migrations with an import_sha256 is
+// an import's record (import.go), not a migration's.
 const engineTables = `
 CREATE TABLE IF NOT EXISTS "engine"."sequences" (
 	"name"  text COLLATE "C" PRIMARY KEY,
@@ -33,7 +34,10 @@ CREATE TABLE IF NOT EXISTS "engine"."migrations" (
 	"app"        text NOT NULL,
 	"statements" text[] NOT NULL,
 	"objects"    jsonb NOT NULL
-)`
+);
+ALTER TABLE "engine"."migrations" ADD COLUMN IF NOT EXISTS "import_sha256" text;
+CREATE UNIQUE INDEX IF NOT EXISTS "migrations_import_sha256" ON "engine"."migrations" ("import_sha256")
+	WHERE "import_sha256" IS NOT NULL`
 
 // Migrate makes and changes the app schema's tables to match the app, in
 // one transaction under an advisory lock. New collections and fields are
@@ -215,7 +219,9 @@ WHERE n.nspname = $1 AND c.relkind = 'i'`, appSchema)
 // an index or a foreign key, by name, each with what it was made from.
 func readRecord(ctx context.Context, tx pgx.Tx) (map[string]string, error) {
 	var objects map[string]string
-	err := tx.QueryRow(ctx, `SELECT "objects" FROM "engine"."migrations" ORDER BY "id" DESC LIMIT 1`).Scan(&objects)
+	// An import's record (Import) is not a migration's.
+	err := tx.QueryRow(ctx, `SELECT "objects" FROM "engine"."migrations" WHERE "import_sha256" IS NULL
+ORDER BY "id" DESC LIMIT 1`).Scan(&objects)
 	if err == pgx.ErrNoRows {
 		return map[string]string{}, nil
 	}
