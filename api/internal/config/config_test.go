@@ -163,6 +163,25 @@ func TestTheMCPServersSettings(t *testing.T) {
 	}
 }
 
+// The MCP server reads the engine service's address where its connection
+// gives it, and refuses one that is not an address; unset, it has none.
+func TestTheMCPServerReadsTheEnginesAddress(t *testing.T) {
+	m := map[string]string{"DATABASE_URL": "postgres://db/rak", "RAK_MCP_TOKEN": strings.Repeat("t", 40)}
+	if c, err := LoadMCP(env(m)); err != nil || c.EngineToolsURL != "" {
+		t.Fatalf("unset: %q %v", c.EngineToolsURL, err)
+	}
+	m["ENGINE_TOOLS_URL"] = "http://engine-v3-00001.rak.svc.cluster.local"
+	if c, err := LoadMCP(env(m)); err != nil || c.EngineToolsURL != m["ENGINE_TOOLS_URL"] {
+		t.Fatalf("the connection: %q %v", c.EngineToolsURL, err)
+	}
+	for _, bad := range []string{"engine:8080", "ftp://engine", "http://", "http://engine?x=1"} {
+		m["ENGINE_TOOLS_URL"] = bad
+		if _, err := LoadMCP(env(m)); err == nil || !strings.Contains(err.Error(), "ENGINE_TOOLS_URL") {
+			t.Errorf("%q was taken: %v", bad, err)
+		}
+	}
+}
+
 // The steps after the first are built in one run only where RAK is set to
 // (docs/plans/builder-loop.md): off unless RAK_STEPS_IN_ONE_RUN says true.
 func TestTheStepsInOneRunAreOffUnlessSet(t *testing.T) {

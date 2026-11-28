@@ -28,6 +28,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/billing"
 	"github.com/og-inframan/rak/api/internal/config"
+	"github.com/og-inframan/rak/api/internal/engine"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/mail"
@@ -382,7 +383,13 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		log.Error("the orchestrator is not running: RAK's GitHub App could not be made", "error", err.Error())
 		return
 	}
-	engine := orchestrator.New(orchestrator.Config{
+	// A new app's server is rak-engine, its image FROM RAK's own engine
+	// service's, read from what that service serves (docs/plans/engine-switch.md).
+	engineImages := engine.NewImages(client, engine.ImageOptions{
+		InfrastructureID: cfg.Inframan.InfrastructureID,
+		Application:      os.Getenv("INFRAMAN_APP_NAME"),
+	})
+	orch := orchestrator.New(orchestrator.Config{
 		InfrastructureID: cfg.Inframan.InfrastructureID,
 		PipelineID:       cfg.Inframan.PipelineID,
 		GitHubAppID:      cfg.Inframan.GitHubAppID,
@@ -397,16 +404,17 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		KnativeReady:     cfg.KnativeReady,
 		PlanSyncEvery:    cfg.PlanSyncEvery,
 		FreeDBInstall:    cfg.FreeDBInstall,
+		EngineImage:      engineImages.Image,
 	}, st, inframan.NewSDK(client), gh)
 
 	// The plan sync keeps every project's repository in its owner's plan's
 	// shape, beside the builds.
-	go runPlanSync(ctx, engine, log)
+	go runPlanSync(ctx, orch, log)
 
 	wait := time.Minute
 	for {
 		started := time.Now()
-		err := runOnce(ctx, engine)
+		err := runOnce(ctx, orch)
 		if ctx.Err() != nil {
 			return
 		}

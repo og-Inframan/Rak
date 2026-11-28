@@ -45,7 +45,7 @@ func TestAGoAppIsGivenAGoServer(t *testing.T) {
 	}
 }
 
-// A project RAK gave a server before it kept which (its backend ''), found
+// A project RAK gave a server before it kept which (its backend ”), found
 // with one, is recorded as Go and given nothing.
 func TestAServerRAKGaveBeforeIsGo(t *testing.T) {
 	e := stepsEnv(t, pagesThenServer, false, true)

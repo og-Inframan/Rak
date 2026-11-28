@@ -69,6 +69,11 @@ type Config struct {
 	// MCPToken is the bearer token the agent gateway adds to the planner's
 	// calls of RAK's MCP server (RAK_MCP_TOKEN).
 	MCPToken string
+	// EngineToolsURL is RAK's engine service's address (ENGINE_TOOLS_URL,
+	// its connection; docs/plans/engine-switch.md), whose tools an engine
+	// app's builders call through the MCP server's rak_check_app_yaml and
+	// rak_engine_client. Unset, those tools are listed to no one.
+	EngineToolsURL string
 	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS,
 	// 5).
 	MaxProjects int
@@ -368,6 +373,13 @@ func LoadMCP(getenv Getenv) (Config, error) {
 		r.fail("RAK_MCP_TOKEN is not set: it is the token the agent gateway adds to the planner's calls, and without it anyone could call the server")
 	case len(c.MCPToken) < MinSecretLen:
 		r.fail(fmt.Sprintf("RAK_MCP_TOKEN is %d characters; it must be %d at least", len(c.MCPToken), MinSecretLen))
+	}
+	if raw := strings.TrimSpace(getenv("ENGINE_TOOLS_URL")); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+			r.fail(fmt.Sprintf("ENGINE_TOOLS_URL is %q: it must be the engine service's address, http or https with a host", raw))
+		}
+		c.EngineToolsURL = raw
 	}
 	if len(r.problems) > 0 {
 		return Config{}, r.problems

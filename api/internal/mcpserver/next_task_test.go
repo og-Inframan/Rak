@@ -29,7 +29,7 @@ type builderFixture struct {
 	done    chan struct{}
 }
 
-func newBuilderFixture(t *testing.T) *builderFixture {
+func newBuilderFixture(t *testing.T, opts ...func(*Options)) *builderFixture {
 	t.Helper()
 	f := &builderFixture{now: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC), done: make(chan struct{})}
 	st := storefake.New(nil)
@@ -52,7 +52,7 @@ func newBuilderFixture(t *testing.T) *builderFixture {
 		t.Fatal(err)
 	}
 	f.spec = sp
-	srv := httptest.NewServer(NewWith(st, token, Options{
+	o := Options{
 		TaskWait: 4 * time.Minute, TaskPoll: 2 * time.Second, RunWait: 30 * time.Second, Done: f.done,
 		Now: func() time.Time {
 			f.mu.Lock()
@@ -75,7 +75,11 @@ func newBuilderFixture(t *testing.T) *builderFixture {
 			}
 			return ctx.Err()
 		},
-	}))
+	}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	srv := httptest.NewServer(NewWith(st, token, o))
 	t.Cleanup(srv.Close)
 	f.fixture = &fixture{st: st, srv: srv, project: p, conv: ""}
 	return f
