@@ -1,6 +1,10 @@
 package core
 
 import (
+	"context"
+	"encoding/csv"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,5 +98,116 @@ func TestExportRange(t *testing.T) {
 		if from.Location() != zone || from.Hour() != 0 {
 			t.Errorf("%v: from %v is not the start of a day in Kolkata", c.from, from)
 		}
+	}
+}
+
+// ── the orders export ─────────────────────────────────────────────────────
+
+func csvLines(t *testing.T, x Export) [][]string {
+	t.Helper()
+	body := string(x.Body)
+	if !strings.HasPrefix(body, "\xef\xbb\xbf") {
+		t.Errorf("the export has no BOM")
+	}
+	if strings.Contains(strings.ReplaceAll(body, "\r\n", ""), "\n") {
+		t.Errorf("a line ends with a bare newline")
+	}
+	recs, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(body, "\xef\xbb\xbf"))).ReadAll()
+	if err != nil {
+		t.Fatalf("the export is not a CSV: %v", err)
+	}
+	return recs
+}
+
+func TestOrdersExport(t *testing.T) {
+	w := newReadsWorld(t)
+	ctx := context.Background()
+	day := Record{"from": "2026-11-28", "to": "2026-11-28"}
+	x, err := w.e.Export(ctx, w.owner, "orders", day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.File != "orders-2026-11-28-to-2026-11-28.csv" || !strings.HasPrefix(x.ContentType, "text/csv") {
+		t.Errorf("file %q, type %q", x.File, x.ContentType)
+	}
+	if w.n.find > 3 || w.n.get+w.n.getBy > 0 {
+		t.Errorf("%d finds and %d gets; want the orders, their items and their shops read once each", w.n.find, w.n.get+w.n.getBy)
+	}
+	lines := csvLines(t, x)
+	if len(lines) != 6 {
+		t.Fatalf("%d lines, want a header and today's 5 orders (the cancelled one too): %q", len(lines), lines)
+	}
+	if lines[0][0] != "Order ID" || lines[0][17] != "Cancel reason" || len(lines[0]) != 18 {
+		t.Errorf("header %q", lines[0])
+	}
+	// by when they were placed: 00:30, Gupta's 08:00, 09:00, 10:00, 11:00
+	var times []string
+	for _, l := range lines[1:] {
+		times = append(times, l[1]+" "+l[2])
+	}
+	if !reflect.DeepEqual(times, []string{"2026-11-28 00:30", "2026-11-28 08:00", "2026-11-28 09:00", "2026-11-28 10:00", "2026-11-28 11:00"}) {
+		t.Errorf("dates and times in Kolkata, in order: %v", times)
+	}
+	o1 := lines[3]
+	want := []string{"AD-1001", "2026-11-28", "09:00", "Tanya Agency", "Ramesh", "+919811111111", "pickup", "", "5 x Bisleri Water (1 L)",
+		"100.00", "0.00", "100.00", "cod", "cod_due", "", "delivered", "", ""}
+	if !reflect.DeepEqual(o1, want) {
+		t.Errorf("an order's line:\n got %q\nwant %q", o1, want)
+	}
+	if got := lines[4][8]; got != "1 x Sprite (750 ml); 1 x Toffee (1)" {
+		t.Errorf("two items: %q", got)
+	}
+	if got := lines[4][4]; got != `'=HYPERLINK("http://x","y")` {
+		t.Errorf("a name a spreadsheet would run is written as text: %q", got)
+	}
+	if lines[2][3] != "Gupta Kirana" {
+		t.Errorf("Gupta's order names its shop: %q", lines[2])
+	}
+
+	for _, c := range []struct {
+		who  string
+		me   Me
+		in   Record
+		rows int
+	}{
+		{"Tanya's shopkeeper", w.keeper, day, 4},
+		{"Tanya's shopkeeper asking for Gupta's", w.keeper, Record{"from": "2026-11-28", "to": "2026-11-28", "shop": w.gupta}, 4},
+		{"the owner, of Gupta", w.owner, Record{"from": "2026-11-28", "to": "2026-11-28", "shop": w.gupta}, 1},
+		{"the owner, this month", w.owner, Record{"from": "2026-11-01", "to": "2026-11-30"}, 7},
+		{"the owner, a day with none", w.owner, Record{"from": "2026-11-29", "to": "2026-11-29"}, 0},
+	} {
+		x, err := w.e.Export(ctx, c.me, "orders", c.in)
+		if err != nil {
+			t.Errorf("%s: %v", c.who, err)
+			continue
+		}
+		if n := len(csvLines(t, x)) - 1; n != c.rows {
+			t.Errorf("%s: %d orders, want %d", c.who, n, c.rows)
+		}
+	}
+}
+
+func TestOrdersExportRefusals(t *testing.T) {
+	w := newReadsWorld(t)
+	ctx := context.Background()
+	_, err := w.e.Export(ctx, w.owner, "orders", Record{"from": "2026-11-28", "to": "2020-01-01"})
+	if r := readsRefusal(err); r == nil || r.Status != 400 || r.Message != "Choose a from and a to date, the first not after the second." {
+		t.Errorf("a range backwards: %v", err)
+	}
+	_, err = w.e.Export(ctx, w.owner, "orders", Record{"from": "2020-01-01", "to": "2026-11-28"})
+	if r := readsRefusal(err); r == nil || r.Status != 400 {
+		t.Errorf("a range of years: %v", err)
+	}
+	_, err = w.e.Export(ctx, w.owner, "orders", nil)
+	if r := readsRefusal(err); r == nil || r.Status != 400 {
+		t.Errorf("no range: %v", err)
+	}
+	_, err = w.e.Export(ctx, w.customer, "orders", Record{"from": "2026-11-28", "to": "2026-11-28"})
+	if r := readsRefusal(err); r == nil || r.Status != 403 {
+		t.Errorf("a customer exports nothing: %v", err)
+	}
+	_, err = w.e.Export(ctx, w.owner, "nothing", nil)
+	if r := readsRefusal(err); r == nil || r.Status != 404 {
+		t.Errorf("an unknown export: %v", err)
 	}
 }

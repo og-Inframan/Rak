@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"fmt"
 	"reflect"
 	"sort"
 	"testing"
@@ -102,5 +104,109 @@ func TestWhatADashboardReads(t *testing.T) {
 	}
 	if got := reportInputs(rp); !reflect.DeepEqual(got, []string{"shop"}) {
 		t.Errorf("inputs %v", got)
+	}
+}
+
+// ── the dashboard ─────────────────────────────────────────────────────────
+
+func dashboardNumbers(r Record) [5]float64 {
+	var out [5]float64
+	for i, k := range []string{"today_orders", "today_sales", "cod_to_collect", "upi_received", "new_orders"} {
+		switch v := r[k].(type) {
+		case int64:
+			out[i] = float64(v)
+		case float64:
+			out[i] = v
+		case int:
+			out[i] = float64(v)
+		default:
+			out[i] = -1
+		}
+	}
+	return out
+}
+
+func listNames(r Record, list, key string) []string {
+	var out []string
+	for _, x := range r[list].([]Record) {
+		out = append(out, fmt.Sprint(x[key]))
+	}
+	return out
+}
+
+func TestDashboard(t *testing.T) {
+	w := newReadsWorld(t)
+	ctx := context.Background()
+	for _, c := range []struct {
+		who   string
+		me    Me
+		in    Record
+		want  [5]float64
+		low   []string
+		shops bool
+	}{
+		// today in Kolkata: Tanya's 09:00 delivered 100, 00:30 pending cod 60, 10:00 upi paid 45,
+		// 11:00 cancelled; Gupta's 08:00 delivered 200. Yesterday's 23:30 pending is new, not today's.
+		{"the owner", w.owner, nil, [5]float64{4, 300, 60, 45, 2}, []string{"Amul Kool Kesar", "Aashirvaad Atta"}, true},
+		{"the owner, of Tanya", w.owner, Record{"shop": w.tanya}, [5]float64{3, 100, 60, 45, 2}, []string{"Amul Kool Kesar"}, true},
+		{"the owner, of Gupta", w.owner, Record{"shop": w.gupta}, [5]float64{1, 200, 0, 0, 0}, []string{"Aashirvaad Atta"}, true},
+		{"the owner, ?shop= empty", w.owner, Record{"shop": ""}, [5]float64{4, 300, 60, 45, 2}, []string{"Amul Kool Kesar", "Aashirvaad Atta"}, true},
+		{"Tanya's shopkeeper", w.keeper, nil, [5]float64{3, 100, 60, 45, 2}, []string{"Amul Kool Kesar"}, false},
+		{"Tanya's shopkeeper asking for Gupta's", w.keeper, Record{"shop": w.gupta}, [5]float64{3, 100, 60, 45, 2}, []string{"Amul Kool Kesar"}, false},
+		{"Gupta's shopkeeper", w.keeperGupta, nil, [5]float64{1, 200, 0, 0, 0}, []string{"Aashirvaad Atta"}, false},
+	} {
+		w.n.reset()
+		got, err := w.e.Report(ctx, c.me, "dashboard", c.in)
+		if err != nil {
+			t.Errorf("%s: %v", c.who, err)
+			continue
+		}
+		if n := dashboardNumbers(got); n != c.want {
+			t.Errorf("%s: today's orders, sales, cod to collect, upi received, new orders %v, want %v", c.who, n, c.want)
+		}
+		if low := listNames(got, "low_stock", "name"); !reflect.DeepEqual(low, c.low) {
+			t.Errorf("%s: low stock %v, want %v", c.who, low, c.low)
+		}
+		shops := got["shops"].([]Record)
+		if !c.shops && len(shops) != 0 {
+			t.Errorf("%s is given the owner's list of shops: %v", c.who, shops)
+		}
+		if w.n.find > 4 || w.n.get+w.n.getBy > 0 {
+			t.Errorf("%s: %d finds and %d gets; want each collection read once (orders, products, shops, the products' shops) and nothing per row",
+				c.who, w.n.find, w.n.get+w.n.getBy)
+		}
+	}
+
+	got, err := w.e.Report(ctx, w.owner, "dashboard", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if low := listNames(got, "low_stock", "shop"); !reflect.DeepEqual(low, []string{"Tanya Agency", "Gupta Kirana"}) {
+		t.Errorf("a low stock line names its shop: %v", low)
+	}
+	var shops []string
+	for _, s := range got["shops"].([]Record) {
+		shops = append(shops, fmt.Sprintf("%v: %v %v, %v %v", s["name"], s["today_orders"], s["today_sales"], s["month_orders"], s["month_sales"]))
+	}
+	want := []string{"Gupta Kirana: 1 200, 1 200", "Tanya Agency: 3 100, 5 150"}
+	if !reflect.DeepEqual(shops, want) {
+		t.Errorf("the owner's shops, today's and this month's: %v, want %v", shops, want)
+	}
+	if s := got["shops"].([]Record); len(s) == 2 && s[0]["shop_id"] != w.gupta {
+		t.Errorf("a shop's shop_id is its id: %v", s[0])
+	}
+}
+
+func TestDashboardRefusals(t *testing.T) {
+	w := newReadsWorld(t)
+	ctx := context.Background()
+	if _, err := w.e.Report(ctx, w.customer, "dashboard", nil); readsRefusal(err) == nil || readsRefusal(err).Status != 403 {
+		t.Errorf("a customer has no dashboard: %v", err)
+	}
+	if _, err := w.e.Report(ctx, w.anyone, "dashboard", nil); readsRefusal(err) == nil || readsRefusal(err).Status != 403 {
+		t.Errorf("nor does anyone: %v", err)
+	}
+	if _, err := w.e.Report(ctx, w.owner, "nothing", nil); readsRefusal(err) == nil || readsRefusal(err).Status != 404 {
+		t.Errorf("an unknown report: %v", err)
 	}
 }
