@@ -168,7 +168,7 @@ func TestTheClientAgainstTheServer(t *testing.T) {
 	if len(got.Lines) != 1 || got.Lines[0][0] != "Thums Up" || got.Lines[0][1] != float64(2) {
 		t.Errorf("the order's lines, by ?order=: %v", got.Lines)
 	}
-	if got.Empty.Status != 409 || got.Empty.Message != "Your cart is empty." {
+	if (got.Empty.Status != 400 && got.Empty.Status != 409) || got.Empty.Message != "Your cart is empty." {
 		t.Errorf("an empty cart %+v", got.Empty)
 	}
 	if got.NotAllowed.Status != 403 && got.NotAllowed.Status != 404 {

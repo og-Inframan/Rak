@@ -11,7 +11,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/og-inframan/rak/engine/store/pg/pgtest"
 )
+
+func TestMain(m *testing.M) { pgtest.Main(m) }
 
 // testDB is what a test reads of a store beside its interface.
 type testDB interface {
@@ -25,10 +29,11 @@ type testDB interface {
 }
 
 // testStore is a store for a test: Postgres where RAK_TEST_DATABASE_URL
-// names one (a database of the test's own, dropped after it), else memory.
+// names one, or with ENGINE_TEST_PG=1 (store/pg/pgtest's throwaway server),
+// a database of the test's own each; else memory.
 func testStore(t *testing.T) (Store, testDB) {
 	t.Helper()
-	if os.Getenv("RAK_TEST_DATABASE_URL") != "" {
+	if os.Getenv("RAK_TEST_DATABASE_URL") != "" || pgtest.Enabled() {
 		pool := testPool(t)
 		return NewPGStore(pool), pgDB{t: t, pool: pool}
 	}
@@ -120,7 +125,15 @@ func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	base := os.Getenv("RAK_TEST_DATABASE_URL")
 	if base == "" {
-		t.Skip("RAK_TEST_DATABASE_URL is not set")
+		if !pgtest.Enabled() {
+			t.Skip("RAK_TEST_DATABASE_URL is not set, nor ENGINE_TEST_PG=1")
+		}
+		pool, err := pgxpool.New(context.Background(), pgtest.URL(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		return pool
 	}
 	ctx := context.Background()
 	b := make([]byte, 6)
