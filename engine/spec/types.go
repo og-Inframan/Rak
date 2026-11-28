@@ -393,7 +393,7 @@ type Hook struct {
 // Collection is the collection of that name, nil where there is none.
 func (a *App) Collection(name string) *Collection {
 	for _, c := range a.Collections {
-		if c.Name == name {
+		if c != nil && c.Name == name {
 			return c
 		}
 	}
@@ -403,7 +403,7 @@ func (a *App) Collection(name string) *Collection {
 // Role is the role of that name, nil where there is none.
 func (a *App) Role(name string) *Role {
 	for _, r := range a.Roles {
-		if r.Name == name {
+		if r != nil && r.Name == name {
 			return r
 		}
 	}
@@ -413,7 +413,7 @@ func (a *App) Role(name string) *Role {
 // Field is the field of that name, nil where there is none.
 func (c *Collection) Field(name string) *Field {
 	for _, f := range c.Fields {
-		if f.Name == name {
+		if f != nil && f.Name == name {
 			return f
 		}
 	}
@@ -423,7 +423,7 @@ func (c *Collection) Field(name string) *Field {
 // Flow is the flow of that name, nil where there is none.
 func (c *Collection) Flow(name string) *Flow {
 	for _, f := range c.Flows {
-		if f.Name == name {
+		if f != nil && f.Name == name {
 			return f
 		}
 	}

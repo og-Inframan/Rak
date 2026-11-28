@@ -621,7 +621,7 @@ func decodeCursor(s string) (int, error) {
 
 // orderOf is an order's keys as the store reads them ("-created_at"). Ids
 // are uuids, so an order by id is creation order: id is read as
-// created_at, then id.
+// created_at, then id. No keys is creation order.
 func (e *Engine) orderOf(c *spec.Collection, keys []string) ([]store.Order, error) {
 	var out []store.Order
 	for _, k := range keys {
@@ -638,6 +638,9 @@ func (e *Engine) orderOf(c *spec.Collection, keys []string) ([]store.Order, erro
 			out = append(out, store.Order{Field: "created_at", Desc: desc})
 		}
 		out = append(out, store.Order{Field: name, Desc: desc})
+	}
+	if len(out) == 0 {
+		out = []store.Order{{Field: "created_at"}, {Field: "id"}}
 	}
 	return out, nil
 }

@@ -157,8 +157,8 @@ func (e *Engine) Refused(err error) error {
 
 // Order is a list's order keys ("-created_at", "position") as the store
 // reads them. An order by id is creation order (ids are uuids): it reads
-// as created_at, then id. A key that is no column is an error. (Added for
-// the reads agent; additive.)
+// as created_at, then id; no keys is creation order. A key that is no
+// column is an error. (Added for the reads agent; additive.)
 func (e *Engine) Order(coll *spec.Collection, keys []string) ([]store.Order, error) {
 	return e.orderOf(coll, keys)
 }
