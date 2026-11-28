@@ -388,6 +388,10 @@ func TestValidateRefuses(t *testing.T) {
 			"auth.admin_pin", "names the environment variable"},
 		{"app name", [][2]string{{"app: apni-dukaan", "app: Apni Dukaan"}},
 			"app", "is not an app name"},
+		{"a timestamp's default that is no time", [][2]string{{`at: { type: timestamp, default: "=now" }`, `at: { type: timestamp, default: now }`}},
+			"collections.order_events.fields.at.default", `'now' is not a time: for the moment the row is made write "=now"`},
+		{"a timestamp set to no time", [][2]string{{`set: { whatsapp_bill_sent_at: "=now" }`, `set: { whatsapp_bill_sent_at: today }`}},
+			"collections.orders.actions.bill_sent.set.whatsapp_bill_sent_at", `'today' is not a time`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

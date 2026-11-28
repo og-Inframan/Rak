@@ -1135,8 +1135,23 @@ func literalProblem(f *Field, val any) string {
 		if s, ok := val.(string); !ok || !timeOfDayRE.MatchString(s) {
 			return fmt.Sprintf("%v is not a time of day: write hours and minutes in quotes, like \"07:00\".", val)
 		}
+	case TypeTimestamp:
+		if s, ok := val.(string); ok && !isTimestamp(s) {
+			return fmt.Sprintf("%s is not a time: for the moment the row is made write \"=now\" (an expression), or a time like \"2026-01-31T10:00:00+05:30\".", quote(s))
+		}
 	}
 	return ""
+}
+
+// isTimestamp says s is a time as a request may send one (core reads
+// these layouts).
+func isTimestamp(s string) bool {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
+		if _, err := time.Parse(layout, strings.TrimSpace(s)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func quoted(ws []string) []string {
