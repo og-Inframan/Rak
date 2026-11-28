@@ -1,0 +1,464 @@
+# Apni Dukaan (Sidhpura) — its whole backend as one app.yaml (rak-engine v0).
+#
+# Written from Rakthesoftwarebuilder/apni-dukaan-sidhpura-s-bpx7z at 60c7c19
+# (backend/: 44 routes, 12 tables, one background job). Every route and rule
+# of that code is here; docs/plans/rak-engine.md maps each one.
+#
+# Conventions:
+#   - Expressions are CEL. `me` is the signed-in person, `me.scope.shop` a
+#     shopkeeper's shop, `now` the time in the app's time zone, `input` what a
+#     transition or action was sent, `record` the row (its fields are also in
+#     scope by name).
+#   - A rule's message is what the customer or seller reads, as the Go code
+#     says it today.
+#   - Access: `anyone` (no sign-in), a role, or a role with a row filter.
+#   - In `set`, `default` and `initial` a value is a literal unless it starts
+#     with `=`, which makes it an expression: `cancelled_by: shop` is the word
+#     shop, `cancel_reason: "=input.reason"` the reason sent. Conditions
+#     (`check`, `when`, `where`, `computed`, totals, report values) are always
+#     expressions. A message may hold `{expression}`.
+
+app: apni-dukaan
+timezone: Asia/Kolkata
+currency: INR
+
+# ── Who is who ───────────────────────────────────────────────────────────────
+auth:
+  sign_in: [phone_otp, google]        # RAK Kit: /api/auth/*
+  admin_pin: ADMIN_PIN                 # optional: a PIN opens /admin as owner
+
+roles:
+  owner:
+    from: staff                        # ADMIN_STAFF: the phones/emails the owner set
+  shopkeeper:
+    from: shopkeepers                  # a shopkeepers row whose phone or email is me's
+    match: [phone, email]
+    scope: { shop: shop }              # me.scope.shop
+  customer:
+    from: signed_in                    # anyone signed in
+    profile: customers                 # their customers row, made at first sign-in
+
+lookups:
+  # adminrules.go: the first category with a keyword in the name wins.
+  category_keywords:
+    beverages: [cold drink, coke, cola, pepsi, thums up, sprite, limca, fanta, maaza, frooti, slice, juice, real, water, bisleri, soda, red bull, sting, chai, tea, coffee, lassi, sharbat]
+    groceries-staples: [atta, aata, rice, chawal, dal, daal, besan, maida, suji, sugar, cheeni, namak, salt, tel, oil, ghee, masala, haldi, jeera, poha, rajma, chana]
+    dairy-bakery: [milk, doodh, dahi, curd, paneer, butter, makhan, cheese, bread, pav, bun, rusk, cake, egg, anda]
+    snacks-biscuits: [biscuit, parle, good day, marie, namkeen, bhujia, kurkure, lays, chips, chocolate, toffee, maggi, noodles]
+    personal-care: [soap, sabun, shampoo, toothpaste, colgate, brush, cream, face wash, hair oil, razor, pad, deo, powder]
+    household-essentials: [surf, detergent, vim, harpic, lizol, phenyl, jhadu, agarbatti, machis, candle, all out, good knight, bulb, battery]
+    fruits-vegetables: [aloo, pyaz, tamatar, potato, onion, tomato, sabzi, bhindi, lauki, mirchi, adrak, lahsun, nimbu, kela, seb, aam, apple, banana]
+
+# ── Data ─────────────────────────────────────────────────────────────────────
+collections:
+
+  categories:
+    key: slug
+    fields:
+      slug: { type: slug }
+      name: { type: text, max: 60 }
+      short: { type: text, max: 30 }
+      name_hindi: { type: text, max: 60 }
+      short_hindi: { type: text, max: 30 }
+      position: { type: int }
+    order: position
+    access: { list: anyone, get: anyone }
+    seed:
+      columns: [slug, name, short, name_hindi, short_hindi, position]
+      rows:
+        - [beverages, Beverages, Beverages, पेय पदार्थ, पेय, 1]
+        - [groceries-staples, Groceries & Staples, Groceries, किराना और राशन, किराना, 2]
+        - [dairy-bakery, Dairy & Bakery, Dairy & Bakery, डेयरी और बेकरी, डेयरी, 3]
+        - [snacks-biscuits, Snacks & Biscuits, Snacks, नमकीन और बिस्कुट, नमकीन, 4]
+        - [personal-care, Personal Care, Personal Care, पर्सनल केयर, पर्सनल केयर, 5]
+        - [household-essentials, Household Essentials, Household, घरेलू सामान, घरेलू, 6]
+        - [fruits-vegetables, Fruits & Vegetables, Fruits & Veg, फल और सब्ज़ियाँ, फल-सब्ज़ी, 7]
+        - [other, Other, Other, अन्य, अन्य, 8]
+
+  shops:
+    fields:
+      slug: { type: slug, from: name, unique: true }      # "tanya-agency", "-2" on a clash
+      name: { type: text, required: "Enter the shop's name.", max: 80 }
+      photo: { type: photo }
+      description: { type: text, max: 300 }
+      address: { type: text, required: "Enter the shop's address.", max: 200 }
+      area: { type: text, required: "Enter the shop's area.", max: 100 }
+      phone: { type: phone, country: IN, message: "Enter a 10-digit mobile number for the phone and WhatsApp." }
+      whatsapp: { type: phone, country: IN, message: "Enter a 10-digit mobile number for the phone and WhatsApp." }
+      upi_id: { type: upi_id, message: "That UPI ID does not look right. It is like name@bank." }
+      opens_at: { type: time_of_day, default: "07:00", message: "Enter the opening and closing time as hours and minutes, like 07:00." }
+      closes_at: { type: time_of_day, default: "22:00", message: "Enter the opening and closing time as hours and minutes, like 07:00." }
+      is_open: { type: bool, default: true }
+      pickup_available: { type: bool, default: true }
+      delivery_available: { type: bool, default: true }
+    computed:
+      open_now: "is_open && now.time >= opens_at && now.time < closes_at"
+    rules:
+      - check: "pickup_available || delivery_available"
+        message: "Keep at least one of pickup and delivery on."
+    access:
+      list: anyone
+      get: anyone
+      create: owner
+      update:
+        owner: all
+        shopkeeper:                    # the shop's other fields keep their values
+          where: "id == me.scope.shop"
+          fields: [photo, phone, whatsapp, upi_id, opens_at, closes_at, is_open, pickup_available, delivery_available]
+      delete: nobody
+    seed:
+      - { name: Tanya Agency, description: "Cold drinks, juice, paani aur energy drinks — hamesha thande.",
+          address: "Sidhpura — Main Bazaar, Kasganj 207246", area: "Sidhpura — Main Bazaar" }
+
+  shopkeepers:
+    fields:
+      shop: { type: ref, to: shops, on_delete: cascade }
+      name: { type: text, required: "Enter the shopkeeper's name.", max: 80 }
+      phone: { type: phone, country: IN, required: "Enter the shopkeeper's 10-digit mobile number.",
+               unique: "That mobile number is already a shopkeeper." }
+      email: { type: email, lower: true, message: "That Google email does not look right." }
+    access: { list: owner, get: owner, create: owner, delete: owner }
+
+  products:
+    fields:
+      shop: { type: ref, to: shops, on_delete: cascade }
+      name: { type: text, required: "Enter the product's name.", max: 80 }
+      name_hindi: { type: text, max: 80 }
+      category: { type: ref, to: categories, message: "Choose one of the categories.",
+                  default: "=keyword_match(name, lookups.category_keywords, 'other')" }
+      unit: { type: text, required: "Enter the unit, like 750 ml or 1 kg.", max: 30 }
+      price: { type: money, min_exclusive: 0, max: 100000, message: "Enter a price above ₹0." }
+      mrp: { type: money, optional: true }
+      stock_count: { type: int, min: 0, max: 100000, default: 0, message: "Stock must be 0 or more." }
+      is_active: { type: bool, default: true }
+      photo: { type: photo }
+      featured: { type: bool, default: false }
+    computed:
+      pack: "category == 'beverages' ? 'bottle' : 'carton'"
+    rules:
+      - check: "mrp == null || mrp >= price"
+        message: "The MRP cannot be less than the price."
+    access:
+      list:
+        anyone: { where: is_active }
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+      get: { anyone: { where: is_active } }
+      create:
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+      update:
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+      delete:
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+    actions:
+      # The list's quick change: stock moved by a step, never below 0.
+      adjust_stock:
+        by: [owner, shopkeeper]
+        input: { delta: { type: int, min: -100000, max: 100000 } }
+        set: { stock_count: "=max(0, stock_count + input.delta)" }
+    seed:                                                # Tanya Agency's 12 drinks
+      columns: [shop, name, name_hindi, category, unit, price, mrp, stock_count, featured]
+      rows:
+        - [tanya-agency, Thums Up, थम्स अप, beverages, 750 ml, 40, 40, 48, true]
+        - [tanya-agency, Coca-Cola, कोका-कोला, beverages, 750 ml, 40, 40, 36, false]
+        - [tanya-agency, Sprite, स्प्राइट, beverages, 750 ml, 40, 40, 36, true]
+        - [tanya-agency, Limca, लिम्का, beverages, 750 ml, 40, 40, 24, false]
+        - [tanya-agency, Pepsi, पेप्सी, beverages, 2.25 L, 95, 100, 12, false]
+        - [tanya-agency, Maaza Mango, माज़ा मैंगो, beverages, 600 ml, 40, 42, 30, true]
+        - [tanya-agency, Frooti, फ्रूटी, beverages, 600 ml, 38, 40, 30, false]
+        - [tanya-agency, Real Mixed Fruit Juice, रियल मिक्स्ड फ्रूट जूस, beverages, 1 L, 115, 125, 10, true]
+        - [tanya-agency, Bisleri Water, बिसलेरी पानी, beverages, 1 L, 20, 20, 60, true]
+        - [tanya-agency, Sting Energy, स्टिंग एनर्जी, beverages, 250 ml, 20, 20, 40, true]
+        - [tanya-agency, Red Bull, रेड बुल, beverages, 250 ml, 120, 125, 8, false]
+        - [tanya-agency, Amul Kool Kesar, अमूल कूल केसर, beverages, 180 ml, 25, 25, 0, true]
+
+  delivery_areas:
+    fields:
+      name: { type: text, required: "Enter the area's name.", max: 80, unique: true }
+      kind: { type: enum, values: [town, village], message: "Choose town or village." }
+      position: { type: int, default: 0 }
+    order: [position, id]
+    access: { list: anyone, get: anyone, create: owner, delete: owner }
+    seed:
+      - { name: Sidhpura (town), kind: town, position: 1 }
+      - { name: Sidhpura — Main Bazaar, kind: town, position: 2 }
+      - { name: Sidhpura — Station Road, kind: town, position: 3 }
+      - { name: Nearby village (type name), kind: village, position: 4 }
+
+  # One row: the owner's contact details, read by the footer and Contact page.
+  business:
+    singleton: true
+    fields:
+      phone: { type: phone, country: IN, message: "Enter a 10-digit mobile number for the phone and WhatsApp." }
+      whatsapp: { type: phone, country: IN, message: "Enter a 10-digit mobile number for the phone and WhatsApp." }
+      email: { type: email, message: "That email does not look right." }
+      address: { type: text, max: 300 }
+    access: { get: anyone, update: owner }
+    seed: { phone: "+918171516616", whatsapp: "+918171516616" }
+
+  customers:
+    profile_of: users                    # made at first sign-in from the sign-in's name, phone, email
+    fields:
+      name: { type: text, required: "Please tell us your name.", max: 80 }
+      phone: { type: phone, country: IN, message: "Enter a 10-digit Indian mobile number." }
+      email: { type: email, readonly: true }
+      language: { type: enum, values: [hinglish, hindi], default: hinglish, message: "Choose Hinglish or Hindi." }
+    access:
+      get: { customer: { where: "id == me.profile" } }
+      update: { customer: { where: "id == me.profile", fields: [name, phone, language] } }
+
+  addresses:
+    owner: { field: customer, is: me.profile }   # rows are the signed-in customer's own
+    fields:
+      customer: { type: ref, to: customers, on_delete: cascade }
+      label: { type: enum, values: [Home, Work, Other], message: "Choose Home, Work or Other as the label." }
+      custom_label: { type: text, max: 30, keep_when: "label == 'Other'" }
+      house_street: { type: text, required: "Please enter the house or street.", max: 200 }
+      area: { type: ref, to: delivery_areas, by: name, message: "Choose an area from the list." }
+      village: { type: text, max: 60 }
+      landmark: { type: text, max: 120 }
+      pincode: { type: text, pattern: '^\d{6}$', default: "207246", message: "The pincode must be 6 digits." }
+      is_default: { type: bool, one_per_owner: true }    # first is default; the oldest takes over when the default goes
+    rules:
+      - check: "area.kind != 'village' || village != ''"
+        message: "Please type the name of your village."
+    limits:
+      per_owner: { max: 10, message: "You can save up to 10 addresses. Delete one first." }
+    access: { list: customer, get: customer, create: customer, update: customer, delete: customer }
+
+  wishlist:
+    owner: { field: customer, is: me.profile }
+    key: [customer, product]
+    fields:
+      customer: { type: ref, to: customers, on_delete: cascade }
+      product: { type: ref, to: products, on_delete: cascade, message: "That product was not found." }
+    access: { list: customer, create: customer, delete: customer }
+
+  orders:
+    fields:
+      order_code: { type: sequence, prefix: "AD-", start: 1001 }
+      customer: { type: ref, to: customers }
+      shop: { type: ref, to: shops, by: slug, message: "We could not find that shop." }
+      customer_name: { type: text, required: "Please tell us your name.", max: 80 }
+      customer_phone: { type: phone, country: IN, required: "Enter a 10-digit Indian mobile number." }
+      fulfilment: { type: enum, values: [delivery, pickup], message: "Choose delivery or pickup." }
+      address: { type: ref, to: addresses, owned: true, optional: true, message: "Choose one of your saved addresses." }
+      address_text: { type: text, snapshot: "join([address.house_street, address.landmark, address.village != '' ? address.village : address.area.name, address.pincode], ', ')" }
+      note: { type: text, max: 200, message: "The note is too long (200 letters at most)." }
+      payment_method: { type: enum, values: [cod, upi], message: "Choose how you will pay." }
+      upi_reference: { type: text, pattern: '^[A-Z0-9]{6,30}$', normalize: [upper, no_spaces],
+                       message: "The UTR is 6 to 30 letters and digits. Leave it empty if you do not have it." }
+      cancelled_by: { type: enum, values: ["", customer, shop, system], default: "" }
+      cancel_reason: { type: text, max: 200 }
+      promise_min: { type: int }
+      promise_max: { type: int }
+      delivery_otp: { type: random_digits, length: 4 }
+      whatsapp_bill_sent_at: { type: timestamp, optional: true }
+    timestamps: true                     # created_at, updated_at
+
+    # Placing an order is the built-in checkout: a cart of one shop's products.
+    checkout:
+      by: customer
+      lines:
+        into: order_items
+        product: products
+        merge_same: true                 # the same product twice is one line
+        max_qty: 99
+        snapshot: [name, unit, price]
+        same_shop: shop                  # every product of the order's shop, and active
+        unavailable: "An item in your cart is no longer available. Please check your cart."
+      stock:
+        field: products.stock_count      # checked and locked (in product order), taken when placed,
+        short: "Sorry, {list}. Please update your cart."    # given back when cancelled
+        short_item: "{qty_left == 0 ? name + ' is out of stock' : 'only ' + qty_left + ' of ' + name + ' left'}"
+      require:
+        - check: "items.size() > 0"
+          message: "Your cart is empty."
+        - check: "shop.open_now"
+          message: "{shop.name} is closed right now. Orders open again at {shop.opens_at}."
+        - check: "fulfilment != 'pickup' || shop.pickup_available"
+          message: "This shop does not offer pickup."
+        - check: "fulfilment != 'delivery' || shop.delivery_available"
+          message: "This shop does not offer delivery."
+        - check: "fulfilment != 'delivery' || address != null"
+          message: "Choose a delivery address."
+        - check: "payment_method != 'upi' || shop.upi_id != ''"
+          message: "This shop does not take UPI yet. Choose Cash on Delivery."
+      totals:
+        items_total: "sum(lines, price * qty)"
+        delivery_fee: "fulfilment == 'pickup' || items_total >= 100 ? 0 : 20"
+        grand_total: "items_total + delivery_fee"
+      set:
+        promise_min: "=fulfilment == 'pickup' ? 10 : (address.area.kind == 'village' ? 30 : 15)"
+        promise_max: "=fulfilment == 'pickup' ? 15 : (address.area.kind == 'village' ? 45 : 20)"
+      answer: [order_code]
+
+    flows:
+      status:
+        initial: pending
+        history: order_events              # one row a step: (order, status, at)
+        transitions:
+          confirm:  { from: pending, to: confirmed, by: [owner, shopkeeper] }
+          pack:     { from: confirmed, to: packed, by: [owner, shopkeeper] }
+          dispatch: { from: packed, to: out_for_delivery, by: [owner, shopkeeper], when: "fulfilment == 'delivery'" }
+          ready:    { from: packed, to: ready_for_pickup, by: [owner, shopkeeper], when: "fulfilment == 'pickup'" }
+          deliver:  { from: [out_for_delivery, ready_for_pickup], to: delivered, by: [owner, shopkeeper] }
+          cancel:
+            to: cancelled
+            by:
+              customer:
+                from: [pending, confirmed]
+                when: "status == 'pending' || (payment_method == 'upi' && payment_status in ['upi_pending', 'upi_claimed'])"
+                refused: "This order can no longer be cancelled. Please call the shop."
+                set: { cancelled_by: customer, cancel_reason: "Cancelled by customer" }
+              owner, shopkeeper:
+                from: [pending, confirmed, packed, out_for_delivery, ready_for_pickup]
+                input: { reason: { type: text, required: "Write a reason for cancelling.", cut: 200 } }
+                set: { cancelled_by: shop, cancel_reason: "=input.reason" }
+              system:
+                from: pending
+                after: 30m                      # in pending this long (from when the order was placed)
+                when: "payment_method == 'upi' && payment_status == 'upi_pending'"
+                set: { cancelled_by: system, cancel_reason: "UPI payment not received in 30 minutes" }
+        on_enter:
+          cancelled:
+            - release_stock                     # checkout's stock goes back
+            - transition: { flow: payment_status, to: refund_due, when: "payment_status in ['paid', 'upi_claimed']" }
+        refused: "This order cannot move to that status now."
+
+      payment_status:
+        initial: "=payment_method == 'upi' ? 'upi_pending' : 'cod_due'"
+        transitions:
+          claim:                                # "Maine pay kar diya"
+            from: [upi_pending, upi_claimed]
+            to: upi_claimed
+            by: customer
+            when: "status != 'cancelled'"
+            input: { utr: { field: upi_reference, optional: true } }
+            set: { upi_reference: "=input.utr" }
+            refused: "This order cannot take a payment note now."
+          mark_paid:
+            from: [upi_pending, upi_claimed]
+            to: paid
+            by: [owner, shopkeeper]
+            when: "payment_method == 'upi' && status != 'cancelled'"
+            refused: "This order has no UPI payment to mark."
+          refund_due: { from: [paid, upi_claimed], to: refund_due, by: system }
+          refunded:
+            from: refund_due
+            to: refunded
+            by: [owner, shopkeeper]
+            refused: "No refund is due on this order."
+
+    actions:
+      bill_sent:
+        by: [owner, shopkeeper]
+        set: { whatsapp_bill_sent_at: "=now" }
+
+    access:
+      list:
+        customer: { where: "customer == me.profile", order: -id, limit: 200 }
+        owner: { order: -id, limit: 200 }
+        shopkeeper: { where: "shop == me.scope.shop", order: -id, limit: 200 }
+      get:
+        customer: { where: "customer == me.profile", by: order_code }
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+      expand: [shop, order_items, order_events]
+    filters:                                     # the admin's tabs: ?tab=
+      new: "status == 'pending'"
+      progress: "status in ['confirmed', 'packed', 'out_for_delivery', 'ready_for_pickup']"
+      done: "status == 'delivered'"
+      cancelled: "status == 'cancelled'"
+
+  order_items:
+    fields:
+      order: { type: ref, to: orders, on_delete: cascade }
+      product: { type: ref, to: products, on_delete: set_null }
+      name: { type: text }
+      unit: { type: text }
+      price: { type: money }
+      quantity: { type: int, min: 1 }
+    access: { via: order }                       # read with its order; written only by checkout
+
+  order_events:
+    fields:
+      order: { type: ref, to: orders, on_delete: cascade }
+      status: { type: text }
+      at: { type: timestamp, default: "=now" }
+    access: { via: order }                       # written only by the status flow
+
+# ── Reads that are not one collection ────────────────────────────────────────
+views:
+  catalog:                                       # GET /api/catalog: the pages' one read
+    by: anyone
+    include:
+      categories: { order: position }
+      shops: { order: id }
+      products: { where: is_active, order: id, fields: [id, shop.slug as shop, name, name_hindi, category, unit, price, mrp, stock_count, is_active, photo, pack, featured] }
+
+reports:
+  dashboard:                                     # GET /api/admin/dashboard?shop=
+    by: [owner, shopkeeper]
+    scope: { shopkeeper: "shop == me.scope.shop", owner: "input.shop == null || shop == input.shop" }
+    values:
+      today_orders: "count(orders, created_at >= now.day && status != 'cancelled')"
+      today_sales: "sum(orders, grand_total, created_at >= now.day && status == 'delivered')"
+      cod_to_collect: "sum(orders, grand_total, created_at >= now.day && payment_method == 'cod' && !(status in ['delivered', 'cancelled']))"
+      upi_received: "sum(orders, grand_total, created_at >= now.day && payment_status == 'paid')"
+      new_orders: "count(orders, status == 'pending')"
+    lists:
+      low_stock:
+        from: products
+        where: "is_active && stock_count <= 5"
+        order: [stock_count, name]
+        limit: 50
+        fields: [id, name, unit, shop.name as shop, stock_count]
+      shops:
+        only: owner
+        from: shops
+        order: name
+        fields:
+          shop_id: id
+          name: name
+          today_orders: "count(orders, shop == record.id && created_at >= now.day && status != 'cancelled')"
+          today_sales: "sum(orders, grand_total, shop == record.id && created_at >= now.day && status == 'delivered')"
+          month_orders: "count(orders, shop == record.id && created_at >= now.month && status != 'cancelled')"
+          month_sales: "sum(orders, grand_total, shop == record.id && created_at >= now.month && status == 'delivered')"
+
+exports:
+  orders:                                        # GET /api/admin/orders/export?from=&to=&shop=
+    from: orders
+    by: [owner, shopkeeper]
+    scope: { shopkeeper: "shop == me.scope.shop", owner: "input.shop == null || shop == input.shop" }
+    range: { field: created_at, max_days: 366,
+             message: "Choose a from and a to date, the first not after the second." }
+    format: csv
+    file: "orders-{from}-to-{to}.csv"
+    columns:
+      Order ID: order_code
+      Date: "date(created_at)"
+      Time: "time(created_at)"
+      Shop: shop.name
+      Customer: customer_name
+      Phone: customer_phone
+      Type: fulfilment
+      Address: address_text
+      Items: "join(order_items.map(i, i.quantity + ' x ' + i.name + ' (' + i.unit + ')'), '; ')"
+      Items total: items_total
+      Delivery fee: delivery_fee
+      Total: grand_total
+      Payment method: payment_method
+      Payment status: payment_status
+      UTR: upi_reference
+      Status: status
+      Cancelled by: cancelled_by
+      Cancel reason: cancel_reason
+
+uploads:
+  by: [owner, shopkeeper]                        # RAK Kit: shop and product photos
+
+hooks: {}                                        # none: see docs/plans/rak-engine.md
