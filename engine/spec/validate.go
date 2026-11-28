@@ -3,6 +3,7 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -48,7 +49,18 @@ func Validate(a *App, compile func(where, expr string) error) []Problem {
 // each with its line) and, where it has the right shape, Validate's. An
 // empty answer is a valid app.
 func CheckFile(path string, compile func(where, expr string) error) []Problem {
-	a, err := Load(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return []Problem{{Message: "The app.yaml cannot be read: " + sentence(err) + "."}}
+	}
+	return Check(data, compile)
+}
+
+// Check is CheckFile of an app.yaml's bytes (the tools' check, which is
+// sent the file): Parse's problems, and where it has the right shape,
+// Validate's. Added beside CheckFile, additively.
+func Check(data []byte, compile func(where, expr string) error) []Problem {
+	a, err := Parse(data)
 	var pe *ParseError
 	switch {
 	case errors.As(err, &pe):
