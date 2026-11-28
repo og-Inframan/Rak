@@ -100,7 +100,9 @@ func TestSignInThroughRAKKitIsThePerson(t *testing.T) {
 		return []string{"customer"}
 	}
 	app := newTest(t, f, Options{Kit: k})
-	call := func(method, path string, body any, headers ...string) answer { return do(t, app, method, path, body, headers...) }
+	call := func(method, path string, body any, headers ...string) answer {
+		return do(t, app, method, path, body, headers...)
+	}
 
 	// Not signed in: me says so, and the kit's own route is 401.
 	if got := call("GET", "/api/me", nil).json(t); got["signed_in"] != false {
