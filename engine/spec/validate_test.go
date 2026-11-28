@@ -533,3 +533,106 @@ collections:
 		t.Errorf("a flow that starts by an expression naming no state: %v", ps)
 	}
 }
+
+// TestValidateChecksAndSentences: what an action's and a step's checks,
+// empty_message, a slug's tries and an export's too_long refuse.
+func TestValidateChecksAndSentences(t *testing.T) {
+	base := `
+app: x
+roles:
+  owner: { from: staff }
+collections:
+  t:
+    fields:
+      name: text
+      code: text
+      slug: { type: slug, from: name }
+    access: { list: anyone, get: anyone, create: owner, update: owner }
+    actions:
+      quick:
+        by: owner
+        input: { n: { type: int, optional: true } }
+        checks: [{ check: "input.n > 0", message: "Above 0." }]
+        empty_message: "Nothing to change."
+        set: { name: x }
+    flows:
+      f:
+        initial: a
+        transitions:
+          go: { to: b, from: a, by: owner, checks: [{ check: "input.c == '1'", message: "Wrong." }] }
+exports:
+  e:
+    from: t
+    by: owner
+    range: { field: created_at, too_long: "At most {max_days} days." }
+    columns: { Name: name }
+`
+	if ps := Validate(mustParse(t, base), celParse(t)); len(ps) != 0 {
+		t.Fatalf("the base app: %v", ps)
+	}
+	cases := []struct {
+		name   string
+		change [][2]string
+		path   string
+		says   string
+	}{
+		{"a check with no message", [][2]string{{`message: "Above 0." }`, `message: "" }`}},
+			"collections.t.actions.quick.checks[0].message", "Give the sentence a person reads when the check fails."},
+		{"a check with no condition", [][2]string{{`check: "input.n > 0", `, ``}},
+			"collections.t.actions.quick.checks[0].check", "Give the condition to check."},
+		{"a check that does not parse", [][2]string{{`check: "input.n > 0"`, `check: "input.n >"`}},
+			"collections.t.actions.quick.checks[0].check", "does not compile"},
+		{"a step's check with a broken piece", [][2]string{{`message: "Wrong." }`, `message: "Wrong {c." }`}},
+			"collections.t.flows.f.transitions.go.checks[0].message", "is never closed"},
+		{"empty_message on an action with no input", [][2]string{{"        input: { n: { type: int, optional: true } }\n", ""}, {"input.n > 0", "true"}},
+			"collections.t.actions.quick.empty_message", "the action takes no input"},
+		{"empty_message on a collection no one updates", [][2]string{{"    fields:\n      name: text", "    empty_message: \"Nothing.\"\n    fields:\n      name: text"}, {", update: owner }", " }"}},
+			"collections.t.empty_message", "no one updates t"},
+		{"checks on a system step", [][2]string{{"by: owner, checks:", "by: [owner, system], checks:"}},
+			"collections.t.flows.f.transitions.go.checks", "The system takes this step sending nothing"},
+		{"checks a timer takes", [][2]string{{`go: { to: b, from: a, by: owner, checks: [{ check: "input.c == '1'", message: "Wrong." }] }`,
+			"go:\n            to: b\n            from: a\n            checks: [{ check: \"input.c == '1'\", message: \"Wrong.\" }]\n            by:\n              owner: {}\n              system: { after: 30m }"}},
+			"collections.t.flows.f.transitions.go.by.system.checks", "give the system's terms no checks"},
+		{"max_tries on a text", [][2]string{{"      code: text", "      code: { type: text, max_tries: 5 }"}},
+			"collections.t.fields.code.max_tries", "max_tries is for a slug made from another field"},
+		{"taken_message on a slug made from nothing", [][2]string{{"      code: text", "      code: { type: slug, taken_message: \"Taken.\" }"}},
+			"collections.t.fields.code.taken_message", "taken_message is for a slug made from another field"},
+		{"max_tries too many", [][2]string{{"slug: { type: slug, from: name }", "slug: { type: slug, from: name, max_tries: 5000 }"}},
+			"collections.t.fields.slug.max_tries", "1 to 1000"},
+		{"a broken taken_message", [][2]string{{"slug: { type: slug, from: name }", "slug: { type: slug, from: name, taken_message: \"{name\" }"}},
+			"collections.t.fields.slug.taken_message", "is never closed"},
+		{"a broken too_long", [][2]string{{`too_long: "At most {max_days} days."`, `too_long: "At most {max_days days."`}},
+			"exports.e.range.too_long", "is never closed"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			text := base
+			for _, ch := range c.change {
+				if n := strings.Count(text, ch[0]); n != 1 {
+					t.Fatalf("%q is in the app %d times, not once", ch[0], n)
+				}
+				text = strings.Replace(text, ch[0], ch[1], 1)
+			}
+			ps := Validate(mustParse(t, text), celParse(t))
+			for _, p := range ps {
+				if p.Path == c.path && strings.Contains(p.Message, c.says) {
+					return
+				}
+			}
+			var got []string
+			for _, p := range ps {
+				got = append(got, p.String())
+			}
+			t.Errorf("no problem at %q saying %q; got:\n%s", c.path, c.says, strings.Join(got, "\n"))
+		})
+	}
+}
+
+func mustParse(t *testing.T, text string) *App {
+	t.Helper()
+	a, err := Parse([]byte(text))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	return a
+}

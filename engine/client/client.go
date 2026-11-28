@@ -478,7 +478,7 @@ func (g *gen) collectionTypes(c *spec.Collection) {
 		g.line("}\n")
 	}
 	if g.grants(c.Access.Update) {
-		g.p("/** What an update of %s may send (a role's grant may take fewer: the others keep their values). */\nexport interface %sUpdate {\n", c.Name, row)
+		g.p("/** What an update of %s may send (a role's grant may take fewer: the others keep their values). One that sends none of the fields the person may change is refused: %s */\nexport interface %sUpdate {\n", c.Name, comment(quoteSentence(firstOf(c.EmptyMessage, nothingToChange))), row)
 		for _, f := range c.Fields {
 			if g.engineMade(c, f) || f.Readonly {
 				continue
@@ -502,9 +502,30 @@ func (g *gen) collectionTypes(c *spec.Collection) {
 	}
 	for _, a := range c.Actions {
 		if len(a.Input) > 0 {
-			g.inputType(row+pascal(a.Name)+"Input", fmt.Sprintf("What the action %s of %s takes.", a.Name, c.Name), [][]*spec.Field{a.Input})
+			doc := fmt.Sprintf("What the action %s of %s takes.", a.Name, c.Name)
+			if a.Empty {
+				doc += " Send at least one: a request that sends none is refused: " + quoteSentence(firstOf(a.EmptyMessage, c.EmptyMessage, nothingToChange))
+			}
+			g.inputType(row+pascal(a.Name)+"Input", doc, [][]*spec.Field{a.Input})
 		}
 	}
+}
+
+// nothingToChange is the engine's sentence for a request that sends
+// nothing to change (core's).
+const nothingToChange = "Nothing to change."
+
+// quoteSentence is an app's sentence as a doc comment quotes it.
+func quoteSentence(s string) string { return "\"" + s + "\"" }
+
+// firstOf is the first of ss that is not "".
+func firstOf(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // field is one property.

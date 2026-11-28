@@ -190,6 +190,10 @@ func (e *Engine) Checkout(ctx context.Context, me Me, coll string, in Record) (R
 	}
 	cart, err := parseCart(in, lf, co.Lines)
 	if err != nil {
+		// Before the order is read: its {pieces} read what was sent.
+		if r, ok := err.(*Refusal); ok && co.Lines.Invalid != "" {
+			r.Message = e.message(co.Lines.Invalid, e.newScope(ctx, nil, me, c, nil, in, 0), r.Message)
+		}
 		return nil, err
 	}
 	var out Record
@@ -421,7 +425,7 @@ func (e *Engine) orderValues(ctx context.Context, tx store.Tx, me Me, c *spec.Co
 	}
 	order, err := e.CheckInput(ctx, tx, me, c, fields, sent, true)
 	if err != nil {
-		return nil, flRefRefusal(c, sent, err)
+		return nil, flRefRefusal(c, sent, e.fieldSentence(err, fields, e.Scope(ctx, tx, me, c, rowOver(c, nil, sent), in)))
 	}
 	if order == nil {
 		order = store.Row{}
@@ -499,7 +503,7 @@ func (e *Engine) orderRules(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 // order (two checkouts never wait on each other), and read: there, seen
 // by me and of the order's shop, else the `unavailable` sentence.
 func (e *Engine) readLines(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, co *spec.Checkout, lf *checkoutLines, order store.Row, cart []cartItem) ([]*cartLine, error) {
-	gone := flConflict(flFirst(co.Lines.Unavailable, flMsgUnavailable))
+	gone := flConflict(e.message(co.Lines.Unavailable, e.Scope(ctx, tx, me, c, order, nil), flMsgUnavailable))
 	byID := map[string]*cartLine{}
 	var lines []*cartLine
 	for _, it := range cart {

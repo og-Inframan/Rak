@@ -819,6 +819,19 @@ func (v *validator) collection(c *Collection) {
 	}
 
 	v.access(path, c)
+	if c.EmptyMessage != "" {
+		ep := join(path, "empty_message")
+		takes := len(c.Access.Update) > 0 && c.Access.Via == ""
+		for _, a := range c.Actions {
+			if a != nil && a.Empty && a.EmptyMessage == "" {
+				takes = true
+			}
+		}
+		if !takes {
+			v.add(ep, "empty_message is the sentence for an update that sends nothing to change (and for an action with empty_message: true), but no one updates %s and none of its actions takes it; leave it out.", c.Name)
+		}
+		v.message(ep, c.EmptyMessage)
+	}
 
 	names = nil
 	for _, x := range c.Actions {
@@ -878,6 +891,15 @@ func (v *validator) collection(c *Collection) {
 			if msg := literalProblem(f, row[k]); msg != "" {
 				v.add(join(rp, k), "%s", msg)
 			}
+		}
+	}
+}
+
+// checks are an action's or a transition's checks, each a rule.
+func (v *validator) checks(path string, cs []*Rule) {
+	for i, r := range cs {
+		if r != nil {
+			v.rule(index(path, i), r)
 		}
 	}
 }
@@ -992,6 +1014,18 @@ func (v *validator) field(path string, c *Collection, f *Field, input bool) {
 			v.add(join(path, "from"), "A slug is made from another field, not itself.")
 		}
 	}
+	if f.MaxTries != 0 || f.TakenMessage != "" {
+		key := "max_tries"
+		if f.MaxTries == 0 {
+			key = "taken_message"
+		}
+		switch {
+		case t != TypeSlug || f.From == "" || input:
+			v.add(join(path, key), "%s is for a slug made from another field (type: slug, from: <field>): how many slugs are tried, and the sentence when they are all taken.", key)
+		case f.MaxTries < 0 || f.MaxTries > 1000:
+			v.add(join(path, "max_tries"), "max_tries is how many slugs are tried, 1 to 1000 (1000 where unset).")
+		}
+	}
 	if f.Country != "" {
 		if t != TypePhone {
 			not("country", "a phone")
@@ -1089,6 +1123,7 @@ func (v *validator) field(path string, c *Collection, f *Field, input bool) {
 	v.message(join(path, "message"), f.Message)
 	v.message(join(path, "required"), f.RequiredMessage)
 	v.message(join(path, "unique"), f.UniqueMessage)
+	v.message(join(path, "taken_message"), f.TakenMessage)
 }
 
 var timeOfDayRE = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
@@ -1296,6 +1331,11 @@ func (v *validator) action(path string, c *Collection, a *Action) {
 	v.ident(path, a.Name, "action")
 	v.by(join(path, "by"), a.By, true, "take the action")
 	v.inputs(join(path, "input"), c, a.Input)
+	v.checks(join(path, "checks"), a.Checks)
+	if a.Empty && len(a.Input) == 0 {
+		v.add(join(path, "empty_message"), "empty_message refuses a request that sends none of the action's input, but the action takes no input; leave it out (or give it an input).")
+	}
+	v.message(join(path, "empty_message"), a.EmptyMessage)
 	if len(a.Set) == 0 {
 		v.add(join(path, "set"), "The action sets nothing: say what it changes with set: {field: value}.")
 	}
@@ -1319,6 +1359,8 @@ func sameFields(a, b []*Field) bool { return len(a) > 0 && len(a) == len(b) && &
 func sameAssigns(a, b []*Assign) bool { return len(a) > 0 && len(a) == len(b) && &a[0] == &b[0] }
 
 func sameWords(a, b []string) bool { return len(a) > 0 && len(a) == len(b) && &a[0] == &b[0] }
+
+func sameRules(a, b []*Rule) bool { return len(a) > 0 && len(a) == len(b) && &a[0] == &b[0] }
 
 // reached are the states a flow's rows can be in: where it starts, where
 // its transitions go, and where another flow's on_enter moves it.
@@ -1461,7 +1503,10 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 		}
 		// The transition's own terms: all of them where by is a list, and
 		// what each role's terms take from it where by is a map.
-		v.terms(tp, c, f, t, &Terms{From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set}, state)
+		v.terms(tp, c, f, t, &Terms{From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, Checks: t.Checks}, state)
+		if len(t.Terms) == 0 && hasRole(t.By, "system") && len(t.Checks) > 0 {
+			v.add(join(tp, "checks"), "The system takes this step sending nothing, and checks check what a person sends; give the system terms of its own with no checks (a condition on the row is when).")
+		}
 		if t.After != "" {
 			v.duration(join(tp, "after"), t.After)
 			if len(t.Terms) == 0 {
@@ -1500,6 +1545,12 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			}
 			if sameWords(terms.From, t.From) {
 				own.From = nil
+			}
+			if sameRules(terms.Checks, t.Checks) {
+				own.Checks = nil
+			}
+			if hasRole(terms.Roles, "system") && len(terms.Checks) > 0 {
+				v.add(join(bp, "checks"), "The system takes this step sending nothing, and checks check what a person sends; give the system's terms no checks (checks: [], or a when for a condition on the row).")
 			}
 			v.terms(bp, c, f, t, &own, state)
 			if terms.After != "" {
@@ -1578,6 +1629,7 @@ func (v *validator) terms(path string, c *Collection, f *Flow, t *Transition, te
 	v.expr(join(path, "when"), terms.When)
 	v.message(join(path, "refused"), terms.Refused)
 	v.inputs(join(path, "input"), c, terms.Input)
+	v.checks(join(path, "checks"), terms.Checks)
 	for _, as := range terms.Set {
 		if as != nil && as.Field == f.Name {
 			v.add(join(path, "set."+as.Field), "The transition moves %s to %s itself; leave it out of set.", f.Name, t.To)
@@ -1865,6 +1917,7 @@ func (v *validator) export(x *Export) {
 		v.add(join(rp, "max_days"), "max_days is the longest range in days, above 0.")
 	}
 	v.message(join(rp, "message"), x.Range.Message)
+	v.message(join(rp, "too_long"), x.Range.TooLong)
 	if x.Format != "" && x.Format != "csv" {
 		v.add(join(path, "format"), "%s is not a format the engine exports yet: it exports csv.", quote(x.Format))
 	}

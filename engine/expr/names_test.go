@@ -92,12 +92,17 @@ func TestCheckPaths(t *testing.T) {
 	app := sidhpura(t)
 	e := newEnv(t, app)
 	for where, src := range map[string]string{
-		"collections.products.computed.pack":                                  "category == 'beverages' ? 'bottle' : 'carton'",
-		"collections.orders.checkout.require[1].message":                      "shop.opens_at",
-		"collections.orders.checkout.stock.short_item":                        "qty_left == 0 ? name : string(qty)",
-		"reports.dashboard.values.new_orders":                                 "orders.filter(o, o.status == 'pending').size()",
-		"exports.orders.file":                                                 "to",
-		"collections.orders.flows.status.transitions.cancel.by.customer.when": "status == 'pending'",
+		"collections.products.computed.pack":                                               "category == 'beverages' ? 'bottle' : 'carton'",
+		"collections.orders.checkout.require[1].message":                                   "shop.opens_at",
+		"collections.orders.checkout.stock.short_item":                                     "qty_left == 0 ? name : string(qty)",
+		"reports.dashboard.values.new_orders":                                              "orders.filter(o, o.status == 'pending').size()",
+		"exports.orders.file":                                                              "to",
+		"collections.orders.flows.status.transitions.cancel.by.customer.when":              "status == 'pending'",
+		"exports.orders.range.too_long":                                                    "string(max_days) + from + to + string(input.shop)",
+		"exports.orders.range.message":                                                     "from",
+		"collections.products.actions.adjust_stock.checks[0].check":                        "input.delta + stock_count >= 0 && me.signed_in",
+		"collections.orders.flows.status.transitions.cancel.by.customer.checks[0].message": "status",
+		"collections.shops.fields.slug.taken_message":                                      "name",
 	} {
 		if err := e.Check(where, src); err != nil {
 			t.Errorf("Check(%s): %v", where, err)
@@ -108,6 +113,8 @@ func TestCheckPaths(t *testing.T) {
 		{"collections.orders.checkout.require[1].message", "{shop.nme} is closed."},
 		{"collections.orders.checkout.require[1].message", "shop.nme"}, // a piece, as Validate passes it
 		{"exports.orders.file", "fromm"},
+		{"exports.orders.range.too_long", "order_code"}, // a range's sentence is of the days, not a row
+		{"collections.products.actions.adjust_stock.checks[0].check", "stok_count > 0"},
 		{"reports.dashboard.values.new_orders", "order.size()"},
 		{"collections.shops.computed.open_now", "me.roles.size() > 0"}, // a computed value has no me
 	} {

@@ -14,7 +14,9 @@ import (
 // row: where the collection says who updates it, through an update grant of
 // that role that holds for the row (a shopkeeper moves their own shop's
 // stock); where it says nobody does (orders), through a role that sees the
-// row. Then its input is checked and its `set` worked out and saved, in one
+// row. Then a request that sends none of its input is refused where the
+// action says so (empty_message), its input is checked, then its checks
+// (each a 400 with its message), and its `set` worked out and saved, in one
 // transaction.
 
 // flAction is the action of that name of c, nil for none.
@@ -62,13 +64,21 @@ func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string
 				return e.Refused(store.ErrNotFound)
 			}
 		}
+		if a.Empty && len(a.Input) > 0 && sentNone(a.Input, in) {
+			return e.emptyRefusal(c, a.EmptyMessage, e.Scope(ctx, tx, me, c, row, in))
+		}
 		input := Record{}
 		if len(a.Input) > 0 {
 			checked, err := e.CheckInput(ctx, tx, me, c, a.Input, in, true)
 			if err != nil {
-				return err
+				return e.fieldSentence(err, a.Input, e.Scope(ctx, tx, me, c, row, in))
 			}
 			input = Record(flFill(checked, a.Input))
+		}
+		if len(a.Checks) > 0 {
+			if err := e.runChecks("collections."+c.Name+".actions."+a.Name, a.Checks, e.Scope(ctx, tx, me, c, row, input)); err != nil {
+				return err
+			}
 		}
 		set := store.Row{}
 		if len(a.Set) > 0 {

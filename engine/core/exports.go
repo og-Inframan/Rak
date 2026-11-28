@@ -148,12 +148,11 @@ func (e *Engine) appZone() *time.Location {
 
 // exportRange reads in.from and in.to as days in zone, refusing a day
 // missing, unreadable or after to, with the range's message, and a range
-// longer than its max_days.
+// longer than its max_days with its too_long. Each sentence's {pieces}
+// read from, to (as sent), max_days and input.
 func (e *Engine) exportRange(x *spec.Export, in Record, zone *time.Location) (from, to time.Time, bad *Refusal) {
-	msg := x.Range.Message
-	if msg == "" {
-		msg = "Choose a from and a to date, the first not after the second."
-	}
+	names := expr.Map{"from": flString(in["from"]), "to": flString(in["to"]), "max_days": int64(rangeMaxDays(x)), "input": map[string]any(in)}
+	msg := e.message(x.Range.Message, names, "Choose a from and a to date, the first not after the second.")
 	day := func(v any) (time.Time, bool) {
 		s, ok := v.(string)
 		if !ok {
@@ -180,7 +179,7 @@ func (e *Engine) exportRange(x *spec.Export, in Record, zone *time.Location) (fr
 		if max == 365 || max == 366 {
 			long = "Choose a range of one year or less."
 		}
-		r := Refuse(400, CodeInvalid, long)
+		r := Refuse(400, CodeInvalid, e.message(x.Range.TooLong, names, long))
 		r.Field = "to"
 		return from, to, r
 	}

@@ -11,20 +11,22 @@ Run it: `cd engine && CONFORMANCE_REPORT=/tmp/r.md go test ./conformance/`
 
 ## Last run
 
-2026-11-28, on mem and on pg, on `claude/rak-engine-gaps` (the integrated
-engine, `claude/rak-engine` at 89f4505, with the admin's gaps closed: each
-row's `_can`, the schema's staff, own collections, value types, an action's
-`sets`, report lists' source and the sign-in ways).
+2026-11-28, on mem and on pg, on `claude/rak-engine-refusals` (main with
+the refusals a moved Go app needs: an action's and a step's checks, a
+request that changes nothing, an export range's too_long, a slug's tries,
+and every sentence's {pieces}).
 
-**Every check passes on both stores: Sidhpura's 87 of 87, and the 78 the
-prototype never had** (isolation, refusals, the race, and TestRowCan's 8:
-what the admin reads instead of guessing). The race checks run on pg alone,
-so mem passes 74 of them and skips the race. `go test -race ./core/ ./conformance/` passes on both.
+**Every check passes on both stores: Sidhpura's 87 of 87, and the 84 the
+prototype never had** (isolation, refusals, the race, TestRowCan's 8: what
+the admin reads instead of guessing, and TestMovedAppRefusals' 6: a moved
+Go app's refusals in its own words, on `testdata/refusals.app.yaml`). The
+race checks run on pg alone, so mem passes 80 of them and skips the race. `go test -race ./core/ ./conformance/` passes on both.
 
 <!-- report -->
 | Test | Store | Pass | Skip | Fail |
 |---|---|---:|---:|---:|
 | TestRowCan | mem | 8 | 0 | 0 |
+| TestMovedAppRefusals | mem | 6 | 0 | 0 |
 | TestSidhpura | mem | 87 | 0 | 0 |
 | TestShopkeeperIsolation | mem | 18 | 0 | 0 |
 | TestCustomerIsolation | mem | 14 | 0 | 0 |
@@ -32,14 +34,15 @@ so mem passes 74 of them and skips the race. `go test -race ./core/ ./conformanc
 | TestRefusalShape | mem | 13 | 0 | 0 |
 | TestUnknownIs404 | mem | 21 | 0 | 0 |
 | TestRowCan | pg | 8 | 0 | 0 |
+| TestMovedAppRefusals | pg | 6 | 0 | 0 |
 | TestSidhpura | pg | 87 | 0 | 0 |
 | TestShopkeeperIsolation | pg | 18 | 0 | 0 |
 | TestCustomerIsolation | pg | 14 | 0 | 0 |
 | TestCheckoutRace | pg | 4 | 0 | 0 |
 | TestRefusalShape | pg | 13 | 0 | 0 |
 | TestUnknownIs404 | pg | 21 | 0 | 0 |
-| **all** | mem | 161 | 1 | 0 |
-| **all** | pg | 165 | 0 | 0 |
+| **all** | mem | 167 | 1 | 0 |
+| **all** | pg | 171 | 0 | 0 |
 
 ### Skipped (1)
 

@@ -841,7 +841,7 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 	}
 	row, err := e.checkInput(ctx, tx, me, c, c.Fields, in, true)
 	if err != nil {
-		return nil, err
+		return nil, e.fieldSentence(err, c.Fields, e.sentenceScope(ctx, tx, me, c, rowOver(c, nil, in), in))
 	}
 	if seeding {
 		for _, fl := range c.Flows {
@@ -909,7 +909,7 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 		}
 	}
 	if err := e.checkUnique(ctx, tx, c, row, "", nil); err != nil {
-		return nil, err
+		return nil, e.fieldSentence(err, c.Fields, e.sentenceScope(ctx, tx, me, c, row, in))
 	}
 	if err := e.checkLimits(ctx, tx, me, c, row); err != nil {
 		return nil, err
@@ -919,7 +919,7 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 	}
 	stored, err := tx.Insert(ctx, c.Name, row)
 	if err != nil {
-		return nil, e.Refused(err)
+		return nil, e.fieldSentence(e.Refused(err), c.Fields, e.sentenceScope(ctx, tx, me, c, row, in))
 	}
 	if err := e.flagAfter(ctx, tx, c, stored, nil); err != nil {
 		return nil, err
@@ -1078,9 +1078,13 @@ func (e *Engine) update(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 		}
 		sent[k] = v
 	}
+	if len(sent) == 0 {
+		// Nothing it may change: the request is a mistake, never a save.
+		return nil, e.emptyRefusal(c, "", e.newScope(ctx, tx, me, c, row, in, refDepth))
+	}
 	set, err := e.checkInput(ctx, tx, me, c, c.Fields, sent, false)
 	if err != nil {
-		return nil, err
+		return nil, e.fieldSentence(err, c.Fields, e.sentenceScope(ctx, tx, me, c, rowOver(c, row, sent), in))
 	}
 	// The row must stay one the grants hold for (a shopkeeper's product
 	// does not move to another shop).

@@ -17,8 +17,9 @@ import (
 // A step (Transition) finds the row, picks the terms the person acts under
 // (the first of the transition's roles, in file order, through which they
 // see the row: a shopkeeper who is also a customer cancels as the shop),
-// checks `from` and `when` (the app's refusal, 409), checks `input` and
-// works out `set`, writes the new state and `<flow>_since`, a history row,
+// checks `from` and `when` (the app's refusal, 409, its {pieces} read
+// from the row), checks `input` and then `checks` (a 400 with the check's
+// message), works out `set`, writes the new state and `<flow>_since`, a history row,
 // and then what entering the state does: stock given back, another flow
 // moved as the system. All of it in one transaction.
 
@@ -32,18 +33,19 @@ type stepTerms struct {
 	Input   []*spec.Field
 	Set     []*spec.Assign
 	After   string
+	Checks  []*spec.Rule
 }
 
 // stepTermsOf is t's terms in file order: one for a `by` list, else one per
 // entry of the `by` map.
 func stepTermsOf(t *spec.Transition) []*stepTerms {
-	base := &stepTerms{Roles: t.By, From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After}
+	base := &stepTerms{Roles: t.By, From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After, Checks: t.Checks}
 	if len(t.Terms) == 0 {
 		return []*stepTerms{base}
 	}
 	out := make([]*stepTerms, 0, len(t.Terms))
 	for _, x := range t.Terms {
-		tm := &stepTerms{Roles: x.Roles, From: x.From, When: x.When, Refused: x.Refused, Input: x.Input, Set: x.Set, After: x.After}
+		tm := &stepTerms{Roles: x.Roles, From: x.From, When: x.When, Refused: x.Refused, Input: x.Input, Set: x.Set, After: x.After, Checks: x.Checks}
 		if tm.From == nil {
 			tm.From = base.From
 		}
@@ -58,6 +60,9 @@ func stepTermsOf(t *spec.Transition) []*stepTerms {
 		}
 		if tm.Set == nil {
 			tm.Set = base.Set
+		}
+		if tm.Checks == nil {
+			tm.Checks = base.Checks
 		}
 		out = append(out, tm)
 	}
@@ -246,15 +251,22 @@ func (e *Engine) takeStep(ctx context.Context, tx store.Tx, s stepOf, row store.
 		return nil, err
 	}
 	if !ok {
-		return nil, flConflict(s.refused())
+		// The refusal is the row's: its {pieces} read the row as it is.
+		return nil, flConflict(e.message(s.refused(), e.stepScope(ctx, tx, s, row, in), flMsgNotPossible))
 	}
 	input := Record{}
 	if len(s.tm.Input) > 0 {
 		checked, err := e.CheckInput(ctx, tx, s.me, s.c, s.tm.Input, in, true)
 		if err != nil {
-			return nil, err
+			return nil, e.fieldSentence(err, s.tm.Input, e.stepScope(ctx, tx, s, row, in))
 		}
 		input = Record(flFill(checked, s.tm.Input))
+	}
+	if len(s.tm.Checks) > 0 {
+		where := "collections." + s.c.Name + ".flows." + s.fl.Name + ".transitions." + s.t.Name
+		if err := e.runChecks(where, s.tm.Checks, e.stepScope(ctx, tx, s, row, input)); err != nil {
+			return nil, err
+		}
 	}
 	set := store.Row{}
 	if len(s.tm.Set) > 0 {

@@ -297,7 +297,7 @@ export interface ShopCreate {
   delivery_available?: boolean;
 }
 
-/** What an update of shops may send (a role's grant may take fewer: the others keep their values). */
+/** What an update of shops may send (a role's grant may take fewer: the others keep their values). One that sends none of the fields the person may change is refused: "Nothing to change." */
 export interface ShopUpdate {
   slug?: string;
   name?: string;
@@ -388,7 +388,7 @@ export interface ProductCreate {
   featured?: boolean;
 }
 
-/** What an update of products may send (a role's grant may take fewer: the others keep their values). */
+/** What an update of products may send (a role's grant may take fewer: the others keep their values). One that sends none of the fields the person may change is refused: "Nothing to change." */
 export interface ProductUpdate {
   shop?: string | null;
   name?: string;
@@ -450,7 +450,7 @@ export interface Business {
   _can?: RowCan<never, never>;
 }
 
-/** What an update of business may send (a role's grant may take fewer: the others keep their values). */
+/** What an update of business may send (a role's grant may take fewer: the others keep their values). One that sends none of the fields the person may change is refused: "Nothing to change." */
 export interface BusinessUpdate {
   /** Enter a 10-digit mobile number for the phone and WhatsApp. */
   phone?: string;
@@ -477,7 +477,7 @@ export interface Customer {
   _can?: RowCan<never, never>;
 }
 
-/** What an update of customers may send (a role's grant may take fewer: the others keep their values). */
+/** What an update of customers may send (a role's grant may take fewer: the others keep their values). One that sends none of the fields the person may change is refused: "Nothing to change." */
 export interface CustomerUpdate {
   name?: string;
   /** Enter a 10-digit Indian mobile number. */
@@ -523,7 +523,7 @@ export interface AddressCreate {
   is_default?: boolean;
 }
 
-/** What an update of addresses may send (a role's grant may take fewer: the others keep their values). */
+/** What an update of addresses may send (a role's grant may take fewer: the others keep their values). One that sends none of the fields the person may change is refused: "Nothing to change." */
 export interface AddressUpdate {
   /** Choose Home, Work or Other as the label. */
   label?: 'Home' | 'Work' | 'Other';

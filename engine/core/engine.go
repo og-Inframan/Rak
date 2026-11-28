@@ -150,6 +150,15 @@ func expressions(app *spec.App) []exprAt {
 			add(w+".keep_when", f.KeepWhen)
 			add(w+".snapshot", f.Snapshot)
 			msg(w+".message", f.Message)
+			msg(w+".required", f.RequiredMessage)
+			msg(w+".unique", f.UniqueMessage)
+			msg(w+".taken_message", f.TakenMessage)
+		}
+	}
+	checks := func(where string, rs []*spec.Rule) {
+		for i, r := range rs {
+			add(where+"."+strconv.Itoa(i)+".check", r.Check)
+			msg(where+"."+strconv.Itoa(i)+".message", r.Message)
 		}
 	}
 	assigns := func(where string, as []*spec.Assign) {
@@ -181,6 +190,7 @@ func expressions(app *spec.App) []exprAt {
 		if c.Limits != nil && c.Limits.PerOwner != nil {
 			msg(w+".limits.per_owner.message", c.Limits.PerOwner.Message)
 		}
+		msg(w+".empty_message", c.EmptyMessage)
 		grants(w+".access.list", c.Access.List)
 		grants(w+".access.get", c.Access.Get)
 		grants(w+".access.create", c.Access.Create)
@@ -188,6 +198,8 @@ func expressions(app *spec.App) []exprAt {
 		grants(w+".access.delete", c.Access.Delete)
 		for _, a := range c.Actions {
 			fields(w+".actions."+a.Name+".input", a.Input)
+			checks(w+".actions."+a.Name+".checks", a.Checks)
+			msg(w+".actions."+a.Name+".empty_message", a.EmptyMessage)
 			assigns(w+".actions."+a.Name+".set", a.Set)
 		}
 		for _, fl := range c.Flows {
@@ -199,12 +211,14 @@ func expressions(app *spec.App) []exprAt {
 				add(tw+".when", t.When)
 				msg(tw+".refused", t.Refused)
 				fields(tw+".input", t.Input)
+				checks(tw+".checks", t.Checks)
 				assigns(tw+".set", t.Set)
 				for _, tm := range t.Terms {
 					rw := tw + ".by." + strings.Join(tm.Roles, ",")
 					add(rw+".when", tm.When)
 					msg(rw+".refused", tm.Refused)
 					fields(rw+".input", tm.Input)
+					checks(rw+".checks", tm.Checks)
 					assigns(rw+".set", tm.Set)
 				}
 			}
@@ -265,6 +279,7 @@ func expressions(app *spec.App) []exprAt {
 		}
 		projections(xw+".columns", x.Columns)
 		msg(xw+".range.message", x.Range.Message)
+		msg(xw+".range.too_long", x.Range.TooLong)
 	}
 	return out
 }

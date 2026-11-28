@@ -13,6 +13,9 @@
 //	scope.go                    records as expression scopes — crud agent
 //	flows.go, actions.go,
 //	timers.go, checkout.go      Transition/Action/RunTimers/Checkout — flows agent
+//	checks.go                   an action's and a step's checks, a request
+//	                            that changes nothing, a field's sentences'
+//	                            {pieces}
 //	views.go, reports.go,
 //	exports.go                  View/Report/Export           — reads agent
 //	schemadoc.go                Schema (the admin's and the client's read) — reads agent

@@ -394,8 +394,12 @@ func (e *Engine) checkInput(ctx context.Context, tx store.Tx, me Me, coll *spec.
 		if f.Type == spec.TypeSlug && f.From != "" && ofColl(f) {
 			from, _ := toString(out[f.From])
 			if from != "" {
-				s, err := e.uniqueSlug(ctx, tx, coll, f.Name, from)
+				s, err := e.uniqueSlug(ctx, tx, coll, f, from)
 				if err != nil {
+					if r, ok := err.(*Refusal); ok && f.TakenMessage != "" {
+						// The app's sentence, about the row as it is being made.
+						r.Message = e.message(f.TakenMessage, e.newScope(ctx, tx, me, coll, out, in, refDepth), r.Message)
+					}
 					fail(i, err)
 					continue
 				}
@@ -735,16 +739,26 @@ func randomDigits(n int) string {
 	return string(b)
 }
 
-// uniqueSlug is from as a slug no row of coll has in field: "gupta-kirana",
-// then "gupta-kirana-2".
-func (e *Engine) uniqueSlug(ctx context.Context, tx store.Tx, coll *spec.Collection, field, from string) (string, error) {
+// slugTries is how many slugs uniqueSlug tries where a field gives no
+// max_tries.
+const slugTries = 1000
+
+// uniqueSlug is from as a slug no row of coll has in f: "gupta-kirana",
+// then "gupta-kirana-2", up to f's max_tries slugs; past them a 409 about
+// the field it is made from ("Choose a different name.", where the field
+// gives no taken_message; checkInput puts that in).
+func (e *Engine) uniqueSlug(ctx context.Context, tx store.Tx, coll *spec.Collection, f *spec.Field, from string) (string, error) {
+	tries := f.MaxTries
+	if tries <= 0 {
+		tries = slugTries
+	}
 	base := slugify(from)
-	for n := 1; n < 1000; n++ {
+	for n := 1; n <= tries; n++ {
 		s := base
 		if n > 1 {
 			s = base + "-" + strconv.Itoa(n)
 		}
-		_, err := tx.GetBy(ctx, coll.Name, field, s)
+		_, err := tx.GetBy(ctx, coll.Name, f.Name, s)
 		if err == store.ErrNotFound {
 			return s, nil
 		}
@@ -752,7 +766,7 @@ func (e *Engine) uniqueSlug(ctx context.Context, tx store.Tx, coll *spec.Collect
 			return "", err
 		}
 	}
-	return "", Refuse(409, CodeConflict, "Choose a different "+lower(coll.Field(field).From)+".")
+	return "", &Refusal{Status: 409, Code: CodeConflict, Message: "Choose a different " + lower(f.From) + ".", Field: f.From}
 }
 
 // keepWhen empties, in row, each field whose keep_when does not hold, and
@@ -1004,14 +1018,14 @@ func (e *Engine) save(ctx context.Context, tx store.Tx, me Me, coll *spec.Collec
 		names[k] = true
 	}
 	if err := e.checkUnique(ctx, tx, coll, merged, id, names); err != nil {
-		return nil, err
+		return nil, e.fieldSentence(err, coll.Fields, e.newScope(ctx, tx, me, coll, merged, nil, refDepth))
 	}
 	if len(set) == 0 {
 		return merged, nil
 	}
 	stored, err := tx.Update(ctx, coll.Name, id, set)
 	if err != nil {
-		return nil, e.Refused(err)
+		return nil, e.fieldSentence(e.Refused(err), coll.Fields, e.newScope(ctx, tx, me, coll, merged, nil, refDepth))
 	}
 	if err := e.flagAfter(ctx, tx, coll, stored, set); err != nil {
 		return nil, err

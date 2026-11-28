@@ -56,6 +56,7 @@ import (
 //	                               lookups, every collection
 //	export scope, columns        the export's row, me, now, input, lookups
 //	export file                  from, to
+//	export range's sentences     from, to, max_days, input
 
 // shape is what an expression knows of a value: a row of a collection, a
 // list of them, now, or nothing (dyn).
@@ -445,6 +446,9 @@ func (e *Env) contextAt(where string) (coll *spec.Collection, names []string, ok
 		}
 		if segs[2] == "file" {
 			return nil, []string{"from", "to"}, true
+		}
+		if segs[2] == "range" {
+			return nil, []string{"from", "to", "max_days", "input"}, true
 		}
 		if coll = e.App.Collection(x.From); coll != nil {
 			return coll, rowNames, true

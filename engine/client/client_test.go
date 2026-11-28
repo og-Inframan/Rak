@@ -182,3 +182,26 @@ func TestTheClientTypeChecks(t *testing.T) {
 		}
 	}
 }
+
+// TestTheClientSaysWhatNothingSentIs: an update, and an action that
+// refuses a request sending none of its input, say so on their types.
+func TestTheClientSaysWhatNothingSentIs(t *testing.T) {
+	app, err := spec.Load("../testdata/refusals.app.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Generate(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`One that sends none of the fields the person may change is refused: "Nothing to change." */` + "\nexport interface ProductUpdate {",
+		`/** What the action quick_change of products takes. Send at least one: a request that sends none is refused: "Nothing to change." */`,
+		"export interface ProductQuickChangeInput {\n  price?: number | null;",
+		"deliver: (id: string, input: OrderStatusDeliverInput): Promise<Order>",
+	} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("the client has no %q", want)
+		}
+	}
+}
