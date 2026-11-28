@@ -5,7 +5,6 @@ import { AuthProvider, RequireAuth, useAuth } from './auth/AuthContext.jsx';
 import { Header, Page } from './components/Layout.jsx';
 import { Button, ErrorNote, Skeleton } from './components/ui.jsx';
 import Account from './pages/Account.jsx';
-import Admin from './pages/Admin.jsx';
 import BuiltWithRAK from './pages/BuiltWithRAK.jsx';
 import Landing from './pages/Landing.jsx';
 import Pricing from './pages/Pricing.jsx';
@@ -31,6 +30,10 @@ const ProjectPage = lazy(() =>
     return new Promise(() => {});
   }),
 );
+
+// The admin console is RAK's staff's alone: it loads when first opened, and
+// no customer's page carries it.
+const Admin = lazy(() => import('./pages/Admin.jsx'));
 
 /** A page that throws while drawing says so in place, rather than going blank. */
 class PageBoundary extends Component {
@@ -134,10 +137,12 @@ function Shell() {
                 }
               />
               <Route
-                path="/admin"
+                path="/admin/*"
                 element={
                   <RequireAuth fallback={<PageLoading />}>
-                    <Admin />
+                    <Suspense fallback={<PageLoading />}>
+                      <Admin />
+                    </Suspense>
                   </RequireAuth>
                 }
               />

@@ -102,7 +102,7 @@ function AccountMenu({ user, onSignOut }) {
           </Link>
           {account?.admin ? (
             <Link to="/admin" role="menuitem" className="menu-item">
-              Accounts
+              Admin
             </Link>
           ) : null}
           <button
