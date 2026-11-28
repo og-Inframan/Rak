@@ -27,10 +27,10 @@
 //     (shop.open_now, address.area.kind), loaded on first use and at most
 //     Depth deep. Its ID is read only for ref.id: comparing never reads it.
 //   - Empty: nil (a field left empty, an empty ref, a key input was not
-//     sent), null, the empty string and an empty Ref all equal one another, and a field
-//     of an empty value is empty: address.area.name of an order with no
-//     address is empty, never an error, and copies as nil. `x == null` and
-//     `x == ""` are the same test.
+//     sent), null, the empty string and an empty Ref all equal one another,
+//     and a field of an empty value is empty: address.area.name of an order
+//     with no address is empty, never an error, and copies as nil.
+//     `x == null` and `x == ""` are the same test.
 //   - A row a list holds (orders in a report, order_items of an order) is
 //     a map of its fields with its refs as Refs.
 //   - Timestamps are CEL timestamps. `now` is a timestamp (`=now` copies the
@@ -53,7 +53,8 @@
 //   - keyword_match(text, table, fallback): the first key of table (a
 //     lookups map of key -> list of words) one of whose words is a whole
 //     word (or run of words) of text, lower-cased; fallback where none. The
-//     table's keys are read in order where it is an Ordered, else sorted.
+//     app's lookups keep the file's order (spec's LookupKeys); any other
+//     table is read in order where it is an Ordered, else sorted.
 //   - date(ts), time(ts): "YYYY-MM-DD" and "HH:MM" in the app's zone.
 //   - string(x) for numbers prints 40, 40.5, never 40.000000; a ref prints
 //     its key, empty prints the empty string.
