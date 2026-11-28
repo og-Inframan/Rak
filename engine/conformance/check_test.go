@@ -154,7 +154,7 @@ func report() string {
 	rank := map[string]int{"TestSidhpura": 0, "TestShopkeeperIsolation": 1, "TestCustomerIsolation": 2, "TestCheckoutRace": 3, "TestRefusalShape": 4, "TestUnknownIs404": 5}
 	sort.SliceStable(keys, func(i, j int) bool {
 		if keys[i].backend != keys[j].backend {
-			return keys[i].backend > keys[j].backend // mem before pg
+			return keys[i].backend < keys[j].backend // mem before pg
 		}
 		return rank[keys[i].test] < rank[keys[j].test]
 	})
