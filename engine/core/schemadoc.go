@@ -125,8 +125,8 @@ func meHoldsAny(me Me, roles []string) bool {
 
 // meGranted says whether one of me's roles has a grant in g.
 func meGranted(me Me, g spec.Grants) bool {
-	for role, gr := range g {
-		if gr != nil && meHolds(me, role) {
+	for role := range g {
+		if meHolds(me, role) {
 			return true
 		}
 	}
@@ -213,10 +213,10 @@ func (e *Engine) collectionDoc(me Me, c *spec.Collection) (CollectionDoc, bool) 
 func updateFields(me Me, c *spec.Collection) []string {
 	allowed := map[string]bool{}
 	for role, g := range c.Access.Update {
-		if g == nil || !meHolds(me, role) {
+		if !meHolds(me, role) {
 			continue
 		}
-		if len(g.Fields) == 0 {
+		if g == nil || len(g.Fields) == 0 {
 			return nil
 		}
 		for _, f := range g.Fields {
