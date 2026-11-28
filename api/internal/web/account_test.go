@@ -466,7 +466,7 @@ func TestTheAdminRoutes(t *testing.T) {
 		got.Account.Balance != 100 || got.Account.Granted != 100 || got.Account.Projects != 1 {
 		t.Fatalf("given Pro %d %+v", status, got)
 	}
-	if a := rosa.account(); a.Plan.ID != plans.Pro || a.Shape != "full/always_on" || a.Projects.Max != 5 {
+	if a := rosa.account(); a.Plan.ID != plans.Pro || a.Shape != "full/always_on" || a.Projects.Max != 3 {
 		t.Fatalf("rosa on Pro %+v", a)
 	}
 

@@ -121,6 +121,8 @@ type Server struct {
 	frames  *frameChecks
 	paces   *paceCache
 	gallery *gallery
+	// uploads holds a slot for each .zip being read (UploadsAtOnce).
+	uploads chan struct{}
 	mux     *http.ServeMux
 	handler http.Handler
 }
@@ -159,6 +161,7 @@ func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
 	s.frames = newFrameChecks(cfg.PreviewClient, cfg.Now)
 	s.paces = newPaceCache(cfg.Now)
 	s.gallery = newGallery(st, cfg.Now, cfg.Logger)
+	s.uploads = make(chan struct{}, UploadsAtOnce)
 	s.routes()
 	s.handler = s.withCSRF(s.mux)
 	return s

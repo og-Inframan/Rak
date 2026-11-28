@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { USER, event, json, mockFetch, project, renderApp, sse } from '../../test/helpers.jsx';
-import { githubLink, repoOfURL, tokenURL, validToken } from './cards/AttachApp.jsx';
+import { githubLink, repoOfURL, sizeWords, tokenURL, uploadNameOf, uploadProblem, validToken } from './cards/AttachApp.jsx';
 
 const TOKEN = `github_pat_${'A'.repeat(22)}_${'b'.repeat(59)}`;
 
@@ -231,5 +231,135 @@ describe('a GitHub address', () => {
     expect(githubLink('javascript:alert(1)')).toBe('');
     expect(githubLink('https://github.com.evil.example/a/b')).toBe('');
     expect(githubLink('http://github.com/a/b')).toBe('');
+  });
+});
+
+const uploaded = {
+  ...reference,
+  text: "I'd like my app to do what this one does: shop-main, its code, which I uploaded as shop-main.zip. Read it with rak_get_reference…",
+  data: {
+    reference_id: 2,
+    source: 'upload',
+    repo: 'shop-main',
+    file_name: 'shop-main.zip',
+    url: '',
+    branch: '',
+    commit: 'ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12',
+    note: 'How people order ahead.',
+  },
+};
+
+function zipFile(name = 'shop-main.zip', size = 1500) {
+  return new File([new Uint8Array(size)], name, { type: 'application/zip' });
+}
+
+describe('uploading an app’s code as a .zip', () => {
+  it('sends the .zip and the note as a form, shows the app as it is read, and links nothing', async () => {
+    const stream = sse(
+      [
+        event('message', { message: uploaded }),
+        event('done', { message: { id: 4, project_id: 'p1', role: 'assistant', text: 'Their app lets people order ahead.' } }),
+      ],
+      { gated: true },
+    );
+    const { calls } = mockFetch(routes({ 'POST /api/projects/p1/messages': () => stream.response }));
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+
+    await user.click(await screen.findByRole('button', { name: 'Attach an app to adapt' }));
+    const panel = screen.getByRole('form', { name: 'Adapt an app you like' });
+    await user.click(within(panel).getByLabelText('A .zip on my computer'));
+    expect(within(panel).queryByLabelText('Its GitHub address')).not.toBeInTheDocument();
+    expect(within(panel).queryByLabelText('It’s a private repository')).not.toBeInTheDocument();
+    const send = within(panel).getByRole('button', { name: 'Upload and ask the planner' });
+    expect(send).toBeDisabled();
+
+    const file = zipFile();
+    await user.upload(within(panel).getByLabelText('The app’s code, as a .zip'), file);
+    expect(within(panel).getByText('shop-main.zip · 1 KB')).toBeInTheDocument();
+    await user.type(within(panel).getByLabelText('What do you like about it? (optional)'), ' How people order ahead. ');
+    await user.click(send);
+
+    expect(screen.queryByRole('form', { name: 'Adapt an app you like' })).not.toBeInTheDocument();
+    const log = screen.getByRole('log');
+    expect(within(log).getByText('Reading the code…')).toBeInTheDocument();
+    expect(within(log).getByText('shop-main')).toBeInTheDocument();
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post.body).toBeInstanceOf(FormData);
+    expect(post.body.get('file')).toMatchObject({ name: 'shop-main.zip', size: file.size });
+    expect(post.body.get('note')).toBe('How people order ahead.');
+    // The browser writes a form's own Content-Type, boundary and all.
+    expect(post.headers.get('Content-Type')).toBeNull();
+    expect(post.headers.get('X-RAK')).toBe('1');
+
+    await act(async () => stream.gate());
+    await waitFor(() => expect(within(log).queryByText('Reading the code…')).not.toBeInTheDocument());
+    expect(within(log).getByText('shop-main')).toBeInTheDocument();
+    expect(within(log).getByText('Uploaded as shop-main.zip')).toBeInTheDocument();
+    expect(within(log).queryByRole('link', { name: 'shop-main' })).not.toBeInTheDocument();
+    await act(async () => stream.gate());
+    expect(await within(log).findByText('Their app lets people order ahead.')).toBeInTheDocument();
+  });
+
+  it('brings a refusal back to the panel, with the .zip still chosen', async () => {
+    mockFetch(
+      routes({
+        'POST /api/projects/p1/messages': json(
+          {
+            error: 'RAK can’t read that file as a .zip. Zip the app’s folder again and upload that.',
+            code: 'invalid_reference',
+          },
+          { status: 400 },
+        ),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+
+    await user.click(await screen.findByRole('button', { name: 'Attach an app to adapt' }));
+    await user.click(screen.getByLabelText('A .zip on my computer'));
+    await user.upload(screen.getByLabelText('The app’s code, as a .zip'), zipFile());
+    await user.click(screen.getByRole('button', { name: 'Upload and ask the planner' }));
+
+    const panel = await screen.findByRole('form', { name: 'Adapt an app you like' });
+    expect(await within(panel).findByText(/can’t read that file as a .zip/)).toBeInTheDocument();
+    expect(within(panel).getByLabelText('A .zip on my computer')).toBeChecked();
+    expect(within(panel).getByText('shop-main.zip · 1 KB')).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Upload and ask the planner' })).toBeEnabled();
+  });
+
+  it('sends nothing for a file that is not a .zip, or is too large', async () => {
+    const { calls } = mockFetch(routes());
+    const user = userEvent.setup({ applyAccept: false });
+    renderApp('/projects/p1');
+
+    await user.click(await screen.findByRole('button', { name: 'Attach an app to adapt' }));
+    const panel = screen.getByRole('form', { name: 'Adapt an app you like' });
+    await user.click(within(panel).getByLabelText('A .zip on my computer'));
+    const field = within(panel).getByLabelText('The app’s code, as a .zip');
+    await user.upload(field, zipFile('shop.tar.gz'));
+    await user.click(within(panel).getByRole('button', { name: 'Upload and ask the planner' }));
+    expect(within(panel).getByRole('alert')).toHaveTextContent('Choose a .zip file');
+
+    const big = zipFile();
+    Object.defineProperty(big, 'size', { value: 25 * 1024 * 1024 });
+    await user.upload(field, big);
+    await user.click(within(panel).getByRole('button', { name: 'Upload and ask the planner' }));
+    expect(within(panel).getByRole('alert')).toHaveTextContent('That .zip is 25.0 MB: RAK reads 20 MB at most');
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+});
+
+describe('an uploaded .zip', () => {
+  it('names its app, says its size, and says what is wrong with it', () => {
+    expect(uploadNameOf('shop-main.zip')).toBe('shop-main');
+    expect(uploadNameOf('C:\\Users\\me\\My Bakery.ZIP')).toBe('My Bakery');
+    expect(uploadNameOf('')).toBe('');
+    expect(sizeWords(1500)).toBe('1 KB');
+    expect(sizeWords(3 * 1024 * 1024)).toBe('3.0 MB');
+    expect(uploadProblem(null)).toMatch(/Choose the .zip/);
+    expect(uploadProblem(zipFile('a.zip'))).toBe('');
+    expect(uploadProblem(zipFile('a.zip', 0))).toMatch(/empty/);
+    expect(uploadProblem(zipFile('a.rar'))).toMatch(/Choose a .zip file/);
   });
 });

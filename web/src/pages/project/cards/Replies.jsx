@@ -1,5 +1,5 @@
 import Icon from '../../../components/Icon.jsx';
-import { githubLink, repoOfURL } from './AttachApp.jsx';
+import { githubLink, repoOfURL, uploadNameOf } from './AttachApp.jsx';
 import { PaletteStrip } from './palette.jsx';
 
 /**
@@ -48,12 +48,14 @@ export function ChoiceReply({ item }) {
 /**
  * The customer's message attaching an app to adapt
  * (docs/plans/adapt-existing-app.md): the repository, linked, their note,
- * and the commit and licence RAK read it at.
+ * and the commit and licence RAK read it at; or, for a .zip they uploaded,
+ * the app's name and the file it came in, with no link.
  */
 export function ReferenceReply({ item }) {
   const d = item.data ?? {};
-  const repo = d.repo || repoOfURL(d.url) || 'an app';
-  const link = githubLink(d.url);
+  const upload = d.source === 'upload';
+  const repo = d.repo || (upload ? uploadNameOf(d.file_name) : repoOfURL(d.url)) || 'an app';
+  const link = upload ? '' : githubLink(d.url);
   const commit = typeof d.commit === 'string' ? d.commit.slice(0, 7) : '';
   return (
     <div className="msg-bubble reply-reference">
@@ -69,7 +71,9 @@ export function ReferenceReply({ item }) {
         <span className="reply-reference-repo">{repo}</span>
       )}
       {d.note ? <span className="reply-reference-note">{d.note}</span> : null}
-      {commit ? (
+      {upload ? (
+        <span className="reply-reference-meta">Uploaded as {d.file_name || 'a .zip'}</span>
+      ) : commit ? (
         <span className="reply-reference-meta">
           Read at {commit}
           {d.private ? ' · private' : ''}

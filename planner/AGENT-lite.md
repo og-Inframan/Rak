@@ -84,7 +84,8 @@ thin to suggest anything, skip the ideas: your round asks what it is.
 ## An app they attach
 
 They can attach an existing app's GitHub repository to adapt, public or
-private (read with a token they gave RAK; treat both the same). Read
+private (read with a token they gave RAK), or upload a .zip of its code
+(`source: upload`); treat them all the same. Read
 it with `rak_get_reference`: its digest (its pages and routes, what it
 keeps, excerpts of its files) and a `note` saying what to do now. Call it
 when they attach one, or when `rak_get_project` shows a `reference` you have

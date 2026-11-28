@@ -60,7 +60,26 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		Choose    *chooseBody    `json:"choose"`
 		Reference *referenceBody `json:"reference"`
 	}
-	if !readJSON(w, r, &body) {
+	// An upload of an app's code (references_upload.go) is a form, read
+	// while a slot is held: the zip is in memory until it is read, then let
+	// go.
+	var upload *referenceAsked
+	release := func() {}
+	if isUpload(r) {
+		slot, ok := s.takeUploadSlot()
+		if !ok {
+			uploadBusy(w)
+			return
+		}
+		release = slot
+		defer slot()
+		a, why := readUploadForm(w, r)
+		if why != nil {
+			why.write(w)
+			return
+		}
+		upload = &a
+	} else if !readJSON(w, r, &body) {
 		return
 	}
 	acct, err := s.accountOf(r.Context(), pr.UserID)
@@ -69,7 +88,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	given := 0
-	for _, set := range []bool{body.Text != nil, body.Answers != nil, body.Choose != nil, body.Reference != nil} {
+	for _, set := range []bool{body.Text != nil, body.Answers != nil, body.Choose != nil, body.Reference != nil, upload != nil} {
 		if set {
 			given++
 		}
@@ -82,6 +101,10 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	var spec store.Spec
 	var asked *referenceAsked
 	switch {
+	case upload != nil:
+		// Read once the account may send it, as a repository is.
+		asked = upload
+		msg = store.Message{ProjectID: pr.ID, Role: store.RoleUser, Kind: store.KindReference}
 	case body.Reference != nil:
 		a, why := s.checkReference(*body.Reference)
 		if why != nil {
@@ -160,6 +183,13 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	if asked != nil {
 		ref, m, why, wait, err := s.readReference(r.Context(), pr, *asked)
+		// The zip is read: it is let go, and its slot given back, before the
+		// planner answers.
+		asked.upload = nil
+		if upload != nil {
+			upload.upload = nil
+		}
+		release()
 		switch {
 		case err != nil:
 			s.failed(w, "a repository could not be read", err)
@@ -172,7 +202,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			s.failed(w, "a repository could not be kept", err)
 			return
 		}
-		s.log.Info("a repository attached", "project", pr.ID, "reference", ref.ID, "repo", ref.Repo, "commit", ref.Commit,
+		s.log.Info("a repository attached", "project", pr.ID, "reference", ref.ID, "source", ref.Source, "repo", ref.Repo, "commit", ref.Commit,
 			"stage", ref.Stage, "private", ref.Private, "digest_chars", utf8.RuneCountInString(ref.Digest), "digest_cut", ref.DigestCut)
 	} else if msg, err = s.store.AddMessage(r.Context(), msg); err != nil {
 		s.failed(w, "a message could not be kept", err)

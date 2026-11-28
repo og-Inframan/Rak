@@ -86,7 +86,10 @@ export async function send(path, { method = 'GET', body, signal, accept = 'appli
   const upper = method.toUpperCase();
   if (!SAFE_METHODS.has(upper)) headers['X-RAK'] = '1';
   let payload;
-  if (body !== undefined) {
+  if (typeof FormData !== 'undefined' && body instanceof FormData) {
+    // A form (an upload): the browser writes its Content-Type, boundary and all.
+    payload = body;
+  } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     payload = JSON.stringify(body);
   }

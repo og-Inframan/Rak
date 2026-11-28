@@ -6,6 +6,10 @@
 // afford. The planner never reads the repository itself, and the builder
 // never reads it at all.
 //
+// An app's code can also be uploaded as a .zip (ReadZip), for a customer who
+// would rather not connect GitHub: read in memory and kept nowhere, into the
+// same digest.
+//
 // A public repository is read anonymously or with RAK's GitHub App, and
 // GitHub's own answer says it is public before a file of it is read. A
 // private one is read only with the customer's own token, a read-only one
@@ -20,6 +24,14 @@ import (
 	"regexp"
 	"strings"
 	"time"
+)
+
+// Where an app's code came from.
+const (
+	// SourceGitHub is a repository on GitHub.
+	SourceGitHub = "github"
+	// SourceUpload is a .zip of the code the customer uploaded.
+	SourceUpload = "upload"
 )
 
 // Repo is a GitHub repository, as an address names it.

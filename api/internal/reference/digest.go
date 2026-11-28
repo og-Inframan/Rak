@@ -39,15 +39,28 @@ func compose(s Snapshot, pl plan, contents map[string]string, max int) (string, 
 	if s.Description != "" {
 		fmt.Fprintf(&h, "%s\n\n", oneLine(s.Description))
 	}
-	fmt.Fprintf(&h, "- Address: %s (branch %s, commit %s)\n", s.URL, s.Branch, short(s.Commit))
-	if s.License != "" {
-		fmt.Fprintf(&h, "- Licence: %s\n", s.License)
-	} else {
-		h.WriteString("- Licence: none that GitHub names\n")
-	}
 	files := fmt.Sprintf("- Files: %d in its tree", s.Files)
-	if s.TreeCut {
-		files += " (GitHub cut the tree short: there are more)"
+	if s.Source == SourceUpload {
+		file := "a .zip"
+		if s.UploadName != "" {
+			file = s.UploadName
+		}
+		fmt.Fprintf(&h, "- Uploaded by the customer as %s (SHA-256 %s), not read from GitHub\n", oneLine(file), short(s.Commit))
+		h.WriteString("- Licence: unknown: an upload carries none RAK can read\n")
+		files = fmt.Sprintf("- Files: %d in the upload", s.Files)
+		if s.TreeCut {
+			files += fmt.Sprintf(" (RAK listed the first %d: there are more)", MaxUploadFiles)
+		}
+	} else {
+		fmt.Fprintf(&h, "- Address: %s (branch %s, commit %s)\n", s.URL, s.Branch, short(s.Commit))
+		if s.License != "" {
+			fmt.Fprintf(&h, "- Licence: %s\n", s.License)
+		} else {
+			h.WriteString("- Licence: none that GitHub names\n")
+		}
+		if s.TreeCut {
+			files += " (GitHub cut the tree short: there are more)"
+		}
 	}
 	h.WriteString(files + "\n")
 	for _, p := range pl.read {
