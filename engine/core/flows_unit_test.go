@@ -245,3 +245,23 @@ func TestEmptyValues(t *testing.T) {
 		t.Errorf("an int stored: %#v", v)
 	}
 }
+
+func TestATimerIsNotDueWhereItGoes(t *testing.T) {
+	c := &spec.Collection{Name: "jobs", Flows: []*spec.Flow{{Name: "state"}}}
+	fl := c.Flows[0]
+	tr := &spec.Transition{Name: "stale", To: "stale", By: []string{"system"}, After: "1h"}
+	fl.Transitions = []*spec.Transition{tr}
+	tm := stepTermsOf(tr)[0]
+	tmr := flowTimer{c: c, fl: fl, t: tr, tm: tm, after: time.Hour}
+	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	old := at.Add(-2 * time.Hour)
+	for state, due := range map[string]bool{"open": true, "stale": false, "": true} {
+		row := store.Row{"state": state, "state_since": old}
+		if got := tmr.isDue(row, at); got != due {
+			t.Errorf("%q: due %v, want %v", state, got, due)
+		}
+		if held, err := mem.Holds(tmr.due(at), row); err != nil || held != due {
+			t.Errorf("%q: the filter holds %v (%v), want %v", state, held, err, due)
+		}
+	}
+}
