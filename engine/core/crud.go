@@ -183,6 +183,37 @@ func inOf(field string, vals []any) *filter.Filter {
 	return &filter.Filter{Op: filter.In, Field: field, Values: vals}
 }
 
+// viaOne is the plan of a via collection's list asked for one parent
+// (?order=<id>): that parent's get access alone, not every parent the
+// person may see. nil where the list is not that.
+func (e *Engine) viaOne(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, q ListQuery) (*plan, error) {
+	if c.Access.Via == "" || me.Has("system") {
+		return nil, nil
+	}
+	v, ok := q.Eq[c.Access.Via]
+	if !ok {
+		return nil, nil
+	}
+	f := c.Field(c.Access.Via)
+	parent := e.App.Collection(f.To)
+	key, _ := toString(v)
+	p := &plan{coll: c, where: filter.All()}
+	prow, err := e.rowByStored(ctx, tx, parent, strings.TrimSpace(key))
+	if err != nil {
+		return nil, err
+	}
+	if prow == nil {
+		p.where = filter.None()
+		return p, nil
+	}
+	if _, ok, err := e.seeAs(ctx, tx, me, parent, prow, nil); err != nil {
+		return nil, err
+	} else if !ok {
+		p.where = filter.None() // a parent they may not see has no rows for them
+	}
+	return p, nil
+}
+
 // holds says, for a plan read in memory, whether row is one of its rows.
 func (e *Engine) holds(ctx context.Context, tx store.Tx, me Me, p *plan, row store.Row) (bool, error) {
 	if !p.post {
@@ -263,8 +294,9 @@ func (e *Engine) seeAs(ctx context.Context, tx store.Tx, me Me, c *spec.Collecti
 }
 
 // locate is the row of c that idOrKey names, whoever may see it: its id,
-// its single-field key, a By of a get grant me holds, or a singleton's one
-// row. nil where there is none.
+// its single-field key, a By of a get grant me holds, the person's own row
+// of a collection keyed by its owner and one field more, by that field,
+// or a singleton's one row. nil where there is none.
 func (e *Engine) locate(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, idOrKey string) (store.Row, error) {
 	idOrKey = strings.TrimSpace(idOrKey)
 	get := func(field string, v any) (store.Row, error) {
@@ -303,6 +335,9 @@ func (e *Engine) locate(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 			}
 		}
 	}
+	if r, err := e.ownKeyed(ctx, tx, me, c, idOrKey); r != nil || err != nil {
+		return r, err
+	}
 	if c.Singleton {
 		rows, err := tx.Find(ctx, c.Name, store.Query{Limit: 1})
 		if err != nil || len(rows) == 0 {
@@ -311,6 +346,42 @@ func (e *Engine) locate(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 		return rows[0], nil
 	}
 	return nil, nil
+}
+
+// ownKeyed is a person's own row of a collection keyed by its owner and one
+// field more (a wishlist's customer and product), named by that field:
+// the wishlist row of a product is named by the product.
+func (e *Engine) ownKeyed(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, v string) (store.Row, error) {
+	if len(c.Key) != 2 || c.Owner == nil || me.Profile == "" || v == "" {
+		return nil, nil
+	}
+	other := c.Key[0]
+	if other == c.Owner.Field {
+		other = c.Key[1]
+	} else if c.Key[1] != c.Owner.Field {
+		return nil, nil
+	}
+	f := c.Field(other)
+	if f == nil {
+		return nil, nil
+	}
+	var val any = keyValue(c, other, v)
+	if f.Type == spec.TypeRef {
+		to := e.App.Collection(f.To)
+		if to == nil {
+			return nil, nil
+		}
+		row, err := e.rowByStored(ctx, tx, to, v)
+		if err != nil || row == nil {
+			return nil, err
+		}
+		val = storedKey(to, row)
+	}
+	rows, err := tx.Find(ctx, c.Name, store.Query{Where: filter.AndOf(filter.EqOf(c.Owner.Field, me.Profile), filter.EqOf(other, val)), Limit: 1})
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return rows[0], nil
 }
 
 // find is Find: see helpers.go.
@@ -353,7 +424,10 @@ func (e *Engine) List(ctx context.Context, me Me, coll string, q ListQuery) (Pag
 }
 
 func (e *Engine) list(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, q ListQuery) (Page, error) {
-	p, err := e.accessPlan(ctx, tx, me, c, opList)
+	p, err := e.viaOne(ctx, tx, me, c, q)
+	if err == nil && p == nil {
+		p, err = e.accessPlan(ctx, tx, me, c, opList)
+	}
 	if err != nil {
 		return Page{}, err
 	}
@@ -621,7 +695,7 @@ func decodeCursor(s string) (int, error) {
 
 // orderOf is an order's keys as the store reads them ("-created_at"). Ids
 // are uuids, so an order by id is creation order: id is read as
-// created_at, then id.
+// created_at, then id. No keys is creation order.
 func (e *Engine) orderOf(c *spec.Collection, keys []string) ([]store.Order, error) {
 	var out []store.Order
 	for _, k := range keys {
@@ -638,6 +712,9 @@ func (e *Engine) orderOf(c *spec.Collection, keys []string) ([]store.Order, erro
 			out = append(out, store.Order{Field: "created_at", Desc: desc})
 		}
 		out = append(out, store.Order{Field: name, Desc: desc})
+	}
+	if len(out) == 0 {
+		out = []store.Order{{Field: "created_at"}, {Field: "id"}}
 	}
 	return out, nil
 }
