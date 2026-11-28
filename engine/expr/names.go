@@ -178,6 +178,7 @@ func (e *Env) CompileFor(coll *spec.Collection, src string, names ...string) (*P
 	if iss.Err() != nil {
 		return nil, compileError(src, iss.Err())
 	}
+	truthful(parsed.NativeRep().Expr())
 	checked, iss := ce.Check(parsed)
 	if iss.Err() != nil {
 		return nil, compileError(src, iss.Err())
