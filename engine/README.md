@@ -93,6 +93,19 @@ go build ./... && go vet ./... && go test ./...
 PGBIN=/usr/lib/postgresql/16/bin ENGINE_TEST_PG=1 go test ./store/pg/ ./conformance/
 ```
 
+The auto-admin (`admin/`) is a React app whose build, `admin/dist/`, is
+committed and embedded (`admin/embed.go`), so the Go build needs no Node.
+After changing `admin/src/`, build it again and commit `dist/` with the change
+(Node 22, npm 10):
+
+```sh
+cd admin
+npm ci
+npm test            # vitest, on Sidhpura's schema (src/test/fixtures.ts)
+npm run build       # typecheck, then dist/
+npm run mock        # dist/ on a stand-in engine: http://localhost:8090/admin/?as=owner
+```
+
 Each agent works on `claude/rak-engine-<part>` from the skeleton, merges the
 other parts' branches (`git merge claude/rak-engine-<other>`) as it needs
 them, keeps `go build ./... && go vet ./... && go test ./...` passing, and
