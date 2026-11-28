@@ -134,12 +134,17 @@ export function buildsChange(build) {
 }
 
 /**
- * Whether a build ended waiting for credits: the orchestrator could not start
- * it for credits (its error "out_of_credits: <sentence>"). It is built once
- * credits come.
+ * Whether a build waits for credits: the orchestrator could not start it for
+ * credits (its error "out_of_credits: <sentence>"). A step after the first
+ * is handed back, queued, and starts by itself once credits come; a first
+ * build that could not start ended failed.
  */
 export function waitsForCredits(build) {
-  return Boolean(build) && build.status === 'failed' && /^\s*out_of_credits:/.test(String(build.error || ''));
+  return (
+    Boolean(build) &&
+    (build.status === 'failed' || build.status === 'queued') &&
+    /^\s*out_of_credits:/.test(String(build.error || ''))
+  );
 }
 
 /** Whether a build fixes a release that failed: a fix build, or a steps run at a fix. */

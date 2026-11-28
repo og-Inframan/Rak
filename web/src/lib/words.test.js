@@ -14,6 +14,7 @@ import {
   stepsProgress,
   stepsRunLine,
   BUILD_STEPS,
+  waitsForCredits,
 } from './words.js';
 import { STEPS, build, spec } from '../test/helpers.jsx';
 
@@ -199,5 +200,15 @@ describe('the live view in words', () => {
     expect(stageNowWords(build({ status: 'running', stage: 'merge' }))).toBe('Checking what it built');
     expect(stageNowWords(build({ status: 'running', stage: 'smoke' }))).toBe('Testing it live');
     expect(stageNowWords(build({ status: 'succeeded', stage: 'done' }))).toBe('');
+  });
+});
+
+describe('a build waiting for credits', () => {
+  it('is a first build that ended for credits, or a later step handed back for them', () => {
+    expect(waitsForCredits(build({ status: 'failed', error: 'out_of_credits: You have 0 credits left.' }))).toBe(true);
+    expect(waitsForCredits(build({ status: 'queued', error: 'out_of_credits: You have 0 credits left.' }))).toBe(true);
+    expect(waitsForCredits(build({ status: 'queued', error: '' }))).toBe(false);
+    expect(waitsForCredits(build({ status: 'running', error: 'out_of_credits: x' }))).toBe(false);
+    expect(waitsForCredits(build({ status: 'failed', error: 'The release failed.' }))).toBe(false);
   });
 });

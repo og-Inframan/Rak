@@ -25,6 +25,7 @@ import {
   stepStates,
   timeLeft,
   timeLeftWords,
+  waitsForCredits,
 } from '../../lib/words.js';
 import { BuildPreview, LiveFeed, mergeFeed } from './LiveBuild.jsx';
 
@@ -248,7 +249,9 @@ export default function BuildProgress({
   }, [moment]);
 
   const states = stepStates(build);
-  const active = isActiveBuild(build);
+  // A step handed back for credits is queued, not being built: it says so, and starts by itself.
+  const waiting = waitsForCredits(build);
+  const active = isActiveBuild(build) && !waiting;
   const currentStep = stepOfStage(build?.stage);
   const latest = events[events.length - 1];
   const shown = showAll ? events : events.slice(-SHOWN_EVENTS);
@@ -258,7 +261,10 @@ export default function BuildProgress({
   const later = build?.kind === 'step' || isStepsRun(build) || buildsChange(build);
   const run = stepsRunLine(build, spec);
   let summary;
-  if (build?.status === 'queued') summary = 'Waiting for a builder to pick it up.';
+  if (waiting) {
+    const why = String(build.error || '').replace(/^\s*out_of_credits:\s*/, '').trim();
+    summary = `Waiting for credits${why ? `: ${why}` : '.'} It starts by itself once they come.`;
+  } else if (build?.status === 'queued') summary = 'Waiting for a builder to pick it up.';
   else if (active) summary = `Running for ${elapsed || 'under a minute'}.${later ? ' Your app stays live meanwhile.' : ''}`;
   else if (build?.status === 'succeeded') summary = elapsed ? `Finished in ${elapsed}.` : 'Finished.';
   else if (build?.status === 'failed') summary = 'It stopped before it finished.';

@@ -30,7 +30,7 @@ export function showsGoProNext({ plan, project, spec, build, change = null }) {
   if (plan?.id !== 'free') return false;
   if (spec?.status !== 'accepted' || !project?.live_url || project.status === 'failed') return false;
   if (change?.status === 'proposed') return false;
-  if (!build || isActiveBuild(build)) return false;
+  if (!build || (isActiveBuild(build) && !waitsForCredits(build))) return false;
   return build.status === 'succeeded' || waitsForCredits(build);
 }
 
