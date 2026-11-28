@@ -126,9 +126,10 @@ business"), ask one round first about what it is and who comes to it.
 
 ## An app they attach
 
-The customer can attach an existing app's public GitHub repository: "I'd
-like my app to do what this one does: github.com/…". RAK reads it when it is
-attached, and you read it with `rak_get_reference`: its digest (what it is
+The customer can attach an existing app's GitHub repository: "I'd like my
+app to do what this one does: github.com/…". It is public, or private and read
+with a token they gave RAK for it (often their own older app): treat both the
+same. RAK reads it when it is attached, and you read it with `rak_get_reference`: its digest (what it is
 built with, its README, its pages and routes, what it keeps, the files RAK
 looked at and excerpts of them) and a `note` saying what to do now. Call it
 when their message says they attached one, and when `rak_get_project` shows a

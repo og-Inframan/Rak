@@ -28,6 +28,8 @@ type ReferenceCard struct {
 	// License is GitHub's SPDX identifier of the repository's licence, ""
 	// for none GitHub knows.
 	License string `json:"license,omitempty"`
+	// Private says RAK read it with the customer's token.
+	Private bool `json:"private,omitempty"`
 	// Note is what the customer said they like about it, "" for nothing.
 	Note string `json:"note,omitempty"`
 }
@@ -55,6 +57,9 @@ type Reference struct {
 	Commit      string `json:"commit"`
 	License     string `json:"license,omitempty"`
 	Description string `json:"description,omitempty"`
+	// Private says GitHub does not show it to everyone: RAK read it with
+	// the customer's token, which it did not keep.
+	Private bool `json:"private,omitempty"`
 	// Files is how many files its tree has.
 	Files int `json:"files"`
 	// Digest is what the planner reads of it (reference.Digest), and

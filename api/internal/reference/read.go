@@ -41,7 +41,8 @@ const MaxDigest = 16000
 // one is 7 MB.
 const maxTreeBytes = 8 << 20
 
-// Reader reads public repositories from GitHub.
+// Reader reads repositories from GitHub: a public one anonymously or with
+// RAK's GitHub App, a private one with the customer's own token.
 type Reader struct {
 	// API is GitHub's REST API (https://api.github.com unless set), and Raw
 	// where files are read from (https://raw.githubusercontent.com unless
@@ -53,7 +54,8 @@ type Reader struct {
 	// Token is RAK's GitHub App's installation token, sent to the API alone
 	// and never to Raw; nil asks anonymously. Where the API answers a
 	// request with it 401, 403 or 404 (the token may not read outside the
-	// App's installation), it is asked again anonymously.
+	// App's installation), it is asked again anonymously. A read with the
+	// customer's own token never sends the App's.
 	Token func(ctx context.Context) (string, error)
 	// Limits are the read's; DefaultLimits where zero.
 	Limits Limits
@@ -69,6 +71,9 @@ type Snapshot struct {
 	// knows (GitHub's NOASSERTION, a licence it cannot name, is "").
 	License     string
 	Description string
+	// Private says GitHub does not show the repository to everyone: it was
+	// read with the customer's token.
+	Private bool
 	// Files is how many files the tree has, and TreeCut says GitHub cut the
 	// tree short.
 	Files   int
@@ -131,6 +136,13 @@ type treeAnswer struct {
 	Tree      []treeEntry `json:"tree"`
 }
 
+// reading is one read of a repository: the reader, and the customer's own
+// token where they gave one ("" for a public repository).
+type reading struct {
+	*Reader
+	customer string
+}
+
 type treeEntry struct {
 	Path string `json:"path"`
 	Type string `json:"type"`
@@ -140,16 +152,28 @@ type treeEntry struct {
 // Read reads the repository: whether it is public, the commit its branch is
 // at, its tree, and the files that say what the app does, within the
 // reader's limits, into a Snapshot and its digest.
-func (r *Reader) Read(ctx context.Context, repo Repo) (Snapshot, error) {
+//
+// token is the customer's own token ("" for none): with it the repository
+// may be private, every request goes to GitHub's API with it and with
+// nothing else, and the files are read through the API rather than raw.
+// Without it a repository that is not public is ErrNotFound before a file of
+// it is read. A token that is not a GitHub token is ErrTokenRefused before
+// GitHub is asked.
+func (r *Reader) Read(ctx context.Context, repo Repo, token string) (Snapshot, error) {
+	if token != "" && !ValidToken(token) {
+		return Snapshot{}, ErrTokenRefused
+	}
+	rd := &reading{Reader: r, customer: token}
 	lim := r.limits()
 	ctx, cancel := context.WithTimeout(ctx, lim.Timeout)
 	defer cancel()
 
 	var info repoAnswer
-	if err := r.apiJSON(ctx, "/repos/"+pathOf(repo.Owner, repo.Name), &info); err != nil {
+	if err := rd.apiJSON(ctx, "/repos/"+pathOf(repo.Owner, repo.Name), &info); err != nil {
 		return Snapshot{}, err
 	}
-	if info.Private || (info.Visibility != "" && info.Visibility != "public") {
+	private := info.Private || (info.Visibility != "" && info.Visibility != "public")
+	if private && token == "" {
 		return Snapshot{}, ErrNotFound
 	}
 	full := info.FullName
@@ -164,13 +188,13 @@ func (r *Reader) Read(ctx context.Context, repo Repo) (Snapshot, error) {
 	if branch == "" {
 		return Snapshot{}, ErrEmpty
 	}
-	commit, err := r.commitOf(ctx, owner, name, branch)
+	commit, err := rd.commitOf(ctx, owner, name, branch)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	var tree treeAnswer
-	if err := r.apiJSON(ctx, "/repos/"+pathOf(owner, name)+"/git/trees/"+url.PathEscape(commit)+"?recursive=1", &tree); err != nil {
-		if errors.Is(err, ErrNotFound) {
+	if err := rd.apiJSON(ctx, "/repos/"+pathOf(owner, name)+"/git/trees/"+url.PathEscape(commit)+"?recursive=1", &tree); err != nil {
+		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrTokenCannotRead) {
 			return Snapshot{}, ErrEmpty
 		}
 		return Snapshot{}, err
@@ -191,10 +215,10 @@ func (r *Reader) Read(ctx context.Context, repo Repo) (Snapshot, error) {
 	}
 	snap := Snapshot{
 		Repo: full, URL: "https://github.com/" + full, Branch: branch, Commit: commit,
-		License: license, Description: strings.TrimSpace(info.Description), Files: len(blobs), TreeCut: tree.Truncated,
+		License: license, Description: strings.TrimSpace(info.Description), Private: private, Files: len(blobs), TreeCut: tree.Truncated,
 	}
 	plan := choose(blobs, lim)
-	contents := r.readFiles(ctx, owner, name, commit, plan.read, lim)
+	contents := rd.readFiles(ctx, owner, name, commit, plan.read, lim)
 	snap.Digest, snap.DigestCut = compose(snap, plan, contents, lim.Digest)
 	return snap, nil
 }
@@ -203,11 +227,13 @@ func (r *Reader) Read(ctx context.Context, repo Repo) (Snapshot, error) {
 func pathOf(owner, name string) string { return url.PathEscape(owner) + "/" + url.PathEscape(name) }
 
 // commitOf is the commit branch is at.
-func (r *Reader) commitOf(ctx context.Context, owner, name, branch string) (string, error) {
+func (r *reading) commitOf(ctx context.Context, owner, name, branch string) (string, error) {
 	body, status, err := r.api(ctx, "/repos/"+pathOf(owner, name)+"/commits/"+url.PathEscape(branch), "application/vnd.github.sha", 4<<10)
 	switch {
 	case err != nil:
 		return "", err
+	case status == http.StatusUnauthorized && r.customer != "":
+		return "", ErrTokenRefused
 	case status == http.StatusConflict:
 		// GitHub's "Git Repository is empty."
 		return "", ErrEmpty
@@ -224,12 +250,18 @@ func (r *Reader) commitOf(ctx context.Context, owner, name, branch string) (stri
 }
 
 // apiJSON is an API request's JSON answer, read into out; 404 (and 403
-// that is no rate limit) is ErrNotFound.
-func (r *Reader) apiJSON(ctx context.Context, path string, out any) error {
+// that is no rate limit) is ErrNotFound, or, asked with the customer's
+// token, ErrTokenCannotRead, and 401 with it ErrTokenRefused.
+func (r *reading) apiJSON(ctx context.Context, path string, out any) error {
 	body, status, err := r.api(ctx, path, "application/vnd.github+json", maxTreeBytes)
 	switch {
 	case err != nil:
 		return err
+	case r.customer != "" && status == http.StatusUnauthorized:
+		return ErrTokenRefused
+	case r.customer != "" && (status == http.StatusNotFound || status == http.StatusForbidden ||
+		status == http.StatusUnavailableForLegalReasons):
+		return ErrTokenCannotRead
 	case status == http.StatusNotFound, status == http.StatusForbidden, status == http.StatusUnavailableForLegalReasons,
 		status == http.StatusUnauthorized:
 		return ErrNotFound
@@ -244,11 +276,15 @@ func (r *Reader) apiJSON(ctx context.Context, path string, out any) error {
 	return nil
 }
 
-// api asks GitHub's API, with the token where the reader has one and
-// anonymously after a refusal of it; a rate limit is a *BusyError, and a
-// network failure or a server error ErrUnreachable. It answers the body and
-// the status of the last ask.
-func (r *Reader) api(ctx context.Context, path, accept string, limit int64) ([]byte, int, error) {
+// api asks GitHub's API: with the customer's token alone where they gave
+// one; else with the App's token where the reader has one, and anonymously
+// after a refusal of it. A rate limit is a *BusyError, and a network failure
+// or a server error ErrUnreachable. It answers the body and the status of
+// the last ask.
+func (r *reading) api(ctx context.Context, path, accept string, limit int64) ([]byte, int, error) {
+	if r.customer != "" {
+		return r.ask(ctx, base(r.API, "https://api.github.com")+path, accept, r.customer, limit)
+	}
 	token := ""
 	if r.Token != nil {
 		if t, err := r.Token(ctx); err == nil {
@@ -315,7 +351,7 @@ func rateLimited(resp *http.Response) (time.Duration, bool) {
 // readFiles reads the files chosen, at most four at once, within the
 // limits; a file that cannot be read, is larger than a file may be, or is
 // not text is left out. It answers each read file's text by its path.
-func (r *Reader) readFiles(ctx context.Context, owner, name, commit string, paths []string, lim Limits) map[string]string {
+func (r *reading) readFiles(ctx context.Context, owner, name, commit string, paths []string, lim Limits) map[string]string {
 	out := map[string]string{}
 	var mu sync.Mutex
 	total := 0
@@ -344,12 +380,22 @@ func (r *Reader) readFiles(ctx context.Context, owner, name, commit string, path
 	return out
 }
 
-// raw is a file's text at the commit, anonymously; false for one that
-// cannot be read, is larger than max bytes, or is not text.
-func (r *Reader) raw(ctx context.Context, owner, name, commit, path string, max int) (string, bool) {
+// raw is a file's text at the commit, anonymously, or through the API with
+// the customer's token where they gave one (so the token goes to the API
+// alone); false for one that cannot be read, is larger than max bytes, or
+// is not text.
+func (r *reading) raw(ctx context.Context, owner, name, commit, path string, max int) (string, bool) {
 	segs := strings.Split(path, "/")
 	for i, s := range segs {
 		segs[i] = url.PathEscape(s)
+	}
+	if r.customer != "" {
+		body, status, err := r.ask(ctx, base(r.API, "https://api.github.com")+"/repos/"+pathOf(owner, name)+"/contents/"+
+			strings.Join(segs, "/")+"?ref="+url.QueryEscape(commit), "application/vnd.github.raw+json", r.customer, int64(max))
+		if err != nil || status != http.StatusOK || bytes.IndexByte(body, 0) >= 0 || !utf8.Valid(body) {
+			return "", false
+		}
+		return string(body), true
 	}
 	target := base(r.Raw, "https://raw.githubusercontent.com") + "/" + pathOf(owner, name) + "/" + url.PathEscape(commit) + "/" + strings.Join(segs, "/")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)

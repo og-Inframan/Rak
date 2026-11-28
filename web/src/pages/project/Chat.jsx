@@ -492,13 +492,16 @@ export default function Chat({
   };
 
   /** Attaches an app to adapt: RAK reads it, then the planner answers, as a message's answer streams. */
-  const attach = ({ url, note }) => {
+  // A private repository's token goes to the api alone: the message shown
+  // while it is read is the repository's, and the token is back in the
+  // panel (in memory, never stored) only where the read was refused.
+  const attach = ({ url, note, token }) => {
     if (sendingRef.current) return;
     setAttaching(null);
     run({
       local: { kind: 'reference', data: { repo: repoOfURL(url), url, note }, pendingLabel: 'Reading the app…' },
-      post: (on, opts) => attachReference(projectId, { url, note }, on, opts),
-      onRefused: (err) => setAttaching({ initial: { url, note }, error: err }),
+      post: (on, opts) => attachReference(projectId, { url, note, token }, on, opts),
+      onRefused: (err) => setAttaching({ initial: { url, note, token }, error: err }),
     });
   };
 

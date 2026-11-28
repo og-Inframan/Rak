@@ -6,8 +6,9 @@ agent on Inframan writes the app — a React frontend, a Go API and a Postgres
 database — into a repository of its own. RAK merges the builder's pull
 request, Inframan releases it, and the app is live at its own HTTPS address.
 
-A customer can also attach an existing app's public GitHub repository. RAK
-reads it into a digest, and the planner adapts its features: at the start as
+A customer can also attach an existing app's GitHub repository: a public one,
+or a private one with a read-only token they make for it, which RAK uses once
+and keeps nowhere. RAK reads it into a digest, and the planner adapts its features: at the start as
 the plan, once the app is live as a change listing the journeys it is missing
 (`docs/plans/adapt-existing-app.md`).
 
@@ -32,7 +33,7 @@ customer ─▶ web ─/api─▶ api ─▶ planner (agent) ─MCP─▶ mcp
                          │
                          ├─▶ Inframan (inframan-go, as the rak-api service account)
                          ├─▶ GitHub (RAK's GitHub App): repositories, merges
-                         └─▶ GitHub (public repositories a customer attaches, read into a digest)
+                         └─▶ GitHub (repositories a customer attaches, read into a digest)
 ```
 
 ## Develop

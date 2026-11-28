@@ -47,8 +47,8 @@ const (
 // their choice of a palette of a palettes card, which sets the spec's
 // palette, starts the app's background build (a build event where it is made
 // now), and is kept as a choice reply giving the planner the palette in full;
-// or reference, a public GitHub repository of an app whose features they
-// want adapted, which RAK reads before the planner is asked (a refusal of it
+// or reference, a GitHub repository of an app whose features they want
+// adapted (a private one with the read-only token they made for it), which RAK reads before the planner is asked (a refusal of it
 // answered before the stream) and keeps, with a reference message whose
 // words RAK writes (references.go).
 func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
@@ -173,7 +173,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.log.Info("a repository attached", "project", pr.ID, "reference", ref.ID, "repo", ref.Repo, "commit", ref.Commit,
-			"stage", ref.Stage, "digest_chars", utf8.RuneCountInString(ref.Digest), "digest_cut", ref.DigestCut)
+			"stage", ref.Stage, "private", ref.Private, "digest_chars", utf8.RuneCountInString(ref.Digest), "digest_cut", ref.DigestCut)
 	} else if msg, err = s.store.AddMessage(r.Context(), msg); err != nil {
 		s.failed(w, "a message could not be kept", err)
 		return

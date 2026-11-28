@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -171,6 +172,8 @@ type options struct {
 	references   ReferenceReader
 	projectFiles reference.FileReader
 	ownOrg       string
+	// logger is the web API's logger, where a test reads what it logs.
+	logger *slog.Logger
 }
 
 // capOf is a cap of Pro previews, for options.previews.
@@ -187,7 +190,7 @@ func newRig(t *testing.T, o options) *rig {
 	cfg := Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
 		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise,
 		Notify: o.notify, FullDesignsForLite: o.fullDesigns, References: o.references, ProjectFiles: o.projectFiles,
-		OwnGitHubOrg: o.ownOrg}
+		OwnGitHubOrg: o.ownOrg, Logger: o.logger}
 	var lite *fakePlanner
 	if o.lite {
 		lite = &fakePlanner{prefix: "LITE"}

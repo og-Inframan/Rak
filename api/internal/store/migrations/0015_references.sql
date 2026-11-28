@@ -1,5 +1,5 @@
 -- Adapt an existing app (docs/plans/adapt-existing-app.md): the customer
--- attaches a public GitHub repository to their project, and the planner
+-- attaches a GitHub repository to their project, and the planner
 -- adapts its features. The api reads the repository when it is attached and
 -- keeps a digest of it here, which the planner reads through its tools; the
 -- customer's message attaching it is a message of its own kind.
@@ -21,6 +21,9 @@ CREATE TABLE reference_repos (
     -- GitHub's SPDX identifier of its licence, '' for none it knows.
     license     text NOT NULL DEFAULT '',
     description text NOT NULL DEFAULT '',
+    -- Not shown to everyone on GitHub: read with the customer's own token,
+    -- which is kept nowhere.
+    private     boolean NOT NULL DEFAULT false,
     files       integer NOT NULL DEFAULT 0 CHECK (files >= 0),
     -- What the planner reads of it, and whether something was left out.
     digest      text NOT NULL,

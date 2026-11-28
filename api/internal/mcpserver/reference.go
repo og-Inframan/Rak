@@ -20,7 +20,7 @@ import (
 
 // NoReference is rak_get_reference's answer for a project with none.
 const NoReference = "No app is attached to this project. The customer attaches one with Attach an app, under the chat: " +
-	"the address of a public GitHub repository."
+	"the address of a GitHub repository, public, or private with a read-only token the customer gives RAK."
 
 // The most of the project's own plan rak_get_reference gives, in characters:
 // about 10,000 in all.
@@ -46,6 +46,7 @@ type referenceView struct {
 	Commit      string `json:"commit"`
 	License     string `json:"license"`
 	Description string `json:"description,omitempty"`
+	Private     bool   `json:"private,omitempty"`
 	Files       int    `json:"files"`
 	AttachedAt  string `json:"attached_at"`
 	Digest      string `json:"digest"`
@@ -126,7 +127,7 @@ func (s *server) getReference(ctx context.Context, p store.Project, plan plans.P
 	}
 	out := map[string]any{"reference": referenceView{
 		Repo: ref.Repo, URL: ref.URL, Branch: ref.Branch, Commit: ref.Commit, License: licenseWords(ref.License),
-		Description: ref.Description, Files: ref.Files, AttachedAt: ref.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+		Description: ref.Description, Private: ref.Private, Files: ref.Files, AttachedAt: ref.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		Digest: ref.Digest, DigestCut: ref.DigestCut,
 	}}
 	now, err := s.projectNow(ctx, p, *ref)

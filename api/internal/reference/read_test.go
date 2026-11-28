@@ -33,6 +33,11 @@ type fakeGitHub struct {
 	asked           []string
 	withToken       map[string]bool
 	rawAuth         bool
+	// customer is the one token the fake takes (a private repository's
+	// owner's): another, or none, is 404, and expired is 401. auth is every
+	// API request's Authorization.
+	customer, expired string
+	auth              []string
 }
 
 func newFake() *fakeGitHub {
@@ -71,6 +76,17 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.withToken[r.URL.Path] = token
+	f.auth = append(f.auth, r.Header.Get("Authorization"))
+	if f.customer != "" {
+		switch auth := r.Header.Get("Authorization"); {
+		case f.expired != "" && auth == "token "+f.expired:
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		case auth != "token "+f.customer:
+			http.NotFound(w, r)
+			return
+		}
+	}
 	if token && f.tokenRefused {
 		http.NotFound(w, r)
 		return
@@ -99,6 +115,17 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		default:
 			_, _ = w.Write([]byte(commit))
 		}
+	case strings.HasPrefix(r.URL.Path, "/api/repos/Acme/cafe/contents/"):
+		if r.URL.Query().Get("ref") != commit || r.Header.Get("Accept") != "application/vnd.github.raw+json" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		text, ok := f.files[strings.TrimPrefix(r.URL.Path, "/api/repos/Acme/cafe/contents/")]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(text))
 	case r.URL.Path == "/api/repos/Acme/cafe/git/trees/"+commit:
 		var tree []map[string]any
 		for p, text := range f.files {
@@ -124,7 +151,7 @@ func TestReadDigestsAPublicRepository(t *testing.T) {
 	f := newFake()
 	r := readerOf(t, f)
 	r.Token = func(context.Context) (string, error) { return "the-apps-token", nil }
-	snap, err := r.Read(context.Background(), cafe)
+	snap, err := r.Read(context.Background(), cafe, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +195,7 @@ func TestReadKeepsItsDigestWithinItsLimit(t *testing.T) {
 	f.files["README.md"] = strings.Repeat("A long README line about the app.\n", 400)
 	r := readerOf(t, f)
 	r.Limits = Limits{Digest: 4000}
-	snap, err := r.Read(context.Background(), cafe)
+	snap, err := r.Read(context.Background(), cafe, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +205,7 @@ func TestReadKeepsItsDigestWithinItsLimit(t *testing.T) {
 	if !strings.Contains(snap.Digest, "## Pages and routes") {
 		t.Error("the routes were left out before the excerpts")
 	}
-	full, err := (&Reader{API: r.API, Raw: r.Raw}).Read(context.Background(), cafe)
+	full, err := (&Reader{API: r.API, Raw: r.Raw}).Read(context.Background(), cafe, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +219,7 @@ func TestReadAsksAnonymouslyWhereTheTokenIsRefused(t *testing.T) {
 	f.tokenRefused = true
 	r := readerOf(t, f)
 	r.Token = func(context.Context) (string, error) { return "the-apps-token", nil }
-	if _, err := r.Read(context.Background(), cafe); err != nil {
+	if _, err := r.Read(context.Background(), cafe, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -205,7 +232,7 @@ func TestReadRefusesWhatIsNotPublic(t *testing.T) {
 	} {
 		f := newFake()
 		set(f)
-		_, err := readerOf(t, f).Read(context.Background(), cafe)
+		_, err := readerOf(t, f).Read(context.Background(), cafe, "")
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -220,22 +247,22 @@ func TestReadRefusesWhatIsNotPublic(t *testing.T) {
 func TestReadSaysWhyItCouldNot(t *testing.T) {
 	f := newFake()
 	f.empty = true
-	if _, err := readerOf(t, f).Read(context.Background(), cafe); !errors.Is(err, ErrEmpty) {
+	if _, err := readerOf(t, f).Read(context.Background(), cafe, ""); !errors.Is(err, ErrEmpty) {
 		t.Errorf("empty: %v", err)
 	}
 	f = newFake()
 	f.noBranch = true
-	if _, err := readerOf(t, f).Read(context.Background(), Repo{Owner: "acme", Name: "cafe", Branch: "nope"}); !errors.Is(err, ErrNoBranch) {
+	if _, err := readerOf(t, f).Read(context.Background(), Repo{Owner: "acme", Name: "cafe", Branch: "nope"}, ""); !errors.Is(err, ErrNoBranch) {
 		t.Errorf("no branch: %v", err)
 	}
 	f = newFake()
 	f.busy = true
 	var busy *BusyError
-	if _, err := readerOf(t, f).Read(context.Background(), cafe); !errors.As(err, &busy) || busy.RetryAfter <= 0 || busy.RetryAfter > time.Hour {
+	if _, err := readerOf(t, f).Read(context.Background(), cafe, ""); !errors.As(err, &busy) || busy.RetryAfter <= 0 || busy.RetryAfter > time.Hour {
 		t.Errorf("busy: %v", err)
 	}
 	r := &Reader{API: "http://127.0.0.1:1", Raw: "http://127.0.0.1:1", HTTP: &http.Client{Timeout: time.Second}}
-	if _, err := r.Read(context.Background(), cafe); !errors.Is(err, ErrUnreachable) {
+	if _, err := r.Read(context.Background(), cafe, ""); !errors.Is(err, ErrUnreachable) {
 		t.Errorf("unreachable: %v", err)
 	}
 }

@@ -1,9 +1,13 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,21 +21,25 @@ import (
 // fakeReader is GitHub as the web API's reader of repositories: a snapshot,
 // or an error, and what it was asked.
 type fakeReader struct {
-	mu    sync.Mutex
-	err   error
-	asked []reference.Repo
+	mu     sync.Mutex
+	err    error
+	asked  []reference.Repo
+	tokens []string
 }
 
-func (f *fakeReader) Read(_ context.Context, repo reference.Repo) (reference.Snapshot, error) {
+// Read answers a private snapshot where it is given a token.
+func (f *fakeReader) Read(_ context.Context, repo reference.Repo, token string) (reference.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, repo)
+	f.tokens = append(f.tokens, token)
 	if f.err != nil {
 		return reference.Snapshot{}, f.err
 	}
 	return reference.Snapshot{Repo: "Acme/" + repo.Name, URL: "https://github.com/Acme/" + repo.Name, Branch: "main",
 		Commit: "0123456789abcdef0123456789abcdef01234567", License: "MIT", Description: "A café's app.", Files: 40,
-		Digest: "# Acme/" + repo.Name + "\n\n## Pages and routes\n\n- /menu (src/App.jsx)\n"}, nil
+		Private: token != "",
+		Digest:  "# Acme/" + repo.Name + "\n\n## Pages and routes\n\n- /menu (src/App.jsx)\n"}, nil
 }
 
 func (f *fakeReader) times() int {
@@ -144,6 +152,7 @@ func TestARepositoryThatCannotBeAttachedIsRefused(t *testing.T) {
 		"a long note":   {map[string]any{"reference": map[string]string{"url": "github.com/acme/cafe", "note": strings.Repeat("a", 601)}}, 400, "invalid_reference"},
 		"RAK's own":     {map[string]any{"reference": map[string]string{"url": "https://github.com/rakthesoftwarebuilder/x"}}, 403, "reference_refused"},
 		"with text too": {map[string]any{"text": "hi", "reference": map[string]string{"url": "github.com/acme/cafe"}}, 400, "invalid_message"},
+		"not a token":   {map[string]any{"reference": map[string]string{"url": "github.com/acme/cafe", "token": "hunter2"}}, 400, "invalid_reference"},
 	} {
 		if status, code := c.refused("POST", path, want.body); status != want.status || code != want.code {
 			t.Errorf("%s: %d %s", name, status, code)
@@ -159,6 +168,8 @@ func TestARepositoryThatCannotBeAttachedIsRefused(t *testing.T) {
 		code   string
 	}{
 		"not public": {reference.ErrNotFound, 404, "reference_not_found"},
+		"no token":   {reference.ErrTokenRefused, 403, "reference_token_refused"},
+		"no access":  {reference.ErrTokenCannotRead, 403, "reference_token_no_access"},
 		"no branch":  {reference.ErrNoBranch, 409, "reference_empty"},
 		"empty":      {reference.ErrEmpty, 409, "reference_empty"},
 		"busy":       {&reference.BusyError{RetryAfter: 90 * time.Second}, 503, "reference_unavailable"},
@@ -175,7 +186,7 @@ func TestARepositoryThatCannotBeAttachedIsRefused(t *testing.T) {
 		if name == "busy" && resp.Header.Get("Retry-After") != "90" {
 			t.Errorf("busy: Retry-After %q", resp.Header.Get("Retry-After"))
 		}
-		if name == "not public" && !strings.Contains(e.Error, "public repositories only") {
+		if name == "not public" && !strings.Contains(e.Error, "If the repository is private, give RAK a read-only token") {
 			t.Errorf("not public: %q", e.Error)
 		}
 	}
@@ -212,5 +223,59 @@ func TestAReferenceIsSeededAsTheCustomersWords(t *testing.T) {
 		Text: "I'd like my app to do what this one does: github.com/acme/cafe."}}
 	if seed := Seed(msgs, 2); !strings.Contains(seed, "Customer: I'd like my app to do what this one does: github.com/acme/cafe.") {
 		t.Fatalf("seed = %q", seed)
+	}
+}
+
+// A private repository is read with the customer's token, which reaches the
+// reader alone: it is in no answer, message, kept row or log line.
+func TestAPrivateRepositoryIsReadWithTheTokenAndTheTokenIsKeptNowhere(t *testing.T) {
+	token := "github_pat_" + strings.Repeat("Q", 22) + "_" + strings.Repeat("w", 59)
+	var logs bytes.Buffer
+	reader := &fakeReader{}
+	r := newRig(t, options{references: reader, ownOrg: "Rakthesoftwarebuilder",
+		logger: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	c := r.customer("ana@bakery.example")
+	pr := c.project("Ana's Bakery")
+
+	resp := c.request("POST", "/api/projects/"+pr.ID+"/messages", map[string]any{"reference": map[string]string{
+		"url": "https://github.com/acme/cafe", "token": " " + token + " "}}, true)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "event: done") {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	if len(reader.tokens) != 1 || reader.tokens[0] != token {
+		t.Fatalf("the reader was given %q", reader.tokens)
+	}
+	ref, err := r.store.CurrentReference(context.Background(), pr.ID)
+	if err != nil || !ref.Private {
+		t.Fatalf("kept %+v, %v", ref, err)
+	}
+	msgs, _ := r.store.Messages(context.Background(), pr.ID, 0)
+	var card store.ReferenceCard
+	for _, m := range msgs {
+		if m.Kind == store.KindReference {
+			_ = json.Unmarshal(m.Data, &card)
+			if !strings.Contains(m.Text, "a private repository I gave RAK access to") {
+				t.Errorf("the planner is not told it is private: %q", m.Text)
+			}
+		}
+	}
+	if !card.Private {
+		t.Errorf("the card does not say private: %+v", card)
+	}
+	if sent := r.planner.sentMessages(); len(sent) != 1 || strings.Contains(sent[0].text, token) {
+		t.Fatalf("the planner was sent %q", sent)
+	}
+	// Anywhere a token could be left: the answer, every message and the
+	// row as the store reads them back, and the logs.
+	rows := fmt.Sprintf("%+v %+v %s", ref, msgs, ref.Digest)
+	for where, text := range map[string]string{"answer": string(body), "store": rows, "logs": logs.String()} {
+		if strings.Contains(text, token) || strings.Contains(text, strings.Repeat("w", 59)) {
+			t.Errorf("the token is in the %s", where)
+		}
+	}
+	if !strings.Contains(logs.String(), "private=true") {
+		t.Errorf("the attach is not logged as private:\n%s", logs.String())
 	}
 }

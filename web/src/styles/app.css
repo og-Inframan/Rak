@@ -5442,6 +5442,49 @@ span.project-card-live {
   line-height: 1.5;
 }
 
+.attach-app-private-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.attach-app-private-toggle input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+.attach-app-private {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.attach-app-private p {
+  margin: 0;
+}
+
+.attach-app-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.5;
+}
+
+.attach-app-steps a {
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
 .attach-app-actions {
   display: flex;
   justify-content: flex-end;

@@ -72,6 +72,7 @@ export function ReferenceReply({ item }) {
       {commit ? (
         <span className="reply-reference-meta">
           Read at {commit}
+          {d.private ? ' · private' : ''}
           {d.license ? ` · ${d.license}` : ''}
         </span>
       ) : null}

@@ -44,31 +44,69 @@ customer's click builds.
 5. In the middle: the planner's words are a numbered list of what the app
    lacks ("1. Online table booking: …"), and the change card under them.
 6. A repository RAK cannot read is refused in the panel, before anything is
-   sent: "RAK can't find a public repository at github.com/owner/app. Check
-   the address, and that the repository is public: RAK reads public
-   repositories only."
+   sent: "RAK can't see a repository at github.com/owner/app. Check the
+   address. If the repository is private, give RAK a read-only token for
+   it." The panel opens its private part for the token.
+7. A private repository: the customer ticks **It's a private repository**
+   (or the refusal above ticks it), follows three steps, and pastes a token
+   (below).
 
 Attaching another repository replaces the one before: a project has one
 reference at a time.
 
 ## Decisions
 
-### Public repositories only
+### Public repositories, and private ones with the customer's token
 
-RAK reads public GitHub repositories only, in this first version. A private
-repository needs its owner's consent through GitHub: an app they install, or
-a sign-in that grants RAK their repositories. RAK asks for neither. RAK's own
-GitHub App is installed on RAK's organization alone, which holds every
-customer's private app. So:
+A public repository is read anonymously or with RAK's GitHub App. RAK's App
+is installed on RAK's organization alone, which holds every customer's
+private app, so it never reads a private repository: every repository read
+without the customer's token is checked public by GitHub's own answer
+(`private` false, `visibility` public) before a file of it is read.
+
+A private repository is read with the customer's consent, given as a token
+of their own: a **fine-grained personal access token** with read-only access
+to that one repository's contents, for one day. RAK asks for no sign-in to
+GitHub and installs no app on their account, so nothing of RAK stays in their
+GitHub afterwards; the token expires by itself.
+
+- The panel's three steps: **Make a token on GitHub** (GitHub's own page,
+  filled in by its template URL: `name`, `description`, `target_name` the
+  repository's owner, `expires_in=1`, `contents=read`; GitHub gives read
+  access to metadata with it); under **Repository access** choose **Only
+  select repositories** and pick the repository (a link cannot choose it);
+  **Generate token**, copy it, paste it. A repository of an organization may
+  need the organization to approve the token first.
+- A fine-grained token (`github_pat_…`) or a classic one (`ghp_…`) is taken;
+  anything else is refused before GitHub is asked, so nothing else reaches a
+  request's header.
+- **Used once, kept nowhere.** The api reads the repository with it, the
+  digest is kept as any digest is, and the token is dropped with the request:
+  it is in no row, message, card, log line, answer or planner message, and
+  the web keeps it only in the panel's memory while the panel is open (a
+  refusal brings it back there, so it need not be pasted again). The
+  customer's message says the repository is private.
+- **Sent to GitHub's API alone**, and with it nothing else: never RAK's App
+  token, never anonymous, and the files are read through the API's contents
+  endpoint at the commit (`application/vnd.github.raw+json`), never from
+  raw.githubusercontent.com.
+- GitHub refusing the token (401: expired, deleted, pasted in part) is
+  `reference_token_refused`; a token that cannot read the repository (404 or
+  403: made for other repositories, without contents, an organization that
+  has not approved it or requires SSO) is `reference_token_no_access`, which
+  says how to make one that can.
+- What RAK takes is the same as from a public repository: ideas, never
+  code, and the builder never reads it.
+
+Always:
 
 - an address in RAK's organization is refused before GitHub is asked
-  ("RAK can't adapt an app RAK built"), even a public one;
-- every repository is checked public by GitHub's own answer (`private`
-  false, `visibility` public) before a file of it is read, whoever's token
-  asked;
+  ("RAK can't adapt an app RAK built"), even with a token;
 - GitLab, Bitbucket and other hosts are refused as not GitHub.
 
-Reading private repositories, with the customer's consent, is later work.
+An installed GitHub App for reading customers' repositories (no token to
+make, and a repository read again later) is later work: it needs an App of
+its own, with read-only permissions, which RAK's builder App is not.
 
 ### How the repository is read
 
@@ -270,7 +308,12 @@ It is refused before the planner is asked:
 | 503 | `reference_unavailable` | GitHub is busy (with `Retry-After`) or cannot be reached |
 
 and as any message is (credits, Free's cap, the hourly limit), which are
-checked before GitHub is asked. A server with no reader answers 503
+checked before GitHub is asked. A private repository's body carries
+`token` too (`{"reference": {"url": …, "note": …, "token": "github_pat_…"}}`),
+refused 400 `invalid_reference` where it is not a GitHub token, 403
+`reference_token_refused` where GitHub does not take it, and 403
+`reference_token_no_access` where it cannot read the repository.
+A server with no reader answers 503
 `reference_unavailable` too. Then the answer streams as for any message:
 `message` is the kept `reference` message. `GET …/messages?kind=` takes
 `reference`.
@@ -287,8 +330,8 @@ checked before GitHub is asked. A server with no reader answers 503
 
 ## Left for later
 
-- Private repositories, with the owner's consent (GitHub OAuth, or the
-  customer installing an app).
+- Private repositories through a read-only GitHub App the customer
+  installs, in place of a token.
 - Other hosts: GitLab, Bitbucket, a zip.
 - The builder reading the reference, with the customer's review of what it
   may take.

@@ -321,16 +321,20 @@ export function sendAnswers(projectId, messageId, answers, on, opts) {
 }
 
 /**
- * Attaches an existing app's public GitHub repository, for the planner to
- * adapt its features (docs/plans/adapt-existing-app.md), and streams the
- * answer. RAK reads the repository before the planner is asked: one it
- * cannot read is refused before the stream begins, with its ApiError
- * (invalid_reference, reference_refused, reference_not_found,
- * reference_empty or reference_unavailable).
- * @param {{url: string, note?: string}} reference
+ * Attaches an existing app's GitHub repository, for the planner to adapt
+ * its features (docs/plans/adapt-existing-app.md), and streams the answer.
+ * A private one is read with `token`, a read-only token the customer made
+ * for it, which RAK uses for that one read and keeps nowhere. RAK reads the
+ * repository before the planner is asked: one it cannot read is refused
+ * before the stream begins, with its ApiError (invalid_reference,
+ * reference_refused, reference_not_found, reference_token_refused,
+ * reference_token_no_access, reference_empty or reference_unavailable).
+ * @param {{url: string, note?: string, token?: string}} reference
  */
-export function attachReference(projectId, { url, note = '' }, on, opts) {
-  return streamAnswer(projectId, { reference: { url, note } }, on, opts);
+export function attachReference(projectId, { url, note = '', token = '' }, on, opts) {
+  const reference = { url, note };
+  if (token) reference.token = token;
+  return streamAnswer(projectId, { reference }, on, opts);
 }
 
 /**

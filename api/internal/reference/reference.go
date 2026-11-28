@@ -1,4 +1,4 @@
-// Package reference reads an existing app's public GitHub repository, which a
+// Package reference reads an existing app's GitHub repository, which a
 // customer attaches to their project for RAK to adapt its features
 // (docs/plans/adapt-existing-app.md), into a digest the planner reads: what
 // the app is built with, its README, its pages and routes, what it keeps, the
@@ -6,8 +6,11 @@
 // afford. The planner never reads the repository itself, and the builder
 // never reads it at all.
 //
-// It reads public repositories alone: GitHub's own answer says a repository
-// is public before a file of it is read, whoever's token asked.
+// A public repository is read anonymously or with RAK's GitHub App, and
+// GitHub's own answer says it is public before a file of it is read. A
+// private one is read only with the customer's own token, a read-only one
+// they make for that repository: RAK sends it to GitHub's API alone, uses it
+// for that one read, and keeps it nowhere.
 package reference
 
 import (
@@ -103,7 +106,22 @@ var (
 	// ErrUnreachable is GitHub not answering, or answering an error of its
 	// own.
 	ErrUnreachable = errors.New("reference: GitHub could not be reached")
+	// ErrTokenRefused is a customer's token GitHub does not take: not a
+	// token, expired, deleted, or pasted in part.
+	ErrTokenRefused = errors.New("reference: GitHub refused the token")
+	// ErrTokenCannotRead is a customer's token that cannot read the
+	// repository: made for other repositories, without read access to its
+	// contents, or not yet approved by the organization it is in.
+	ErrTokenCannotRead = errors.New("reference: the token cannot read the repository")
 )
+
+// tokenRE is a GitHub personal access token: a fine-grained one
+// (github_pat_…) or a classic one (ghp_…). Nothing else is sent to GitHub as
+// a customer's token, so nothing else reaches a request's header.
+var tokenRE = regexp.MustCompile(`^(?:github_pat_[A-Za-z0-9_]{20,240}|ghp_[A-Za-z0-9]{20,240})$`)
+
+// ValidToken says s reads as a GitHub personal access token.
+func ValidToken(s string) bool { return tokenRE.MatchString(s) }
 
 // BusyError is GitHub asking RAK to wait before it asks again: its rate
 // limit, until RetryAfter from now.
