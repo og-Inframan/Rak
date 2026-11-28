@@ -49,27 +49,30 @@ func TestAPlansProjects(t *testing.T) {
 	free.project("one")
 	status, out := free.refusedWith("POST", "/api/projects", map[string]string{"name": "two"})
 	if status != 403 || out["code"] != "plan_limit" || out["upgrade"] != true ||
-		out["error"] != "Your Free plan has room for 1 project. Pro has room for 5: upgrade to make another." {
+		out["error"] != "Your Free plan has room for 1 project. Pro has room for 3: upgrade to make another." {
 		t.Fatalf("Free's second project: %d %v", status, out)
 	}
 
-	// Pro has five, which is RAK's own limit too: no plan gives more.
+	// Pro has three, below RAK's own limit, and no plan gives more: its
+	// fourth is refused with no upgrade to offer.
 	pro := r.customer("pro@example.com")
 	pro.onPlan(plans.Pro)
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 3; i++ {
 		pro.project(fmt.Sprint("p", i))
 	}
-	if status, out := pro.refusedWith("POST", "/api/projects", map[string]string{"name": "six"}); status != 409 || out["code"] != "project_limit" {
-		t.Fatalf("Pro's sixth: %d %v", status, out)
+	if status, out := pro.refusedWith("POST", "/api/projects", map[string]string{"name": "four"}); status != 403 ||
+		out["code"] != "plan_limit" || out["upgrade"] != false ||
+		out["error"] != "Your Pro plan has room for 3 projects. Delete one to make another." {
+		t.Fatalf("Pro's fourth: %d %v", status, out)
 	}
 
 	// A plan lowered keeps what was made, and makes no more.
 	pro.onPlan(plans.Free)
-	if status, out := pro.refusedWith("POST", "/api/projects", map[string]string{"name": "six"}); status != 403 || out["code"] != "plan_limit" {
+	if status, out := pro.refusedWith("POST", "/api/projects", map[string]string{"name": "four"}); status != 403 || out["code"] != "plan_limit" {
 		t.Fatalf("past the lowered plan: %d %v", status, out)
 	}
 	var list struct{ Projects []store.Project }
-	if pro.do("GET", "/api/projects", nil, &list); len(list.Projects) != 5 {
+	if pro.do("GET", "/api/projects", nil, &list); len(list.Projects) != 3 {
 		t.Fatalf("the projects made before: %d", len(list.Projects))
 	}
 }

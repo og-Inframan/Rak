@@ -4920,6 +4920,15 @@ span.project-card-live {
   align-items: flex-start;
 }
 
+/* On a phone, while the app is being built, its build comes first: whoever
+   opens the project sees the app in the loop RAK builds it in, the chat
+   below. Beside the chat from 960 px, as always. */
+@media (max-width: 959px) {
+  .project-layout.is-building .project-state {
+    order: -1;
+  }
+}
+
 .state-empty .empty-icon {
   margin: -6px 0 2px -10px;
 }
@@ -6727,6 +6736,52 @@ span.project-card-live {
 
 .build-card .card-title {
   font-size: 26px;
+}
+
+/* On a phone the build's head is short, so the loop under it fits the screen. */
+@media (max-width: 559px) {
+  .build-card {
+    gap: 12px;
+    padding: 16px;
+  }
+
+  .build-card .card-title {
+    font-size: 21px;
+  }
+
+  .build-card .card-sub {
+    margin-top: 2px;
+    font-size: 13px;
+  }
+
+  /* The title says which step it is: the meter's own words make way for
+     the time left, so the two share a row. */
+  .build-card .lb-steps-words {
+    display: none;
+  }
+
+  .build-card .lb-left {
+    font-size: 13px;
+  }
+
+  /* A project being built: its head is one short row, so the build under
+     it fits the screen. */
+  .project-page.is-building {
+    padding-top: 10px;
+  }
+
+  .project-page.is-building .project-head {
+    margin-bottom: 10px;
+  }
+
+  .project-page.is-building .project-head .back-link {
+    margin-bottom: 2px;
+    min-height: 40px;
+  }
+
+  .project-page.is-building .project-title-row h1 {
+    font-size: 26px;
+  }
 }
 
 .timeline {

@@ -1,0 +1,345 @@
+/* The loop RAK builds in (components/SdlcLoop.jsx): a neon tube bent into an
+   ellipse round the app. What this step has been through burns bright, with a
+   haze that breathes; the rest is dim glass; a spark runs round it all the
+   while. Each stage sits on the tube, lit once done, glowing while it is being
+   done, dark before. */
+
+.sdlc-loop {
+  --loop-w: 320;
+  --neon: var(--bulb);
+  --neon-core: #fff3d9;
+  --neon-glow: rgba(255, 181, 71, 0.55);
+  --neon-haze: rgba(255, 150, 40, 0.5);
+  /* Widths in the ellipse's own units (100 across the tall one). */
+  --sdlc-unit: 1;
+  position: relative;
+  width: 100%;
+  margin-inline: auto;
+}
+
+:root[data-theme='light'] .sdlc-loop {
+  --neon: #ff9a1f;
+  --neon-core: #fff6e6;
+  --neon-glow: rgba(255, 140, 0, 0.45);
+  --neon-haze: rgba(255, 140, 0, 0.35);
+}
+
+.sdlc-loop.is-failed {
+  --neon: var(--err);
+  --neon-core: #ffe3e0;
+  --neon-glow: rgba(255, 90, 80, 0.5);
+  --neon-haze: rgba(255, 90, 80, 0.4);
+}
+
+.sdlc-loop.is-tall {
+  max-width: 340px;
+  aspect-ratio: 100 / 150;
+}
+
+.sdlc-loop.is-wide {
+  --sdlc-unit: 0.75;
+  max-width: 760px;
+  aspect-ratio: 160 / 100;
+}
+
+.sdlc-track {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.sdlc-track path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+/* The tube, unlit: dim glass. */
+.sdlc-tube {
+  stroke: var(--neon);
+  stroke-width: calc(var(--sdlc-unit) * 2.4);
+  opacity: 0.07;
+}
+
+.sdlc-tube-core {
+  stroke: var(--neon);
+  stroke-width: calc(var(--sdlc-unit) * 0.5);
+  opacity: 0.28;
+}
+
+/* The lit part: a haze that breathes, the tube, and its white-hot core. */
+.sdlc-haze {
+  stroke: var(--neon-haze);
+  stroke-width: calc(var(--sdlc-unit) * 6);
+  opacity: 0.6;
+  animation: sdlc-breathe 2.6s ease-in-out infinite;
+  transition: stroke-dasharray var(--t-4) var(--ease);
+}
+
+.sdlc-lit {
+  stroke: var(--neon);
+  stroke-width: calc(var(--sdlc-unit) * 1.5);
+  animation: sdlc-ignite 1.4s steps(1, end) both;
+  transition: stroke-dasharray var(--t-4) var(--ease);
+}
+
+.sdlc-core {
+  stroke: var(--neon-core);
+  stroke-width: calc(var(--sdlc-unit) * 0.45);
+  animation: sdlc-ignite 1.4s steps(1, end) both;
+  transition: stroke-dasharray var(--t-4) var(--ease);
+}
+
+/* The spark: a bright head on a fading tail, once round every few seconds. */
+.sdlc-spark-tail {
+  stroke: var(--neon);
+  stroke-width: calc(var(--sdlc-unit) * 1.3);
+  stroke-dasharray: 110 890;
+  opacity: 0.5;
+  animation: sdlc-spark-tail 3.6s linear infinite;
+}
+
+.sdlc-spark {
+  stroke: var(--neon-core);
+  stroke-width: calc(var(--sdlc-unit) * 1.7);
+  stroke-dasharray: 14 986;
+  animation: sdlc-spark 3.6s linear infinite;
+}
+
+.sdlc-loop.is-failed .sdlc-spark,
+.sdlc-loop.is-failed .sdlc-spark-tail {
+  display: none;
+}
+
+@keyframes sdlc-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+/* A neon sign coming on: a flicker, then steady. */
+@keyframes sdlc-ignite {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  18% {
+    opacity: 0.2;
+  }
+  26% {
+    opacity: 1;
+  }
+  34% {
+    opacity: 0.5;
+  }
+  42%,
+  100% {
+    opacity: 1;
+  }
+}
+
+/* The tail covers [-o, -o + 110]; the head, its last 14, runs 96 ahead. */
+@keyframes sdlc-spark-tail {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -1000;
+  }
+}
+
+@keyframes sdlc-spark {
+  from {
+    stroke-dashoffset: -96;
+  }
+  to {
+    stroke-dashoffset: -1096;
+  }
+}
+
+/* --- The stages ---------------------------------------------------------- */
+
+.sdlc-stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sdlc-stage {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transform: translate(-50%, -50%);
+  padding: 4px 10px 4px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+  transition:
+    color var(--t-2) var(--ease),
+    border-color var(--t-2) var(--ease),
+    background var(--t-2) var(--ease),
+    box-shadow var(--t-2) var(--ease);
+}
+
+.sdlc-dot {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--bulb-off);
+  color: var(--accent-text);
+  transition:
+    background var(--t-2) var(--ease),
+    box-shadow var(--t-2) var(--ease);
+}
+
+.sdlc-stage.is-done {
+  color: var(--text-2);
+  border-color: color-mix(in srgb, var(--neon) 35%, var(--border-strong));
+}
+
+.sdlc-stage.is-done .sdlc-dot {
+  background: var(--neon);
+  box-shadow: 0 0 8px var(--neon-glow);
+}
+
+/* The stage being done: a neon ring that breathes, its bulb pulsing. */
+.sdlc-stage.is-active {
+  color: var(--neon-core);
+  border-color: var(--neon);
+  background: color-mix(in srgb, var(--neon) 16%, var(--surface));
+  text-shadow: 0 0 8px var(--neon-glow);
+  animation: sdlc-chip-glow 2.6s ease-in-out infinite;
+}
+
+:root[data-theme='light'] .sdlc-stage.is-active {
+  color: var(--accent-soft-text);
+  text-shadow: none;
+}
+
+.sdlc-stage.is-active .sdlc-dot {
+  background: var(--neon-core);
+  box-shadow:
+    0 0 6px var(--neon),
+    0 0 14px var(--neon-glow);
+}
+
+.sdlc-stage.is-active .sdlc-dot::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+  border: 2px solid var(--neon);
+  opacity: 0;
+  animation: sdlc-pulse 1.8s var(--ease-soft) infinite;
+}
+
+@keyframes sdlc-chip-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--neon) 40%, transparent),
+      0 0 10px var(--neon-glow);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px var(--neon),
+      0 0 22px var(--neon-glow),
+      0 0 40px var(--neon-haze);
+  }
+}
+
+@keyframes sdlc-pulse {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+.sdlc-stage.is-failed {
+  color: var(--err);
+  border-color: var(--err-line);
+  background: var(--err-soft);
+  box-shadow: 0 0 14px var(--neon-glow);
+}
+
+.sdlc-stage.is-failed .sdlc-dot {
+  background: var(--err);
+  color: var(--bg);
+}
+
+/* --- What sits in the middle --------------------------------------------- */
+
+.sdlc-center {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+
+/* A phone held in the tall loop: 37% of its width. */
+.sdlc-loop.is-tall .sdlc-center {
+  --lb-scale: calc(var(--loop-w) * 0.37 / 390);
+}
+
+/* A narrow phone: smaller labels, so they clear the app in the middle. */
+@media (max-width: 380px) {
+  .sdlc-stage {
+    gap: 5px;
+    padding: 3px 8px 3px 4px;
+    font-size: 11px;
+  }
+
+  .sdlc-dot {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sdlc-spark,
+  .sdlc-spark-tail {
+    display: none;
+  }
+
+  .sdlc-haze,
+  .sdlc-lit,
+  .sdlc-core,
+  .sdlc-stage.is-active,
+  .sdlc-stage.is-active .sdlc-dot::after {
+    animation: none;
+  }
+
+  .sdlc-haze,
+  .sdlc-lit,
+  .sdlc-core {
+    transition: none;
+  }
+}

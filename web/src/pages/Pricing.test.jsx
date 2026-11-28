@@ -54,7 +54,7 @@ describe('the pricing band on the home page', () => {
       'The best AI, to plan and build it',
       'Three designs to pick from',
       'An app built step by step, in up to six steps',
-      'Up to five apps',
+      'Up to three apps',
     ]);
 
     const done = card(plans, 'Done for you');

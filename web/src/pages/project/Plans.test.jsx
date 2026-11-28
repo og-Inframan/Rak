@@ -234,7 +234,7 @@ describe('new projects at the plan’s limit', () => {
     await waitFor(() => expect(button).toBeDisabled());
     const why = screen.getByText(/Free has room for one app, and you have it\./);
     expect(button).toHaveAttribute('aria-describedby', why.id);
-    expect(within(why).getByRole('link', { name: 'Go Pro for up to five.' })).toHaveAttribute('href', '/account');
+    expect(within(why).getByRole('link', { name: 'Go Pro for up to three.' })).toHaveAttribute('href', '/account');
     await user.click(button);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -244,7 +244,7 @@ describe('new projects at the plan’s limit', () => {
       'GET /api/me': json({ user: USER }),
       'GET /api/account': json(accountBody()),
       'GET /api/projects': json({ projects: [] }),
-      'POST /api/projects': json({ error: 'Free has room for one app. Go Pro for up to five.', code: 'plan_limit', upgrade: true }, { status: 403 }),
+      'POST /api/projects': json({ error: 'Free has room for one app. Go Pro for up to three.', code: 'plan_limit', upgrade: true }, { status: 403 }),
     });
     const user = userEvent.setup();
     renderApp('/projects');
@@ -254,7 +254,7 @@ describe('new projects at the plan’s limit', () => {
     await user.type(within(dialog).getByLabelText('Project name'), 'Second');
     await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
     const alert = await within(dialog).findByRole('alert');
-    expect(alert).toHaveTextContent('Free has room for one app. Go Pro for up to five.');
+    expect(alert).toHaveTextContent('Free has room for one app. Go Pro for up to three.');
     expect(within(alert).getByRole('link', { name: 'See the plans' })).toHaveAttribute('href', '/pricing');
   });
 });

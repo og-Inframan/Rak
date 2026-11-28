@@ -159,7 +159,7 @@ export function projectLimit(account) {
   if (!Number.isFinite(count) || !Number.isFinite(max) || max <= 0 || count < max) return null;
   const name = account?.plan?.name || 'Your plan';
   const room = max === 1 ? 'one app' : `${numberWord(max)} apps`;
-  const upgrade = account?.plan?.id === 'pro' ? null : 'Go Pro for up to five.';
+  const upgrade = account?.plan?.id === 'pro' ? null : 'Go Pro for up to three.';
   if (count > max) return { words: `${name} has room for ${room}, and you have ${numberWord(count)} from before.`, upgrade };
   return { words: `${name} has room for ${room}, and you have ${max === 1 ? 'it' : 'them'}.`, upgrade };
 }

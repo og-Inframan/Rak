@@ -65,9 +65,10 @@ func writeOutOfCredits(w http.ResponseWriter, a account) {
 	})
 }
 
-// writePlanLimit is 403 plan_limit: the plan does not give this.
-func writePlanLimit(w http.ResponseWriter, sentence string) {
-	writeJSON(w, http.StatusForbidden, map[string]any{"error": sentence, "code": "plan_limit", "upgrade": true})
+// writePlanLimit is 403 plan_limit: the plan does not give this. upgrade
+// says a plan above it does.
+func writePlanLimit(w http.ResponseWriter, sentence string, upgrade bool) {
+	writeJSON(w, http.StatusForbidden, map[string]any{"error": sentence, "code": "plan_limit", "upgrade": upgrade})
 }
 
 // writeRAKBusy is 503 rak_busy: RAK's own cap on what it spends on Free

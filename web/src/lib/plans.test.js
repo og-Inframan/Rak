@@ -42,7 +42,7 @@ describe('plans in words', () => {
     });
     expect(planLines(PRO, GO_LIVE)).toEqual({
       before: 'Everything in Go Live, and:',
-      lines: ['The best AI, to plan and build it', 'Three designs to pick from', 'An app built step by step, in up to six steps', 'Up to five apps'],
+      lines: ['The best AI, to plan and build it', 'Three designs to pick from', 'An app built step by step, in up to six steps', 'Up to three apps'],
     });
   });
 
@@ -74,14 +74,14 @@ describe('plans in words', () => {
     expect(projectLimit({ plan: FREE, projects: { count: 0, max: 1 } })).toBeNull();
     expect(projectLimit({ plan: FREE, projects: { count: 1, max: 1 } })).toEqual({
       words: 'Free has room for one app, and you have it.',
-      upgrade: 'Go Pro for up to five.',
+      upgrade: 'Go Pro for up to three.',
     });
     // A plan lowered keeps the projects made before.
     expect(projectLimit({ plan: GO_LIVE, projects: { count: 3, max: 1 } }).words).toBe(
       'Go Live has room for one app, and you have three from before.',
     );
-    expect(projectLimit({ plan: PRO, projects: { count: 5, max: 5 } })).toEqual({
-      words: 'Pro has room for five apps, and you have them.',
+    expect(projectLimit({ plan: PRO, projects: { count: 3, max: 3 } })).toEqual({
+      words: 'Pro has room for three apps, and you have them.',
       upgrade: null,
     });
     expect(numberWord(12)).toBe('12');

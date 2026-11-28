@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { getBuildEvents } from '../../api/rak.js';
 import Icon, { Spinner } from '../../components/Icon.jsx';
+import SdlcLoop from '../../components/SdlcLoop.jsx';
 import { Button, Card, ErrorNote } from '../../components/ui.jsx';
 import { clock, duration } from '../../lib/format.js';
+import { loopStatesOf } from '../../lib/loop.js';
 import {
   BUILD_STEPS,
   buildStepsMeter,
@@ -74,11 +76,14 @@ function StepsMeter({ steps }) {
  * is queued or running it asks for what is new every 3 seconds; once it has
  * ended it asks no more and says so (onFinished).
  *
- * While it is built, its live view: what the builder does now, in the
- * customer's words (its live feed, played out a second or so apart), beside
- * a phone showing the design being built, or the app itself once a version
- * is live, loaded again as each step goes live with a moment that says so;
- * and how far through the plan's steps it is, with roughly how long is left.
+ * While it is built, its live view: a phone showing the design being built,
+ * or the app itself once a version is live, loaded again as each step goes
+ * live with a moment that says so, held in the loop RAK builds each step in
+ * (plan, design, code, test, release, check live: SdlcLoop.jsx), the stage
+ * it is at lit; under the phone, in the loop's middle, what the builder does
+ * now, in the customer's words (its live feed, played out a second or so
+ * apart); and how far through the plan's steps it is, with roughly how long
+ * is left. On a phone it all fits on one screen.
  *
  * A steps run (one run builds the steps after the first, each live as it
  * goes) is named by the step, change or fix it is at now, and says how many
@@ -251,17 +256,19 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
       ) : null}
 
       {active ? (
-        <div className="lb-view">
+        <div className="lb-view has-loop">
           <div className="lb-view-in">
-            <BuildPreview
-              projectId={projectId}
-              spec={spec}
-              liveURL={view.liveURL}
-              liveFrame={view.liveFrame}
-              reload={reload}
-              moment={moment}
-            />
-            <LiveFeed lines={feed} loaded={loaded} current={writing} now={stageNow} />
+            <SdlcLoop states={loopStatesOf(build)} label="How RAK builds this step" fitScreen>
+              <BuildPreview
+                projectId={projectId}
+                spec={spec}
+                liveURL={view.liveURL}
+                liveFrame={view.liveFrame}
+                reload={reload}
+                moment={moment}
+              />
+              <LiveFeed lines={feed} loaded={loaded} current={writing} now={stageNow} />
+            </SdlcLoop>
           </div>
         </div>
       ) : feed.length ? (

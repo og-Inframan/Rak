@@ -138,7 +138,9 @@ func (m *Mailer) Send(ctx context.Context, msg Message) error {
 	if err != nil {
 		return err
 	}
-	deadline := m.now().Add(m.cfg.Timeout)
+	// The connection's deadline is the wall clock's, never the message's
+	// date (m.now, which a test may fix).
+	deadline := time.Now().Add(m.cfg.Timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}

@@ -616,7 +616,7 @@ func TestRazorpaysClientThroughTheRoutes(t *testing.T) {
 		t.Fatalf("signed with the webhook secret: %d %s", status, code)
 	}
 	status, acct, _ := c.verify(out.OrderID, "pay_E2E", sig)
-	if status != 200 || acct.Plan.ID != plans.Pro || acct.Shape != "full/always_on" || acct.Period.Granted != 100 || acct.Projects.Max != 5 {
+	if status != 200 || acct.Plan.ID != plans.Pro || acct.Shape != "full/always_on" || acct.Period.Granted != 100 || acct.Projects.Max != 3 {
 		t.Fatalf("verify %d %+v", status, acct)
 	}
 

@@ -253,7 +253,7 @@ export const PRO = {
   id: 'pro',
   name: 'Pro',
   monthly_credits: 100,
-  max_projects: 5,
+  max_projects: 3,
   agents: 'full',
   designs: 3,
   max_steps: 6,
