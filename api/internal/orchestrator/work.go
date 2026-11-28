@@ -188,7 +188,12 @@ func (w *work) wait(ctx context.Context) error {
 // steps build passes through the stages once a task, so its stage began at
 // its first event of entry, which names the task's pull request.
 func (w *work) stageStart(ctx context.Context, entry string) (time.Time, error) {
-	exact := w.b.Kind == store.BuildSteps
+	return w.entryStart(ctx, entry, w.b.Kind == store.BuildSteps)
+}
+
+// entryStart is stageStart, the stage begun at its first event of entry
+// where exact.
+func (w *work) entryStart(ctx context.Context, entry string, exact bool) (time.Time, error) {
 	key := string(w.b.Stage)
 	if exact {
 		key += "\x00" + entry
@@ -824,7 +829,14 @@ func builderService(services []inframan.Service) string {
 }
 
 func (w *work) builder(ctx context.Context) error {
-	start, err := w.stageStart(ctx, "Waiting for the builder to be ready.")
+	// The builder's instructions and tools as RAK has them now, released
+	// before it is run.
+	if err := w.refreshBuilders(ctx); err != nil {
+		return err
+	}
+	// Ready is waited for from the wait's own entry, after the refresh and
+	// whatever of its release it waited for.
+	start, err := w.entryStart(ctx, "Waiting for the builder to be ready.", true)
 	if err != nil {
 		return err
 	}
