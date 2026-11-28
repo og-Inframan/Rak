@@ -177,6 +177,10 @@ func (a Answer) Input() string {
 // any other build. spec is the build's spec (nil for a change, or a fix of
 // one), change its change request (or a steps build's change task's).
 func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answer {
+	if b.Kind == store.BuildMoveToEngine {
+		// The run's input names the app's tables; the brief is the same.
+		return Move(MoveFacts{})
+	}
 	kind, step := b.Task, b.Step
 	if b.Kind != store.BuildSteps {
 		switch b.Kind {
@@ -243,6 +247,8 @@ func Next(ctx context.Context, st Reader, b store.Build, published int) (Answer,
 		switch {
 		case published > 0 || (b.Reported() && b.PublishedPR > 0):
 			return Done("RAK merges and releases your pull request once this run ends"), true, nil
+		case b.ReportedNone() != "" && b.Kind == store.BuildMoveToEngine:
+			return Done(moveStoppedWords), true, nil
 		case b.ReportedNone() != "":
 			return Done("RAK has your word that the task needed no change, and counts it done"), true, nil
 		}
