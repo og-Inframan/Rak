@@ -1368,8 +1368,11 @@ func suggest(w string, ws []string) string {
 		}
 	}
 	limit := 2
-	if len([]rune(w)) <= 3 {
+	switch n := len([]rune(w)); {
+	case n <= 3:
 		limit = 1
+	case n >= 7:
+		limit = 3 // category, categories
 	}
 	if bestD <= limit {
 		return best

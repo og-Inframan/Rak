@@ -636,6 +636,19 @@ var fieldTypes = []string{
 	TypeMoney, TypeBool, TypeTimestamp, TypePhoto, TypeRef, TypeSequence, TypeRandomDigits,
 }
 
+// typeSynonyms are the words for a type other formats use.
+var typeSynonyms = map[string]string{
+	"string": TypeText, "str": TypeText, "varchar": TypeText, "textarea": TypeText,
+	"integer": TypeInt, "number": TypeInt, "count": TypeInt,
+	"boolean": TypeBool, "flag": TypeBool, "checkbox": TypeBool,
+	"datetime": TypeTimestamp, "date": TypeTimestamp, "time": TypeTimestamp,
+	"decimal": TypeMoney, "float": TypeMoney, "price": TypeMoney, "currency": TypeMoney, "amount": TypeMoney,
+	"image": TypePhoto, "picture": TypePhoto, "file": TypePhoto, "upload": TypePhoto,
+	"reference": TypeRef, "relation": TypeRef, "foreign_key": TypeRef, "link": TypeRef,
+	"choice": TypeEnum, "select": TypeEnum, "options": TypeEnum,
+	"mobile": TypePhone, "phone_number": TypePhone, "upi": TypeUPIID,
+}
+
 func isType(t string) bool {
 	for _, x := range fieldTypes {
 		if x == t {
@@ -854,7 +867,9 @@ func (v *validator) field(path string, c *Collection, f *Field, input bool) {
 		return
 	case !isType(f.Type):
 		msg := fmt.Sprintf("%s is not a type.", quote(f.Type))
-		if s := suggest(f.Type, fieldTypes); s != "" {
+		if s := typeSynonyms[strings.ToLower(f.Type)]; s != "" {
+			msg += fmt.Sprintf(" Did you mean %s?", s)
+		} else if s := suggest(f.Type, fieldTypes); s != "" {
 			msg += fmt.Sprintf(" Did you mean %s?", s)
 		}
 		msg += fmt.Sprintf(" The types are %s.", listWords(fieldTypes))
@@ -1316,7 +1331,13 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			return
 		}
 		if !reach[s] {
-			v.add(p, "%s is not a state of %s: no transition goes there and the flow does not start there. Its states are %s.", quote(s), f.Name, listWords(quoted(keys(reach))))
+			var known []string
+			for _, x := range f.States {
+				if reach[x] {
+					known = append(known, x)
+				}
+			}
+			v.add(p, "%s is not a state of %s: no transition goes there and the flow does not start there. Its states are %s.", quote(s), f.Name, listWords(quoted(known)))
 		}
 	}
 
