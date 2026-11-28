@@ -16,6 +16,10 @@
 //     customer's, by any route.
 //   - TestCheckoutRace: checkouts racing for the last units (pg only).
 //   - TestRefusalShape, TestUnknownIs404: the HTTP contract's refusals.
+//   - TestRowCan: each row's _can (the steps and writes the engine would
+//     let the person take on it now), and the schema's staff, own
+//     collections, what an action sets, value types and report lists:
+//     what the auto-admin reads instead of guessing.
 //
 // A check whose part of the engine is not built yet (a route answering 501
 // not_built, or a part that does not boot) is skipped, naming the part, so
