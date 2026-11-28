@@ -124,7 +124,7 @@ collections:
 
   products:
     fields:
-      shop: { type: ref, to: shops, on_delete: cascade }
+      shop: { type: ref, to: shops, by: slug, on_delete: cascade }   # by: the seed names it by its slug
       name: { type: text, required: "Enter the product's name.", max: 80 }
       name_hindi: { type: text, max: 80 }
       category: { type: ref, to: categories, message: "Choose one of the categories.",
@@ -220,7 +220,7 @@ collections:
       label: { type: enum, values: [Home, Work, Other], message: "Choose Home, Work or Other as the label." }
       custom_label: { type: text, max: 30, keep_when: "label == 'Other'" }
       house_street: { type: text, required: "Please enter the house or street.", max: 200 }
-      area: { type: ref, to: delivery_areas, by: name, message: "Choose an area from the list." }
+      area: { type: ref, to: delivery_areas, by: name, required: true, message: "Choose an area from the list." }
       village: { type: text, max: 60 }
       landmark: { type: text, max: 120 }
       pincode: { type: text, pattern: '^\d{6}$', default: "207246", message: "The pincode must be 6 digits." }

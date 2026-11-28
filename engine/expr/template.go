@@ -1,6 +1,9 @@
 package expr
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // templatePart is a message's literal text or one {expression} piece.
 type templatePart struct {
@@ -8,10 +11,10 @@ type templatePart struct {
 	expr bool
 }
 
-// splitTemplate cuts a message into its text and its {expression} pieces.
-// A piece ends at the brace that closes it, quotes and nested braces (a
-// map literal) read as CEL reads them; {{ and }} outside a piece are a
-// brace.
+// splitTemplate cuts a message into its text and its {expression} pieces,
+// as spec.SplitTemplate does: a piece ends at the brace that closes it,
+// quotes and nested braces (a map literal) read as CEL reads them; a }
+// with no { is text; a { never closed, and an empty {}, are errors.
 func splitTemplate(msg string) ([]templatePart, error) {
 	var parts []templatePart
 	var text []byte
@@ -23,24 +26,21 @@ func splitTemplate(msg string) ([]templatePart, error) {
 	}
 	for i := 0; i < len(msg); i++ {
 		c := msg[i]
-		switch {
-		case c == '{' && i+1 < len(msg) && msg[i+1] == '{':
-			text = append(text, '{')
-			i++
-		case c == '}' && i+1 < len(msg) && msg[i+1] == '}':
-			text = append(text, '}')
-			i++
-		case c == '{':
-			end, err := closingBrace(msg, i)
-			if err != nil {
-				return nil, err
-			}
-			flush()
-			parts = append(parts, templatePart{text: msg[i+1 : end], expr: true})
-			i = end
-		default:
+		if c != '{' {
 			text = append(text, c)
+			continue
 		}
+		end, err := closingBrace(msg, i)
+		if err != nil {
+			return nil, err
+		}
+		piece := strings.TrimSpace(msg[i+1 : end])
+		if piece == "" {
+			return nil, fmt.Errorf("the message %q has an empty {}", msg)
+		}
+		flush()
+		parts = append(parts, templatePart{text: piece, expr: true})
+		i = end
 	}
 	flush()
 	return parts, nil

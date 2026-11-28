@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/og-inframan/rak/engine/spec"
 )
 
 // shop is Tanya Agency as a row scope gives it.
@@ -100,7 +102,7 @@ func TestRefs(t *testing.T) {
 		"category == 'beverages'":                       true,
 		"'beverages' == category":                       true,
 		"category != 'beverages'":                       false,
-		"category == 'c1'":                              true, // its id too
+		"category == 'c1'":                              false, // a keyed ref compares by its key alone
 		"category == 'other'":                           false,
 		"category in ['groceries', 'beverages']":        true,
 		"category == 'beverages' ? 'bottle' : 'carton'": "bottle",
@@ -424,7 +426,7 @@ func TestKeywordMatch(t *testing.T) {
 		t.Errorf("an ordered table's first match = %v", v)
 	}
 	// The app's own lookups where the scope gives none.
-	e.App.Lookups = map[string]any{"category_keywords": table}
+	e = newEnv(t, &spec.App{Timezone: "Asia/Kolkata", Lookups: map[string]any{"category_keywords": table}})
 	if v := value(t, e, "keyword_match(name, lookups.category_keywords, 'other')", Map{"name": "Lux Soap"}); v != "personal-care" {
 		t.Errorf("the app's lookups = %v", v)
 	}
@@ -446,7 +448,7 @@ func TestTemplates(t *testing.T) {
 		"{n} items":           "3 items",
 		"₹{price}":            "₹40.5",
 		"[{none}]":            "[]",
-		"{{literal}}":         "{literal}",
+		"a } b":               "a } b",
 		"{ {'k': 'v'}['k'] }": "v",
 		"{'}' + 'x'}":         "}x",
 		"{m.a}{n}":            "b3",
@@ -458,6 +460,9 @@ func TestTemplates(t *testing.T) {
 	}
 	if _, err := e.Template("{unclosed", s); err == nil {
 		t.Errorf("an unclosed piece is not an error")
+	}
+	if _, err := e.Template("{ }", s); err == nil {
+		t.Errorf("an empty piece is not an error")
 	}
 	if _, err := e.Template("{nosuch}", s); err == nil {
 		t.Errorf("an unknown name is not an error")

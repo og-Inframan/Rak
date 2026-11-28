@@ -17,11 +17,13 @@ import (
 // compiling (through the check it is given, so spec does not import expr),
 // and the rest of the format's rules. None is a valid app.
 //
-// compile is called with each expression and each {piece} of a message,
-// and where it stands (a Problem's path: "collections.orders.computed.x",
-// "collections.orders.checkout.require[1].message"); its error becomes a
-// problem there. RowFilter says which of those paths are row filters a
-// store reads rows by. A nil compile checks no expression.
+// compile is called with each expression, and each {piece} of a message
+// one by one (SplitTemplate), with where it stands: a Problem's path,
+// "collections.orders.computed.x", or for a piece its message's path,
+// "collections.orders.checkout.require[1].message". What it is handed is
+// always one expression, never a message to split again. Its error becomes
+// a problem there. RowFilter says which paths are row filters a store
+// reads rows by. A nil compile checks no expression.
 func Validate(a *App, compile func(where, expr string) error) []Problem {
 	if a == nil {
 		return []Problem{{Message: "There is no app."}}
@@ -39,6 +41,22 @@ func Validate(a *App, compile func(where, expr string) error) []Problem {
 	}
 	v.app()
 	return v.probs
+}
+
+// CheckFile is everything wrong with the app.yaml at path, as the
+// planner's check tool answers it: the file's shape (Parse's problems,
+// each with its line) and, where it has the right shape, Validate's. An
+// empty answer is a valid app.
+func CheckFile(path string, compile func(where, expr string) error) []Problem {
+	a, err := Load(path)
+	var pe *ParseError
+	switch {
+	case errors.As(err, &pe):
+		return pe.Problems
+	case err != nil:
+		return []Problem{{Message: "The app.yaml cannot be read: " + sentence(err) + "."}}
+	}
+	return Validate(a, compile)
 }
 
 // RowFilter says whether the expression at a path Validate checks is a row
@@ -64,22 +82,23 @@ func RowFilter(where string) (collection string, ok bool) {
 }
 
 // ParseDuration is a timer's `after`: a Go duration ("30m", "1h30m") that
-// may start with days ("2d", "1d12h"), above zero.
+// may start with days ("2d", "1.5d", "1d12h"), above zero.
 func ParseDuration(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
+	orig := s
 	var total time.Duration
-	if i := strings.Index(s, "d"); i > 0 {
-		days, err := strconv.Atoi(s[:i])
-		if err != nil {
-			return 0, fmt.Errorf("%q is not a duration such as 30m, 2h or 1d", s)
+	if i := strings.IndexByte(s, 'd'); i >= 0 {
+		days, err := strconv.ParseFloat(s[:i], 64)
+		if err != nil || days < 0 {
+			return 0, fmt.Errorf("%q is not a duration such as 30m, 2h or 1d", orig)
 		}
-		total = time.Duration(days) * 24 * time.Hour
+		total = time.Duration(days * float64(24*time.Hour))
 		s = s[i+1:]
 	}
 	if s != "" {
 		d, err := time.ParseDuration(s)
 		if err != nil {
-			return 0, fmt.Errorf("%q is not a duration such as 30m, 2h or 1d", s)
+			return 0, fmt.Errorf("%q is not a duration such as 30m, 2h or 1d", orig)
 		}
 		total += d
 	}
@@ -95,31 +114,41 @@ type TemplatePart struct {
 	Expr string // the expression between the braces, where this is one
 }
 
-// SplitTemplate is a message as its text and its {expression} pieces. A
-// brace inside a piece's quotes, or a nested {…} (a map), stays in the
-// piece; a } with no { is text; a { never closed is an error.
+// SplitTemplate is a message as its text and its {expression} pieces, as
+// expr's Template reads it: a piece ends at the brace that closes it, a
+// brace in its quotes or a nested {…} (a map) staying in it; {{ and }}
+// outside a piece are a brace; a lone } is text; a { never closed, and an
+// empty {}, are errors.
 func SplitTemplate(msg string) ([]TemplatePart, error) {
 	var parts []TemplatePart
 	var text strings.Builder
 	for i := 0; i < len(msg); i++ {
-		if msg[i] != '{' {
-			text.WriteByte(msg[i])
-			continue
+		c := msg[i]
+		switch {
+		case c == '{' && i+1 < len(msg) && msg[i+1] == '{':
+			text.WriteByte('{')
+			i++
+		case c == '}' && i+1 < len(msg) && msg[i+1] == '}':
+			text.WriteByte('}')
+			i++
+		case c == '{':
+			end := closingBrace(msg, i)
+			if end < 0 {
+				return nil, fmt.Errorf("the { at %q is never closed with }", clip(msg[i:]))
+			}
+			e := strings.TrimSpace(msg[i+1 : end])
+			if e == "" {
+				return nil, errors.New("it has an empty {}: put an expression in it, or take it out")
+			}
+			if text.Len() > 0 {
+				parts = append(parts, TemplatePart{Text: text.String()})
+				text.Reset()
+			}
+			parts = append(parts, TemplatePart{Expr: e})
+			i = end
+		default:
+			text.WriteByte(c)
 		}
-		end := closingBrace(msg, i)
-		if end < 0 {
-			return nil, fmt.Errorf("the { at %q is never closed with }", clip(msg[i:]))
-		}
-		e := strings.TrimSpace(msg[i+1 : end])
-		if e == "" {
-			return nil, errors.New("it has an empty {}: put an expression in it, or take it out")
-		}
-		if text.Len() > 0 {
-			parts = append(parts, TemplatePart{Text: text.String()})
-			text.Reset()
-		}
-		parts = append(parts, TemplatePart{Expr: e})
-		i = end
 	}
 	if text.Len() > 0 {
 		parts = append(parts, TemplatePart{Text: text.String()})
@@ -590,7 +619,7 @@ func (v *validator) roleDef(r *Role) {
 		}
 		mp := join(path, "match")
 		if len(r.Match) == 0 {
-			v.add(mp, "Say which of %s's fields hold a member's phone or email: match: [phone, email].", c.Name)
+			v.add(mp, "Say which fields of %s hold a member's phone or email: match: [phone, email].", c.Name)
 		}
 		for _, m := range r.Match {
 			if f := v.fieldOf(mp, c, m, "a field to match"); f != nil && f.Type != TypePhone && f.Type != TypeEmail {
@@ -634,6 +663,19 @@ func (v *validator) profiles() {
 var fieldTypes = []string{
 	TypeText, TypeSlug, TypePhone, TypeEmail, TypeUPIID, TypeTimeOfDay, TypeEnum, TypeInt,
 	TypeMoney, TypeBool, TypeTimestamp, TypePhoto, TypeRef, TypeSequence, TypeRandomDigits,
+}
+
+// typeSynonyms are the words for a type other formats use.
+var typeSynonyms = map[string]string{
+	"string": TypeText, "str": TypeText, "varchar": TypeText, "textarea": TypeText,
+	"integer": TypeInt, "number": TypeInt, "count": TypeInt,
+	"boolean": TypeBool, "flag": TypeBool, "checkbox": TypeBool,
+	"datetime": TypeTimestamp, "date": TypeTimestamp, "time": TypeTimestamp,
+	"decimal": TypeMoney, "float": TypeMoney, "price": TypeMoney, "currency": TypeMoney, "amount": TypeMoney,
+	"image": TypePhoto, "picture": TypePhoto, "file": TypePhoto, "upload": TypePhoto,
+	"reference": TypeRef, "relation": TypeRef, "foreign_key": TypeRef, "link": TypeRef,
+	"choice": TypeEnum, "select": TypeEnum, "options": TypeEnum,
+	"mobile": TypePhone, "phone_number": TypePhone, "upi": TypeUPIID,
 }
 
 func isType(t string) bool {
@@ -854,7 +896,9 @@ func (v *validator) field(path string, c *Collection, f *Field, input bool) {
 		return
 	case !isType(f.Type):
 		msg := fmt.Sprintf("%s is not a type.", quote(f.Type))
-		if s := suggest(f.Type, fieldTypes); s != "" {
+		if s := typeSynonyms[strings.ToLower(f.Type)]; s != "" {
+			msg += fmt.Sprintf(" Did you mean %s?", s)
+		} else if s := suggest(f.Type, fieldTypes); s != "" {
 			msg += fmt.Sprintf(" Did you mean %s?", s)
 		}
 		msg += fmt.Sprintf(" The types are %s.", listWords(fieldTypes))
@@ -1044,7 +1088,7 @@ func literalProblem(f *Field, val any) string {
 		return ""
 	}
 	if b, ok := val.(bool); ok && f.Type != TypeBool {
-		return fmt.Sprintf("This is %v (YAML reads yes, no, on and off as true or false); for the word, write it in quotes.", b)
+		return fmt.Sprintf("This is %v, not a word; for the word %s, write it in quotes.", b, quote(fmt.Sprint(b)))
 	}
 	switch f.Type {
 	case TypeEnum:
@@ -1054,7 +1098,7 @@ func literalProblem(f *Field, val any) string {
 				return ""
 			}
 		}
-		return fmt.Sprintf("%s is not one of %s's values: %s.", quote(s), f.Name, listWords(quoted(f.Values)))
+		return fmt.Sprintf("%s is not one of the values of %s: %s.", quote(s), f.Name, listWords(quoted(f.Values)))
 	case TypeInt:
 		switch x := val.(type) {
 		case int64, int:
@@ -1303,6 +1347,9 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			}
 		}
 	}
+	// Where the flow starts by an expression that names no state, where it
+	// may start is not known, and a state is not judged unreached.
+	reachKnown := !f.Initial.IsExpr() || len(initialStates(f.Initial)) > 0
 	// state checks a state the flow names.
 	state := func(p, s, what string) {
 		if s == "" {
@@ -1315,8 +1362,14 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			}
 			return
 		}
-		if !reach[s] {
-			v.add(p, "%s is not a state of %s: no transition goes there and the flow does not start there. Its states are %s.", quote(s), f.Name, listWords(quoted(keys(reach))))
+		if !reach[s] && reachKnown {
+			var known []string
+			for _, x := range f.States {
+				if reach[x] {
+					known = append(known, x)
+				}
+			}
+			v.add(p, "%s is not a state of %s: no transition goes there and the flow does not start there. Its states are %s.", quote(s), f.Name, listWords(quoted(known)))
 		}
 	}
 
@@ -1348,15 +1401,15 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 				}
 			}
 			if !ref {
-				v.add(hp, "%s keeps %s's steps, so it has a ref to %s (type: ref, to: %s).", h.Name, f.Name, c.Name, c.Name)
+				v.add(hp, "%s keeps the steps of %s, so it has a ref to %s (type: ref, to: %s).", h.Name, f.Name, c.Name, c.Name)
 			}
 			if sf := h.Field("status"); sf == nil {
-				v.add(hp, "%s keeps %s's steps, so it has a status field (type: text).", h.Name, f.Name)
+				v.add(hp, "%s keeps the steps of %s, so it has a status field (type: text).", h.Name, f.Name)
 			} else if sf.Type != TypeText && sf.Type != TypeEnum {
 				v.add(hp, "%s.status holds a state, so it is text, not %s.", h.Name, sf.Type)
 			}
 			if af := h.Field("at"); af == nil {
-				v.add(hp, "%s keeps %s's steps, so it has an at field (type: timestamp, default: \"=now\").", h.Name, f.Name)
+				v.add(hp, "%s keeps the steps of %s, so it has an at field (type: timestamp, default: \"=now\").", h.Name, f.Name)
 			} else if af.Type != TypeTimestamp {
 				v.add(hp, "%s.at is when a step was taken, so it is a timestamp, not %s.", h.Name, af.Type)
 			}
@@ -1441,7 +1494,7 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			}
 			xp := index(ep, i)
 			if e.ReleaseStock && (c.Checkout == nil || c.Checkout.Stock == nil) {
-				v.add(xp, "release_stock gives back what a checkout took, but %s's checkout takes no stock.", c.Name)
+				v.add(xp, "release_stock gives back what a checkout took, but the checkout of %s takes no stock.", c.Name)
 			}
 			if et := e.Transition; et != nil {
 				tp := join(xp, "transition")
@@ -1538,7 +1591,7 @@ func (v *validator) checkout(path string, c *Collection, co *Checkout) {
 			return false
 		}
 		if !refTo(c.Name) {
-			v.add(join(lp, "into"), "%s holds %s's lines, so it has a ref to %s (type: ref, to: %s).", lines.Name, c.Name, c.Name, c.Name)
+			v.add(join(lp, "into"), "%s holds the lines of %s, so it has a ref to %s (type: ref, to: %s).", lines.Name, c.Name, c.Name, c.Name)
 		}
 		if product != nil && !refTo(product.Name) {
 			v.add(join(lp, "into"), "%s holds lines of %s, so it has a ref to %s (type: ref, to: %s).", lines.Name, product.Name, product.Name, product.Name)

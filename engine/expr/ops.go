@@ -16,9 +16,10 @@ import (
 // (a CEL interpreter decorator) by these, so that:
 //
 //   - == and != are symmetric and know refs and empties: a ref equals its
-//     key or id as a string ('beverages' == category too), two refs equal
-//     when they point to one row, and null, '', an empty ref and a field
-//     left empty all equal one another;
+//     Key as a string ('beverages' == category too; a ref to a collection
+//     with no single-field key by its id), two refs equal when their Keys
+//     do, and null, '', an empty ref and a field left empty all equal one
+//     another. A comparison never reads a ref's ID (nor its row);
 //   - ints and doubles mix: price * qty, items_total + delivery_fee and
 //     stock_count < 5.5 all work, the answer a double where either side is
 //     one (CEL itself has no int * double);
@@ -257,7 +258,7 @@ func equal(l, r ref.Val) bool {
 	rr, rok := r.(refVal)
 	switch {
 	case lok && rok:
-		return lr.key == rr.key || (lr.id != "" && lr.id == rr.id)
+		return lr.key == rr.key
 	case lok:
 		s, ok := r.(types.String)
 		return ok && lr.matches(string(s))

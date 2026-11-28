@@ -21,15 +21,16 @@
 //
 // # Values
 //
-//   - A ref field is a Ref: it equals (==, in) its id or key as a string,
+//   - A ref field is a Ref: it equals (==, in) its Key as a string (the
+//     target's key, or its id where the target has no single-field key),
 //     either side of ==, and reads the row it points to on selection
 //     (shop.open_now, address.area.kind), loaded on first use and at most
-//     Depth deep.
+//     Depth deep. Its ID is read only for ref.id: comparing never reads it.
 //   - Empty: nil (a field left empty, an empty ref, a key input was not
-//     sent), null, ” and an empty Ref all equal one another, and a field
-//     of an empty value is empty: address.area.name of an order with no
-//     address is empty, never an error, and copies as nil. `x == null` and
-//     `x == ”` are the same test.
+//     sent), null, the empty string and an empty Ref all equal one another,
+//     and a field of an empty value is empty: address.area.name of an order
+//     with no address is empty, never an error, and copies as nil.
+//     `x == null` and `x == ""` are the same test.
 //   - A row a list holds (orders in a report, order_items of an order) is
 //     a map of its fields with its refs as Refs.
 //   - Timestamps are CEL timestamps. `now` is a timestamp (`=now` copies the
@@ -52,20 +53,22 @@
 //   - keyword_match(text, table, fallback): the first key of table (a
 //     lookups map of key -> list of words) one of whose words is a whole
 //     word (or run of words) of text, lower-cased; fallback where none. The
-//     table's keys are read in order where it is an Ordered, else sorted.
+//     app's lookups keep the file's order (spec's LookupKeys); any other
+//     table is read in order where it is an Ordered, else sorted.
 //   - date(ts), time(ts): "YYYY-MM-DD" and "HH:MM" in the app's zone.
 //   - string(x) for numbers prints 40, 40.5, never 40.000000; a ref prints
-//     its key, empty prints ”.
+//     its key, empty prints the empty string.
 //   - list.join(sep) joins any values, each as string() prints it.
 //
 // Lists are written with CEL's own macros: orders.filter(o, o.status ==
 // 'pending').size(), lines.map(l, l.price * l.qty).sum(),
-// [a, b].filter(s, s != ”).join(', ').
+// [a, b].filter(s, s != "").join(', ').
 package expr
 
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -97,11 +100,11 @@ type Env struct {
 	App  *spec.App
 	Zone *time.Location
 
-	cel      *cel.Env
-	adapter  *adapter
-	provider *provider
-	progs    sync.Map // cache key -> *Program
-	envs     sync.Map // context key -> *cel.Env
+	cel     *cel.Env
+	adapter *adapter
+	progs   sync.Map // cache key -> *Program
+	envs    sync.Map // context key -> *cel.Env
+	lookups any      // the app's lookups, their maps in the file's order
 }
 
 // New is the environment for an app.
@@ -118,22 +121,22 @@ func New(app *spec.App) (*Env, error) {
 		zone = z
 	}
 	e := &Env{App: app, Zone: zone}
+	e.lookups = orderLookups("", map[string]any(app.Lookups), app.LookupKeys)
 	reg, err := types.NewRegistry()
 	if err != nil {
 		return nil, err
 	}
 	e.adapter = &adapter{base: reg, zone: zone}
-	e.provider = newProvider(reg, app)
 	opts := []cel.EnvOption{
 		cel.CustomTypeAdapter(e.adapter),
-		cel.CustomTypeProvider(e.provider),
+		cel.CustomTypeProvider(reg),
+		cel.EnableMacroCallTracking(),
 		cel.CrossTypeNumericComparisons(true),
 		ext.Strings(),
 		ext.Math(),
 		ext.Lists(),
 	}
 	opts = append(opts, e.functions()...)
-	opts = append(opts, e.provider.overloads()...)
 	ce, err := cel.NewEnv(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("expr: %w", err)
@@ -319,7 +322,8 @@ func (e *Env) Value(src string, s Scope) (any, error) {
 }
 
 // Template fills a message's {expression} pieces: each piece's value as
-// string() prints it (empty as ”). {{ and }} are a brace.
+// string() prints it (empty as nothing). The pieces are found as
+// spec.SplitTemplate finds them.
 func (e *Env) Template(msg string, s Scope) (string, error) {
 	parts, err := splitTemplate(msg)
 	if err != nil {
@@ -372,6 +376,48 @@ func (e *Env) Now(t time.Time) map[string]any {
 	}
 }
 
+// orderLookups is the app's lookups with each map whose keys the file's
+// order gives (spec's LookupKeys, by path) an Ordered.
+func orderLookups(path string, v any, keys map[string][]string) any {
+	join := func(k string) string {
+		if path == "" {
+			return k
+		}
+		return path + "." + k
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		m := make(map[string]any, len(x))
+		for k, val := range x {
+			m[k] = orderLookups(join(k), val, keys)
+		}
+		if order, ok := keys[path]; ok && path != "" && len(order) == len(m) {
+			return &orderedLookup{keys: order, m: m}
+		}
+		return m
+	case []any:
+		l := make([]any, len(x))
+		for i, val := range x {
+			l[i] = orderLookups(fmt.Sprintf("%s[%d]", path, i), val, keys)
+		}
+		return l
+	}
+	return v
+}
+
+func sameMap(a, b map[string]any) bool {
+	return a != nil && b != nil && reflect.ValueOf(a).UnsafePointer() == reflect.ValueOf(b).UnsafePointer()
+}
+
+// orderedLookup is a lookups map in the file's order.
+type orderedLookup struct {
+	keys []string
+	m    map[string]any
+}
+
+func (o *orderedLookup) Keys() []string              { return o.keys }
+func (o *orderedLookup) Lookup(k string) (any, bool) { v, ok := o.m[k]; return v, ok }
+
 // activation is a Scope as CEL reads names.
 type activation struct {
 	s Scope
@@ -386,16 +432,18 @@ func (a *activation) ResolveName(name string) (any, bool) {
 				return a.e.nowOf(v), true
 			case "input":
 				return loose(a.e.adapter.NativeToValue(v)), true
+			case "lookups":
+				// The app's own, as a scope may pass it: in the file's order.
+				if m, ok := v.(map[string]any); ok && sameMap(m, a.e.App.Lookups) {
+					return a.e.lookups, true
+				}
 			}
 			return v, true
 		}
 	}
 	switch name {
 	case "lookups":
-		if a.e.App.Lookups != nil {
-			return a.e.App.Lookups, true
-		}
-		return map[string]any{}, true
+		return a.e.lookups, true
 	}
 	return nil, false
 }
