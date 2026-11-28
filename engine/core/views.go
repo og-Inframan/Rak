@@ -95,7 +95,7 @@ func (e *Engine) findRows(ctx context.Context, tx store.Tx, me Me, c *spec.Colle
 			continue
 		}
 		f, err := e.Expr.Filter(c, src, consts)
-		if errors.Is(err, expr.ErrNotSQL) {
+		if errors.Is(err, expr.ErrNotSQL) || errors.Is(err, expr.ErrNotBuilt) {
 			perRow = append(perRow, src)
 			continue
 		}
@@ -234,6 +234,16 @@ type readRef struct {
 	row store.Row
 }
 
+// ID is the target's id, from the row read ahead.
+func (r readRef) ID() string {
+	if r.row != nil {
+		if id, ok := r.row["id"].(string); ok && id != "" {
+			return id
+		}
+	}
+	return r.Ref.ID()
+}
+
 func (r readRef) Field(name string) (any, bool) {
 	if r.row != nil && plainColumn(r.to, name) {
 		return r.row[name], true
@@ -253,19 +263,17 @@ func plainColumn(c *spec.Collection, name string) bool {
 	return readColumns(c)[name]
 }
 
-// readRefsAhead reads, for each ref field of c whose target's columns
-// srcs select (shop.slug), the rows rows point to, in one read a field.
+// readRefsAhead reads, for each ref field of c that srcs read (shop.slug,
+// category), the rows rows point to, in one read a field.
 func (e *Engine) readRefsAhead(ctx context.Context, tx store.Tx, c *spec.Collection, rows []store.Row, srcs []string) (refTargets, error) {
 	if len(rows) == 0 {
 		return nil, nil
 	}
-	selected := map[string]bool{}
+	named := map[string]bool{}
 	for _, src := range srcs {
 		if n := exprInfo(src); n != nil {
-			for id, fields := range n.selects {
-				for f := range fields {
-					selected[id+"."+f] = true
-				}
+			for id := range n.idents {
+				named[id] = true
 			}
 		}
 	}
@@ -278,14 +286,7 @@ func (e *Engine) readRefsAhead(ctx context.Context, tx store.Tx, c *spec.Collect
 		if to == nil {
 			continue
 		}
-		wanted := false
-		for _, tf := range append([]string{"id", "created_at", "updated_at"}, fieldNamesOf(to)...) {
-			if selected[f.Name+"."+tf] && plainColumn(to, tf) {
-				wanted = true
-				break
-			}
-		}
-		if !wanted {
+		if !named[f.Name] {
 			continue
 		}
 		by := "id"
@@ -317,14 +318,6 @@ func (e *Engine) readRefsAhead(ctx context.Context, tx store.Tx, c *spec.Collect
 		out[f.Name] = t
 	}
 	return out, nil
-}
-
-func fieldNamesOf(c *spec.Collection) []string {
-	out := make([]string, len(c.Fields))
-	for i, f := range c.Fields {
-		out[i] = f.Name
-	}
-	return out
 }
 
 func projectionSources(ps []*spec.Projection) []string {
