@@ -594,7 +594,7 @@ func (v *validator) roleDef(r *Role) {
 		}
 		for _, m := range r.Match {
 			if f := v.fieldOf(mp, c, m, "a field to match"); f != nil && f.Type != TypePhone && f.Type != TypeEmail {
-				v.add(mp, "%s.%s is a %s; a person is matched by a phone or an email field.", c.Name, m, f.Type)
+				v.add(mp, "%s.%s is %s; a person is matched by a phone or an email field.", c.Name, m, article(f.Type))
 			}
 		}
 		for _, k := range sortedKeys(r.Scope) {
@@ -655,6 +655,14 @@ func lengthy(t string) bool {
 
 func numeric(t string) bool { return t == TypeInt || t == TypeMoney }
 
+// article is a type with "a" or "an" before it.
+func article(t string) string {
+	if t != "" && strings.ContainsRune("aeio", rune(t[0])) {
+		return "an " + t
+	}
+	return "a " + t
+}
+
 var reservedFields = map[string]string{
 	"id":         "every row has an id",
 	"created_at": "every row has created_at",
@@ -703,7 +711,7 @@ func (v *validator) collection(c *Collection) {
 		op := join(path, "owner")
 		if f := v.fieldOf(join(op, "field"), c, c.Owner.Field, "the owner's field"); f != nil {
 			if f.Type != TypeRef {
-				v.add(join(op, "field"), "The owner's field %s is a %s; it is a ref to the person's profile (type: ref, to: <profile collection>).", f.Name, f.Type)
+				v.add(join(op, "field"), "The owner's field %s is %s; it is a ref to the person's profile (type: ref, to: <profile collection>).", f.Name, article(f.Type))
 			} else if t := v.colls[f.To]; t != nil && t.ProfileOf == "" {
 				v.add(join(op, "field"), "The owner's field %s points to %s, which is no profile; point it to the profile collection (the one with profile_of: users).", f.Name, t.Name)
 			}
@@ -855,7 +863,7 @@ func (v *validator) field(path string, c *Collection, f *Field, input bool) {
 	}
 	t := f.Type
 	not := func(key, forWhat string) {
-		v.add(join(path, key), "%s is for %s; a %s field takes none.", key, forWhat, t)
+		v.add(join(path, key), "%s is for %s; %s field takes none.", key, forWhat, article(t))
 	}
 	if f.Min != nil && !numeric(t) {
 		not("min", "a number (int or money)")
@@ -1010,7 +1018,7 @@ func (v *validator) field(path string, c *Collection, f *Field, input bool) {
 		dp := join(path, "default")
 		switch {
 		case t == TypeSequence || t == TypeRandomDigits:
-			v.add(dp, "A %s is made by the engine; it takes no default.", t)
+			v.add(dp, "%s is made by the engine; it takes no default.", capital(article(t)))
 		case f.Default.IsExpr():
 			v.expr(dp, f.Default.Expr)
 		default:
@@ -1133,7 +1141,7 @@ func (v *validator) access(path string, c *Collection) {
 		vp := join(ap, "via")
 		if f := v.fieldOf(vp, c, a.Via, "the ref its rows are read with"); f != nil {
 			if f.Type != TypeRef {
-				v.add(vp, "via names a ref to the row these are read with; %s is a %s.", f.Name, f.Type)
+				v.add(vp, "via names a ref to the row these are read with; %s is %s.", f.Name, article(f.Type))
 			}
 		}
 		for _, op := range []struct {
@@ -1149,7 +1157,7 @@ func (v *validator) access(path string, c *Collection) {
 		ep := join(ap, "expand")
 		if f := c.Field(x); f != nil {
 			if f.Type != TypeRef {
-				v.add(ep, "expand reads in a ref or a collection that refers to %s; %s is a %s.", c.Name, x, f.Type)
+				v.add(ep, "expand reads in a ref or a collection that refers to %s; %s is %s.", c.Name, x, article(f.Type))
 			}
 			continue
 		}
@@ -1274,7 +1282,7 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 	var states map[string]bool
 	if ff := c.Field(f.Name); ff != nil {
 		if ff.Type != TypeEnum {
-			v.add(path, "%s has a field %s that is a %s; a flow's field is its state: make it an enum of the flow's states, or leave it out.", c.Name, f.Name, ff.Type)
+			v.add(path, "%s has a field %s that is %s; a flow's field is its state: make it an enum of the flow's states, or leave it out.", c.Name, f.Name, article(ff.Type))
 		} else {
 			states = map[string]bool{}
 			for _, s := range ff.Values {
@@ -1769,7 +1777,7 @@ func (v *validator) export(x *Export) {
 			}
 		default:
 			if f := v.fieldOf(fp, from, x.Range.Field, "the timestamp the range is of"); f != nil && f.Type != TypeTimestamp {
-				v.add(fp, "A range is of days, so its field is a timestamp; %s is a %s.", f.Name, f.Type)
+				v.add(fp, "A range is of days, so its field is a timestamp; %s is %s.", f.Name, article(f.Type))
 			}
 		}
 	}

@@ -428,7 +428,7 @@ func (p *parser) anyValue(path string, n *yaml.Node, keys map[string][]string) a
 func (p *parser) app(doc *yaml.Node) *App {
 	a := &App{}
 	root := resolve(doc)
-	if root == nil || isNull(root) || (root.Kind == yaml.DocumentNode && len(root.Content) == 0) {
+	if root == nil || root.Kind == 0 || isNull(root) || (root.Kind == yaml.DocumentNode && len(root.Content) == 0) {
 		p.fail("", nil, "The file is empty: it starts with app: and the app's name.")
 		return a
 	}
