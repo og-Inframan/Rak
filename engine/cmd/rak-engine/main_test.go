@@ -73,6 +73,41 @@ func TestCheck(t *testing.T) {
 	if code != 1 || len(lines) != 1 || !strings.HasPrefix(lines[0], "collections.a.rules[0].check: ") {
 		t.Fatalf("a bad expression: %d\n%s", code, out)
 	}
+	// A check, an empty sentence, a slug's tries and a range's sentence:
+	// each wrong use one line, where it is.
+	refusals := write(t, `app: x
+timezone: Asia/Kolkata
+roles:
+  owner: { from: staff }
+collections:
+  a:
+    fields:
+      name: text
+      code: { type: text, max_tries: 5 }
+    actions:
+      go:
+        by: owner
+        empty_message: true
+        checks: [{ check: "nme != ''", message: "Name it." }]
+        set: { name: x }
+exports:
+  e:
+    from: a
+    by: owner
+    range: { field: created_at, too_long: "At most {days} days." }
+    columns: { Name: name }
+`)
+	code, out, _ = runCmd("check", refusals)
+	for _, want := range []string{
+		"collections.a.fields.code.max_tries: max_tries is for a slug made from another field",
+		"collections.a.actions.go.empty_message: empty_message refuses a request that sends none of the action's input, but the action takes no input",
+		"collections.a.actions.go.checks[0].check: The expression 'nme != ''' does not compile",
+		"exports.e.range.too_long: The {days} in this message does not compile",
+	} {
+		if code != 1 || !strings.Contains(out, want) {
+			t.Fatalf("the new keys' problems: %d, no %q in\n%s", code, want, out)
+		}
+	}
 	code, out, _ = runCmd("check", filepath.Join(t.TempDir(), "none.yaml"))
 	if code != 1 || !strings.Contains(out, "cannot be read") {
 		t.Fatalf("no file: %d %s", code, out)

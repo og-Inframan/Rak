@@ -623,7 +623,7 @@ func (p *parser) collection(path, name string, n *yaml.Node) *Collection {
 	c := &Collection{Name: name}
 	o := p.object(path, n, "a collection",
 		"key", "singleton", "profile_of", "owner", "fields", "computed", "rules", "limits",
-		"access", "actions", "flows", "checkout", "filters", "order", "timestamps", "seed")
+		"access", "actions", "flows", "checkout", "filters", "order", "timestamps", "seed", "empty_message")
 	c.Key = p.words(join(path, "key"), o["key"])
 	c.Singleton = p.boolean(join(path, "singleton"), o["singleton"])
 	c.ProfileOf = p.str(join(path, "profile_of"), o["profile_of"])
@@ -662,6 +662,9 @@ func (p *parser) collection(path, name string, n *yaml.Node) *Collection {
 	c.Filters = p.namedExprs(join(path, "filters"), o["filters"], "Filters")
 	c.Order = p.words(join(path, "order"), o["order"])
 	c.Timestamps = p.boolean(join(path, "timestamps"), o["timestamps"])
+	if v, ok := o["empty_message"]; ok {
+		c.Empty, c.EmptyMessage = p.flagOrSentence(join(path, "empty_message"), v)
+	}
 	if sn := o["seed"]; sn != nil {
 		c.Seed = p.seed(join(path, "seed"), sn, c)
 	}
@@ -672,6 +675,7 @@ var fieldKeys = []string{
 	"type", "required", "message", "min", "max", "min_exclusive", "pattern", "normalize", "lower",
 	"values", "default", "from", "unique", "optional", "readonly", "keep_when", "snapshot",
 	"country", "cut", "to", "by", "on_delete", "owned", "one_per_owner", "prefix", "start", "length",
+	"max_tries", "taken_message",
 }
 
 // field is a collection's field, or (where coll is given) an input field,
@@ -783,6 +787,12 @@ func (p *parser) field(path, name string, n *yaml.Node, coll *Collection) *Field
 	}
 	if v, ok := o["length"]; ok {
 		f.Length = int(p.integer(join(path, "length"), v))
+	}
+	if v, ok := o["max_tries"]; ok {
+		f.MaxTries = int(p.integer(join(path, "max_tries"), v))
+	}
+	if v, ok := o["taken_message"]; ok {
+		f.TakenMessage = p.str(join(path, "taken_message"), v)
 	}
 	return f
 }
@@ -916,9 +926,13 @@ func (p *parser) grant(path string, n *yaml.Node) *Grant {
 
 func (p *parser) action(path, name string, n *yaml.Node, c *Collection) *Action {
 	a := &Action{Name: name}
-	o := p.object(path, n, "an action", "by", "input", "set")
+	o := p.object(path, n, "an action", "by", "input", "checks", "empty_message", "set")
 	a.By = p.roles(join(path, "by"), o["by"])
 	a.Input = p.inputs(join(path, "input"), o["input"], c)
+	a.Checks = p.rules(join(path, "checks"), o["checks"])
+	if v, ok := o["empty_message"]; ok {
+		a.Empty, a.EmptyMessage = p.flagOrSentence(join(path, "empty_message"), v)
+	}
 	a.Set = p.assigns(join(path, "set"), o["set"])
 	return a
 }
@@ -947,8 +961,8 @@ func (p *parser) flow(path, name string, n *yaml.Node, c *Collection) *Flow {
 	return f
 }
 
-var transitionKeys = []string{"to", "by", "from", "when", "refused", "input", "set", "after"}
-var termsKeys = []string{"from", "when", "refused", "input", "set", "after"}
+var transitionKeys = []string{"to", "by", "from", "when", "refused", "input", "checks", "set", "after"}
+var termsKeys = []string{"from", "when", "refused", "input", "checks", "set", "after"}
 
 func (p *parser) transition(path, name string, n *yaml.Node, c *Collection) *Transition {
 	t := &Transition{Name: name}
@@ -958,6 +972,7 @@ func (p *parser) transition(path, name string, n *yaml.Node, c *Collection) *Tra
 	t.When = p.str(join(path, "when"), o["when"])
 	t.Refused = p.str(join(path, "refused"), o["refused"])
 	t.Input = p.inputs(join(path, "input"), o["input"], c)
+	t.Checks = p.rules(join(path, "checks"), o["checks"])
 	t.Set = p.assigns(join(path, "set"), o["set"])
 	t.After = p.str(join(path, "after"), o["after"])
 	if bn := resolve(o["by"]); bn != nil && bn.Kind == yaml.MappingNode {
@@ -965,7 +980,7 @@ func (p *parser) transition(path, name string, n *yaml.Node, c *Collection) *Tra
 		for _, kv := range p.pairs(bp, bn, "A transition's by") {
 			tp := join(bp, kv.key)
 			to := p.object(tp, kv.v, "a role's terms for a transition", termsKeys...)
-			terms := &Terms{Roles: splitRoles(kv.key), From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After}
+			terms := &Terms{Roles: splitRoles(kv.key), From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After, Checks: t.Checks}
 			if v, ok := to["from"]; ok {
 				terms.From = p.words(join(tp, "from"), v)
 			}
@@ -977,6 +992,10 @@ func (p *parser) transition(path, name string, n *yaml.Node, c *Collection) *Tra
 			}
 			if v, ok := to["input"]; ok {
 				terms.Input = p.inputs(join(tp, "input"), v, c)
+			}
+			if v, ok := to["checks"]; ok {
+				// checks: [] is none, never the transition's
+				terms.Checks = append([]*Rule{}, p.rules(join(tp, "checks"), v)...)
 			}
 			if v, ok := to["set"]; ok {
 				terms.Set = p.assigns(join(tp, "set"), v)
@@ -1213,11 +1232,12 @@ func (p *parser) export(path, name string, n *yaml.Node) *Export {
 	}
 	if rn := o["range"]; rn != nil {
 		rp := join(path, "range")
-		ro := p.object(rp, rn, "an export's range", "field", "max_days", "message")
+		ro := p.object(rp, rn, "an export's range", "field", "max_days", "message", "too_long")
 		x.Range = Range{
 			Field:   p.str(join(rp, "field"), ro["field"]),
 			MaxDays: int(p.integer(join(rp, "max_days"), ro["max_days"])),
 			Message: p.str(join(rp, "message"), ro["message"]),
+			TooLong: p.str(join(rp, "too_long"), ro["too_long"]),
 		}
 	}
 	x.Format = p.str(join(path, "format"), o["format"])

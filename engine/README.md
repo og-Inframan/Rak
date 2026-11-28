@@ -198,7 +198,8 @@ is `{"markdown": "<FORMAT.md>"}`, `GET /healthz` `ok`.
   and a row's `_can` reads nothing a row at a time.
 - Values in a store: string, int64, float64, bool, time.Time, nil. Money is
   float64 rupees with paise, rounded to two places on write.
-- A refusal's sentence is the app.yaml's where it gives one.
+- A refusal's sentence is the app.yaml's where it gives one, its `{…}`
+  pieces filled over what it is about (`core/checks.go`).
 
 ## Building it
 

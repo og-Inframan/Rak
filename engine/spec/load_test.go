@@ -507,7 +507,7 @@ func TestParseRefuses(t *testing.T) {
 		{"seed row", "app: x\ncollections:\n  t:\n    seed: [ 5 ]\n", "collections.t.seed[0]", "a map of fields"},
 		{"effect word", "app: x\ncollections:\n  t:\n    flows:\n      f:\n        on_enter: { a: [release_stok] }\n", "collections.t.flows.f.on_enter.a[0]", "Did you mean release_stock?"},
 		{"effect empty", "app: x\ncollections:\n  t:\n    flows:\n      f:\n        on_enter: { a: [{}] }\n", "collections.t.flows.f.on_enter.a[0]", "does neither"},
-		{"terms key", "app: x\ncollections:\n  t:\n    flows:\n      f:\n        transitions:\n          go: { to: b, by: { owner: { to: c } } }\n", "collections.t.flows.f.transitions.go.by.owner.to", "It takes from, when, refused, input, set and after."},
+		{"terms key", "app: x\ncollections:\n  t:\n    flows:\n      f:\n        transitions:\n          go: { to: b, by: { owner: { to: c } } }\n", "collections.t.flows.f.transitions.go.by.owner.to", "It takes from, when, refused, input, checks, set and after."},
 		{"value a list", "app: x\ncollections:\n  t:\n    fields:\n      s: { type: text, default: [a] }\n", "collections.t.fields.s.default", "not a list"},
 		{"empty expression", "app: x\ncollections:\n  t:\n    fields:\n      s: { type: text, default: \"=\" }\n", "collections.t.fields.s.default", "no expression after it"},
 		{"fields a list", "app: x\ncollections:\n  t:\n    fields: [a, b]\n", "collections.t.fields", "a map of names"},
@@ -516,6 +516,11 @@ func TestParseRefuses(t *testing.T) {
 		{"lookup twice", "app: x\nlookups:\n  a: 1\n  a: 2\n", "lookups.a", "given twice"},
 		{"scope twice", "app: x\nreports:\n  r: { scope: { owner: a, \"clerk, owner\": b } }\n", "reports.r.scope.clerk, owner", "owner is given twice"},
 		{"on_enter twice", "app: x\ncollections:\n  t:\n    flows:\n      f:\n        on_enter: { a: release_stock, a: release_stock }\n", "collections.t.flows.f.on_enter.a", "given twice"},
+		{"checks a map", "app: x\ncollections:\n  t:\n    actions:\n      a: { checks: { check: x } }\n", "collections.t.actions.a.checks", "a list of checks"},
+		{"check key", "app: x\ncollections:\n  t:\n    actions:\n      a: { checks: [{ chek: x, message: m }] }\n", "collections.t.actions.a.checks[0].chek", "Did you mean check?"},
+		{"empty_message a number", "app: x\ncollections:\n  t:\n    actions:\n      a: { empty_message: 5 }\n", "collections.t.actions.a.empty_message", "true, false, or the sentence"},
+		{"range key", "app: x\nexports:\n  e: { range: { field: created_at, too_lng: x } }\n", "exports.e.range.too_lng", "Did you mean too_long?"},
+		{"max_tries a word", "app: x\ncollections:\n  t:\n    fields:\n      s: { type: slug, from: n, max_tries: many }\n", "collections.t.fields.s.max_tries", "a whole number"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -580,4 +585,63 @@ collections:
 `))
 	fmt.Println(err, a.Collections[0].Fields[0].RequiredMessage, len(a.Collections[0].Access.List))
 	// Output: <nil> Write something. 1
+}
+
+func TestParseChecksAndSentences(t *testing.T) {
+	a, err := Parse([]byte(`
+app: x
+collections:
+  t:
+    empty_message: "Nothing to change in {name}."
+    fields:
+      name: text
+      slug: { type: slug, from: name, max_tries: 50, taken_message: "Choose a different name." }
+    actions:
+      quick:
+        by: owner
+        input: { price: { type: money, optional: true } }
+        empty_message: "Nothing to change."
+        checks:
+          - { check: "input.price > 0", message: "Above 0." }
+        set: { name: x }
+      flagged:
+        by: owner
+        input: { n: int }
+        empty_message: true
+        set: { name: x }
+    flows:
+      f:
+        initial: a
+        transitions:
+          go:
+            to: b
+            from: a
+            checks: [{ check: "input.code == '1'", message: "Wrong code." }]
+            by:
+              owner: {}
+              clerk: { checks: [] }
+              keeper: { checks: [{ check: "true", message: "Never." }] }
+exports:
+  e:
+    from: t
+    range: { field: created_at, max_days: 92, message: "Choose the days.", too_long: "At most {max_days} days." }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := a.Collection("t")
+	eq(t, "empty_message", c.EmptyMessage, "Nothing to change in {name}.")
+	f := c.Field("slug")
+	eq(t, "max_tries", f.MaxTries, 50)
+	eq(t, "taken_message", f.TakenMessage, "Choose a different name.")
+	q, fl := c.Actions[0], c.Actions[1]
+	eq(t, "action checks", q.Checks, []*Rule{{Check: "input.price > 0", Message: "Above 0."}})
+	eq(t, "action empty", [2]any{q.Empty, q.EmptyMessage}, [2]any{true, "Nothing to change."})
+	eq(t, "action empty: true", [2]any{fl.Empty, fl.EmptyMessage}, [2]any{true, ""})
+	tr := c.Flows[0].Transitions[0]
+	eq(t, "transition checks", tr.Checks, []*Rule{{Check: "input.code == '1'", Message: "Wrong code."}})
+	eq(t, "owner takes the transition's", tr.Terms[0].Checks, tr.Checks)
+	eq(t, "checks: [] is none", tr.Terms[1].Checks, []*Rule{})
+	eq(t, "own checks", tr.Terms[2].Checks, []*Rule{{Check: "true", Message: "Never."}})
+	eq(t, "too_long", a.Exports[0].Range.TooLong, "At most {max_days} days.")
 }

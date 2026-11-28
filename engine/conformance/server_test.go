@@ -122,12 +122,18 @@ type server struct {
 	http    *http.Client
 }
 
-// boot starts a server on a new database of b. It skips the test, naming the
-// part, where a part it needs is not built yet; it fails the test where a
-// built part refuses to start.
+// boot starts a server of Sidhpura's app on a new database of b. It skips
+// the test, naming the part, where a part it needs is not built yet; it
+// fails the test where a built part refuses to start.
 func boot(t *testing.T, b backend) *server {
 	t.Helper()
-	app, err := spec.Load(appFile)
+	return bootFile(t, b, appFile)
+}
+
+// bootFile is boot of the app.yaml at file (its staff the suite's).
+func bootFile(t *testing.T, b backend, file string) *server {
+	t.Helper()
+	app, err := spec.Load(file)
 	if err != nil {
 		if part, ok := notBuilt(err, "spec"); ok {
 			skipBoot(t, part, "spec.Load: "+err.Error())

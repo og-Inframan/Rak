@@ -78,6 +78,15 @@ type Collection struct {
 	Order      []string     // default list order, "position", "-id"
 	Timestamps bool         // created_at and updated_at; every collection has created_at
 	Seed       []map[string]any
+	// Empty (empty_message: true, or the sentence): an update that sends
+	// none of the fields the person may change is refused with
+	// EmptyMessage, "Nothing to change." where it gives none; without it
+	// such an update changes nothing and answers the row. EmptyMessage is
+	// also the sentence of an action of the collection that refuses a
+	// request sending none of its input (Action.Empty) where the action
+	// gives none of its own. Added additively.
+	Empty        bool
+	EmptyMessage string
 }
 
 // Owner says a row belongs to a person: Field is a ref the engine fills
@@ -146,6 +155,13 @@ type Field struct {
 	Start  int64
 	// Random digits.
 	Length int
+
+	// A slug made From another field: MaxTries is how many slugs the
+	// engine tries ("tanya-agency", then "tanya-agency-2", …, 1000 where
+	// unset) before the create is refused with TakenMessage (409). Added
+	// additively.
+	MaxTries     int
+	TakenMessage string
 
 	// Like is, on an input, the collection's field whose definition it
 	// takes (`utr: { field: upi_reference, optional: true }`): Load copies
@@ -220,6 +236,15 @@ type Action struct {
 	By    []string
 	Input []*Field // what the action is sent, checked as fields are
 	Set   []*Assign
+	// Checks are checked in order after the input, before Set, reading the
+	// row as it is and `input`: a failed one is a 400 with its message,
+	// before the collection's rules. Added additively.
+	Checks []*Rule
+	// Empty: a request that sends none of the action's input is refused
+	// (400) with EmptyMessage, else the collection's EmptyMessage, else
+	// "Nothing to change.". Added additively.
+	Empty        bool
+	EmptyMessage string
 }
 
 // Assign sets a field to a value.
@@ -259,6 +284,10 @@ type Transition struct {
 	Set     []*Assign
 	After   string // system only: a duration ("30m") in From before the engine takes the step
 	Terms   []*Terms
+	// Checks are checked in order once From and When hold and the input is
+	// checked, reading the row and `input`: a failed one is a 400 with its
+	// message (From and When are the 409 of Refused). Added additively.
+	Checks []*Rule
 }
 
 // Terms are a role's terms for a transition.
@@ -270,6 +299,7 @@ type Terms struct {
 	Input   []*Field
 	Set     []*Assign
 	After   string
+	Checks  []*Rule // the transition's where the terms give none (added additively)
 }
 
 // Effect is what entering a state does.
@@ -377,6 +407,9 @@ type Range struct {
 	Field   string
 	MaxDays int
 	Message string
+	// TooLong is the sentence for a range longer than MaxDays ("Choose a
+	// range of 92 days or less." where unset). Added additively.
+	TooLong string
 }
 
 // Uploads is who may upload photos through RAK Kit.

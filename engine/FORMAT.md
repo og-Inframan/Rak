@@ -90,10 +90,15 @@ Everything else that holds an expression is always one, with no `=`:
 `check`, `when`, `where`, `keep_when`, `snapshot`, `computed`, `filters`,
 `totals`, a report's `values`, a projection, an export's `columns`.
 
-**Messages.** A sentence a person reads (`message`, `required`, `unique`,
-`refused`, a rule's `message`) may hold `{expression}` pieces, worked out
-when it is shown: `"{shop.name} is closed right now. Orders open again at
-{shop.opens_at}."`. `{{` and `}}` are a brace. The app.yaml's sentence is
+**Messages.** A sentence a person reads (a field's `message`, `required`,
+`unique` and `taken_message`, `refused`, a rule's or a check's `message`,
+`empty_message`, a limit's, a checkout's and an export range's sentences)
+may hold `{expression}` pieces, worked out when it is shown, over what it
+is about: the row (as the request would make it; `refused` and a check's
+the row as it is), `input`, `me`, `now`; an export range's `from`, `to`,
+`max_days` and `input`: `"{shop.name} is closed right now. Orders open
+again at {shop.opens_at}."`, `"This order is already {status} and cannot
+be cancelled."`. `{{` and `}}` are a brace. The app.yaml's sentence is
 always the one shown; where it gives none the engine's is.
 
 **Refs by key.** A collection with a single-field `key` (categories by
@@ -201,6 +206,7 @@ A collection is a table: its rows, their fields and their rules.
 | `order` | a list's default order: a field, or a list; `-` first for the other way (`-created_at`); `id` is the order rows were made in |
 | `timestamps` | `true`: an `updated_at` beside `created_at` |
 | `seed` | rows put in once, when the collection is empty at start |
+| `empty_message` | `true`, or the sentence: an update that sends nothing to change is refused with it (`Nothing to change.` for `true`), and it is the sentence of an action's `empty_message: true`; unset, such an update changes nothing and answers the row |
 
 **Every row has** `id` (a uuid, text) and `created_at`; with `timestamps:
 true`, `updated_at`; each flow's state, named as the flow, and
@@ -290,6 +296,8 @@ A field is its type alone (`position: int`) or a map:
 | `cut` | text types | the text is cut to this many characters, never refused for its length |
 | `values` | `enum` | its values; `""` may be one |
 | `from` | `slug` | the field it is made from at create: `from: name` makes "tanya-agency", "-2" on a clash |
+| `max_tries` | a `slug` made `from` | how many slugs are tried, 1 to 1000 (1000 unset): "tanya-agency", "tanya-agency-2", … |
+| `taken_message` | a `slug` made `from` | the sentence when every try is taken: the create is `409`, about the field it is made from (`Choose a different <from>.` unset) |
 | `country` | `phone` | `IN`, the one known: `+91` and ten digits from 6–9 |
 | `to` | `ref` | the collection it points to (never `users`: point to the profile) |
 | `by` | `ref` | a field of `to` a request may name it by, beside its id or key |
@@ -323,6 +331,23 @@ The types, what is stored, and what a request may send:
 An unknown type is named with the one meant: `decimal` is `money`,
 `datetime` is `timestamp`, `string` is `text`.
 
+**A slug made `from` a field** is the first of "tanya-agency",
+"tanya-agency-2", … that no row holds, trying `max_tries` of them; past
+them the create is `409` with `taken_message`, its `field` the one it is
+made from, so a form shows it under the name:
+
+```yaml
+app: slug-example
+roles:
+  owner: { from: staff }
+collections:
+  shops:
+    fields:
+      slug: { type: slug, from: name, unique: true, max_tries: 50, taken_message: "Choose a different name for the shop." }
+      name: { type: text, required: "Enter the shop's name.", max: 80 }
+    access: { list: anyone, get: anyone, create: owner }
+```
+
 ## Access
 
 Who may do what is the collection's `access`, one entry an operation:
@@ -339,6 +364,7 @@ roles:
     scope: { shop: shop }
 collections:
   shops:
+    empty_message: "Change something about {name} first."   # an update that sends nothing it may change
     fields: { name: text, phone: phone, hours: text }
     access:
       list: anyone                           # a role alone: all its rows
@@ -383,7 +409,11 @@ map of
   computed value or a list of rows is worked out row by row, reading every
   row of the collection: keep that off a collection that grows.
 - `fields`: `update` only: the fields the role may change. The others it
-  sends keep their values; they are not refused.
+  sends keep their values; they are not refused. An update that sends none
+  of the fields the person may change answers the row as it is, unless the
+  collection says `empty_message`: then it is a `400` with its sentence
+  (`Nothing to change.` for `true`). A `null` sends one, emptying it (a
+  number emptied is 0, refused where its bounds refuse 0).
 - `order`, `limit` (1 to 200): `list` only: the role's order and page size.
 - `by`: `get`, `update` and `delete`: a field the row may be named by in
   the path, beside its id (`by: order_code`: `/api/c/orders/AD-1001`).
@@ -407,7 +437,7 @@ Two more keys of `access`:
 ## Actions
 
 A change to a row that is not a flow's step: "bill sent", stock moved by a
-step.
+step, a list's quick edit.
 
 ```yaml
 app: actions-example
@@ -417,9 +447,14 @@ collections:
   products:
     fields:
       name: text
+      price: { type: money, min_exclusive: 0, message: "Enter a price above ₹0." }
+      mrp: { type: money, optional: true }
       stock_count: { type: int, min: 0, default: 0 }
       photo_checked_at: { type: timestamp, optional: true }
-    access: { list: anyone, get: anyone, create: owner }
+    rules:
+      - check: "mrp == null || mrp >= price"
+        message: "The MRP cannot be less than the price."
+    access: { list: anyone, get: anyone, create: owner, update: owner }
     actions:
       adjust_stock:
         by: owner
@@ -428,14 +463,41 @@ collections:
       photo_checked:
         by: owner
         set: { photo_checked_at: "=now" }
+      quick_change:                            # the list's quick edit, in its own words
+        by: owner
+        input:
+          price: { type: money, optional: true }
+          stock_count: { type: int, optional: true, min: 0 }
+        empty_message: "Nothing to change."    # sent neither: 400
+        checks:
+          - check: "input.price == null || input.price > 0"
+            message: "Price 0 se zyada hona chahiye."
+          - check: "input.price == null || mrp == null || input.price <= mrp"
+            message: "Price MRP se zyada nahi ho sakta."
+        set:
+          price: "=input.price == null ? price : input.price"
+          stock_count: "=input.stock_count == null ? stock_count : input.stock_count"
 ```
 
 `by` is who may take it (on a row they can see); `input` is what it is
 sent, checked as fields are (an input may take a collection field's
 definition: `utr: { field: upi_reference, optional: true }`); `set` is what
 it changes, by the `=` rule, an expression reading the row, `input`, `me`
-and `now`. The row's rules are checked after. `POST
-/api/c/<collection>/<id>/actions/<action>` answers the row.
+and `now`. `POST /api/c/<collection>/<id>/actions/<action>` answers the
+row. In order:
+
+1. `empty_message` (`true`, or the sentence): a request that sends none of
+   the action's input (nothing, `null` or blank text for each) is `400`
+   with the sentence, else the collection's `empty_message`, else
+   `Nothing to change.`. An action without it is taken with what was sent,
+   its input empty where nothing was.
+2. The input, each field's own checks: `400` with its sentence and `field`.
+3. `checks`: `{check, message}` in order, over the row as it is, `input`,
+   `me` and `now`: the first that does not hold is `400` with its message.
+   So an action says what the form says in other words (above: the quick
+   edit's sentences, the form keeping `Enter a price above ₹0.` and the
+   rule's).
+4. `set`, then the row's rules, on the row as it will be.
 
 ## Flows
 
@@ -461,6 +523,7 @@ collections:
       payment_method: { type: enum, values: [cod, upi], required: true }
       cancelled_by: { type: enum, values: ["", customer, shop, system], default: "" }
       cancel_reason: { type: text, max: 200 }
+      delivery_otp: { type: random_digits, length: 4 }   # the customer reads it, the shop asks for it
     access:
       list: [customer, owner]
       get: [customer, owner]
@@ -473,13 +536,20 @@ collections:
         refused: "This order cannot move to that status now."
         transitions:
           confirm: { from: pending, to: confirmed, by: owner }
-          deliver: { from: confirmed, to: delivered, by: owner }
+          deliver:
+            from: confirmed
+            to: delivered
+            by: owner
+            input: { otp: { type: text, required: "Enter the customer's 4-digit OTP." } }
+            checks:                              # what is sent: 400, apart from from and when (409)
+              - check: "input.otp == delivery_otp"
+                message: "Customer ka 4 ank ka OTP galat hai."
           cancel:
             to: cancelled
             by:
               customer:
                 from: [pending, confirmed]
-                refused: "This order can no longer be cancelled. Please call the shop."
+                refused: "This order is already {status} and can no longer be cancelled. Please call the shop."
                 set: { cancelled_by: customer, cancel_reason: "Cancelled by customer" }
               owner:
                 from: [pending, confirmed]
@@ -512,22 +582,29 @@ collections:
 |---|---|
 | `initial` | the state a row starts in: a word, or `"=expression"` over the new row |
 | `history` | a collection that gets a row each step (and at create): it has a ref to this collection, `status` (text) and `at` (a timestamp, `default: "=now"`); where it has them, also `flow`, `by` (the role), `by_user` and `by_name` |
-| `refused` | the sentence when a step is not possible now (its `from` or `when` does not hold): `That is not possible now.` where none is given |
+| `refused` | the sentence when a step is not possible now (its `from` or `when` does not hold): `That is not possible now.` where none is given. Its `{pieces}` read the row as it is: `"This order is already {status}."` |
 | `transitions` | the steps, by name |
 | `on_enter` | `<state>: [effects]`: what entering a state does |
 
 A transition: `to` (the state it goes to), `by` (who may take it), `from`
 (the states it starts from; none is any), `when` (a condition on the row
 and `input`), `refused` (its own sentence), `input` (fields it is sent),
+`checks` (`{check, message}` over the row and `input`, as an action's),
 `set` (fields it changes, by the `=` rule) and `after` (a timer, below).
 Where `by` is a map of roles to terms, each role's terms take the
-transition's own `from`, `when`, `refused`, `input`, `set` and `after`
-where they give none, and a person acts through the first role of the map
-(in its order) that they have and through which they see the row.
+transition's own `from`, `when`, `refused`, `input`, `checks`, `set` and
+`after` where they give none (`checks: []` is none of the transition's),
+and a person acts through the first role of the map (in its order) that
+they have and through which they see the row.
 
 - A step a person's roles do not hold is `403 You may not do that.`; one
   whose `from` or `when` does not hold is `409` with the `refused`
-  sentence; an input that is wrong is `400` with its field's sentence.
+  sentence; an input that is wrong is `400` with its field's sentence;
+  then `checks`, in order: the first that does not hold is `400` with its
+  message (a wrong delivery code is a mistake in what was sent, not a step
+  that is not possible). `_can` offers a step whose `from` and `when` hold;
+  its checks are checked when it is taken. The system sends nothing, so its
+  terms take no checks: a condition on the row is `when`.
 - **Timers**: terms `by: system` with `after: 30m` (or `2h`, `1d`, `1d12h`)
   and `from`: the engine takes the step once a row has been in its `from`
   state that long (from `<flow>_since`) and `when` holds. Timers run every
@@ -774,7 +851,11 @@ exports:
   orders:
     from: orders
     by: owner
-    range: { field: created_at, max_days: 366, message: "Choose a from and a to date, the first not after the second." }
+    range:
+      field: created_at
+      max_days: 366
+      message: "Choose a from and a to date, the first not after the second."
+      too_long: "Choose a range of one year or less, not {from} to {to}."
     format: csv
     file: "orders-{from}-to-{to}.csv"
     columns:
@@ -791,8 +872,10 @@ whose `range.field` (a timestamp, `created_at` or `updated_at`) falls from
 the start of `from` to the end of `to`, days in the app's zone. A day
 missing or unreadable, or `from` after `to`, is refused with `message`
 ("Choose a from and a to date, the first not after the second." unset); a
-range longer than `max_days` (366 unset) with "Choose a range of 92 days
-or less." (or "of one year or less." at 365 and 366). `columns` are `Header: expression`,
+range longer than `max_days` (366 unset) with `too_long` ("Choose a range
+of 92 days or less.", or "of one year or less." at 365 and 366, unset),
+each `400`, about `to` (or `from` where it is unreadable); their `{pieces}`
+read `from` and `to` as sent, `max_days` and `input`. `columns` are `Header: expression`,
 in order, over the row; `scope` is a report's; `file` may hold `{from}` and
 `{to}`. Money is written with two decimals.
 
@@ -832,13 +915,13 @@ pieces are.
 | Where | Names |
 |---|---|
 | `computed` | the row, `now`, `lookups` |
-| `rules`, `default`, `keep_when`, access `where`, `filters`, an action's or a transition's `when` and `set` | the row, `me`, `now`, `input`, `lookups` |
+| `rules`, `default`, `keep_when`, access `where`, `filters`, an action's or a transition's `when`, `checks` and `set` | the row, `me`, `now`, `input`, `lookups` |
 | a checkout's `require`, `totals`, `set`, `snapshot` | the order, `me`, `now`, `input`, `lookups`, `items`, `lines` |
 | `stock.short` / `short_item` | `list` / a line's `name`, `qty`, `qty_left` |
 | a view's include | its collection's row, `me`, `now`, `input`, `lookups` |
 | a report's `values` | `me`, `now`, `input`, `lookups`, and every collection by its name |
 | a report list's `where` / `fields` | the list's row (and in `fields` `record`, and every collection) |
-| an export's `scope`, `columns` | its row, `me`, `now`, `input`, `lookups`; `file`: `from`, `to` |
+| an export's `scope`, `columns` | its row, `me`, `now`, `input`, `lookups`; `file`: `from`, `to`; `range`'s sentences: `from`, `to`, `max_days`, `input` |
 
 - **The row**: its fields by name, `id`, `created_at`, `updated_at`, each
   flow and `<flow>_since`, the totals, its computed values, `record` (the
@@ -894,7 +977,7 @@ A row is named in a path by its id, its single-field key, or a get grant's
 | `GET /api/c/<coll>` | a list: `{"items": [...], "next": "…"}`. `?filter=<name>`, `?q=<words>` (each in a text field), `?sort=-created_at,name`, `?limit=` (200 at most), `?after=<next>`, `?<field>=<value>` |
 | `POST /api/c/<coll>` | a create: `201` and the row |
 | `GET /api/c/<coll>/<id>` | a row |
-| `PATCH /api/c/<coll>/<id>` | an update: the row |
+| `PATCH /api/c/<coll>/<id>` | an update: the row (a `400` with the collection's `empty_message`, where it says one, when it sends no field the person may change) |
 | `DELETE /api/c/<coll>/<id>` | `204` |
 | `POST /api/c/<coll>/checkout` | a checkout: `201`, `{id, …answer}` |
 | `POST /api/c/<coll>/<id>/flows/<flow>/<step>` | a step, its input as the body: the row |
@@ -1720,6 +1803,27 @@ path says where it is (`collections.orders.flows.status.transitions.cancel.by.cu
   step of `payment` to `refund_due` is `system`'s → `payment has no
   transition to 'refund_due' that system may take; give it one (by:
   system).`
+- `when: "input.otp == delivery_otp"` answers a wrong code `409` with the
+  `refused` sentence, as a step not possible now. What was sent is a
+  `checks` entry: `400` with its own message, `refused` kept for the row's
+  state.
+- `checks` on terms `by: system`, or a timer's terms that take the
+  transition's → `The system takes this step sending nothing, and checks
+  check what a person sends; give the system's terms no checks (checks:
+  [], or a when for a condition on the row).`
+
+**Actions and slugs**
+
+- `empty_message: true` on an action with no `input` → `empty_message
+  refuses a request that sends none of the action's input, but the action
+  takes no input; leave it out (or give it an input).`
+- A quick edit whose input takes the field's definition (`price: { field:
+  price }`) is refused in the field's words before its `checks` run: give
+  the input a bare type (`price: { type: money, optional: true }`) and let
+  `checks` say the sentences.
+- `max_tries: 50` on a text, or a slug with no `from` → `max_tries is for a
+  slug made from another field (type: slug, from: <field>): how many slugs
+  are tried, and the sentence when they are all taken.`
 
 **Checkout, reports and the file**
 
