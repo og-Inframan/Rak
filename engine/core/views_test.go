@@ -117,11 +117,7 @@ func newReadsWorld(t *testing.T) *readsWorld {
 	m := mem.New()
 	m.Clock = clock
 	n := &readsCounts{}
-	app := readsApp(t)
-	if f := app.Collection("products").Field("shop"); f.By == "" {
-		f.By = "slug" // the seed names its shop by its slug (the crud agent's fix to the file, until it lands)
-	}
-	e, err := New(app, readsDB{m, n}, Options{Clock: clock, Staff: []string{"owner@test.in"}})
+	e, err := New(readsApp(t), readsDB{m, n}, Options{Clock: clock, Staff: []string{"owner@test.in"}})
 	readsSkip(t, "core.New", err)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -259,6 +255,11 @@ func TestCatalogView(t *testing.T) {
 			t.Errorf("a shop with no projection is answered whole, its computed values in: %v", s)
 		}
 	}
+	for _, s := range got["shops"] {
+		if _, ok := s["open_now"]; !ok {
+			t.Errorf("a shop with no projection is answered whole, its computed values in: %v", s)
+		}
+	}
 	// 3 collections, and the products' shops and categories once each. The
 	// projection reads nothing per row; the computed `pack` (crud's scope,
 	// through expr's ref, which asks a keyed ref its id) still reads each
@@ -268,6 +269,38 @@ func TestCatalogView(t *testing.T) {
 	}
 	if w.n.get+w.n.getBy > 0 {
 		t.Logf("the catalog read %d rows one at a time (the computed pack's category)", w.n.get+w.n.getBy)
+	}
+}
+
+// The catalog reads each of its collections once, and what its products
+// point to (their shops and categories) once more each: never a row at a
+// time, however many products there are.
+func TestCatalogReadsEachCollectionOnce(t *testing.T) {
+	w := newReadsWorld(t)
+	ctx := context.Background()
+	err := w.e.DB.Tx(ctx, func(tx store.Tx) error {
+		for i := 0; i < 40; i++ {
+			if _, err := tx.Insert(ctx, "products", store.Row{"shop": w.gupta, "name": "Extra " + itoaReads(int64(i+1)),
+				"unit": "1", "price": 10.0, "stock_count": int64(9), "is_active": true, "category": "other", "featured": false}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.n.reset()
+	got, err := w.e.View(ctx, w.anyone, "catalog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got["products"]) != 53 {
+		t.Fatalf("%d products, want 53", len(got["products"]))
+	}
+	if w.n.find != 5 || w.n.get+w.n.getBy+w.n.count != 0 {
+		t.Errorf("the catalog read %d finds, %d gets and %d counts; want 5 finds (categories, shops, products, "+
+			"the products' shops and categories) and nothing a row at a time", w.n.find, w.n.get+w.n.getBy, w.n.count)
 	}
 }
 

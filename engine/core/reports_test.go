@@ -262,8 +262,9 @@ func TestADashboardReadsOnlyTheOrdersItsValuesKeep(t *testing.T) {
 		t.Fatal(err)
 	}
 	sort.Strings(names)
-	// every order but October's: today's, yesterday's pending one, the 2nd's (this month)
-	want := []string{"=HYPERLINK(\"http://x\",\"y\")", "Early", "Gupta's", "Late", "Mohan", "Ramesh", "Suresh"}
+	// today's (but today's cancelled UPI order, unpaid: no value counts
+	// it), yesterday's pending one, the 2nd's (this month); not October's
+	want := []string{"=HYPERLINK(\"http://x\",\"y\")", "Early", "Gupta's", "Late", "Ramesh", "Suresh"}
 	if !reflect.DeepEqual(names, want) {
 		t.Errorf("read %v, want %v", names, want)
 	}

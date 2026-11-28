@@ -264,7 +264,8 @@
           "name": "shop",
           "label": "Shop",
           "type": "ref",
-          "to": "shops"
+          "to": "shops",
+          "by": "slug"
         },
         {
           "name": "name",
@@ -578,6 +579,7 @@
           "name": "area",
           "label": "Area",
           "type": "ref",
+          "required": true,
           "to": "delivery_areas",
           "by": "name",
           "hint": "Choose an area from the list."
