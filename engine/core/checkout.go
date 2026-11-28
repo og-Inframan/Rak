@@ -24,13 +24,14 @@ import (
 //  1. the order's own fields, those a person may send (none a flow, an
 //     action, the checkout's `set`, a sequence, a snapshot or the profile
 //     sets), checked as a create's;
-//  2. the lines: the same product twice merged, each capped at max_qty,
-//     the products locked in id order (two checkouts never wait on each
-//     other), each one there, seen by the person and of the order's shop,
-//     else the `unavailable` sentence;
+//  2. the lines, in the cart's order: the same product twice merged (where
+//     it first appears), each capped at max_qty, the products locked in id
+//     order (two checkouts never wait on each other), each one there, seen
+//     by the person and of the order's shop, else the `unavailable`
+//     sentence;
 //  3. `require`, in order, each refusal the app's sentence;
-//  4. the stock: every short line named (`short_item` into `short`), else
-//     taken;
+//  4. the stock: every short line named in the cart's order (`short_item`
+//     into `short`), else taken;
 //  5. `totals` in order, each reading the ones before; `set`; the
 //     snapshots (an empty ref's copy is empty); the sequence code and the
 //     random digits; each flow's initial state;
@@ -304,8 +305,8 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 	for _, l := range lines {
 		left[l.id] = l.left
 	}
-	for _, l := range lines {
-		r := store.Row{lf.parent: parent, lf.ref: l.ref, lf.qty: l.qty}
+	for i, l := range lines {
+		r := store.Row{lf.parent: parent, lf.ref: l.ref, lf.qty: l.qty, "created_at": flStamp(tx, i+1)}
 		for _, f := range co.Lines.Snapshot {
 			r[f] = l.p[f]
 		}
@@ -323,7 +324,7 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 		if fl.History == "" {
 			continue
 		}
-		if err := e.writeHistory(ctx, tx, c, saved, fl, flString(saved[fl.Name]), me, role, at); err != nil {
+		if err := e.writeHistory(ctx, tx, c, saved, fl, flString(saved[fl.Name]), me, role, at, 0); err != nil {
 			return nil, err
 		}
 	}
@@ -489,9 +490,10 @@ func (e *Engine) orderRules(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 	return nil
 }
 
-// readLines are the cart's lines, merged, capped, and in product id order,
-// each product locked and read: there, seen by me and of the order's shop,
-// else the `unavailable` sentence.
+// readLines are the cart's lines, merged (a product's line where it first
+// appears) and capped, in the cart's order; each product locked, in id
+// order (two checkouts never wait on each other), and read: there, seen
+// by me and of the order's shop, else the `unavailable` sentence.
 func (e *Engine) readLines(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, co *spec.Checkout, lf *checkoutLines, order store.Row, cart []cartItem) ([]*cartLine, error) {
 	gone := flConflict(flFirst(co.Lines.Unavailable, flMsgUnavailable))
 	byID := map[string]*cartLine{}
@@ -518,7 +520,6 @@ func (e *Engine) readLines(ctx context.Context, tx store.Tx, me Me, c *spec.Coll
 			l.qty = int64(co.Lines.MaxQty)
 		}
 	}
-	sort.SliceStable(lines, func(i, j int) bool { return lines[i].id < lines[j].id })
 	ids := make([]string, 0, len(byID))
 	for id := range byID {
 		ids = append(ids, id)

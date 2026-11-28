@@ -252,6 +252,15 @@ func flStoredRow(c *spec.Collection, set store.Row) store.Row {
 	return set
 }
 
+// flStamp is the creation time of the n-th row of a collection written in
+// one transaction: the transaction's time, n microseconds on. A store's
+// time is the same for every row a transaction writes, and its ids are
+// random, so rows written together (an order's lines, a step's history
+// and its effect's) would otherwise come back in no order.
+func flStamp(tx store.Tx, n int) time.Time {
+	return store.Instant(tx.Now()).Add(time.Duration(n) * time.Microsecond)
+}
+
 // flLayer is scope with names laid over it (lines, items, now as at a time).
 func flLayer(names map[string]any, scope expr.Scope) expr.Scope {
 	return expr.Layered{expr.Map(names), scope}
