@@ -20,6 +20,9 @@ const (
 	// NoticeFailed is a build that failed for good: the app serves as it
 	// did before it (nothing, where nothing was live).
 	NoticeFailed NoticeEvent = "failed"
+	// NoticeMoved is the app moved onto RAK's new engine: it works as
+	// before, its data with it (BuildMoveToEngine).
+	NoticeMoved NoticeEvent = "moved"
 )
 
 // NoticeCard is a notice's data.

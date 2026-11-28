@@ -827,6 +827,13 @@ func uniqueRefusal(coll *spec.Collection, field string) *Refusal {
 	if f := coll.Field(field); f != nil && f.UniqueMessage != "" {
 		msg = f.UniqueMessage
 	}
+	if names := strings.Split(field, ","); len(names) > 1 {
+		// A key of several fields: "customer,product".
+		for i, n := range names {
+			names[i] = lower(n)
+		}
+		msg = "That " + strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " are taken."
+	}
 	return &Refusal{Status: 409, Code: CodeConflict, Message: msg, Field: field}
 }
 

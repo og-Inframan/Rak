@@ -27,6 +27,7 @@ import (
 	"time"
 
 	sdk "github.com/inframan-tech/inframan-go"
+	rakengine "github.com/og-inframan/rak/api/internal/engine"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/orchestrator"
@@ -115,7 +116,7 @@ func run(ctx context.Context, o options, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	platform, gh, err := connect(cfg)
+	platform, gh, engineImage, err := connect(cfg)
 	if err != nil {
 		return err
 	}
@@ -129,6 +130,7 @@ func run(ctx context.Context, o options, stdout io.Writer) error {
 		Poll:             10 * time.Second,
 		KitURL:           cfg.kitURL,
 		KitKeySecret:     cfg.kitSecret,
+		EngineImage:      engineImage,
 	}, st, platform, gh)
 	return evaluate(ctx, o, briefs, st, engine, platform, runID, stdout)
 }
@@ -340,19 +342,22 @@ func configFromEnv() (config, error) {
 }
 
 // connect is Inframan, as RAK's service account or a person's token, and
-// GitHub, as RAK's App.
-func connect(c config) (inframan.Platform, githubapp.GitHub, error) {
+// GitHub, as RAK's App; and RAK's engine's image, which an app given a server
+// is built FROM, read from RAK's own engine service on the same
+// infrastructure (docs/plans/engine-switch.md).
+func connect(c config) (inframan.Platform, githubapp.GitHub, func(context.Context) (string, error), error) {
 	tokens := sdk.GoogleWorkloadIdentity(c.inframanURL, c.instanceID)
 	if c.token != "" {
 		tokens = sdk.StaticToken(c.token)
 	}
 	client, err := sdk.New(c.inframanURL, sdk.WithInstance(c.instanceID), sdk.WithTokenSource(tokens), sdk.WithUserAgent("rak-evals"))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	gh, err := githubapp.NewApp(c.github)
 	if err != nil {
-		return nil, nil, fmt.Errorf("GitHub: %w", err)
+		return nil, nil, nil, fmt.Errorf("GitHub: %w", err)
 	}
-	return inframan.NewSDK(client), gh, nil
+	images := rakengine.NewImages(client, rakengine.ImageOptions{InfrastructureID: c.infrastructureID})
+	return inframan.NewSDK(client), gh, images.Image, nil
 }

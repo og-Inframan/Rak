@@ -54,6 +54,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/og-inframan/rak/engine/filter"
@@ -133,3 +134,57 @@ type Tx interface {
 	// transaction.
 	Now() time.Time
 }
+
+// Import is a file of SQL run once, after Migrate and before seeds: an
+// app's rows moved from the tables its old backend kept (which stay where
+// they are) into the engine's (app.<collection>). Name is where the file
+// came from, for what is logged and refused. Added additively.
+type Import struct {
+	Name string
+	SQL  []byte
+}
+
+// Importer is a store that can run an Import (pg; mem cannot run SQL).
+//
+// Import runs imp's SQL once, in one transaction of its own: recorded by
+// the file's sha256 in engine.migrations, so the same file a second time
+// is a no-op (Ran false), whichever replica runs it first. In the same
+// transaction every sequence field's sequence is advanced past the
+// largest number the field holds ("AD-1042" holds 1042), so the next row
+// made takes the number after the imported ones. A file that ends the
+// transaction itself (BEGIN, COMMIT, ROLLBACK) is refused before it runs;
+// one the database refuses changes nothing. Either is an *ImportError.
+type Importer interface {
+	Import(ctx context.Context, app *spec.App, imp Import) (ImportResult, error)
+}
+
+// ImportResult is what Import did.
+type ImportResult struct {
+	Ran    bool   // run now; false where the same file had run before, or holds no statement
+	SHA256 string // the file's, in hex
+	// Sequences is each sequence advanced, by its name (orders.order_code),
+	// to the largest number its field holds.
+	Sequences map[string]int64
+}
+
+// ImportError is an import that could not run: the file's own error, as
+// the database said it, with the line of the file it is on where that is
+// known (0 where not).
+type ImportError struct {
+	Name string
+	Line int
+	Err  error
+}
+
+func (e *ImportError) Error() string {
+	where := e.Name
+	if where == "" {
+		where = "the import"
+	}
+	if e.Line > 0 {
+		where += fmt.Sprintf(", line %d", e.Line)
+	}
+	return where + ": " + e.Err.Error()
+}
+
+func (e *ImportError) Unwrap() error { return e.Err }

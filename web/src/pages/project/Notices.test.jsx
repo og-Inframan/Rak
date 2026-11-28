@@ -74,6 +74,27 @@ describe('the notices RAK writes in the chat', () => {
     expect(within(log).getAllByRole('article', { name: 'The planner' })).toHaveLength(1);
   });
 
+  it('says an app moved onto RAK’s engine, its link a button', async () => {
+    const moved = notice(3, `RAK moved your app onto its new engine: it works as before, with all its data, at ${LIVE}. Its admin is at ${LIVE}/admin.`, {
+      event: 'moved',
+      build_kind: 'move_to_engine',
+      step: 0,
+      steps: 0,
+      title: '',
+    });
+    mockFetch({
+      'GET /api/me': json({ user: USER }),
+      'GET /api/projects/p1': json({ project: project({ status: 'live', live_url: LIVE }), builds: [] }),
+      'GET /api/projects/p1/messages': transcript([...HELLO, moved]),
+    });
+    renderApp('/projects/p1');
+    const line = await within(await screen.findByRole('log')).findByRole('article', { name: 'From RAK' });
+    expect(line).toHaveClass('is-ok');
+    expect(within(line).getByText('Moved')).toBeInTheDocument();
+    expect(line).toHaveTextContent('it works as before, with all its data');
+    expect(within(line).getByRole('link', { name: /Open your app/ })).toHaveAttribute('href', `${LIVE}/`);
+  });
+
   it('shows a failure calmly, with no link where nothing is live', async () => {
     const failed = notice(3, 'Your app did not go live: The builder could not be released. Nothing is live yet; tell the planner, and it can help you try again.', {
       event: 'failed',

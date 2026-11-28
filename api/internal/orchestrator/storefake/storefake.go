@@ -63,6 +63,10 @@ type Store struct {
 	// references are the repositories attached, oldest first
 	// (references.go).
 	references []store.Reference
+
+	// moves are the moves onto the engine and the projects' backends
+	// (engine_migrations.go).
+	moves *moveFake
 }
 
 type leased struct {
@@ -291,6 +295,38 @@ func (s *Store) UpdateProject(_ context.Context, p store.Project) error {
 	have.StepsServiceID, have.AppliedShape = p.StepsServiceID, p.AppliedShape
 	have.LiveURL, have.Error, have.UpdatedAt = p.LiveURL, p.Error, s.now()
 	return nil
+}
+
+// SetProjectBackend writes the project's backend alone.
+func (s *Store) SetProjectBackend(_ context.Context, projectID string, b store.Backend) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("SetProjectBackend"); err != nil {
+		return err
+	}
+	if !b.Valid() {
+		return fmt.Errorf("storefake: %q is no backend", b)
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if p.Backend != b {
+		p.Backend, p.UpdatedAt = b, s.now()
+	}
+	return nil
+}
+
+// ProjectBySlug is the project of a slug.
+func (s *Store) ProjectBySlug(_ context.Context, slug string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.projects {
+		if p.Slug == slug && slug != "" {
+			return *p, nil
+		}
+	}
+	return store.Project{}, store.ErrNotFound
 }
 
 func (s *Store) AddConversation(_ context.Context, projectID, conversationID string) (store.Conversation, error) {
@@ -777,7 +813,7 @@ func (s *Store) activeBuild(projectID, except string) *leased {
 // step; queued at the repo stage on attempt 1 unless it says otherwise.
 func checkBuild(b *store.Build) error {
 	switch b.Kind {
-	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps:
+	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps, store.BuildMoveToEngine:
 	default:
 		return fmt.Errorf("storefake: %q is no build kind", b.Kind)
 	}
@@ -793,6 +829,8 @@ func checkBuild(b *store.Build) error {
 		return fmt.Errorf("storefake: a step build builds step 2 or later, not step %d", b.Step)
 	case b.Kind == store.BuildChange && b.Step != 0:
 		return fmt.Errorf("storefake: a change build builds no step, not step %d", b.Step)
+	case b.Kind == store.BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("storefake: a move to the engine builds no step, spec or change")
 	case b.Kind == store.BuildSteps && b.Step < 2:
 		return fmt.Errorf("storefake: a steps build begins at step 2 or later, not step %d", b.Step)
 	}

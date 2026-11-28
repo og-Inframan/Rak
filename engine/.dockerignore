@@ -1,0 +1,12 @@
+# What the engine's image is built from: its Go code and the admin's
+# committed build (admin/dist). The admin's sources, its node_modules and
+# the tests' data are not needed.
+**/*_test.go
+admin/node_modules
+admin/src
+admin/scripts
+admin/coverage
+testdata
+conformance
+Dockerfile
+.dockerignore

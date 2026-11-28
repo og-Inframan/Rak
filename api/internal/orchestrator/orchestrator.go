@@ -115,11 +115,26 @@ type Config struct {
 	KnativeReady  bool
 	PlanSyncEvery time.Duration
 	PlanSyncBatch int
+	// EngineImage is the image an engine app's image is made FROM: RAK's
+	// engine service's, pinned by its digest (engine.Images.Image;
+	// docs/plans/engine-switch.md). An error that is engine.ErrNotReleased
+	// says the service serves none yet. Nil, an app is given no engine.
+	EngineImage func(ctx context.Context) (string, error)
 	// FreeDBInstall is the Postgres install every Free app's server shares,
 	// each with a database of its own (RAK_FREE_DB_INSTALL): a Free app given
 	// a server connects to it. Empty, a Free app is given no server, and a
 	// step that needs one is built as the frontend alone (server.go).
 	FreeDBInstall string
+
+	// Moves onto rak-engine (move.go; docs/plans/engine-switch.md, part M).
+	// MoveEngine is the engine's image and tools a move is made with
+	// (api/internal/engine, part T's): nil, and a move fails at once saying
+	// RAK cannot move apps yet. RowCounts reads a moved app's rows; nil, and
+	// the import's own count checks, which the engine ran as it started,
+	// stand for it. MoveEvery is how often the next move is looked for (30 s).
+	MoveEngine MoveEngine
+	RowCounts  RowCounter
+	MoveEvery  time.Duration
 
 	// Now and Sleep are the clock (time.Now, and a timer that ctx ends).
 	Now   func() time.Time
@@ -197,6 +212,9 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 	}
 	if cfg.PlanSyncBatch <= 0 {
 		cfg.PlanSyncBatch = 5
+	}
+	if cfg.MoveEvery <= 0 {
+		cfg.MoveEvery = 30 * time.Second
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

@@ -498,3 +498,33 @@ func TestUnsubscribeTokens(t *testing.T) {
 		t.Fatal("read with no secret")
 	}
 }
+
+func TestAnAppMovedOntoTheEngineIsToldOnce(t *testing.T) {
+	r := newRig(t, true, true)
+	r.subscribe(0)
+	m := r.notice("end:b9", store.NoticeCard{Event: store.NoticeMoved, BuildID: "b9", BuildKind: store.BuildMoveToEngine,
+		URL:      "https://web-rosies-bakery.prod-1.inframan.live",
+		Sentence: "RAK moved your app onto its new engine: it works as before, with all its data."})
+	r.tick()
+	got := r.moment(m.ID)
+	if got.Kind != store.MomentMoved || got.EmailState != store.EmailDue {
+		t.Fatalf("the moment %+v", got)
+	}
+	var p payload
+	if len(r.pusher.sent) != 1 || json.Unmarshal(r.pusher.sent[0].Payload, &p) != nil ||
+		p.Title != "Rosie's Bakery has moved to RAK's new engine 🚀" {
+		t.Fatalf("pushed %+v", r.pusher.sent)
+	}
+	// Pushed, and emailed all the same: it happens once.
+	r.clock.add(3 * time.Minute)
+	r.tick()
+	r.tick()
+	if len(r.mailer.sent) != 1 || !strings.Contains(r.mailer.sent[0].Text, "works as before, with all its data") {
+		t.Fatalf("emails %+v", r.mailer.sent)
+	}
+	// Told once.
+	r.tick()
+	if len(r.pusher.sent) != 1 || len(r.mailer.sent) != 1 {
+		t.Fatalf("told again: %d pushes, %d emails", len(r.pusher.sent), len(r.mailer.sent))
+	}
+}

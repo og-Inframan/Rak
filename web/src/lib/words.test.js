@@ -35,6 +35,7 @@ describe("a build's step in words", () => {
     expect(buildTitle(build({ kind: 'fix', step: 2 }), stepped)).toBe('Fixing step 2 of 3: List your shop');
     expect(buildTitle(build({ kind: 'fix', step: 0 }), stepped)).toBe('Fixing your app');
     expect(buildTitle(build({ kind: 'change' }), stepped)).toBe('Making your change');
+    expect(buildTitle(build({ kind: 'move_to_engine', step: 0 }), stepped)).toBe('Moving your app to RAK’s new engine');
     expect(buildTitle(build(), spec())).toBe('Building your app');
   });
 

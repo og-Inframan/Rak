@@ -3,6 +3,7 @@ package spec
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -48,7 +49,18 @@ func Validate(a *App, compile func(where, expr string) error) []Problem {
 // each with its line) and, where it has the right shape, Validate's. An
 // empty answer is a valid app.
 func CheckFile(path string, compile func(where, expr string) error) []Problem {
-	a, err := Load(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return []Problem{{Message: "The app.yaml cannot be read: " + sentence(err) + "."}}
+	}
+	return Check(data, compile)
+}
+
+// Check is CheckFile of an app.yaml's bytes (the tools' check, which is
+// sent the file): Parse's problems, and where it has the right shape,
+// Validate's. Added beside CheckFile, additively.
+func Check(data []byte, compile func(where, expr string) error) []Problem {
+	a, err := Parse(data)
 	var pe *ParseError
 	switch {
 	case errors.As(err, &pe):
@@ -1123,8 +1135,23 @@ func literalProblem(f *Field, val any) string {
 		if s, ok := val.(string); !ok || !timeOfDayRE.MatchString(s) {
 			return fmt.Sprintf("%v is not a time of day: write hours and minutes in quotes, like \"07:00\".", val)
 		}
+	case TypeTimestamp:
+		if s, ok := val.(string); ok && !isTimestamp(s) {
+			return fmt.Sprintf("%s is not a time: for the moment the row is made write \"=now\" (an expression), or a time like \"2026-01-31T10:00:00+05:30\".", quote(s))
+		}
 	}
 	return ""
+}
+
+// isTimestamp says s is a time as a request may send one (core reads
+// these layouts).
+func isTimestamp(s string) bool {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05.999999999Z07:00", "2006-01-02T15:04:05", "2006-01-02 15:04:05"} {
+		if _, err := time.Parse(layout, strings.TrimSpace(s)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func quoted(ws []string) []string {

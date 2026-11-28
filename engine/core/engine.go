@@ -29,7 +29,7 @@ func New(app *spec.App, db store.DB, opt Options) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("core: %w", err)
 	}
-	e := &Engine{App: app, DB: cachedDB{db}, Expr: env, Clock: opt.Clock, Log: opt.Log}
+	e := &Engine{App: app, DB: cachedDB{db}, Expr: env, Clock: opt.Clock, Log: opt.Log, imp: opt.Import}
 	if e.Clock == nil {
 		e.Clock = func() time.Time { return time.Now().UTC() }
 	}
@@ -278,6 +278,9 @@ func (e *Engine) Boot(ctx context.Context) error {
 	if err := e.DB.Migrate(ctx, e.App); err != nil {
 		return fmt.Errorf("core: migrating: %w", err)
 	}
+	if err := e.importOnce(ctx); err != nil {
+		return err
+	}
 	for _, c := range e.App.Collections {
 		if len(c.Seed) == 0 {
 			continue
@@ -310,4 +313,33 @@ func refusalText(err error) string {
 		return r.Message
 	}
 	return err.Error()
+}
+
+// importOnce runs Options.Import (store.Importer): once, between Migrate
+// and the seeds, so a collection the import fills is not seeded. A store
+// that runs no SQL, and a file the database refuses, are a
+// *store.ImportError: the boot stops, saying the file's error.
+func (e *Engine) importOnce(ctx context.Context) error {
+	if e.imp == nil {
+		return nil
+	}
+	db := e.DB
+	if u, ok := db.(interface{ Unwrap() store.DB }); ok {
+		db = u.Unwrap()
+	}
+	im, ok := db.(store.Importer)
+	if !ok {
+		return fmt.Errorf("core: importing: %w", &store.ImportError{Name: e.imp.Name,
+			Err: errors.New("an import runs SQL on the app's Postgres, and this engine keeps its data in memory: give it DATABASE_URL")})
+	}
+	res, err := im.Import(ctx, e.App, *e.imp)
+	if err != nil {
+		return fmt.Errorf("core: importing: %w", err)
+	}
+	if res.Ran {
+		e.logf(slog.LevelInfo, "rak-engine: imported", "file", e.imp.Name, "sha256", res.SHA256, "sequences", res.Sequences)
+	} else {
+		e.logf(slog.LevelInfo, "rak-engine: the import has run before (or holds no statement): nothing to do", "file", e.imp.Name, "sha256", res.SHA256)
+	}
+	return nil
 }

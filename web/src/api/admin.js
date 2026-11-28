@@ -90,3 +90,24 @@ export function listPayments(params = {}, { signal } = {}) {
 export function listAudit(params = {}, { signal } = {}) {
   return request(`/api/admin/audit${queryOf(params)}`, { signal });
 }
+
+/**
+ * Asks for Go apps' moves onto rak-engine, with why (kept in the audit log
+ * for each): the projects named, or, with none, every app still on Go. The
+ * moves run one at a time; the answer is {moves}.
+ */
+export function moveToEngine(projectIds, reason) {
+  const body = { reason };
+  if (projectIds?.length) body.project_ids = projectIds;
+  return request('/api/admin/migrations/engine', { method: 'POST', body });
+}
+
+/** A page of the moves onto rak-engine, newest first: {state, project_id, page}; with their counts and how many apps are on Go. */
+export function listMoves(params = {}, { signal } = {}) {
+  return request(`/api/admin/migrations/engine${queryOf(params)}`, { signal });
+}
+
+/** One move onto rak-engine, with its report. */
+export function getMove(moveId, { signal } = {}) {
+  return request(`/api/admin/migrations/engine/${p(moveId)}`, { signal });
+}

@@ -51,6 +51,9 @@ func Classify(src store.MomentSource) (store.MomentKind, *store.NoticeCard) {
 			return store.MomentAllLive, &card
 		case store.NoticeChangeLive:
 			return store.MomentChangeLive, &card
+		case store.NoticeMoved:
+			// RAK moved the app onto its engine (orchestrator.movedNotice).
+			return store.MomentMoved, &card
 		case store.NoticeFailed:
 			// A build that could not start for credits is told as a
 			// failed one, in its own words (orchestrator.creditsNotice).
@@ -145,6 +148,16 @@ func WordsFor(kind store.MomentKind, src store.MomentSource, card *store.NoticeC
 			w.Text = w.Body
 		}
 		w.Button = "See what happened"
+	case store.MomentMoved:
+		w.Title = fmt.Sprintf("%s has moved to RAK's new engine 🚀", name)
+		w.Body = "It works as before, with all its data. Have a look."
+		w.Subject = w.Title
+		w.Heading = "Your app has moved 🚀"
+		w.Text = oneLine(sentenceOf(src, card), 600)
+		if w.Text == "" {
+			w.Text = fmt.Sprintf("RAK moved %s onto its new engine. It works as before, with all its data.", name)
+		}
+		w.Button = "See it"
 	case store.MomentCredits:
 		w.Title = fmt.Sprintf("%s is waiting for credits ⏳", name)
 		w.Body = "The builder needs a few more credits to go on. Open it to see your options."

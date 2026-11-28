@@ -60,6 +60,13 @@ const (
 	// ServerLine is a step that needs the server, which the app has.
 	ServerLine = "It needs the app's server, which the app has (web is one server, as inframan.yaml says): build its data in " +
 		"the backend, backend/, with the database in DATABASE_URL, and its pages in the frontend."
+	// EngineServerLine is a step that needs the server, which the app has
+	// as rak-engine (docs/plans/engine-switch.md): ServerLine for an app
+	// whose backend is its backend/app.yaml.
+	EngineServerLine = "It needs the app's server, which the app has as rak-engine (web is one server, as inframan.yaml says, and " +
+		"backend/app.yaml is its whole backend): add the step's data, rules and flows to app.yaml, checked with rak_check_app_yaml, " +
+		"make frontend/src/rak/engine.ts from it with rak_engine_client, and build its pages in the frontend, calling the server " +
+		"only through that client. Its admin is the engine's /admin: build none."
 	// FrontendLine is a step that needs no server: the frontend's alone, so
 	// its run never builds or tests the backend.
 	FrontendLine = "It is the frontend alone: it needs no server, so build it in frontend/, and leave backend/ as it is, " +
@@ -164,6 +171,24 @@ func Done(why string) Answer {
 	return Answer{Task: KindDone, WhatToDo: sentence(why) + " End the run with a short summary: what you did and tested, and anything left undone."}
 }
 
+// ServerLineFor is what a step that needs the server is told of it, as the
+// app has it: rak-engine, or a Go backend (any other backend).
+func ServerLineFor(backend store.Backend) string {
+	if backend == store.BackendEngine {
+		return EngineServerLine
+	}
+	return ServerLine
+}
+
+// ForBackend is the answer as it is told to the builder of an app whose
+// server is backend: a step's server line its form's.
+func (a Answer) ForBackend(backend store.Backend) Answer {
+	if line := ServerLineFor(backend); line != ServerLine {
+		a.WhatToDo = strings.Replace(a.WhatToDo, ServerLine, line, 1)
+	}
+	return a
+}
+
 // Input is the task as a run's input says it: what to do, and the failure
 // a fix mends.
 func (a Answer) Input() string {
@@ -177,6 +202,10 @@ func (a Answer) Input() string {
 // any other build. spec is the build's spec (nil for a change, or a fix of
 // one), change its change request (or a steps build's change task's).
 func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answer {
+	if b.Kind == store.BuildMoveToEngine {
+		// The run's input names the app's tables; the brief is the same.
+		return Move(MoveFacts{})
+	}
 	kind, step := b.Task, b.Step
 	if b.Kind != store.BuildSteps {
 		switch b.Kind {
@@ -243,6 +272,8 @@ func Next(ctx context.Context, st Reader, b store.Build, published int) (Answer,
 		switch {
 		case published > 0 || (b.Reported() && b.PublishedPR > 0):
 			return Done("RAK merges and releases your pull request once this run ends"), true, nil
+		case b.ReportedNone() != "" && b.Kind == store.BuildMoveToEngine:
+			return Done(moveStoppedWords), true, nil
 		case b.ReportedNone() != "":
 			return Done("RAK has your word that the task needed no change, and counts it done"), true, nil
 		}

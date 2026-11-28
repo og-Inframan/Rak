@@ -273,7 +273,11 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			f.json(w, 404, map[string]string{"message": "Not Found"})
 			return
 		}
-		f.json(w, 200, map[string]any{"tree": map[string]string{"sha": c.tree}})
+		parents := []map[string]string{}
+		if c.parent != "" {
+			parents = append(parents, map[string]string{"sha": c.parent})
+		}
+		f.json(w, 200, map[string]any{"tree": map[string]string{"sha": c.tree}, "parents": parents})
 	case r.Method == http.MethodGet && strings.HasPrefix(rest, "git/trees/"):
 		if r.URL.Query().Get("recursive") != "1" {
 			f.json(w, 400, map[string]string{"message": "recursive"})
@@ -313,6 +317,15 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			if m["mode"] != "100644" || m["type"] != "blob" {
 				f.json(w, 422, map[string]string{"message": "entry"})
 				return
+			}
+			// An entry of a null blob takes its path out, as GitHub's does.
+			if v, named := m["sha"]; named && v == nil {
+				if _, hasContent := m["content"]; hasContent {
+					f.json(w, 422, map[string]string{"message": "sha or content"})
+					return
+				}
+				delete(files, m["path"].(string))
+				continue
 			}
 			// An entry names its blob, or carries its content, which GitHub
 			// makes the blob of; never both.
@@ -603,6 +616,49 @@ func TestPutFilesWritesTextInTheTree(t *testing.T) {
 	}
 }
 
+// CommitFiles takes paths out in the commit that puts the others: one the
+// branch has is deleted, one it has not passed over, and one put too is put.
+func TestCommitFilesRemovesInTheSameCommit(t *testing.T) {
+	a, f, _ := newTestApp(t, pkcs1PEM())
+	ctx := context.Background()
+	repo := f.newRepo("acme/app", "Made by RAK")
+	start, err := a.PutFiles(ctx, "acme/app", "main", map[string][]byte{
+		"backend/main.go": []byte("package main\n"), "backend/go.mod": []byte("module app\n"), "README.md": []byte("# app\n"),
+	}, "RAK: the template")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha, err := a.CommitFiles(ctx, "acme/app", "main", map[string][]byte{
+		"backend/app.yaml": []byte("app: app\n"), "README.md": []byte("# app, again\n"),
+	}, []string{"backend/main.go", "backend/go.mod", "backend/go.mod", "backend/not-there.go", "README.md"}, "RAK: the engine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := repo.commits[sha]
+	if c.parent != start || c.message != "RAK: the engine" {
+		t.Fatalf("commit = %+v", c)
+	}
+	tree := repo.trees[c.tree]
+	if _, ok := tree["backend/main.go"]; ok {
+		t.Fatalf("backend/main.go is still there: %v", tree)
+	}
+	if _, ok := tree["backend/go.mod"]; ok {
+		t.Fatalf("backend/go.mod is still there: %v", tree)
+	}
+	if string(repo.blobs[tree["backend/app.yaml"]]) != "app: app\n" || string(repo.blobs[tree["README.md"]]) != "# app, again\n" {
+		t.Fatalf("tree = %v", tree)
+	}
+	if n := f.count("POST /repos/acme/app/git/trees"); n != 2 {
+		t.Fatalf("trees written = %d, want one a commit", n)
+	}
+	// Nothing left to put or take out: no commit.
+	again, err := a.CommitFiles(ctx, "acme/app", "main", map[string][]byte{"backend/app.yaml": []byte("app: app\n")},
+		[]string{"backend/main.go"}, "RAK: the engine")
+	if err != nil || again != sha {
+		t.Fatalf("again = %s, %v", again, err)
+	}
+}
+
 func TestPutFilesOnABranchThatIsNotThere(t *testing.T) {
 	a, f, _ := newTestApp(t, pkcs1PEM())
 	f.newRepo("acme/app", "Made by RAK")
@@ -665,5 +721,37 @@ func TestMergePullRequestSquashes(t *testing.T) {
 	}
 	if _, err := a.MergePullRequest(context.Background(), "acme/app", 5, ""); StatusOf(err) != 405 {
 		t.Fatalf("a second merge: %v", err)
+	}
+}
+
+func TestRevertHeadPutsTheBranchBackAsItWas(t *testing.T) {
+	a, f, _ := newTestApp(t, pkcs1PEM())
+	ctx := context.Background()
+	repo := f.newRepo("acme/app", "Made by RAK")
+	before, err := a.PutFiles(ctx, "acme/app", "main", map[string][]byte{"main.go": []byte("package main\n")}, "the Go server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := a.PutFiles(ctx, "acme/app", "main", map[string][]byte{"backend/app.yaml": []byte("app: bakery\n")}, "Move to rak-engine (#4)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := a.RevertHead(ctx, "acme/app", "main", moved, "RAK: put back")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := repo.commits[back]
+	if back == moved || repo.refs["main"] != back || c.parent != moved || c.message != "RAK: put back" {
+		t.Fatalf("the revert %s %+v, head %s", back, c, repo.refs["main"])
+	}
+	if c.tree != repo.commits[before].tree {
+		t.Fatal("the revert's tree is not the tree before the move")
+	}
+	// Another commit since: refused, the branch left as it is.
+	if _, err := a.RevertHead(ctx, "acme/app", "main", moved, "RAK: put back"); StatusOf(err) != http.StatusConflict {
+		t.Fatalf("a branch that moved on was put back: %v", err)
+	}
+	if repo.refs["main"] != back {
+		t.Fatal("a refused revert moved the branch")
 	}
 }

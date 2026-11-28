@@ -3,14 +3,18 @@
 //	rak-engine serve  [app.yaml]              the app's server
 //	rak-engine check  [app.yaml]              what is wrong with the file, one problem a line; exit 1 if any
 //	rak-engine client [app.yaml] [-o file]    the typed TypeScript client for the app's frontend
+//	rak-engine tools                          check, client and the format over HTTP, on PORT (tools.go)
+//	rak-engine format                         the app.yaml format, FORMAT.md
 //
 // The file is the argument, else -app, else ENGINE_APP, else
 // backend/app.yaml.
 //
-// serve reads ENGINE_APP, DATABASE_URL (Postgres; without it the data is
-// kept in memory, for a laptop), ADMIN_STAFF, PORT (8080),
-// ENGINE_FRONTEND_DIR, RAK Kit's RAK_KIT_URL, RAK_KIT_KEY and
-// APP_PUBLIC_URL, RAK_ORIGIN, the variable the app's auth.admin_pin names,
+// serve reads the environment a RAK app's Go server was given, under the
+// same names (serve.go's readSettings): DATABASE_URL (Postgres; without it
+// the data is kept in memory, for a laptop), PORT (8080), ADMIN_STAFF,
+// ADMIN_PIN (or the variable the app's auth.admin_pin names), RAK Kit's
+// RAK_KIT_URL, RAK_KIT_KEY and APP_PUBLIC_URL; and its own: ENGINE_APP,
+// ENGINE_FRONTEND_DIR, ENGINE_IMPORT_SQL, ENGINE_DB_MAX_CONNS, RAK_ORIGIN,
 // and for tests alone ENGINE_TEST_AUTH=1 and ENGINE_TEST_TIMERS=1. It
 // listens first and answers 503 "starting" until the database is ready.
 //
@@ -23,6 +27,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	engine "github.com/og-inframan/rak/engine"
 )
 
 func main() {
@@ -34,6 +40,8 @@ const usage = `rak-engine runs an app from its app.yaml.
   rak-engine serve  [app.yaml]             the app's server
   rak-engine check  [app.yaml]             what is wrong with the file, one problem a line
   rak-engine client [app.yaml] [-o file]   the typed client for the app's frontend
+  rak-engine tools                         check, client and the format over HTTP, on PORT
+  rak-engine format                        the app.yaml format (FORMAT.md)
 
 The file is the argument, else -app, else ENGINE_APP, else backend/app.yaml.
 `
@@ -50,6 +58,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return check(args[1:], stdout, stderr)
 	case "client":
 		return clientCmd(args[1:], stdout, stderr)
+	case "tools":
+		return tools(args[1:], stderr)
+	case "format":
+		if len(args) > 1 {
+			fmt.Fprintf(stderr, "rak-engine format takes no arguments\n")
+			return 2
+		}
+		fmt.Fprint(stdout, engine.Format)
+		return 0
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0

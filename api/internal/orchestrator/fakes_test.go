@@ -115,7 +115,11 @@ func (g *fakeGitHub) CreateRepo(_ context.Context, name, description string) (gi
 	return githubapp.Repo{FullName: full, DefaultBranch: "main", HTMLURL: "https://github.com/" + full}, nil
 }
 
-func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+func (g *fakeGitHub) PutFiles(ctx context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+	return g.CommitFiles(ctx, repo, branch, files, nil, message)
+}
+
+func (g *fakeGitHub) CommitFiles(_ context.Context, repo, branch string, files map[string][]byte, remove []string, message string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r, ok := g.repos[repo]
@@ -129,6 +133,16 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 			changed = true
 		}
 	}
+	var gone []string
+	for _, p := range remove {
+		if _, put := files[p]; put {
+			continue
+		}
+		if _, there := r.files[p]; there {
+			gone = append(gone, p)
+			changed = true
+		}
+	}
 	if !changed {
 		return r.head, nil
 	}
@@ -136,6 +150,10 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 	for p, c := range files {
 		r.files[p] = c
 		paths = append(paths, p)
+	}
+	for _, p := range gone {
+		delete(r.files, p)
+		paths = append(paths, "-"+p)
 	}
 	sort.Strings(paths)
 	g.messages = append(g.messages, message)
@@ -264,6 +282,8 @@ type runScript struct {
 	// none is the builder's word, as the run ends, that its task needed
 	// no change (rak_next_task's published.none).
 	none string
+	// summary is the run's own report, as it ends.
+	summary string
 }
 
 var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true, files: 12, polls: 3,
@@ -615,7 +635,7 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 	if r.looks <= r.script.polls && !r.stopped {
 		return out
 	}
-	out.Status, out.Error, out.CostMicros = r.script.status, r.script.err, r.script.cost
+	out.Status, out.Error, out.CostMicros, out.Summary = r.script.status, r.script.err, r.script.cost, r.script.summary
 	if r.stopped {
 		out.Status = inframan.RunCancelled
 	}
@@ -931,6 +951,7 @@ type env struct {
 	smoke  *httptest.Server
 	health atomic.Int32 // what /api/health answers
 	page   atomic.Int32 // what / answers
+	schema atomic.Int32 // what /api/_schema answers (200 where unset)
 	// pathsMu guards paths, every path the smoke stage asked, in order.
 	pathsMu sync.Mutex
 	paths   []string
@@ -943,7 +964,16 @@ type env struct {
 	stepsInOneRun bool
 	// freeDB is Config.FreeDBInstall.
 	freeDB string
+	// engineImage is what Config.EngineImage answers (testEngineImage
+	// where ""), and engineErr its error where set.
+	engineImage string
+	engineErr   error
+	engineReads atomic.Int32
 }
+
+// testEngineImage is RAK's engine's image as its engine service serves it.
+const testEngineImage = "asia-south1-docker.pkg.dev/og-inframan/prod-f498af8b-registry/engine:019c91af658d45cc@sha256:" +
+	"b4f7fb808552e88f4ab04a421f3858fdb8a0fa43657966d3343900511caa242d"
 
 const specMarkdown = "# Ana's Bakery\n\nCustomers order cakes online; Ana sees the orders.\n"
 
@@ -982,6 +1012,16 @@ func newBareEnv(t *testing.T) *env {
 			w.WriteHeader(int(e.page.Load()))
 		case "/api/health":
 			w.WriteHeader(int(e.health.Load()))
+		case "/healthz":
+			w.WriteHeader(200)
+		case "/api/_schema":
+			if code := e.schema.Load(); code != 0 && code != 200 {
+				w.WriteHeader(int(code))
+				_, _ = w.Write([]byte(`{"error":"starting"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"collections":{"products":{},"orders":{}}}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -1027,6 +1067,16 @@ func (e *env) config(worker string) Config {
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",
 		KitURL: testKitURL, KitKeySecret: []byte(testKitSecret),
+		EngineImage: func(context.Context) (string, error) {
+			e.engineReads.Add(1)
+			if e.engineErr != nil {
+				return "", e.engineErr
+			}
+			if e.engineImage != "" {
+				return e.engineImage, nil
+			}
+			return testEngineImage, nil
+		},
 		Now: e.clock.Now, Sleep: e.clock.Sleep,
 		HTTP: e.smoke.Client(),
 		SmokeURL: func(host, path string) string {

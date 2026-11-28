@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/og-inframan/rak/engine/core"
@@ -31,30 +32,43 @@ func check(args []string, stdout, stderr io.Writer) int {
 }
 
 // checkFile is everything wrong with the app.yaml at path, each a line,
-// exactly what serve refuses: spec.CheckFile's problems (the file's shape,
-// then its structure, every expression checked where it stands by
-// expr.Checker), then the engine's own compile check (core.New) at any
-// place CheckFile named nothing.
+// exactly what serve refuses (checkData's problems).
 func checkFile(path string) []string {
-	var env *expr.Env
-	// A file that does not parse or cannot be read is CheckFile's to say.
-	app, loadErr := spec.Load(path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return []string{"The app.yaml cannot be read: " + strings.TrimRight(strings.TrimSpace(err.Error()), ".") + "."}
+	}
 	var out []string
+	for _, p := range checkData(data) {
+		out = append(out, p.String())
+	}
+	return out
+}
+
+// checkData is everything wrong with an app.yaml's bytes, each problem on
+// one line, as `rak-engine check` prints them and the tools' /v1/check
+// answers them: spec.Check's problems (the file's shape, then its
+// structure, every expression checked where it stands by expr.Checker),
+// then the engine's own compile check (core.New) at any place spec.Check
+// named nothing.
+func checkData(data []byte) []spec.Problem {
+	var env *expr.Env
+	// A file that does not parse is spec.Check's to say.
+	app, parseErr := spec.Parse(data)
+	var out []spec.Problem
 	seen := map[string]bool{}   // a problem's line
 	places := map[string]bool{} // a problem's path, as core writes paths
 	add := func(path, msg string) {
-		line := oneLine(msg)
-		if path != "" {
-			line = path + ": " + line
-		}
-		if line == "" || seen[line] {
+		p := spec.Problem{Path: path, Message: oneLine(msg)}
+		line := p.String()
+		if p.Message == "" || seen[line] {
 			return
 		}
 		seen[line] = true
 		places[normPath(path)] = true
-		out = append(out, line)
+		out = append(out, p)
 	}
-	if loadErr == nil {
+	if parseErr == nil {
 		e, err := expr.New(app)
 		if err != nil {
 			add("", err.Error())
@@ -68,7 +82,7 @@ func checkFile(path string) []string {
 		}
 		return env.Check(where, src)
 	}
-	for _, p := range spec.CheckFile(path, compile) {
+	for _, p := range spec.Check(data, compile) {
 		add(p.Path, p.Message)
 	}
 	if app == nil {

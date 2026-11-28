@@ -28,6 +28,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/billing"
 	"github.com/og-inframan/rak/api/internal/config"
+	"github.com/og-inframan/rak/api/internal/engine"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/mail"
@@ -382,7 +383,26 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		log.Error("the orchestrator is not running: RAK's GitHub App could not be made", "error", err.Error())
 		return
 	}
-	engine := orchestrator.New(orchestrator.Config{
+	// A new app's server is rak-engine, its image FROM RAK's own engine
+	// service's, read from what that service serves (docs/plans/engine-switch.md).
+	engineImages := engine.NewImages(client, engine.ImageOptions{
+		InfrastructureID: cfg.Inframan.InfrastructureID,
+		Application:      os.Getenv("INFRAMAN_APP_NAME"),
+	})
+	// A move onto rak-engine checks the app's app.yaml with the engine's
+	// tools (ENGINE_TOOLS_URL); without them a move fails at once.
+	var moves orchestrator.MoveEngine
+	if cfg.EngineToolsURL != "" {
+		tools, err := engine.NewTools(cfg.EngineToolsURL, nil)
+		if err != nil {
+			log.Error("moves onto rak-engine fail at once: the engine's tools' address is not one", "error", err.Error())
+		} else {
+			moves = moveEngine{images: engineImages, tools: tools}
+		}
+	} else {
+		log.Warn("moves onto rak-engine fail at once: ENGINE_TOOLS_URL is not set")
+	}
+	orch := orchestrator.New(orchestrator.Config{
 		InfrastructureID: cfg.Inframan.InfrastructureID,
 		PipelineID:       cfg.Inframan.PipelineID,
 		GitHubAppID:      cfg.Inframan.GitHubAppID,
@@ -397,16 +417,23 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		KnativeReady:     cfg.KnativeReady,
 		PlanSyncEvery:    cfg.PlanSyncEvery,
 		FreeDBInstall:    cfg.FreeDBInstall,
+		EngineImage:      engineImages.Image,
+		// A move onto rak-engine is made with the engine's image and its
+		// tools (the check and the format), RAK's engine service's; with no
+		// tools a move an admin asks for fails at once and changes nothing.
+		MoveEngine: moves,
 	}, st, inframan.NewSDK(client), gh)
 
 	// The plan sync keeps every project's repository in its owner's plan's
-	// shape, beside the builds.
-	go runPlanSync(ctx, engine, log)
+	// shape, beside the builds; the moves onto rak-engine an admin asked
+	// for are started one at a time.
+	go runPlanSync(ctx, orch, log)
+	go runEngineMigrations(ctx, orch, log)
 
 	wait := time.Minute
 	for {
 		started := time.Now()
-		err := runOnce(ctx, engine)
+		err := runOnce(ctx, orch)
 		if ctx.Err() != nil {
 			return
 		}
@@ -434,6 +461,26 @@ func runPlanSync(ctx context.Context, engine *orchestrator.Engine, log *slog.Log
 				}
 			}()
 			_ = engine.RunPlanSync(ctx)
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// runEngineMigrations starts the moves onto rak-engine an admin asked for,
+// one at a time, until ctx ends, started again a minute after it stops.
+func runEngineMigrations(ctx context.Context, engine *orchestrator.Engine, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("the moves onto the engine stopped; starting them again", "error", fmt.Sprint(v))
+				}
+			}()
+			_ = engine.RunEngineMigrations(ctx)
 		}()
 		select {
 		case <-ctx.Done():

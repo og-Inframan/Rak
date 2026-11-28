@@ -358,13 +358,19 @@ func repoPath(repo string) (string, error) {
 // content a minute. A file that is not UTF-8 text, or past what one tree
 // takes inline (inlineFileMax, inlineTotalMax), is a blob of its own.
 func (a *App) PutFiles(ctx context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+	return a.CommitFiles(ctx, repo, branch, files, nil, message)
+}
+
+// CommitFiles is PutFiles that also deletes each path of remove the branch
+// has, in the same commit (a tree entry of no blob takes a path out).
+func (a *App) CommitFiles(ctx context.Context, repo, branch string, files map[string][]byte, remove []string, message string) (string, error) {
 	rp, err := repoPath(repo)
 	if err != nil {
 		return "", err
 	}
 	var lastErr error
 	for try := 0; try < 3; try++ {
-		sha, err := a.putFilesOnce(ctx, rp, branch, files, message)
+		sha, err := a.putFilesOnce(ctx, rp, branch, files, remove, message)
 		if err == nil {
 			return sha, nil
 		}
@@ -384,7 +390,7 @@ type errMoved struct{ err error }
 func (e errMoved) Error() string { return e.err.Error() }
 func (e errMoved) Unwrap() error { return e.err }
 
-func (a *App) putFilesOnce(ctx context.Context, rp, branch string, files map[string][]byte, message string) (string, error) {
+func (a *App) putFilesOnce(ctx context.Context, rp, branch string, files map[string][]byte, remove []string, message string) (string, error) {
 	refPath := rp + "/git/ref/heads/" + escapeRef(branch)
 	var ref struct {
 		Object struct {
@@ -459,6 +465,20 @@ func (a *App) putFilesOnce(ctx context.Context, rp, branch string, files map[str
 			return "", err
 		}
 		entries = append(entries, map[string]any{"path": p, "mode": "100644", "type": "blob", "sha": blob.SHA})
+	}
+	gone := append([]string{}, remove...)
+	sort.Strings(gone)
+	for i, p := range gone {
+		if _, put := files[p]; put || (i > 0 && gone[i-1] == p) {
+			continue
+		}
+		if _, there := have[p]; !there {
+			// Not on the branch (as far as its tree is listed): deleting it
+			// would be refused.
+			continue
+		}
+		// A blob of null takes the path out of the tree.
+		entries = append(entries, map[string]any{"path": p, "mode": "100644", "type": "blob", "sha": nil})
 	}
 	if len(entries) == 0 {
 		return head, nil
@@ -618,4 +638,66 @@ func (a *App) MergePullRequest(ctx context.Context, repo string, number int, tit
 		return "", fmt.Errorf("github: pull request #%d was not merged: %s", number, out.Message)
 	}
 	return out.SHA, nil
+}
+
+// RevertHead puts branch back as it was before sha, the commit at its head:
+// a new commit of sha's first parent's tree on top of sha, so the branch's
+// history keeps both and nothing is forced. It refuses, with 409, where the
+// branch's head is no longer sha: another commit came since, and putting the
+// tree back would undo it too.
+func (a *App) RevertHead(ctx context.Context, repo, branch, sha, message string) (string, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return "", err
+	}
+	refPath := rp + "/git/ref/heads/" + escapeRef(branch)
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := a.call(ctx, http.MethodGet, refPath, nil, &ref); err != nil {
+		return "", err
+	}
+	if ref.Object.SHA != sha {
+		return "", &Error{Method: http.MethodGet, Path: refPath, Status: http.StatusConflict,
+			Message: fmt.Sprintf("%s has moved on from %s, so it is not put back", branch, sha)}
+	}
+	type commit struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+		Parents []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+	}
+	var head commit
+	if err := a.call(ctx, http.MethodGet, rp+"/git/commits/"+sha, nil, &head); err != nil {
+		return "", err
+	}
+	if len(head.Parents) == 0 || head.Parents[0].SHA == "" {
+		return "", &Error{Method: http.MethodGet, Path: rp + "/git/commits/" + sha, Status: http.StatusUnprocessableEntity,
+			Message: "the commit has no parent to put back"}
+	}
+	var parent commit
+	if err := a.call(ctx, http.MethodGet, rp+"/git/commits/"+head.Parents[0].SHA, nil, &parent); err != nil {
+		return "", err
+	}
+	if parent.Tree.SHA == head.Tree.SHA {
+		return sha, nil // the commit changed nothing: nothing to put back
+	}
+	var made struct {
+		SHA string `json:"sha"`
+	}
+	if err := a.call(ctx, http.MethodPost, rp+"/git/commits", map[string]any{
+		"message": message, "tree": parent.Tree.SHA, "parents": []string{sha},
+	}, &made); err != nil {
+		return "", err
+	}
+	if err := a.call(ctx, http.MethodPatch, rp+"/git/refs/heads/"+escapeRef(branch), map[string]any{
+		"sha": made.SHA, "force": false,
+	}, nil); err != nil {
+		return "", err
+	}
+	return made.SHA, nil
 }

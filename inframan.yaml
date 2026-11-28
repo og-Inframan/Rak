@@ -125,6 +125,10 @@ services:
       # Every design turn of a Pro project, and of a light one where
       # RAK_FULL_DESIGNS_FOR_LITE says, and the Pro previews.
       DESIGNER_URL: service/rak/designer
+      # RAK's engine's tools: a move of a live app onto rak-engine reads
+      # the format from them and checks the app.yaml it is given
+      # (docs/plans/engine-switch.md).
+      ENGINE_TOOLS_URL: service/rak/engine
     secrets:
       RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
@@ -169,8 +173,36 @@ services:
     build: {method: docker, dockerfile: ./Dockerfile}
     connections:
       DATABASE_URL: postgres/rak-db
+      # RAK's engine's tools, which an engine app's builders call through
+      # rak_check_app_yaml and rak_engine_client (docs/plans/engine-switch.md).
+      ENGINE_TOOLS_URL: service/rak/engine
     secrets:
       RAK_MCP_TOKEN: rak-mcp-token
+
+  # rak-engine (docs/plans/engine-switch.md): the one binary that runs an
+  # app's whole backend from its backend/app.yaml. Every new app's image is
+  # built FROM this service's, pinned by the digest its serving release runs
+  # (the api reads it through Inframan), so a release of it reaches apps
+  # given a server after it, and each app's next release. The service itself
+  # runs the engine's tools: the check, the client and the format the
+  # builders' MCP tools call. No domain: only the mcp server and the api call it.
+  engine:
+    type: web
+    # Recreate: a release stops the old pods before the new start, so a
+    # release never holds two sets of pods on Prod's small nodes.
+    rollout_strategy: recreate
+    path: engine
+    port: 8080
+    scaling: {type: "off", min_replicas: 1}
+    # A check or a client is a file of 1 MiB at most, read and answered.
+    resources: {cpu_request: "10m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "256Mi"}
+    network:
+      readiness_probe: {path: /healthz}
+      liveness_probe: {path: /healthz}
+    # The engine's image with tools for its command (Dockerfile.tools): it
+    # has no shell, and a start command runs through /bin/sh. Each app's
+    # Dockerfile says its own command, serve.
+    build: {method: docker, dockerfile: ./Dockerfile.tools}
 
   # RAK Kit (docs/plans/kit.md): Google sign-in, one-time codes by SMS and
   # image uploads, run once for every app RAK builds. Public, at

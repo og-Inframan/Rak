@@ -111,6 +111,10 @@ type Options struct {
 	Done  <-chan struct{}
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error
+	// EngineTools is RAK's engine service's tools, which an engine app's
+	// builders call through rak_check_app_yaml and rak_engine_client; nil
+	// where none is set up, and those tools are listed to no one.
+	EngineTools EngineTools
 }
 
 // NewWith is New with its options.
@@ -273,8 +277,11 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "tools/list":
 		listed := tools
-		if _, ok := callerOf(r).builder(); ok {
+		if slug, ok := callerOf(r).builder(); ok {
 			listed = builderTools
+			if s.engineApp(r.Context(), slug) {
+				listed = append(append([]tool{}, builderTools...), engineTools...)
+			}
 		}
 		result := map[string]any{"tools": listed}
 		if stateless {
@@ -545,7 +552,7 @@ const nextTaskSchema = `{"type":"object","properties":{
 "additionalProperties":false}`
 
 func toolNamed(name string) (tool, bool) {
-	for _, list := range [][]tool{tools, builderTools} {
+	for _, list := range [][]tool{tools, builderTools, engineTools} {
 		for _, t := range list {
 			if t.Name == name {
 				return t, true
@@ -590,12 +597,17 @@ const unreadable = "RAK could not read the project just now. Try again in a mome
 // The refusals of a tool called by the wrong agent.
 const (
 	NotTheBuilders = "rak_next_task is a builder's tool: RAK's builders of an app call it, and no one else."
-	NotThePlanners = "This tool is the planner's: a builder has rak_next_task alone."
+	NotThePlanners = "This tool is the planner's: a builder has rak_next_task, and an engine app's builders " +
+		"rak_check_app_yaml and rak_engine_client beside it."
 )
 
 func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage) map[string]any {
 	slug, builder := c.builder()
 	switch {
+	case isEngineTool(t) && !builder:
+		return refusal(NotAnEngineAppsBuilders)
+	case isEngineTool(t):
+		return s.engineTool(ctx, slug, t, raw)
 	case isBuilderTool(t) && !builder:
 		return refusal(NotTheBuilders)
 	case isBuilderTool(t):
