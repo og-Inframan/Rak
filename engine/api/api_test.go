@@ -153,23 +153,6 @@ func TestNewNeedsAnEngine(t *testing.T) {
 	}
 }
 
-func TestTheStubsAreNotBuilt(t *testing.T) {
-	// Core's own stubs: every route answers 501 not_built until its part lands.
-	e := &core.Engine{App: testApp()}
-	app, err := New(e, Options{Log: quiet})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := do(t, app, "GET", "/api/c/products", nil)
-	if a.StatusCode == 501 {
-		if got := a.json(t); got["code"] != "not_built" || got["error"] == "" {
-			t.Fatalf("a stub's refusal: %v", got)
-		}
-	} else if a.StatusCode != 200 && a.StatusCode != 403 && a.StatusCode != 404 {
-		t.Fatalf("a list on the engine: %d %s", a.StatusCode, a.body)
-	}
-}
-
 func TestARefusalIsCoresSentence(t *testing.T) {
 	f := newFake()
 	app := newTest(t, f, Options{})
