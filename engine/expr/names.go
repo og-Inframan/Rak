@@ -332,48 +332,26 @@ func sortedKeys(m map[string]shape) []string {
 	return out
 }
 
-// Check is a check for spec.Validate (its compile func): where is the
-// path of the expression in the file, as Validate names it
-// ("collections.orders.flows.status.transitions.cancel.by.customer.when",
-// "reports.dashboard.values.today_orders"), and the context is read from
-// it (the doc above). A message (a path ending in message, refused,
-// short, short_item or file) is checked piece by piece. A path it cannot
-// read is checked as Compile checks.
+// Check is a check for spec.Validate (its compile func), and for core's
+// compile at boot: where is the path of the expression in the file, as
+// Validate names it ("collections.orders.flows.status.transitions.cancel.
+// by.customer.when", "reports.dashboard.values.today_orders"), and src is
+// compiled as one expression in the context the path names (the doc
+// above). On a message's path src is one {piece}, already split by
+// spec.SplitTemplate: Check never splits it again. A path it cannot read
+// is checked as Compile checks.
 func (e *Env) Check(where, src string) error {
-	coll, names, msg, ok := e.contextAt(where)
+	coll, names, ok := e.contextAt(where)
 	if !ok {
-		if isMessagePath(where) {
-			pieces, err := TemplatePieces(src)
-			if err != nil {
-				return err
-			}
-			for _, p := range pieces {
-				if _, err := e.Compile(p); err != nil {
-					return err
-				}
-			}
-			return nil
-		}
 		_, err := e.Compile(src)
 		return err
 	}
-	return e.CheckFor(coll, src, msg, names...)
+	_, err := e.CompileFor(coll, src, names...)
+	return err
 }
 
 // Checker is Check as the func spec.Validate takes.
 func (e *Env) Checker() func(where, expr string) error { return e.Check }
-
-func isMessagePath(where string) bool {
-	segs := pathSegments(where)
-	if len(segs) == 0 {
-		return false
-	}
-	switch segs[len(segs)-1] {
-	case "message", "refused", "short", "short_item", "file", "required", "unique":
-		return true
-	}
-	return false
-}
 
 // pathSegments is a path's names: "rules[0].check" is rules, check.
 func pathSegments(where string) []string {
@@ -392,11 +370,10 @@ func pathSegments(where string) []string {
 var rowNames = []string{"me", "now", "input", "lookups"}
 
 // contextAt is the context of a path (the doc above).
-func (e *Env) contextAt(where string) (coll *spec.Collection, names []string, msg, ok bool) {
+func (e *Env) contextAt(where string) (coll *spec.Collection, names []string, ok bool) {
 	segs := pathSegments(where)
-	msg = isMessagePath(where)
 	if len(segs) < 2 {
-		return nil, nil, msg, false
+		return nil, nil, false
 	}
 	has := func(s string) bool {
 		for _, x := range segs {
@@ -417,36 +394,36 @@ func (e *Env) contextAt(where string) (coll *spec.Collection, names []string, ms
 	case "collections":
 		coll = e.App.Collection(segs[1])
 		if coll == nil {
-			return nil, nil, msg, false
+			return nil, nil, false
 		}
 		switch {
 		case has("computed"):
-			return coll, []string{"now", "lookups"}, msg, true
+			return coll, []string{"now", "lookups"}, true
 		case has("short"):
-			return nil, []string{"list"}, msg, true
+			return nil, []string{"list"}, true
 		case has("short_item"):
-			return nil, []string{"name", "qty", "qty_left"}, msg, true
+			return nil, []string{"name", "qty", "qty_left"}, true
 		case has("checkout") || has("snapshot"):
-			return coll, append(append([]string(nil), rowNames...), "items", "lines"), msg, true
+			return coll, append(append([]string(nil), rowNames...), "items", "lines"), true
 		}
-		return coll, rowNames, msg, true
+		return coll, rowNames, true
 	case "views":
 		if len(segs) >= 4 && segs[2] == "include" {
 			if coll = e.App.Collection(segs[3]); coll != nil {
-				return coll, rowNames, msg, true
+				return coll, rowNames, true
 			}
 		}
 	case "reports":
 		if len(segs) < 3 {
-			return nil, nil, msg, false
+			return nil, nil, false
 		}
 		r := e.report(segs[1])
 		switch segs[2] {
 		case "values":
-			return nil, all(rowNames...), msg, true
+			return nil, all(rowNames...), true
 		case "lists":
 			if r == nil || len(segs) < 4 {
-				return nil, nil, msg, false
+				return nil, nil, false
 			}
 			for _, l := range r.Lists {
 				if l.Name != segs[3] {
@@ -454,25 +431,25 @@ func (e *Env) contextAt(where string) (coll *spec.Collection, names []string, ms
 				}
 				coll = e.App.Collection(l.From)
 				if len(segs) >= 5 && segs[4] == "where" {
-					return coll, rowNames, msg, true
+					return coll, rowNames, true
 				}
-				return coll, all(rowNames...), msg, true
+				return coll, all(rowNames...), true
 			}
 		}
-		return nil, nil, msg, false // a scope: every collection it reads, so any
+		return nil, nil, false // a scope: every collection it reads, so any
 	case "exports":
 		x := e.export(segs[1])
 		if x == nil || len(segs) < 3 {
-			return nil, nil, msg, false
+			return nil, nil, false
 		}
 		if segs[2] == "file" {
-			return nil, []string{"from", "to"}, msg, true
+			return nil, []string{"from", "to"}, true
 		}
 		if coll = e.App.Collection(x.From); coll != nil {
-			return coll, rowNames, msg, true
+			return coll, rowNames, true
 		}
 	}
-	return nil, nil, msg, false
+	return nil, nil, false
 }
 
 func (e *Env) report(name string) *spec.Report {

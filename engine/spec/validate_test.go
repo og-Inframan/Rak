@@ -449,7 +449,7 @@ func TestRowFilter(t *testing.T) {
 }
 
 func TestParseDuration(t *testing.T) {
-	good := map[string]time.Duration{"30m": 30 * time.Minute, "2h": 2 * time.Hour, "1h30m": 90 * time.Minute, "1d": 24 * time.Hour, "2d12h": 60 * time.Hour, " 45s ": 45 * time.Second}
+	good := map[string]time.Duration{"30m": 30 * time.Minute, "2h": 2 * time.Hour, "1h30m": 90 * time.Minute, "1d": 24 * time.Hour, "2d12h": 60 * time.Hour, " 45s ": 45 * time.Second, "1.5d": 36 * time.Hour}
 	for s, want := range good {
 		got, err := ParseDuration(s)
 		if err != nil || got != want {
@@ -473,9 +473,59 @@ func TestSplitTemplate(t *testing.T) {
 	eq(t, "nested", parts, []TemplatePart{{Expr: "a == '}' ? {'k': 1}['k'] : 2"}, {Text: " left"}})
 	parts, _ = SplitTemplate("no pieces } here")
 	eq(t, "text", parts, []TemplatePart{{Text: "no pieces } here"}})
+	parts, _ = SplitTemplate("{{literal}} and {x}")
+	eq(t, "escaped", parts, []TemplatePart{{Text: "{literal} and "}, {Expr: "x"}})
 	for _, bad := range []string{"{open", "an {} piece", "{'unclosed}"} {
 		if _, err := SplitTemplate(bad); err == nil {
 			t.Errorf("SplitTemplate(%q) did not fail", bad)
 		}
+	}
+}
+
+func TestCheckFile(t *testing.T) {
+	if ps := CheckFile(sidhpuraPath, celParse(t)); len(ps) != 0 {
+		t.Errorf("Sidhpura: %v", ps)
+	}
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := dir + "/" + name
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ps := CheckFile(write("shape.yaml", "app: x\ncollections:\n  t:\n    feilds: {}\n"), nil)
+	if len(ps) != 1 || ps[0].Path != "collections.t.feilds" {
+		t.Errorf("shape: %v", ps)
+	}
+	ps = CheckFile(write("refs.yaml", "app: x\ncollections:\n  t:\n    fields: { a: { type: ref, to: nowhere } }\n"), nil)
+	if len(ps) != 1 || ps[0].Path != "collections.t.fields.a.to" {
+		t.Errorf("refs: %v", ps)
+	}
+	ps = CheckFile(dir+"/missing.yaml", nil)
+	if len(ps) != 1 || !strings.Contains(ps[0].Message, "cannot be read") {
+		t.Errorf("missing: %v", ps)
+	}
+}
+
+func TestValidateAnInitialOfNoKnownState(t *testing.T) {
+	a, err := Parse([]byte(`
+app: x
+roles:
+  clerk: { from: staff }
+collections:
+  t:
+    fields: { kind: { type: enum, values: [a, b] } }
+    flows:
+      state:
+        initial: "=kind"
+        transitions:
+          go: { from: a, to: c, by: clerk }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := Validate(a, nil); len(ps) != 0 {
+		t.Errorf("a flow that starts by an expression naming no state: %v", ps)
 	}
 }

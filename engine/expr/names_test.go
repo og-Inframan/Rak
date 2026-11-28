@@ -18,8 +18,14 @@ func TestEverySidhpuraExpressionCompiles(t *testing.T) {
 		if err := e.CheckFor(app.Collection(x.ctx.coll), x.src, x.msg, names...); err != nil {
 			t.Errorf("%s: %v", x.where, err)
 		}
-		if err := e.Check(x.where, x.src); err != nil {
-			t.Errorf("Check(%s): %v", x.where, err)
+		pieces := []string{x.src}
+		if x.msg { // Validate hands Check each {piece} on its own
+			pieces, _ = TemplatePieces(x.src)
+		}
+		for _, p := range pieces {
+			if err := e.Check(x.where, p); err != nil {
+				t.Errorf("Check(%s): %v", x.where, err)
+			}
 		}
 	}
 	t.Logf("%d expressions", len(sidhpuraExprs))
@@ -87,22 +93,25 @@ func TestCheckPaths(t *testing.T) {
 	e := newEnv(t, app)
 	for where, src := range map[string]string{
 		"collections.products.computed.pack":                                  "category == 'beverages' ? 'bottle' : 'carton'",
-		"collections.orders.checkout.require[1].message":                      "{shop.name} is closed. Opens at {shop.opens_at}.",
-		"collections.orders.checkout.stock.short_item":                        "{qty_left == 0 ? name : string(qty)}",
+		"collections.orders.checkout.require[1].message":                      "shop.opens_at",
+		"collections.orders.checkout.stock.short_item":                        "qty_left == 0 ? name : string(qty)",
 		"reports.dashboard.values.new_orders":                                 "orders.filter(o, o.status == 'pending').size()",
-		"exports.orders.file":                                                 "orders-{from}-to-{to}.csv",
+		"exports.orders.file":                                                 "to",
 		"collections.orders.flows.status.transitions.cancel.by.customer.when": "status == 'pending'",
 	} {
 		if err := e.Check(where, src); err != nil {
 			t.Errorf("Check(%s): %v", where, err)
 		}
 	}
-	for where, src := range map[string]string{
-		"collections.products.rules[0].check":            "stok_count > 0",
-		"collections.orders.checkout.require[1].message": "{shop.nme} is closed.",
-		"reports.dashboard.values.new_orders":            "order.size()",
-		"collections.shops.computed.open_now":            "me.roles.size() > 0", // a computed value has no me
+	for _, c := range []struct{ where, src string }{
+		{"collections.products.rules[0].check", "stok_count > 0"},
+		{"collections.orders.checkout.require[1].message", "{shop.nme} is closed."},
+		{"collections.orders.checkout.require[1].message", "shop.nme"}, // a piece, as Validate passes it
+		{"exports.orders.file", "fromm"},
+		{"reports.dashboard.values.new_orders", "order.size()"},
+		{"collections.shops.computed.open_now", "me.roles.size() > 0"}, // a computed value has no me
 	} {
+		where, src := c.where, c.src
 		if err := e.Check(where, src); err == nil {
 			t.Errorf("Check(%s, %q) is not an error", where, src)
 		}
