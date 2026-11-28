@@ -118,9 +118,9 @@ func (g *gen) runtime() {
 // listTS is the client's list query, where the app has a list.
 const listTS = `function listParams(query: ListQuery | undefined): Record<string, unknown> | undefined {
   if (!query) return undefined;
-  const { where, order, ...rest } = query;
+  const { where, sort, ...rest } = query;
   const params: Record<string, unknown> = { ...rest };
-  if (order !== undefined) params.order = Array.isArray(order) ? order.join(',') : order;
+  if (sort !== undefined) params.sort = Array.isArray(sort) ? sort.join(',') : sort;
   if (where) for (const [k, v] of Object.entries(where)) params[k] = v;
   return params;
 }`
@@ -166,11 +166,11 @@ export interface Page<T> {
   next?: string;
 }
 
-/** A list's query: a named filter, a search, an order ("-created_at"), a page. */
+/** A list's query: a named filter, a search, a sort ("-created_at"), a page. */
 export interface ListQuery<F extends string = string, W extends string = string> {
   filter?: F;
   q?: string;
-  order?: string | string[];
+  sort?: string | string[];
   limit?: number;
   after?: string;
   /** field == value, each. */

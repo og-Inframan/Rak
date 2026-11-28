@@ -290,7 +290,7 @@ func TestBodiesAreJSONObjectsAndSmall(t *testing.T) {
 func TestAListsQuery(t *testing.T) {
 	f := newFake()
 	app := newTest(t, f, Options{})
-	a := do(t, app, "GET", "/api/c/products?filter=new&q=thums&order=-created_at,%20name&limit=20&after=c1&stock_count=5&price=40.5&is_active=true&shop=tanya-agency&name=", nil)
+	a := do(t, app, "GET", "/api/c/products?filter=new&q=thums&sort=-created_at,%20name&limit=20&after=c1&stock_count=5&price=40.5&is_active=true&shop=tanya-agency&name=", nil)
 	want(t, a, 200)
 	if got := a.json(t); got["next"] != "c2" || len(got["items"].([]any)) != 1 {
 		t.Fatalf("page %v", got)
@@ -301,6 +301,11 @@ func TestAListsQuery(t *testing.T) {
 	}
 	if q.Eq["stock_count"] != int64(5) || q.Eq["price"] != 40.5 || q.Eq["is_active"] != true || q.Eq["shop"] != "tanya-agency" || q.Eq["name"] != "" {
 		t.Fatalf("eq %#v", q.Eq)
+	}
+	// order is a field like any (order_items?order=<id>), never the sort.
+	want(t, do(t, app, "GET", "/api/c/order_items?order=o1&sort=-id", nil), 200)
+	if q := f.last().Query; q.Eq["order"] != "o1" || strings.Join(q.Order, ",") != "-id" {
+		t.Fatalf("order_items?order=: %+v", q)
 	}
 	want(t, do(t, app, "GET", "/api/c/products?shop=", nil), 200)
 	if v, ok := f.last().Query.Eq["shop"]; !ok || v != nil {

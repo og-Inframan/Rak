@@ -18,7 +18,7 @@
 // A JSON body is at most Options.BodyLimit (1 MiB) and one JSON object;
 // its numbers reach core as int64 where they are whole and float64
 // otherwise. Path segments are unescaped. A list's query is
-// ?filter=&q=&order=a,-b&limit=&after= and ?<field>=<value>, the value
+// ?filter=&q=&sort=a,-b&limit=&after= and ?<field>=<value>, the value
 // read as its field's type (an int, money, a bool; "" an empty number).
 // A report's and an export's query values are its input, as strings ("" is
 // left out, so input.shop is null).

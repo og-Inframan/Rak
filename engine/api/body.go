@@ -103,18 +103,19 @@ func numbers(v any) any {
 	return v
 }
 
-// The names a list's query keeps for itself; every other is a field.
-var listParams = map[string]bool{"filter": true, "q": true, "order": true, "limit": true, "after": true}
+// The names a list's query keeps for itself; every other is a field
+// (order too: order_items?order=<id>).
+var listParams = map[string]bool{"filter": true, "q": true, "sort": true, "limit": true, "after": true}
 
-// listQuery is a list's query: ?filter=&q=&order=&limit=&after= and
-// ?<field>=<value>, each value read as its field's type.
+// listQuery is a list's query: ?filter=&q=&sort=-created_at,name&limit=&after=
+// and ?<field>=<value>, each value read as its field's type.
 func listQuery(e backend, coll string, query map[string]string) (core.ListQuery, error) {
 	q := core.ListQuery{
 		Filter: query["filter"],
 		Search: query["q"],
 		After:  query["after"],
 	}
-	if o := query["order"]; o != "" {
+	if o := query["sort"]; o != "" {
 		for _, part := range strings.Split(o, ",") {
 			if part = strings.TrimSpace(part); part != "" {
 				q.Order = append(q.Order, part)

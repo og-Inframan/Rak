@@ -35,6 +35,7 @@ out.placed = await api.orders.checkout({
   shop: 'tanya-agency', customer_name: 'Asha', customer_phone: '9123456789',
   fulfilment: 'pickup', payment_method: 'cod', items: [{ product: thumsUp, qty: 2 }],
 });
+out.lines = (await api.order_items.list({ where: { order: out.placed.id }, sort: '-id' })).items.map((i) => [i.name, i.quantity]);
 try {
   await api.orders.checkout({ shop: 'tanya-agency', customer_name: 'Asha', customer_phone: '9123456789',
     fulfilment: 'pickup', payment_method: 'cod', items: [] });
@@ -136,6 +137,7 @@ func TestTheClientAgainstTheServer(t *testing.T) {
 			ID        string `json:"id"`
 			OrderCode string `json:"order_code"`
 		} `json:"placed"`
+		Lines [][]any `json:"lines"`
 		Empty struct {
 			Status  int    `json:"status"`
 			Code    string `json:"code"`
@@ -167,6 +169,9 @@ func TestTheClientAgainstTheServer(t *testing.T) {
 	}
 	if got.Placed.OrderCode != "AD-1001" || got.Placed.ID == "" {
 		t.Errorf("placed %+v", got.Placed)
+	}
+	if len(got.Lines) != 1 || got.Lines[0][0] != "Thums Up" || got.Lines[0][1] != float64(2) {
+		t.Errorf("the order's lines, by ?order=: %v", got.Lines)
 	}
 	if got.Empty.Status != 409 || got.Empty.Message != "Your cart is empty." {
 		t.Errorf("an empty cart %+v", got.Empty)

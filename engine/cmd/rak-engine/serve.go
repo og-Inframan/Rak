@@ -32,7 +32,7 @@ type settings struct {
 	app         *spec.App
 	appPath     string
 	databaseURL string
-	maxConns    int
+	maxConns    int // the engine's pool; 0 is pg's default
 	port        string
 	frontend    string
 	staff       []kit.Staff
@@ -54,7 +54,6 @@ func readSettings(appPath string, getenv func(string) string) (settings, error) 
 		testAuth:    getenv("ENGINE_TEST_AUTH") == "1",
 		testTimers:  getenv("ENGINE_TEST_TIMERS") == "1",
 		rakOrigin:   strings.TrimSpace(getenv("RAK_ORIGIN")),
-		maxConns:    8,
 		kit: kit.Config{
 			URL:       strings.TrimRight(strings.TrimSpace(getenv("RAK_KIT_URL")), "/"),
 			Key:       strings.TrimSpace(getenv("RAK_KIT_KEY")),
@@ -246,12 +245,10 @@ func boot(ctx context.Context, s settings, k *kit.Kit, log *slog.Logger) (*core.
 			}
 			db = memDB
 		} else {
-			// The kit's users first: an app's profile rows refer to them.
+			// The kit's users first: an app's profile rows refer to them. Open
+			// waits for the database until it answers or ctx ends.
 			if err = k.Migrate(ctx); err == nil {
 				db, err = pg.Open(ctx, s.databaseURL, s.maxConns)
-			}
-			if errors.Is(err, pg.ErrNotBuilt) {
-				return nil, nil, errors.New("this engine was built without its Postgres store; run it with no DATABASE_URL to keep the data in memory")
 			}
 		}
 		var e *core.Engine
