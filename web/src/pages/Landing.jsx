@@ -11,6 +11,7 @@ import PlanCards from './pricing/PlanCards.jsx';
 import usePlans from './pricing/usePlans.js';
 import SignInOptions from './SignInOptions.jsx';
 import WhatRakDoes from './landing/WhatRakDoes.jsx';
+import WhatsAppBand, { WhatsAppFooterLink, WhatsAppHeroLink } from './landing/WhatsAppBand.jsx';
 
 const STEPS = [
   {
@@ -238,6 +239,7 @@ export default function Landing() {
             </p>
             <SignInOptions next="/projects" />
             <p className="fineprint">No code to write, and nothing to set up.</p>
+            <WhatsAppHeroLink />
             <a className="hero-unsure" href="#ideas">
               <span className="hero-unsure-q">Not sure what to build?</span>{' '}
               <span className="hero-unsure-go">
@@ -249,6 +251,8 @@ export default function Landing() {
           <FlowDemo />
         </div>
       </section>
+
+      <WhatsAppBand />
 
       <WhatRakDoes />
 
@@ -337,6 +341,7 @@ export default function Landing() {
         </div>
         <nav className="footer-nav" aria-label="On this page">
           <a href="#what-rak-does">What RAK does</a>
+          <WhatsAppFooterLink />
           <a href="#examples">What RAK can make</a>
           <a href="#built-with-rak">Built with RAK</a>
           <a href="#how">How it works</a>

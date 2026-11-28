@@ -109,7 +109,7 @@ export default function WhatsAppCard() {
   const chat = chatURLOf(info.number);
 
   return (
-    <Card className="whatsapp-card" aria-labelledby="whatsapp-title">
+    <Card className="whatsapp-card" id="whatsapp" aria-labelledby="whatsapp-title">
       <span className="card-kicker">
         <Icon name="chat" size={14} />
         WhatsApp
