@@ -39,9 +39,12 @@ func flNotBuiltYet(err error) bool {
 		(errors.As(err, &r) && r.Code == "not_built")
 }
 
+// now is the test's clock, a millisecond on at each read, so rows written
+// one after another keep their order by created_at.
 func (s *orderWorld) now() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clock = s.clock.Add(time.Millisecond)
 	return s.clock
 }
 
