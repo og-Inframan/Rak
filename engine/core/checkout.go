@@ -24,13 +24,14 @@ import (
 //  1. the order's own fields, those a person may send (none a flow, an
 //     action, the checkout's `set`, a sequence, a snapshot or the profile
 //     sets), checked as a create's;
-//  2. the lines: the same product twice merged, each capped at max_qty,
-//     the products locked in id order (two checkouts never wait on each
-//     other), each one there, seen by the person and of the order's shop,
-//     else the `unavailable` sentence;
+//  2. the lines, in the cart's order: the same product twice merged (where
+//     it first appears), each capped at max_qty, the products locked in id
+//     order (two checkouts never wait on each other), each one there, seen
+//     by the person and of the order's shop, else the `unavailable`
+//     sentence;
 //  3. `require`, in order, each refusal the app's sentence;
-//  4. the stock: every short line named (`short_item` into `short`), else
-//     taken;
+//  4. the stock: every short line named in the cart's order (`short_item`
+//     into `short`), else taken;
 //  5. `totals` in order, each reading the ones before; `set`; the
 //     snapshots (an empty ref's copy is empty); the sequence code and the
 //     random digits; each flow's initial state;
@@ -183,7 +184,7 @@ func (e *Engine) Checkout(ctx context.Context, me Me, coll string, in Record) (R
 	}
 	lf, err := e.checkoutLinesOf(c, co)
 	if err != nil {
-		return nil, err
+		return nil, e.Refused(err)
 	}
 	cart, err := parseCart(in, lf, co.Lines)
 	if err != nil {
@@ -287,7 +288,7 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 	for _, fl := range c.Flows {
 		v := fl.Initial.Literal
 		if fl.Initial.IsExpr() {
-			if v, err = e.Expr.Value(fl.Initial.Expr, scope()); err != nil {
+			if v, err = e.Expr.Value(strings.TrimPrefix(fl.Initial.Expr, "="), scope()); err != nil {
 				return nil, fmt.Errorf("core: the first state of %s: %w", fl.Name, err)
 			}
 		}
@@ -300,8 +301,12 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 		return nil, err
 	}
 	parent := flRefValue(c, saved)
+	left := map[string]int64{} // a product's stock as each line takes from it
 	for _, l := range lines {
-		r := store.Row{lf.parent: parent, lf.ref: l.ref, lf.qty: l.qty}
+		left[l.id] = l.left
+	}
+	for i, l := range lines {
+		r := store.Row{lf.parent: parent, lf.ref: l.ref, lf.qty: l.qty, "created_at": flStamp(tx, i+1)}
 		for _, f := range co.Lines.Snapshot {
 			r[f] = l.p[f]
 		}
@@ -309,7 +314,8 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 			return nil, err
 		}
 		if lf.stock != "" {
-			if _, err := tx.Update(ctx, lf.product.Name, l.id, store.Row{lf.stock: l.left - l.qty}); err != nil {
+			left[l.id] -= l.qty
+			if _, err := tx.Update(ctx, lf.product.Name, l.id, store.Row{lf.stock: left[l.id]}); err != nil {
 				return nil, err
 			}
 		}
@@ -318,7 +324,7 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 		if fl.History == "" {
 			continue
 		}
-		if err := e.writeHistory(ctx, tx, c, saved, fl, flString(saved[fl.Name]), me, role, at); err != nil {
+		if err := e.writeHistory(ctx, tx, c, saved, fl, flString(saved[fl.Name]), me, role, at, 0); err != nil {
 			return nil, err
 		}
 	}
@@ -457,7 +463,7 @@ func (e *Engine) orderValues(ctx context.Context, tx store.Tx, me Me, c *spec.Co
 }
 
 // orderRules are c's own rules on the new row, each refusal its message
-// (400), as a create's are.
+// (400), as a create's are (crud's rules run on a stored row's updates).
 func (e *Engine) orderRules(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, order store.Row, in Record) error {
 	if len(c.Rules) == 0 {
 		return nil
@@ -466,7 +472,12 @@ func (e *Engine) orderRules(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 	for _, r := range c.Rules {
 		ok, err := e.Expr.Bool(r.Check, scope)
 		if err != nil {
-			return err
+			// A check that cannot be shown to hold does not hold, as a
+			// create's rules.
+			if e.Log != nil {
+				e.Log.Warn("rule failed to run", "collection", c.Name, "check", r.Check, "error", err.Error())
+			}
+			ok = false
 		}
 		if !ok {
 			msg, err := e.Expr.Template(flFirst(r.Message, flMsgNotPossible), scope)
@@ -479,9 +490,10 @@ func (e *Engine) orderRules(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 	return nil
 }
 
-// readLines are the cart's lines, merged, capped, and in product id order,
-// each product locked and read: there, seen by me and of the order's shop,
-// else the `unavailable` sentence.
+// readLines are the cart's lines, merged (a product's line where it first
+// appears) and capped, in the cart's order; each product locked, in id
+// order (two checkouts never wait on each other), and read: there, seen
+// by me and of the order's shop, else the `unavailable` sentence.
 func (e *Engine) readLines(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, co *spec.Checkout, lf *checkoutLines, order store.Row, cart []cartItem) ([]*cartLine, error) {
 	gone := flConflict(flFirst(co.Lines.Unavailable, flMsgUnavailable))
 	byID := map[string]*cartLine{}
@@ -508,7 +520,6 @@ func (e *Engine) readLines(ctx context.Context, tx store.Tx, me Me, c *spec.Coll
 			l.qty = int64(co.Lines.MaxQty)
 		}
 	}
-	sort.SliceStable(lines, func(i, j int) bool { return lines[i].id < lines[j].id })
 	ids := make([]string, 0, len(byID))
 	for id := range byID {
 		ids = append(ids, id)

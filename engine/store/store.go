@@ -13,6 +13,35 @@
 // Values in and out are Go values: string, int64, float64, bool, time.Time
 // (UTC) and nil. An optional number is nil when empty, never 0. A ref holds
 // its target's key where the target has a single-field Key, else its id.
+//
+// The columns, their defaults and their checks are Tables' (columns.go),
+// and both stores keep them alike:
+//   - A row read has every column of its collection, nil where empty.
+//   - A column Insert is not given takes its default: the field's literal
+//     default, else "" for a text (an enum's empty value too), 0 for a number
+//     and false for a bool; nil for a ref, a timestamp and an optional
+//     number; the transaction's time for created_at, updated_at and
+//     `<flow>_since` (the engine sets `<flow>_since` with each step).
+//   - A value is stored as its column's kind (an int64 for an int given an
+//     int, money rounded to paise, a time in UTC to the microsecond); a value
+//     of another kind, an enum value not listed, an unknown column, and an
+//     update of id are errors.
+//   - A ref is checked by the store: a value must name a row (ErrRefused,
+//     *RefusedError otherwise); "" stores as nil; deleting a row cascades,
+//     empties the refs naming it, or is refused, as the ref's OnDelete says;
+//     changing a key changes the refs naming it.
+//   - Unique values are checked by the store (*UniqueError); an empty value
+//     ("" or nil) never clashes, except in a key, where "" is a value.
+//   - Text orders and compares by bytes (Postgres's "C" collation); nil
+//     orders first ascending and last descending; Find orders by Query.Order,
+//     then created_at, then id.
+//   - A filter reads as CEL would, never as SQL's three-valued logic: a
+//     comparison with nil is false (eq nil is "is null", ne nil "is not
+//     null"), ne is not eq, and not inverts what it is given.
+//   - A failed write (ErrUnique, ErrRefused) leaves the transaction as it
+//     was before it: the transaction may go on.
+//   - fn may run more than once: DB.Tx runs it again when Postgres finds two
+//     transactions it cannot serialize. fn does nothing outside the store.
 package store
 
 import (
