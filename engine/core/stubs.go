@@ -59,16 +59,3 @@ func (e *Engine) Checkout(ctx context.Context, me Me, coll string, in Record) (R
 // RunTimers takes every system transition whose `after` has passed at at,
 // once across replicas (an advisory lock), and answers how many.
 func (e *Engine) RunTimers(ctx context.Context, at time.Time) (int, error) { return 0, notBuilt() }
-
-// --- the reads agent ---
-
-func (e *Engine) View(ctx context.Context, me Me, name string) (map[string][]Record, error) {
-	return nil, notBuilt()
-}
-func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Record, error) {
-	return nil, notBuilt()
-}
-func (e *Engine) Export(ctx context.Context, me Me, name string, in Record) (Export, error) {
-	return Export{}, notBuilt()
-}
-func (e *Engine) Schema(me Me) SchemaDoc { return SchemaDoc{} }

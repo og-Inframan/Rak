@@ -27,6 +27,12 @@ type MeDoc struct {
 }
 
 // CollectionDoc is a collection as the person may use it.
+//
+// Its Fields are every key a row is answered with, in this order: id, the
+// file's fields, each flow's state (an enum of its states) and its
+// `<flow>_since`, a checkout's totals (money), created_at and, with
+// timestamps, updated_at. Those the engine sets are Readonly. (Said by the
+// reads agent, additive.)
 type CollectionDoc struct {
 	Name      string      `json:"name"`
 	Label     string      `json:"label"` // "Delivery areas"
@@ -41,6 +47,26 @@ type CollectionDoc struct {
 	Checkout  bool        `json:"checkout,omitempty"`
 	Expand    []string    `json:"expand,omitempty"`
 	Order     []string    `json:"order,omitempty"`
+
+	// Added by the reads agent (additive).
+
+	// Via is the ref field a collection's rows are read with (order_items
+	// with their order): they are read only through it, written only by
+	// the engine.
+	Via string `json:"via,omitempty"`
+	// CheckoutInput is what a checkout is sent, where Checkout is true.
+	CheckoutInput *CheckoutDoc `json:"checkout_input,omitempty"`
+}
+
+// CheckoutDoc is what a collection's checkout takes and answers (added by
+// the reads agent, additive).
+type CheckoutDoc struct {
+	Fields  []FieldDoc `json:"fields"`            // the row's fields a person may send
+	Lines   string     `json:"lines"`             // the collection a cart line becomes a row of
+	Product string     `json:"product"`           // the collection of products a line names
+	MaxQty  int        `json:"max_qty,omitempty"` // a line's quantity is cut to this
+	Totals  []string   `json:"totals,omitempty"`  // money columns worked out from the lines
+	Answer  []string   `json:"answer,omitempty"`  // the new row's fields the answer carries
 }
 
 // CanDoc is what the person may do to a collection's rows (some rows, by
@@ -68,6 +94,11 @@ type FieldDoc struct {
 	Readonly bool     `json:"readonly,omitempty"` // set by the engine (sequence, snapshot, owner, flow) or readonly
 	Default  any      `json:"default,omitempty"`  // a literal default
 	Hint     string   `json:"hint,omitempty"`     // the field's message
+
+	// Added by the reads agent (additive).
+	MinExclusive *float64 `json:"min_exclusive,omitempty"` // a number above this, not at it
+	Optional     bool     `json:"optional,omitempty"`      // a number or ref that may be empty (null)
+	Pattern      string   `json:"pattern,omitempty"`       // a regular expression the value must match
 }
 
 // ActionDoc is an action.
@@ -92,18 +123,33 @@ type TransitionDoc struct {
 	From  []string   `json:"from,omitempty"`
 	To    string     `json:"to"`
 	Input []FieldDoc `json:"input,omitempty"`
+	As    []string   `json:"as,omitempty"` // the person's roles it is theirs through (added, additive)
 }
 
 // NamedDoc is a view.
 type NamedDoc struct {
 	Name string `json:"name"`
+	// Include is each collection the view answers, with its rows' keys
+	// (added by the reads agent, additive).
+	Include []IncludeDoc `json:"include,omitempty"`
+}
+
+// IncludeDoc is one collection of a view and the keys of its rows (added,
+// additive).
+type IncludeDoc struct {
+	Collection string   `json:"collection"`
+	Fields     []string `json:"fields"`
 }
 
 // ReportDoc is a report: its values' and lists' names.
 type ReportDoc struct {
 	Name   string   `json:"name"`
 	Values []string `json:"values"`
-	Lists  []string `json:"lists"`
+	Lists  []string `json:"lists"` // the lists this person is given (an Only list for its role alone)
+
+	// Added by the reads agent (additive).
+	Input      []string            `json:"input,omitempty"`       // the query values it reads (?shop=)
+	ListFields map[string][]string `json:"list_fields,omitempty"` // each list's item keys
 }
 
 // ExportDoc is an export.
@@ -112,4 +158,8 @@ type ExportDoc struct {
 	Format  string   `json:"format"`
 	Range   bool     `json:"range"`
 	Columns []string `json:"columns"`
+
+	// Added by the reads agent (additive).
+	Input   []string `json:"input,omitempty"`    // the query values it reads, from and to first where Range
+	MaxDays int      `json:"max_days,omitempty"` // the longest range
 }
