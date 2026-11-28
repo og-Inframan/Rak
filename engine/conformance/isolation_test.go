@@ -52,7 +52,9 @@ func TestShopkeeperIsolation(t *testing.T) {
 			}
 		})
 		ck("Tanya's orders are in no list of theirs", func(c *C) {
-			noTanya(c, "the list", c.list(keeper2, "orders"))
+			own := c.list(keeper2, "orders")
+			noTanya(c, "the list", own)
+			c.want(len(own) == 1 && str(own[0], "id") == str(w.custGupta, "id"), "their list holds %d orders, want Gupta's one (Ramesh's): %v", len(own), ids(own))
 			noTanya(c, "?shop=<Tanya's id>", c.list(keeper2, "orders", "shop", w.tanyaID))
 			noTanya(c, "?shop=tanya-agency", c.list(keeper2, "orders", "shop", "tanya-agency"))
 			noTanya(c, "?order_code=", c.list(keeper2, "orders", "order_code", str(w.custOrder, "order_code")))
@@ -72,9 +74,9 @@ func TestShopkeeperIsolation(t *testing.T) {
 				c.want(r.status == 404 || r.status == 403, "order_events/%s: %s", id, r)
 			}
 			for _, coll := range []string{"order_items", "order_events"} {
-				rows := c.list(keeper2, coll, "order", str(w.custOrder, "id"))
+				rows := c.seen(keeper2, coll, "order", str(w.custOrder, "id"))
 				c.want(len(rows) == 0, "%s?order=<Tanya's order> lists %v", coll, rows)
-				for _, row := range c.list(keeper2, coll) {
+				for _, row := range c.seen(keeper2, coll) {
 					for _, o := range tanyaOrders() {
 						c.want(str(row, "order") != str(o, "id"), "%s lists a row of Tanya's order %s: %v", coll, str(o, "order_code"), row)
 					}
@@ -126,6 +128,7 @@ func TestShopkeeperIsolation(t *testing.T) {
 				c.want(!strings.Contains(body, str(o, "order_code")), "the export holds Tanya's %s", str(o, "order_code"))
 			}
 			c.want(!strings.Contains(body, "Tanya Agency"), "the export names Tanya Agency")
+			c.want(strings.Contains(body, str(w.custGupta, "order_code")), "the export lacks Gupta's own order %s:\n%s", str(w.custGupta, "order_code"), body)
 		})
 
 		// ── writes ──
@@ -212,7 +215,7 @@ func TestShopkeeperIsolation(t *testing.T) {
 				r := c.get(p, pRow("orders", ord))
 				c.want(r.status == 200, "%s reads the order: %s", p.label, r)
 				_, has := r.obj()["delivery_otp"]
-				c.want(!has, "%s reads delivery_otp %v (owner: spec/testdata: the format cannot yet keep a field from a role)", p.label, r.obj()["delivery_otp"])
+				c.want(!has, "%s reads delivery_otp %v", p.label, r.obj()["delivery_otp"])
 				for _, o := range c.list(p, "orders") {
 					if _, has := o["delivery_otp"]; has {
 						c.Errorf("%s's list holds delivery_otp", p.label)
@@ -300,9 +303,9 @@ func TestCustomerIsolation(t *testing.T) {
 				c.want(r.status == 404 || r.status == 403, "order_events/%s: %s", id, r)
 			}
 			for _, coll := range []string{"order_items", "order_events"} {
-				rows := c.list(cust2, coll, "order", str(w.custOrder, "id"))
+				rows := c.seen(cust2, coll, "order", str(w.custOrder, "id"))
 				c.want(len(rows) == 0, "%s?order=<Ramesh's order> lists %v", coll, rows)
-				for _, row := range c.list(cust2, coll) {
+				for _, row := range c.seen(cust2, coll) {
 					c.want(str(row, "order") == str(w.cust2Order, "id"), "%s lists a row of another order: %v", coll, row)
 				}
 			}

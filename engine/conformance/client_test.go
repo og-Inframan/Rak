@@ -216,6 +216,23 @@ func (c *C) list(p *person, coll string, eq ...string) []J {
 	return objs(r.obj()["items"])
 }
 
+// seen is the rows of a list p may read, where a refusal of any kind (4xx)
+// is that none are seen: for checks that a row is hidden, where any refusal
+// hides it. A 5xx fails the check.
+func (c *C) seen(p *person, coll string, eq ...string) []J {
+	c.T.Helper()
+	r := c.get(p, pColl(coll), append([]string{"limit", "200"}, eq...)...)
+	switch {
+	case r.status == http.StatusOK:
+		return objs(r.obj()["items"])
+	case r.refused():
+		c.Logf("listing %s as %s is refused, so nothing is seen: %s", coll, p.label, r)
+		return nil
+	}
+	c.Errorf("listing %s as %s: %s", coll, p.label, r)
+	return nil
+}
+
 // one is the first row a list answers, nil for none.
 func (c *C) one(p *person, coll string, eq ...string) J {
 	c.T.Helper()
