@@ -275,11 +275,12 @@ func boolSQL(b bool) string {
 	return "FALSE"
 }
 
-// orderBy renders an order and the tie-breaks every read ends with: nil
-// first ascending, last descending, as mem orders.
+// orderBy renders an order and the tie-breaks every read ends with
+// (created_at, then the order rows were inserted in): nil first ascending,
+// last descending, as mem orders.
 func orderBy(order []store.Order) string {
 	parts := make([]string, 0, len(order)+2)
-	for _, o := range append(append([]store.Order{}, order...), store.Order{Field: "created_at"}, store.Order{Field: "id"}) {
+	for _, o := range append(append([]store.Order{}, order...), store.Order{Field: "created_at"}, store.Order{Field: store.InsertOrder}) {
 		if o.Desc {
 			parts = append(parts, quote(o.Field)+" DESC NULLS LAST")
 		} else {

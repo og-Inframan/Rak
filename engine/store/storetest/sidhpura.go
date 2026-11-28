@@ -24,6 +24,7 @@ func Sidhpura() *spec.App {
 		return &spec.Field{Name: name, Type: spec.TypeEnum, Values: values}
 	}
 	with := func(fl *spec.Field, fn func(*spec.Field)) *spec.Field { fn(fl); return fl }
+	req := func(fl *spec.Field) *spec.Field { fl.Required = true; return fl }
 	return &spec.App{Name: "apni-dukaan", Timezone: "Asia/Kolkata", Currency: "INR", Collections: []*spec.Collection{
 		{Name: "categories", Key: []string{"slug"}, Order: []string{"position"}, Fields: []*spec.Field{
 			f("slug", spec.TypeSlug), f("name", spec.TypeText), f("short", spec.TypeText),
@@ -31,8 +32,8 @@ func Sidhpura() *spec.App {
 		}},
 		{Name: "shops", Fields: []*spec.Field{
 			with(f("slug", spec.TypeSlug), func(x *spec.Field) { x.From = "name"; x.Unique = true }),
-			f("name", spec.TypeText), f("photo", spec.TypePhoto), f("description", spec.TypeText),
-			f("address", spec.TypeText), f("area", spec.TypeText), f("phone", spec.TypePhone),
+			req(f("name", spec.TypeText)), f("photo", spec.TypePhoto), f("description", spec.TypeText),
+			req(f("address", spec.TypeText)), req(f("area", spec.TypeText)), f("phone", spec.TypePhone),
 			f("whatsapp", spec.TypePhone), f("upi_id", spec.TypeUPIID),
 			with(f("opens_at", spec.TypeTimeOfDay), func(x *spec.Field) { x.Default = lit("07:00") }),
 			with(f("closes_at", spec.TypeTimeOfDay), func(x *spec.Field) { x.Default = lit("22:00") }),
@@ -41,16 +42,16 @@ func Sidhpura() *spec.App {
 			with(f("delivery_available", spec.TypeBool), func(x *spec.Field) { x.Default = lit(true) }),
 		}},
 		{Name: "shopkeepers", Fields: []*spec.Field{
-			ref("shop", "shops", "cascade"), f("name", spec.TypeText),
-			with(f("phone", spec.TypePhone), func(x *spec.Field) { x.Unique = true }),
+			ref("shop", "shops", "cascade"), req(f("name", spec.TypeText)),
+			with(f("phone", spec.TypePhone), func(x *spec.Field) { x.Unique = true; x.Required = true }),
 			with(f("email", spec.TypeEmail), func(x *spec.Field) { x.Lower = true }),
 		}},
 		{Name: "products", Fields: []*spec.Field{
-			ref("shop", "shops", "cascade"), f("name", spec.TypeText), f("name_hindi", spec.TypeText),
+			with(ref("shop", "shops", "cascade"), func(x *spec.Field) { x.By = "slug" }), req(f("name", spec.TypeText)), f("name_hindi", spec.TypeText),
 			with(ref("category", "categories", ""), func(x *spec.Field) {
 				x.Default = ex("keyword_match(name, lookups.category_keywords, 'other')")
 			}),
-			f("unit", spec.TypeText), f("price", spec.TypeMoney),
+			req(f("unit", spec.TypeText)), f("price", spec.TypeMoney),
 			with(f("mrp", spec.TypeMoney), func(x *spec.Field) { x.Optional = true }),
 			with(f("stock_count", spec.TypeInt), func(x *spec.Field) { x.Default = lit(0) }),
 			with(f("is_active", spec.TypeBool), func(x *spec.Field) { x.Default = lit(true) }),
@@ -58,7 +59,7 @@ func Sidhpura() *spec.App {
 			with(f("featured", spec.TypeBool), func(x *spec.Field) { x.Default = lit(false) }),
 		}},
 		{Name: "delivery_areas", Order: []string{"position", "id"}, Fields: []*spec.Field{
-			with(f("name", spec.TypeText), func(x *spec.Field) { x.Unique = true }),
+			with(f("name", spec.TypeText), func(x *spec.Field) { x.Unique = true; x.Required = true }),
 			enum("kind", "town", "village"),
 			with(f("position", spec.TypeInt), func(x *spec.Field) { x.Default = lit(0) }),
 		}},
@@ -66,14 +67,14 @@ func Sidhpura() *spec.App {
 			f("phone", spec.TypePhone), f("whatsapp", spec.TypePhone), f("email", spec.TypeEmail), f("address", spec.TypeText),
 		}},
 		{Name: "customers", ProfileOf: "users", Fields: []*spec.Field{
-			f("name", spec.TypeText), f("phone", spec.TypePhone),
+			req(f("name", spec.TypeText)), f("phone", spec.TypePhone),
 			with(f("email", spec.TypeEmail), func(x *spec.Field) { x.Readonly = true }),
 			with(enum("language", "hinglish", "hindi"), func(x *spec.Field) { x.Default = lit("hinglish") }),
 		}},
 		{Name: "addresses", Owner: &spec.Owner{Field: "customer", Is: "me.profile"}, Fields: []*spec.Field{
 			ref("customer", "customers", "cascade"), enum("label", "Home", "Work", "Other"),
-			f("custom_label", spec.TypeText), f("house_street", spec.TypeText),
-			with(ref("area", "delivery_areas", ""), func(x *spec.Field) { x.By = "name" }),
+			f("custom_label", spec.TypeText), req(f("house_street", spec.TypeText)),
+			with(ref("area", "delivery_areas", ""), func(x *spec.Field) { x.By = "name"; x.Required = true }),
 			f("village", spec.TypeText), f("landmark", spec.TypeText),
 			with(f("pincode", spec.TypeText), func(x *spec.Field) { x.Default = lit("207246") }),
 			with(f("is_default", spec.TypeBool), func(x *spec.Field) { x.OnePerOwner = true }),
@@ -84,7 +85,7 @@ func Sidhpura() *spec.App {
 			with(f("order_code", spec.TypeSequence), func(x *spec.Field) { x.Prefix = "AD-"; x.Start = 1001 }),
 			ref("customer", "customers", ""),
 			with(ref("shop", "shops", ""), func(x *spec.Field) { x.By = "slug" }),
-			f("customer_name", spec.TypeText), f("customer_phone", spec.TypePhone),
+			req(f("customer_name", spec.TypeText)), req(f("customer_phone", spec.TypePhone)),
 			enum("fulfilment", "delivery", "pickup"),
 			with(ref("address", "addresses", ""), func(x *spec.Field) { x.Owned = true; x.Optional = true }),
 			f("address_text", spec.TypeText), f("note", spec.TypeText),

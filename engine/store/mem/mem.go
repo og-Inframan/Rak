@@ -23,6 +23,7 @@ type DB struct {
 	mu     sync.Mutex
 	tables map[string][]store.Row
 	seqs   map[string]int64
+	n      int64                        // rows inserted: a row's store.InsertOrder
 	model  map[string]*store.Table      // the tables as last migrated
 	order  []string                     // their names, in the app's order
 	kinds  map[string]map[string]string // every column a table has had, and its kind: none is dropped
@@ -57,6 +58,9 @@ func (d *DB) Migrate(_ context.Context, app *spec.App) error {
 				if _, ok := c[col.Name]; !ok {
 					c[col.Name] = fill(col, now)
 				}
+				if c[col.Name] == nil && col.NotNull && col.Kind == store.KindText && col.Ref == nil {
+					c[col.Name] = "" // a text never nil: its nils are ""
+				}
 			}
 			cp[i] = c
 		}
@@ -72,6 +76,14 @@ func (d *DB) Migrate(_ context.Context, app *spec.App) error {
 			if existed && was != col.Kind {
 				problems = append(problems, t.ProblemKind(col, was))
 				continue
+			}
+			if col.NotNull {
+				for _, r := range rows {
+					if r[col.Name] == nil {
+						problems = append(problems, t.ProblemEmpty(col))
+						break
+					}
+				}
 			}
 			if len(col.Values) > 0 && existed {
 				held := map[string]bool{}
@@ -143,7 +155,7 @@ func contains(list []string, s string) bool {
 func (d *DB) Tx(ctx context.Context, fn func(store.Tx) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	t := &tx{d: d, tables: map[string][]store.Row{}, seqs: map[string]int64{}, now: store.Instant(d.Clock())}
+	t := &tx{d: d, tables: map[string][]store.Row{}, seqs: map[string]int64{}, n: d.n, now: store.Instant(d.Clock())}
 	for k, rows := range d.tables {
 		cp := make([]store.Row, len(rows))
 		for i, r := range rows {
@@ -157,7 +169,7 @@ func (d *DB) Tx(ctx context.Context, fn func(store.Tx) error) error {
 	if err := fn(t); err != nil {
 		return err
 	}
-	d.tables, d.seqs = t.tables, t.seqs
+	d.tables, d.seqs, d.n = t.tables, t.seqs, t.n
 	return nil
 }
 
@@ -168,6 +180,7 @@ type tx struct {
 	d      *DB
 	tables map[string][]store.Row
 	seqs   map[string]int64
+	n      int64
 	now    time.Time
 }
 
@@ -249,10 +262,10 @@ func (t *tx) Find(_ context.Context, coll string, q store.Query) ([]store.Row, e
 			return nil, err
 		}
 		if ok {
-			out = append(out, answer(m, r))
+			out = append(out, r)
 		}
 	}
-	order := append(append([]store.Order{}, q.Order...), store.Order{Field: "created_at"}, store.Order{Field: "id"})
+	order := append(append([]store.Order{}, q.Order...), store.Order{Field: "created_at"}, store.Order{Field: store.InsertOrder})
 	sort.SliceStable(out, func(i, j int) bool {
 		for _, o := range order {
 			c := compare(out[i][o.Field], out[j][o.Field])
@@ -274,6 +287,9 @@ func (t *tx) Find(_ context.Context, coll string, q store.Query) ([]store.Row, e
 	}
 	if q.Limit > 0 && len(out) > q.Limit {
 		out = out[:q.Limit]
+	}
+	for i, r := range out {
+		out[i] = answer(m, r)
 	}
 	return out, nil
 }
@@ -303,9 +319,6 @@ func values(m *store.Table, r store.Row) (store.Row, error) {
 		nv, err := m.Value(col, v)
 		if err != nil {
 			return nil, err
-		}
-		if nv == nil && col.NotNull && k != "id" {
-			return nil, fmt.Errorf("store: %s.%s cannot be empty", m.Name, k)
 		}
 		out[k] = nv
 	}
@@ -420,6 +433,9 @@ func (t *tx) Insert(_ context.Context, coll string, r store.Row) (store.Row, err
 	}
 	for _, col := range m.Columns {
 		if _, ok := row[col.Name]; !ok {
+			if col.Missing() {
+				return nil, m.Empty(col)
+			}
 			row[col.Name] = fill(col, t.now)
 		}
 	}
@@ -429,6 +445,8 @@ func (t *tx) Insert(_ context.Context, coll string, r store.Row) (store.Row, err
 	if err := t.checkRefs(m, row, nil); err != nil {
 		return nil, err
 	}
+	t.n++
+	row[store.InsertOrder] = t.n
 	t.tables[coll] = append(t.tables[coll], row)
 	return answer(m, row), nil
 }

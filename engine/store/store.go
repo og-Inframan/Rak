@@ -16,7 +16,9 @@
 //
 // The columns, their defaults and their checks are Tables' (columns.go),
 // and both stores keep them alike:
-//   - A row read has every column of its collection, nil where empty.
+//   - A row read has every column of its collection, nil where empty. A
+//     flow's state and a required field are never nil (expr reads them so):
+//     a text one stores nil as "", any other refuses it.
 //   - A column Insert is not given takes its default: the field's literal
 //     default, else "" for a text (an enum's empty value too), 0 for a number
 //     and false for a bool; nil for a ref, a timestamp and an optional
@@ -34,7 +36,9 @@
 //     ("" or nil) never clashes, except in a key, where "" is a value.
 //   - Text orders and compares by bytes (Postgres's "C" collation); nil
 //     orders first ascending and last descending; Find orders by Query.Order,
-//     then created_at, then id.
+//     then created_at, then the order rows were inserted in (InsertOrder:
+//     the rows of one transaction share created_at), so rows inserted
+//     together come back as they were inserted.
 //   - A filter is two-valued, never SQL's unknown: a comparison of a nil
 //     field is false, ne included (nil is never "not v": expr writes
 //     `x != v` on a column that may be empty as isnull or ne); eq nil is
@@ -85,7 +89,7 @@ type Order struct {
 // Query is a read of rows.
 type Query struct {
 	Where  *filter.Filter // nil is every row
-	Order  []Order        // id last, always, so pages are stable
+	Order  []Order        // created_at, then insertion order, last, always, so pages are stable
 	Limit  int            // 0 is no limit
 	Offset int
 }

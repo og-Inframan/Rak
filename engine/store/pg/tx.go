@@ -196,9 +196,6 @@ func (tb *table) values(r store.Row) ([]*store.Column, []any, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if nv == nil && col.NotNull && col.Name != "id" {
-			return nil, nil, fmt.Errorf("store: %s.%s cannot be empty", tb.Name, col.Name)
-		}
 		cols = append(cols, col)
 		vals = append(vals, nv)
 	}
@@ -213,6 +210,11 @@ func (t *tx) Insert(ctx context.Context, coll string, r store.Row) (store.Row, e
 	cols, vals, err := tb.values(r)
 	if err != nil {
 		return nil, err
+	}
+	for _, col := range tb.Columns {
+		if _, ok := r[col.Name]; !ok && col.Missing() {
+			return nil, tb.Empty(col)
+		}
 	}
 	if len(cols) == 0 || cols[0].Name != "id" || vals[0] == nil || vals[0] == "" {
 		if len(cols) > 0 && cols[0].Name == "id" {

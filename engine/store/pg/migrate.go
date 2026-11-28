@@ -135,13 +135,15 @@ func uniqueName(t *store.Table, u *store.Unique) string {
 // catalog is what the app schema holds now.
 type catalog struct {
 	tables  map[string]map[string]string // table -> column -> its type (format_type)
+	notNull map[string]map[string]bool   // table -> column -> NOT NULL
 	cons    map[string]map[string]bool   // table -> constraint names
 	indexes map[string]bool
 }
 
 func readCatalog(ctx context.Context, tx pgx.Tx) (*catalog, error) {
-	cat := &catalog{tables: map[string]map[string]string{}, cons: map[string]map[string]bool{}, indexes: map[string]bool{}}
-	rows, err := tx.Query(ctx, `SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod)
+	cat := &catalog{tables: map[string]map[string]string{}, notNull: map[string]map[string]bool{},
+		cons: map[string]map[string]bool{}, indexes: map[string]bool{}}
+	rows, err := tx.Query(ctx, `SELECT c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p')`, appSchema)
@@ -151,15 +153,18 @@ WHERE n.nspname = $1 AND c.relkind IN ('r', 'p')`, appSchema)
 	for rows.Next() {
 		var tbl string
 		var col, typ *string
-		if err := rows.Scan(&tbl, &col, &typ); err != nil {
+		var notNull *bool
+		if err := rows.Scan(&tbl, &col, &typ, &notNull); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("pg: migrate: %w", err)
 		}
 		if cat.tables[tbl] == nil {
 			cat.tables[tbl] = map[string]string{}
+			cat.notNull[tbl] = map[string]bool{}
 		}
 		if col != nil && typ != nil {
 			cat.tables[tbl][*col] = *typ
+			cat.notNull[tbl][*col] = notNull != nil && *notNull
 		}
 	}
 	rows.Close()
@@ -259,9 +264,22 @@ func (p *planner) plan() error {
 				defs = append(defs, columnDef(c))
 				p.want["default:"+t.Name+"."+c.Name] = defaultSQL(c)
 			}
-			defs = append(defs, "CONSTRAINT "+quote(ident(t.Name, "pkey"))+` PRIMARY KEY ("id")`)
+			defs = append(defs, quote(store.InsertOrder)+" bigint GENERATED ALWAYS AS IDENTITY",
+				"CONSTRAINT "+quote(ident(t.Name, "pkey"))+` PRIMARY KEY ("id")`)
 			p.cols = append(p.cols, "CREATE TABLE "+q+" (\n\t"+strings.Join(defs, ",\n\t")+"\n)")
 			continue
+		}
+		// The order rows were inserted in, for a table made before it was
+		// kept (rows already there take it in the order they lie).
+		if _, ok := p.cat.tables[t.Name][store.InsertOrder]; !ok {
+			p.cols = append(p.cols, "ALTER TABLE "+q+" ADD COLUMN "+quote(store.InsertOrder)+" bigint GENERATED ALWAYS AS IDENTITY")
+		}
+		// A column whose field is gone is kept, and no longer refuses a
+		// row without it.
+		for name, nn := range p.cat.notNull[t.Name] {
+			if nn && t.Column(name) == nil && name != store.InsertOrder {
+				p.cols = append(p.cols, "ALTER TABLE "+q+" ALTER COLUMN "+quote(name)+" DROP NOT NULL")
+			}
 		}
 		for _, c := range t.Columns {
 			key := "default:" + t.Name + "." + c.Name
@@ -269,6 +287,16 @@ func (p *planner) plan() error {
 			p.want[key] = def
 			typ, had := p.cat.tables[t.Name][c.Name]
 			if !had {
+				if c.Missing() {
+					rows, err := p.one("SELECT EXISTS (SELECT 1 FROM " + q + ")")
+					if err != nil {
+						return err
+					}
+					if rows {
+						p.problems = append(p.problems, t.ProblemEmpty(c))
+						continue
+					}
+				}
 				p.cols = append(p.cols, "ALTER TABLE "+q+" ADD COLUMN "+columnDef(c))
 				continue
 			}
@@ -276,6 +304,25 @@ func (p *planner) plan() error {
 				p.problems = append(p.problems, t.ProblemKind(c, kindOf(typ)))
 				bad[t.Name+"."+c.Name] = true
 				continue
+			}
+			col := quote(c.Name)
+			switch dbNotNull := p.cat.notNull[t.Name][c.Name]; {
+			case c.NotNull && !dbNotNull:
+				empty, err := p.one("SELECT EXISTS (SELECT 1 FROM " + q + " WHERE " + col + " IS NULL)")
+				if err != nil {
+					return err
+				}
+				if empty {
+					if c.Kind != store.KindText || c.Ref != nil {
+						p.problems = append(p.problems, t.ProblemEmpty(c))
+						continue
+					}
+					// A text never nil: its nils are "", as expr reads them.
+					p.cols = append(p.cols, "UPDATE "+q+" SET "+col+" = '' WHERE "+col+" IS NULL")
+				}
+				p.cols = append(p.cols, "ALTER TABLE "+q+" ALTER COLUMN "+col+" SET NOT NULL")
+			case !c.NotNull && dbNotNull:
+				p.cols = append(p.cols, "ALTER TABLE "+q+" ALTER COLUMN "+col+" DROP NOT NULL")
 			}
 			if was, ok := p.rec[key]; !ok || was != def {
 				if def == "" {

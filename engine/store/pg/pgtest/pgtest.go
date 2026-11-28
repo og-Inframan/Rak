@@ -14,7 +14,8 @@
 // database of its own on it, dropped when the test ends. Call Main from the
 // package's TestMain to stop the server after the tests; without it the
 // server stops when the test binary exits (its parent-death signal), and its
-// directory is removed by the next run.
+// directory is removed by the next run. Test binaries run in parallel
+// (go test ./store/... ./conformance/) each have a server of their own.
 package pgtest
 
 import (
@@ -180,7 +181,25 @@ func tempRoot(otherUser bool) string {
 	}
 }
 
-// sweep removes the directories of servers that are no longer running.
+// owner is the lock this test binary holds on its server's directory for
+// as long as it runs: the kernel lets go of it when the binary exits, which
+// is how another run knows the directory is no longer anyone's.
+var owner *os.File
+
+func own(dir string) error {
+	f, err := os.OpenFile(filepath.Join(dir, ".owner"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return err
+	}
+	owner = f
+	return nil
+}
+
+// sweep removes the directories of test binaries that have exited.
 func sweep() {
 	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), dirPrefix+"*"))
 	if os.TempDir() != "/tmp" {
@@ -188,17 +207,15 @@ func sweep() {
 		dirs = append(dirs, more...)
 	}
 	for _, dir := range dirs {
-		pidFile := filepath.Join(dir, "data", "postmaster.pid")
-		b, err := os.ReadFile(pidFile)
-		if err == nil {
-			line, _, _ := strings.Cut(string(b), "\n")
-			if pid, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && (syscall.Kill(pid, 0) == nil || syscall.Kill(pid, 0) == syscall.EPERM) {
-				continue // still running
-			}
-		} else if info, err := os.Stat(dir); err == nil && time.Since(info.ModTime()) < time.Hour {
-			continue // perhaps starting
+		f, err := os.Open(filepath.Join(dir, ".owner"))
+		if err != nil {
+			continue // not made by this harness, or not yet owned
 		}
-		_ = os.RemoveAll(dir)
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		f.Close()
+		if err == nil {
+			_ = os.RemoveAll(dir) // its owner has exited
+		}
 	}
 }
 
@@ -219,6 +236,10 @@ func startLocal(bin string) (string, func(), error) {
 	}
 	dir, err := os.MkdirTemp(tempRoot(cred != nil), dirPrefix)
 	if err != nil {
+		return "", nil, err
+	}
+	if err := own(dir); err != nil {
+		_ = os.RemoveAll(dir)
 		return "", nil, err
 	}
 	if cred != nil {

@@ -122,6 +122,12 @@ func (t *Table) ProblemUnique(u *Unique) string {
 	return fmt.Sprintf("%s: rows already share a value of %s, so it cannot be unique", path, u.Name)
 }
 
+// ProblemEmpty is a column made never nil whose rows already there hold nil.
+func (t *Table) ProblemEmpty(col *Column) string {
+	return fmt.Sprintf("%s: rows already there have no value for it, so it cannot be required (give it a default, or fill them)",
+		t.ColumnPath(col))
+}
+
 // ProblemRef is a ref whose rows name rows that are not there.
 func (t *Table) ProblemRef(col *Column) string {
 	return fmt.Sprintf("%s: rows name a %s that is not there, so it cannot refer to %s", t.ColumnPath(col),

@@ -90,8 +90,28 @@ app.yaml` prints the typed client.
 ```sh
 go build ./... && go vet ./... && go test ./...
 # Postgres tests: a throwaway server
-PGBIN=/usr/lib/postgresql/16/bin ENGINE_TEST_PG=1 go test ./store/pg/ ./conformance/
+PGBIN=/usr/lib/postgresql/16/bin ENGINE_TEST_PG=1 go test ./store/... ./conformance/
 ```
+
+The Postgres tests are skipped unless `ENGINE_TEST_PG=1`. A test asks
+`pgtest.URL(t)` (`store/pg/pgtest`) for a fresh, empty database of its own,
+dropped when it ends. The server behind it is started once per test binary,
+the first of these that is there:
+
+- `ENGINE_TEST_PG_URL`: a server already running, as a role that may create
+  databases (`postgres://postgres@127.0.0.1:5432/postgres`);
+- Postgres's binaries in `PGBIN` (`/usr/lib/postgresql/16/bin` by default, else
+  `initdb` on the `PATH`): a cluster made in a temporary directory and run on
+  127.0.0.1 with fsync off. Under root it runs as the `postgres` user (or
+  `nobody`), since initdb refuses root;
+- Docker's `postgres:16`, where the daemon answers.
+
+Call `pgtest.Main(m)` from the package's `TestMain` so the server stops after
+the tests. Without it, the server stops when the test binary exits, and the
+next run removes its directory.
+
+`store/storetest` is the suite every store passes (`storetest.Run`); `store/mem`
+and `store/pg` run it, `store/pg` with Postgres only.
 
 Each agent works on `claude/rak-engine-<part>` from the skeleton, merges the
 other parts' branches (`git merge claude/rak-engine-<other>`) as it needs
