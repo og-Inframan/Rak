@@ -70,6 +70,8 @@ const (
 	noEngineTools  = "RAK's engine tools are not set up here, so the file cannot be checked now. Commit nothing that " +
 		"changes backend/app.yaml until they are."
 	engineUnreachable = "RAK could not reach the engine's tools just now. Try again in a moment."
+	engineTooLarge    = "backend/app.yaml is more than the engine's tools take (900 KiB, its newlines and quotes " +
+		"counted twice): an app's file is far smaller, so look for what was repeated or pasted into it."
 )
 
 // servesEngineTools says the engine's tools are a project's builders': its
@@ -129,6 +131,9 @@ func (s *server) engineTool(ctx context.Context, slug string, t tool, raw json.R
 	switch t.Name {
 	case "check_app_yaml":
 		problems, err := s.opts.EngineTools.Check(ctx, appYAML)
+		if errors.Is(err, engine.ErrTooLarge) {
+			return refusal(engineTooLarge)
+		}
 		if err != nil {
 			s.log.Warn("mcp: the engine's check", "project", p.ID, "err", err)
 			return refusal(engineUnreachable)
@@ -142,6 +147,9 @@ func (s *server) engineTool(ctx context.Context, slug string, t tool, raw json.R
 		return result(out)
 	case "engine_client":
 		client, problems, err := s.opts.EngineTools.Client(ctx, appYAML)
+		if errors.Is(err, engine.ErrTooLarge) {
+			return refusal(engineTooLarge)
+		}
 		if err != nil {
 			s.log.Warn("mcp: the engine's client", "project", p.ID, "err", err)
 			return refusal(engineUnreachable)

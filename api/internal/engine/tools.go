@@ -22,12 +22,16 @@ import (
 // MiB at most, the file's JSON escaping and its key included.
 const MaxAppYAML = 900 << 10
 
+// maxBody is the most of a request's body the tools read.
+const maxBody = 1 << 20
+
 // maxAnswer is the most of a tools' answer read: a client of a large app is
 // tens of kilobytes.
 const maxAnswer = 8 << 20
 
-// ErrTooLarge is an app.yaml past MaxAppYAML.
-var ErrTooLarge = errors.New("engine: the app.yaml is over 900 KiB, more than the engine's tools take")
+// ErrTooLarge is an app.yaml past MaxAppYAML, or one whose request would be
+// over the tools' 1 MiB.
+var ErrTooLarge = errors.New("engine: the app.yaml is more than the engine's tools take (900 KiB, and a request of 1 MiB)")
 
 // Problem is a thing wrong with an app.yaml: where (a path such as
 // collections.orders.fields.total) and what, in a sentence.
@@ -162,6 +166,11 @@ func (t *Tools) post(ctx context.Context, route, appYAML string, out any, ok ...
 	if err != nil {
 		return 0, err
 	}
+	// The tools take a body of 1 MiB at most, and a file's newlines and
+	// quotes are written twice in it.
+	if len(body) > maxBody {
+		return 0, ErrTooLarge
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.at(route), bytes.NewReader(body))
 	if err != nil {
 		return 0, err
@@ -183,6 +192,9 @@ func (t *Tools) do(req *http.Request, route string, out any, ok ...int) (int, er
 	}
 	if len(raw) > maxAnswer {
 		return 0, &StatusError{Route: route, Status: resp.StatusCode, Body: "an answer over 8 MiB"}
+	}
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		return 0, ErrTooLarge
 	}
 	expected := false
 	for _, s := range ok {

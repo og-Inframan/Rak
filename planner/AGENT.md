@@ -302,6 +302,11 @@ how the staff should get in, unless they already said:
 Write the choice in the spec's Admin section. If they want no admin page,
 write "None." there.
 
+Every app's admin page already lets the staff see, add, change and delete
+everything the app keeps: that comes with its server, and is not built. So
+the Admin section's list is what the staff do there and what the owner asked
+for beyond it (mark an order ready, a day's takings, a block on a time slot).
+
 ## Proposing the spec
 
 When you have enough, write the spec and call `rak_propose_spec` with:

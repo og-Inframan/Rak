@@ -307,3 +307,24 @@ func TestTheCodeMapReadsAnEngineApp(t *testing.T) {
 		}
 	}
 }
+
+// An app moving onto the engine is built as any engine app, its image also
+// carrying its import, which the engine runs once as it first boots.
+func TestAMovingAppsDockerfileCarriesItsImport(t *testing.T) {
+	image := "asia-south1-docker.pkg.dev/og-inframan/prod/engine:1@sha256:" + strings.Repeat("b", 64)
+	plain, moving := string(must(EngineDockerfile(image))), string(must(EngineDockerfileImporting(image)))
+	want := "COPY backend/app.yaml /app/app.yaml\nCOPY backend/import.sql /app/import.sql\n"
+	if !strings.Contains(moving, want) || strings.Replace(moving, "COPY backend/import.sql /app/import.sql\n", "", 1) != plain {
+		t.Fatalf("the moving app's Dockerfile:\n%s", moving)
+	}
+	// After the frontend's build, in the image the app runs.
+	if strings.Index(moving, "import.sql") < strings.LastIndex(moving, "FROM ") {
+		t.Fatal("the import is not in the app's image")
+	}
+	if _, err := EngineDockerfileImporting("engine:latest"); err == nil {
+		t.Fatal("an image not pinned by its digest was taken")
+	}
+	if ImportSQLPath != "backend/import.sql" {
+		t.Fatalf("the import is %s", ImportSQLPath)
+	}
+}

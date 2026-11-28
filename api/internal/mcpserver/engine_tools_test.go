@@ -170,6 +170,12 @@ func TestCheckAppYAMLAnswersTheEnginesProblems(t *testing.T) {
 	if text, isErr, _ := f.engineCall(t, "check_app_yaml", map[string]any{"app_yaml": bakeryYAML}); !isErr || text != engineUnreachable {
 		t.Fatalf("an engine not answering: %v %q", isErr, text)
 	}
+	e.err = engine.ErrTooLarge
+	for _, name := range []string{"check_app_yaml", "engine_client"} {
+		if text, isErr, _ := f.engineCall(t, name, map[string]any{"app_yaml": bakeryYAML}); !isErr || text != engineTooLarge {
+			t.Fatalf("%s of a file too large for the tools: %v %q", name, isErr, text)
+		}
+	}
 }
 
 // rak_engine_client answers the client and where it is written, or the

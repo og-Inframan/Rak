@@ -36,6 +36,10 @@ const (
 	// EngineClientPath is the typed client made from app.yaml, which the UI
 	// calls the server through; the image's build makes it again.
 	EngineClientPath = "frontend/src/rak/engine.ts"
+	// ImportSQLPath is the SQL an app moving onto the engine imports its
+	// data with, once: the image's /app/import.sql (ENGINE_IMPORT_SQL),
+	// present only while it moves over.
+	ImportSQLPath = "backend/import.sql"
 )
 
 // engineImagePlaceholder is where EngineDockerfile writes the engine's image.
@@ -57,6 +61,27 @@ func EngineDockerfile(image string) ([]byte, error) {
 		return nil, err
 	}
 	return []byte(strings.ReplaceAll(string(raw), engineImagePlaceholder, image)), nil
+}
+
+// engineAppYAMLCopy is the line of the engine form's last stage that puts
+// app.yaml where the engine reads it.
+const engineAppYAMLCopy = "COPY backend/app.yaml /app/app.yaml\n"
+
+// EngineDockerfileImporting is EngineDockerfile for an app moving onto the
+// engine: its image also carries ImportSQLPath as /app/import.sql, which the
+// engine runs once as it first boots. Once the app has moved, its Dockerfile
+// is EngineDockerfile's again.
+func EngineDockerfileImporting(image string) ([]byte, error) {
+	raw, err := EngineDockerfile(image)
+	if err != nil {
+		return nil, err
+	}
+	s := string(raw)
+	if strings.Count(s, engineAppYAMLCopy) != 1 {
+		return nil, fmt.Errorf("template: the engine form's Dockerfile does not copy app.yaml once")
+	}
+	return []byte(strings.Replace(s, engineAppYAMLCopy,
+		engineAppYAMLCopy+"COPY "+ImportSQLPath+" /app/import.sql\n", 1)), nil
 }
 
 // StartingAppYAML is the app.yaml an engine app begins with: its name, its

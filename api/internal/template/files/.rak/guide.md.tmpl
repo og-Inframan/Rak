@@ -70,8 +70,8 @@ rak-engine, which runs that file, and nothing else is the backend.
   './rak/engine'`): never fetch /api yourself, nor use src/lib/ or
   src/components/AdminGate.jsx, the Go starter's (delete them once nothing
   imports them). Show an EngineError's
-  message: the app's own sentence. src/rak/'s sign-in, uploads and useUser
-  work as they are.
+  message: the app's own sentence. src/rak/'s sign-in, uploads (app.yaml's
+  uploads.by says who) and useUser work as they are.
 - /admin is the engine's, made from app.yaml, its roles saying who gets in
   (an owner `from: staff` is web's ADMIN_STAFF; auth.admin_pin names
   ADMIN_PIN). Never build admin pages or an /admin route: link to it with a

@@ -189,14 +189,16 @@ services:
     rollout_strategy: recreate
     path: engine
     port: 8080
-    start_command: exec /rak-engine tools
     scaling: {type: "off", min_replicas: 1}
     # A check or a client is a file of 1 MiB at most, read and answered.
     resources: {cpu_request: "10m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "256Mi"}
     network:
       readiness_probe: {path: /healthz}
       liveness_probe: {path: /healthz}
-    build: {method: docker, dockerfile: ./Dockerfile}
+    # The engine's image with tools for its command (Dockerfile.tools): it
+    # has no shell, and a start command runs through /bin/sh. Each app's
+    # Dockerfile says its own command, serve.
+    build: {method: docker, dockerfile: ./Dockerfile.tools}
 
   # RAK Kit (docs/plans/kit.md): Google sign-in, one-time codes by SMS and
   # image uploads, run once for every app RAK builds. Public, at

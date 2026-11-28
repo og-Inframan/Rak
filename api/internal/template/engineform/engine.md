@@ -1,5 +1,1735 @@
 # The app.yaml format
 
-(engine/FORMAT.md, copied here as RAK's builders read it. A test,
-TestTheEngineFormatIsTheEngines, holds this file to engine/FORMAT.md: copy
-it again whenever that changes.)
+An app's whole backend is one file, `backend/app.yaml`. rak-engine reads it
+and runs everything it says: the database tables, who may do what, the
+status flows, the checkout, the reports and the CSV exports, sign-in with
+RAK Kit, photo uploads, and an admin at `/admin` drawn from the same file.
+Nothing of the backend is written in code.
+
+The UI calls the server only through the typed client made from the file
+(`src/rak/engine.ts`, from `rak_engine_client`). Check the file with
+`rak_check_app_yaml` (or `rak-engine check backend/app.yaml`) after every
+change: it answers each problem with where it is and a sentence saying
+what to do, and the server refuses to start on a file it would refuse.
+
+Contents: [the file](#the-file) · [the rules every value
+follows](#the-rules-every-value-follows) · [roles](#roles) ·
+[collections](#collections) · [fields](#fields) · [access](#access) ·
+[actions](#actions) · [flows](#flows) · [checkout](#checkout) ·
+[views](#views) · [reports](#reports) · [exports](#exports) ·
+[lookups](#lookups) · [expressions](#expressions) · [what the engine
+answers](#what-the-engine-answers) · [how rows are
+stored](#how-rows-are-stored) · [example: a shop](#example-a-shop) ·
+[example: a booking app](#example-a-booking-app) · [common
+mistakes](#common-mistakes)
+
+## The file
+
+```yaml
+# The smallest app: one collection anyone may read and the owner keeps.
+app: notice-board
+timezone: Asia/Kolkata
+currency: INR
+
+roles:
+  owner:
+    from: staff
+
+collections:
+  notices:
+    fields:
+      title: { type: text, required: "Give the notice a title.", max: 80 }
+      body: { type: text, max: 2000 }
+      pinned: { type: bool, default: false }
+    order: [-pinned, -created_at]
+    access:
+      list: anyone
+      get: anyone
+      create: owner
+      update: owner
+      delete: owner
+```
+
+| Key | What | |
+|---|---|---|
+| `app` | the app's name | required: lower-case letters, digits and hyphens, starting with a letter |
+| `timezone` | the app's time zone, as the IANA database names it | `Asia/Kolkata`; UTC where unset. `now.day`, `date()`, a report's today and an export's days are in it |
+| `currency` | three letters | `INR`; money is rupees with paise |
+| `auth` | how people sign in | `sign_in: [phone_otp, google]` (both where unset); `admin_pin: ADMIN_PIN`, the environment variable holding a PIN that opens `/admin` as the staff (unset: `ADMIN_PIN`) |
+| `roles` | who a person is | [roles](#roles) |
+| `lookups` | constant tables | [lookups](#lookups) |
+| `collections` | the data and its rules | [collections](#collections) |
+| `views` | reads across collections in one request | [views](#views) |
+| `reports` | counts, sums and lists | [reports](#reports) |
+| `exports` | CSV downloads | [exports](#exports) |
+| `uploads` | who may upload photos | `uploads: { by: [owner, shopkeeper] }`; a photo field holds the upload's URL |
+| `hooks` | custom code | not built: leave it out (or `hooks: {}`) and say everything in the file |
+
+No other key is taken: a key the format does not have is a problem, named,
+with the key it may have meant.
+
+## The rules every value follows
+
+**Names.** A collection, field, role, flow, transition, action, view,
+report, export, filter, computed value or total is lower-case letters,
+digits and `_`, starting with a letter, 63 characters at most:
+`order_items`, `is_open`. The engine keeps `id`, `created_at`,
+`updated_at`, `<flow>_since`, and a profile's `user` for itself, and
+`users` is RAK Kit's sign-ins: none of them is a name of yours.
+
+**The `=` rule.** In `default`, `initial` and `set` a value is a literal
+unless it is a string that starts with `=`, which makes it an expression:
+
+- `cancelled_by: shop` sets the word `shop`, even where the row has a field
+  `shop`;
+- `cancel_reason: "=input.reason"` sets the reason sent;
+- `whatsapp_bill_sent_at: "=now"` sets the moment; `default: now` would be
+  the word "now".
+
+Everything else that holds an expression is always one, with no `=`:
+`check`, `when`, `where`, `keep_when`, `snapshot`, `computed`, `filters`,
+`totals`, a report's `values`, a projection, an export's `columns`.
+
+**Messages.** A sentence a person reads (`message`, `required`, `unique`,
+`refused`, a rule's `message`) may hold `{expression}` pieces, worked out
+when it is shown: `"{shop.name} is closed right now. Orders open again at
+{shop.opens_at}."`. `{{` and `}}` are a brace. The app.yaml's sentence is
+always the one shown; where it gives none the engine's is.
+
+**Refs by key.** A collection with a single-field `key` (categories by
+`slug`) is named by that key everywhere: a ref to it holds the key, an
+expression compares it with the key (`category == 'beverages'`), a request
+sends the key, and a path may name the row by it. A ref to any other
+collection holds the row's id. A request may also name a ref by its id, or
+by the field the ref's `by` says (`area: { type: ref, to: delivery_areas,
+by: name }` takes "Sidhpura — Main Bazaar").
+
+**Empty values.** A field left empty is `""` (text), `0` (a number), `false`
+(a bool), or empty (a ref, a timestamp, an `optional` number). In an
+expression `x == null` and `x == ""` are one test, a field of an empty ref
+is empty (`address.area.name` of an order with no address), and the copy of
+an empty ref is empty. A `default` fills a field the request did not send.
+
+**Roles in a list.** Wherever roles are given (`by`, an access value, a
+report's `only`) they may be one role, a list, or `"owner, shopkeeper"`.
+
+## Roles
+
+```yaml
+app: roles-example
+timezone: Asia/Kolkata
+
+roles:
+  owner:
+    from: staff                    # ADMIN_STAFF: the owner's people
+  shopkeeper:
+    from: shopkeepers              # a shopkeepers row whose phone or email is theirs
+    match: [phone, email]
+    scope: { shop: shop }          # me.scope.shop is that row's shop
+  customer:
+    from: signed_in                # anyone signed in
+    profile: customers             # their customers row, made at first sign-in
+
+collections:
+  shops:
+    key: slug
+    fields:
+      slug: { type: slug, from: name }
+      name: { type: text, required: true }
+    access: { list: anyone, get: anyone, create: owner }
+  shopkeepers:
+    fields:
+      shop: { type: ref, to: shops, on_delete: cascade }
+      name: text
+      phone: { type: phone, unique: "That number is already a shopkeeper." }
+      email: { type: email }
+    access: { list: owner, create: owner, delete: owner }
+  customers:
+    profile_of: users
+    fields:
+      name: { type: text, max: 80 }
+      phone: { type: phone }
+      email: { type: email }
+    access:
+      get: { customer: { where: "id == me.profile" } }
+      update: { customer: { where: "id == me.profile", fields: [name] } }
+```
+
+- `from: staff`: the people in the `ADMIN_STAFF` setting (Google emails and
+  Indian mobile numbers, separated by commas: `"asha@gmail.com (owner), +91
+  98765 43210"`). Takes no `match`, `scope` or `profile`.
+- `from: signed_in`: anyone signed in. `profile: <collection>` names their
+  profile, a collection with `profile_of: users`: one row a person, made
+  at their first sign-in from the sign-in's `name`, `phone` and `email`
+  (fields of those names, where the profile has them; a value its checks
+  refuse is left empty). `me.profile` is that row's id.
+- `from: <collection>`: a person is the role while a row of that
+  collection's `match` fields (phone or email fields) holds their phone or
+  email. `scope: { <key>: <field> }` makes `me.scope.<key>` that row's
+  field: name a field of the row (a ref, or a key such as a slug), never
+  `id`.
+- `anyone` (no sign-in needed: every person, signed in or not) and `system`
+  (the engine itself: timers and effects) are always there; never declare
+  them. `nobody` and `all` are words of access, not roles.
+- A person has every role they match, in the file's order, then `anyone`.
+  Where a step names several roles they act through the first, in the
+  step's order, through which they can see the row: a shopkeeper who is
+  also a customer cancels an order as the shop.
+- A staff role (`from: staff`), and any role that may create, update or
+  delete rows that are not its own (a shopkeeper's products), keeps the
+  app: `/api/me` says `staff: true`, and the admin opens for it.
+
+## Collections
+
+A collection is a table: its rows, their fields and their rules.
+
+| Key | What |
+|---|---|
+| `fields` | the columns: [fields](#fields). At least one |
+| `key` | the field (or fields) that name a row in the app's words: `key: slug`, `key: [customer, product]` |
+| `singleton` | `true`: one row only (the business's details), seeded or made once |
+| `profile_of` | `users`: each row is a person's profile, made at first sign-in; it has a hidden `user` field |
+| `owner` | `{ field: <ref to the profile>, is: me.profile }`: each row is the person's who made it, filled by the engine |
+| `computed` | `name: expression`, worked out on every read, never stored |
+| `rules` | `- { check: <expression>, message: <sentence> }`, checked on every create and update, in order |
+| `limits` | `per_owner: { max: 10, message: "…" }`: the most rows a person may own (needs `owner`) |
+| `access` | who may list, get, create, update and delete which rows: [access](#access) |
+| `actions` | changes to a row that are not a flow's step: [actions](#actions) |
+| `flows` | state machines on the row: [flows](#flows) |
+| `checkout` | a row made from a cart: [checkout](#checkout) |
+| `filters` | `name: condition`, a list's named filters (`?filter=new`) |
+| `order` | a list's default order: a field, or a list; `-` first for the other way (`-created_at`); `id` is the order rows were made in |
+| `timestamps` | `true`: an `updated_at` beside `created_at` |
+| `seed` | rows put in once, when the collection is empty at start |
+
+**Every row has** `id` (a uuid, text) and `created_at`; with `timestamps:
+true`, `updated_at`; each flow's state, named as the flow, and
+`<flow>_since`, when it entered it; a checkout's totals.
+
+**`key`.** A single field: unique, a ref to the collection holds it, and a
+path names the row by it (`/api/c/categories/beverages`). Several fields:
+unique together. A create that names a key a row already has answers that
+row where it is the person's own or they may see it (adding a product to a
+wishlist twice is one row); anyone else's is `409 That stylist and starts at
+are taken.`
+
+**`owner`.** The engine fills the field with `me.profile`. A role with a
+profile sees and writes only its own rows; a role without one (staff) is
+held only by its grants. A ref to an owned collection may say `owned:
+true`: the row named must be the person's own (`That address is not
+yours.`). A bool field with `one_per_owner: true` is set on one of a
+person's rows: their first row has it, setting it on another takes it off
+the rest, and the oldest takes it over when that row goes (a default
+address).
+
+**`computed`.** Read-only values of the row, with the row's fields, its
+refs (`shop.open_now`), `now` and `lookups`:
+`open_now: "is_open && now.time >= opens_at && now.time < closes_at"`.
+They are in every answer, and an expression may read them; a list's
+`where` or a named filter that reads one is worked out row by row.
+
+**`rules`.** A rule reads the row as it will be (its fields, refs,
+computed values, `me`, `now`): `mrp == null || mrp >= price`. A failed rule
+is `400` with its message.
+
+**`filters`.** Each is a condition on the row, as [access](#access)'s
+`where` is: `new: "status == 'pending'"`, asked for as `?filter=new`.
+
+**`seed`.** A list of rows, one row, or a table:
+
+```yaml
+app: seed-example
+collections:
+  categories:
+    key: slug
+    fields:
+      slug: { type: slug }
+      name: text
+      position: int
+    seed:
+      columns: [slug, name, position]
+      rows:
+        - [beverages, Beverages, 1]
+        - [snacks, Snacks, 2]
+  business:
+    singleton: true
+    fields:
+      phone: { type: phone }
+    seed: { phone: "+918171516616" }
+  products:
+    fields:
+      name: text
+      category: { type: ref, to: categories }
+    seed:
+      - { name: Thums Up, category: beverages }
+      - { name: Kurkure, category: snacks }
+```
+
+Seeds go in only while the collection holds no row, at the server's start,
+in file order, checked as a create is (by the engine, with no access): a
+ref names its row by its key or its `by`, and a flow's state may be given.
+
+## Fields
+
+A field is its type alone (`position: int`) or a map:
+
+| Key | For | What |
+|---|---|---|
+| `type` | every field | one of the types below |
+| `required` | every field | `true`, or the sentence when it is missing. Missing defaults to `Enter the <field>.` (`Choose the <field>.` for an enum or a ref) |
+| `message` | every field | the sentence for any wrong value (and for a missing one, where `required` gives none) |
+| `default` | every field | a literal, or `"=expression"`: fills the field when a create does not send it |
+| `unique` | every field | `true`, or the sentence: `That <field> is taken.` by default |
+| `readonly` | every field | set at create, never changed by an update |
+| `keep_when` | every field | an expression: the value is kept only while it holds, else emptied (`custom_label` only when `label == 'Other'`) |
+| `min`, `max`, `min_exclusive` | `int`, `money` | bounds; `max` is also a text's length in characters |
+| `optional` | `int`, `money` | may be empty, not 0 (an MRP not given) |
+| `pattern` | text types | a regular expression the value must match: `'^\d{6}$'` |
+| `normalize` | text types | `[upper, no_spaces]`, applied before the checks |
+| `lower` | text types | lower-cased |
+| `cut` | text types | the text is cut to this many characters, never refused for its length |
+| `values` | `enum` | its values; `""` may be one |
+| `from` | `slug` | the field it is made from at create: `from: name` makes "tanya-agency", "-2" on a clash |
+| `country` | `phone` | `IN`, the one known: `+91` and ten digits from 6–9 |
+| `to` | `ref` | the collection it points to (never `users`: point to the profile) |
+| `by` | `ref` | a field of `to` a request may name it by, beside its id or key |
+| `on_delete` | `ref` | what deleting the row it names does to this one: `cascade` (deleted too), `set_null` (emptied), `refuse` (the delete is refused; the default) |
+| `owned` | `ref` | the row named must be the person's own |
+| `one_per_owner` | `bool` | one of a person's rows is flagged (above) |
+| `snapshot` | a field of a checkout's collection | an expression copied in at checkout |
+| `prefix`, `start` | `sequence` | `prefix: "AD-", start: 1001` |
+| `length` | `random_digits` | 1 to 18 digits, 4 unset |
+
+The types, what is stored, and what a request may send:
+
+| Type | Stored as | Takes |
+|---|---|---|
+| `text` | text | any text, trimmed |
+| `slug` | small letters, digits and hyphens | a slug, lower-cased; or made `from` another field |
+| `phone` | `+91XXXXXXXXXX` | ten digits from 6–9, with spaces, `+91`, `91` or `0` before them |
+| `email` | lower-cased | an email |
+| `upi_id` | as sent | `name@bank` |
+| `time_of_day` | `"HH:MM"` | `"07:00"` (`"7:00"` is `"07:00"`) |
+| `enum` | one of `values` | one of them |
+| `int` | a whole number | a number or its text |
+| `money` | rupees with paise, rounded to two places | a number |
+| `bool` | true or false | true, false, or their text |
+| `timestamp` | a moment, in UTC | RFC 3339 (`2026-11-28T09:30:00+05:30`); a time with no zone is UTC |
+| `photo` | the upload's URL | RAK Kit's upload address |
+| `ref` | the target's key, else its id | the target's id, key, or `by` field |
+| `sequence` | `prefix` and a running number | nothing: the engine makes it (`AD-1001`, `AD-1002`, …) |
+| `random_digits` | `length` digits | nothing: made at create (a delivery code); shown only to the person whose profile the row names |
+
+An unknown type is named with the one meant: `decimal` is `money`,
+`datetime` is `timestamp`, `string` is `text`.
+
+## Access
+
+Who may do what is the collection's `access`, one entry an operation:
+`list`, `get`, `create`, `update`, `delete`. An operation not given is no
+one's but the engine's.
+
+```yaml
+app: access-example
+roles:
+  owner: { from: staff }
+  shopkeeper:
+    from: shopkeepers
+    match: [phone]
+    scope: { shop: shop }
+collections:
+  shops:
+    fields: { name: text, phone: phone, hours: text }
+    access:
+      list: anyone                           # a role alone: all its rows
+      get: anyone
+      create: owner
+      update:
+        owner: all                           # all its rows, every field
+        shopkeeper:                          # the rows where holds, these fields
+          where: "id == me.scope.shop"
+          fields: [phone, hours]
+      delete: nobody
+  shopkeepers:
+    fields:
+      shop: { type: ref, to: shops }
+      phone: { type: phone, required: true }
+    access: { list: owner, create: owner, delete: owner }
+  products:
+    fields:
+      shop: { type: ref, to: shops }
+      name: text
+      active: { type: bool, default: true }
+    access:
+      list:
+        anyone: { where: active, order: name, limit: 100 }
+        "owner, shopkeeper": all
+      get: { anyone: { where: active } }
+      create: { owner: all, shopkeeper: { where: "shop == me.scope.shop" } }
+      update: { owner: all, shopkeeper: { where: "shop == me.scope.shop" } }
+      delete: { owner: all, shopkeeper: { where: "shop == me.scope.shop" } }
+```
+
+An entry is `nobody`, a role, roles (`[owner, shopkeeper]` or `"owner,
+shopkeeper"`), or a map of roles to their terms: `all` (or nothing), or a
+map of
+
+- `where`: a condition on the row: the rows the role may do it to. For
+  `create` it is checked on the new row. For `list`, `get`, `update` and
+  `delete`, write one the database works out: the row's own fields
+  compared with constants (`me`, `now`, `input` and literals):
+  `shop == me.scope.shop`, `customer == me.profile`, `status in ['new',
+  'paid']`, `is_active`. One that reads a ref's fields (`shop.open_now`), a
+  computed value or a list of rows is worked out row by row, reading every
+  row of the collection: keep that off a collection that grows.
+- `fields`: `update` only: the fields the role may change. The others it
+  sends keep their values; they are not refused.
+- `order`, `limit` (1 to 200): `list` only: the role's order and page size.
+- `by`: `get`, `update` and `delete`: a field the row may be named by in
+  the path, beside its id (`by: order_code`: `/api/c/orders/AD-1001`).
+
+A person holds an operation where any of their roles' terms hold. An update
+must leave the row one its terms hold (a shopkeeper's product does not move
+to another shop). A row the person may not see is `404 That was not found.`;
+one they may see and not change is `403 You may not do that.`; someone not
+signed in is `403 Sign in first.`.
+
+Two more keys of `access`:
+
+- `via: <ref field>`: the rows are read only with the row the ref points to,
+  under that row's `get`, and written only by the engine: a checkout's
+  lines, a flow's history. A `via` collection has no access of its own.
+- `expand: [...]`: refs and collections that refer to this one, read into
+  each row of a get's, a list's and a step's answer: an order with its
+  `shop`, its `order_items` and its `order_events`, each under its own
+  access.
+
+## Actions
+
+A change to a row that is not a flow's step: "bill sent", stock moved by a
+step.
+
+```yaml
+app: actions-example
+roles:
+  owner: { from: staff }
+collections:
+  products:
+    fields:
+      name: text
+      stock_count: { type: int, min: 0, default: 0 }
+      photo_checked_at: { type: timestamp, optional: true }
+    access: { list: anyone, get: anyone, create: owner }
+    actions:
+      adjust_stock:
+        by: owner
+        input: { delta: { type: int, min: -1000, max: 1000, required: true } }
+        set: { stock_count: "=math.greatest(0, stock_count + input.delta)" }
+      photo_checked:
+        by: owner
+        set: { photo_checked_at: "=now" }
+```
+
+`by` is who may take it (on a row they can see); `input` is what it is
+sent, checked as fields are (an input may take a collection field's
+definition: `utr: { field: upi_reference, optional: true }`); `set` is what
+it changes, by the `=` rule, an expression reading the row, `input`, `me`
+and `now`. The row's rules are checked after. `POST
+/api/c/<collection>/<id>/actions/<action>` answers the row.
+
+## Flows
+
+A flow is a state machine on a row. Its state is a column named as the
+flow, and `<flow>_since` says when it entered it. Only a flow's steps move
+it: never a `set`, a create or an update.
+
+```yaml
+app: flows-example
+timezone: Asia/Kolkata
+roles:
+  owner: { from: staff }
+  customer: { from: signed_in, profile: customers }
+collections:
+  customers:
+    profile_of: users
+    fields: { name: text }
+  orders:
+    owner: { field: customer, is: me.profile }
+    fields:
+      customer: { type: ref, to: customers }
+      item: { type: text, required: true }
+      payment_method: { type: enum, values: [cod, upi], required: true }
+      cancelled_by: { type: enum, values: ["", customer, shop, system], default: "" }
+      cancel_reason: { type: text, max: 200 }
+    access:
+      list: [customer, owner]
+      get: [customer, owner]
+      create: customer
+      expand: [order_events]
+    flows:
+      status:
+        initial: pending
+        history: order_events                    # a row a step
+        refused: "This order cannot move to that status now."
+        transitions:
+          confirm: { from: pending, to: confirmed, by: owner }
+          deliver: { from: confirmed, to: delivered, by: owner }
+          cancel:
+            to: cancelled
+            by:
+              customer:
+                from: [pending, confirmed]
+                refused: "This order can no longer be cancelled. Please call the shop."
+                set: { cancelled_by: customer, cancel_reason: "Cancelled by customer" }
+              owner:
+                from: [pending, confirmed]
+                input: { reason: { type: text, required: "Write a reason for cancelling.", cut: 200 } }
+                set: { cancelled_by: shop, cancel_reason: "=input.reason" }
+              system:
+                from: pending
+                after: 30m                       # in pending this long
+                when: "payment_method == 'upi' && payment_status == 'upi_pending'"
+                set: { cancelled_by: system, cancel_reason: "UPI payment not received in 30 minutes" }
+        on_enter:
+          cancelled:
+            - transition: { flow: payment_status, to: refund_due, when: "payment_status == 'paid'" }
+      payment_status:
+        initial: "=payment_method == 'upi' ? 'upi_pending' : 'cod_due'"
+        transitions:
+          mark_paid: { from: upi_pending, to: paid, by: owner, when: "status != 'cancelled'" }
+          refund_due: { from: paid, to: refund_due, by: system }
+          refunded: { from: refund_due, to: refunded, by: owner }
+  order_events:
+    fields:
+      order: { type: ref, to: orders, on_delete: cascade }
+      status: { type: text }
+      at: { type: timestamp, default: "=now" }
+      by: { type: text }
+    access: { via: order }
+```
+
+| Key | What |
+|---|---|
+| `initial` | the state a row starts in: a word, or `"=expression"` over the new row |
+| `history` | a collection that gets a row each step (and at create): it has a ref to this collection, `status` (text) and `at` (a timestamp, `default: "=now"`); where it has them, also `flow`, `by` (the role), `by_user` and `by_name` |
+| `refused` | the sentence when a step is not possible now (its `from` or `when` does not hold): `That is not possible now.` where none is given |
+| `transitions` | the steps, by name |
+| `on_enter` | `<state>: [effects]`: what entering a state does |
+
+A transition: `to` (the state it goes to), `by` (who may take it), `from`
+(the states it starts from; none is any), `when` (a condition on the row
+and `input`), `refused` (its own sentence), `input` (fields it is sent),
+`set` (fields it changes, by the `=` rule) and `after` (a timer, below).
+Where `by` is a map of roles to terms, each role's terms take the
+transition's own `from`, `when`, `refused`, `input`, `set` and `after`
+where they give none, and a person acts through the first role of the map
+(in its order) that they have and through which they see the row.
+
+- A step a person's roles do not hold is `403 You may not do that.`; one
+  whose `from` or `when` does not hold is `409` with the `refused`
+  sentence; an input that is wrong is `400` with its field's sentence.
+- **Timers**: terms `by: system` with `after: 30m` (or `2h`, `1d`, `1d12h`)
+  and `from`: the engine takes the step once a row has been in its `from`
+  state that long (from `<flow>_since`) and `when` holds. Timers run every
+  minute, once across the app's replicas. A timer is always `system`'s
+  alone: give it terms of its own.
+- **Effects** (`on_enter`): `release_stock` gives back the stock the
+  checkout took; `transition: { flow, to, when }` moves another flow of the
+  row to `to`, as the system, where `when` holds and that flow has a step by
+  `system` to `to` from where it is.
+- The states are an enum the file names (where the collection declares a
+  field of the flow's name, an enum, those are its states); a state no step
+  goes to and the flow does not start in is a problem.
+- `POST /api/c/<collection>/<id>/flows/<flow>/<transition>` with the input
+  as its body answers the row. Each row's `_can.transitions` says which
+  steps the person may take now (`"status.cancel"`).
+
+## Checkout
+
+A row made from a cart in one transaction, as a shop places an order: the
+lines copied from products, stock checked and taken (given back by
+`release_stock`), the totals, the checks, an order code.
+
+```yaml
+app: checkout-example
+timezone: Asia/Kolkata
+roles:
+  customer: { from: signed_in, profile: customers }
+collections:
+  customers:
+    profile_of: users
+    fields: { name: text }
+  products:
+    fields:
+      name: { type: text, required: true }
+      price: { type: money, min_exclusive: 0 }
+      stock_count: { type: int, min: 0, default: 0 }
+      active: { type: bool, default: true }
+    access: { list: anyone, get: anyone }
+  orders:
+    owner: { field: customer, is: me.profile }
+    fields:
+      order_code: { type: sequence, prefix: "OR-", start: 1001 }
+      customer: { type: ref, to: customers }
+      customer_name: { type: text, required: "Please tell us your name." }
+      fulfilment: { type: enum, values: [delivery, pickup], required: true }
+      promise_min: int
+    checkout:
+      by: customer
+      lines:
+        into: order_items                 # a row a line
+        product: products
+        merge_same: true                  # the same product twice is one line
+        max_qty: 20
+        snapshot: [name, price]           # copied onto the line
+        unavailable: "An item in your cart is no longer available."
+      stock:
+        field: products.stock_count       # checked, locked and taken
+        short: "Sorry, {list}. Please update your cart."
+        short_item: "{qty_left == 0 ? name + ' is out of stock' : 'only ' + string(qty_left) + ' of ' + name + ' left'}"
+      require:
+        - check: "items.size() > 0"
+          message: "Your cart is empty."
+      totals:
+        items_total: "lines.map(l, l.price * l.qty).sum()"
+        delivery_fee: "fulfilment == 'pickup' || items_total >= 100 ? 0 : 20"
+        grand_total: "items_total + delivery_fee"
+      set:
+        promise_min: "=fulfilment == 'pickup' ? 10 : 20"
+      answer: [order_code, grand_total]
+    flows:
+      status:
+        initial: pending
+        transitions:
+          cancel: { from: pending, to: cancelled, by: customer }
+        on_enter:
+          cancelled: [release_stock]
+    access: { list: customer, get: customer, expand: [order_items] }
+  order_items:
+    fields:
+      order: { type: ref, to: orders, on_delete: cascade }
+      product: { type: ref, to: products, on_delete: set_null }
+      name: text
+      price: money
+      quantity: { type: int, min: 1 }
+    access: { via: order }
+```
+
+`POST /api/c/orders/checkout` is sent the order's own fields (those
+nothing else sets: no flow, `set`, sequence, snapshot, random digits or
+owner field) and `items: [{ product: <id or key>, qty: 2 }]`. It answers
+`201` with the row's `id` and the `answer` fields. In order:
+
+1. the order's fields, checked as a create's;
+2. the lines, in the cart's order: the same product twice merged
+   (`merge_same`), each at most `max_qty`, each product locked, there, seen
+   by the person (its `get`) and, with `same_shop: shop`, of the order's
+   shop, else the `unavailable` sentence (`invalid` for a line that is not
+   `{product, qty}`);
+3. `require`, in order (each `{check, message}`), with `items` and `lines`
+   (each line's `product`, `qty`, the `snapshot` fields and `qty_left`, the
+   stock before it);
+4. the stock (`stock.field` is `<products>.<int field>`): every short line
+   named (`short_item`, with `name`, `qty` and `qty_left`, joined into
+   `short`'s `{list}`), else taken;
+5. `totals` in order, each reading the ones before (each is a money column
+   of the order); `set`; the snapshots (`snapshot:` fields of the order, an
+   expression over it: `address_text`); the sequence and random digits;
+   each flow's first state;
+6. the order, its lines (`lines.into`: a ref to the order, a ref to the
+   product, an int `quantity`, and each `snapshot` field) and each flow's
+   first history row.
+
+## Views
+
+One read across collections, for the pages' first load.
+
+```yaml
+app: views-example
+collections:
+  categories:
+    key: slug
+    fields: { slug: slug, name: text, position: int }
+  shops:
+    fields: { slug: slug, name: text }
+  products:
+    fields:
+      shop: { type: ref, to: shops }
+      name: text
+      category: { type: ref, to: categories }
+      price: money
+      active: { type: bool, default: true }
+views:
+  catalog:
+    by: anyone
+    include:
+      categories: { order: position }
+      shops: {}
+      products:
+        where: active
+        order: name
+        fields: [id, shop.slug as shop, name, category, price]
+```
+
+`by` is who may read it; `include` names each collection with its `where`,
+`order` and `fields` (none: every field, computed value and `_can`). A
+field is a path (`name`, `shop.slug`, named for its last part) or
+`<expression> as <name>`, or `fields` is a map of names to expressions.
+**A view's rows are its `where`'s, not the collection's own access**: it
+answers every row its `where` holds to anyone in its `by`. `GET
+/api/views/catalog` answers `{"categories": [...], "shops": [...],
+"products": [...]}`.
+
+## Reports
+
+Counts, sums and lists, for a dashboard.
+
+```yaml
+app: reports-example
+timezone: Asia/Kolkata
+roles:
+  owner: { from: staff }
+  shopkeeper: { from: shopkeepers, match: [phone], scope: { shop: shop } }
+collections:
+  shops:
+    fields: { name: text }
+  shopkeepers:
+    fields: { shop: { type: ref, to: shops }, phone: phone }
+  products:
+    fields:
+      shop: { type: ref, to: shops }
+      name: text
+      stock_count: int
+  orders:
+    fields:
+      shop: { type: ref, to: shops }
+      total: money
+    flows:
+      status:
+        initial: pending
+        transitions:
+          deliver: { from: pending, to: delivered, by: [owner, shopkeeper] }
+reports:
+  dashboard:
+    by: [owner, shopkeeper]
+    scope:
+      shopkeeper: "shop == me.scope.shop"
+      owner: "input.shop == null || shop == input.shop"
+    values:
+      today_orders: "orders.filter(o, o.created_at >= now.day).size()"
+      month_sales: "orders.filter(o, o.created_at >= now.month && o.status == 'delivered').map(o, o.total).sum()"
+    lists:
+      low_stock:
+        from: products
+        where: "stock_count <= 5"
+        order: [stock_count, name]
+        limit: 50
+        fields: [id, name, shop.name as shop, stock_count]
+      shops:
+        only: owner
+        from: shops
+        order: name
+        fields:
+          name: name
+          orders_today: "orders.filter(o, o.shop == record.id && o.created_at >= now.day).size()"
+```
+
+- `values`: `name: expression` over the collections, each by its name (a
+  list of its rows): `orders.filter(o, …).size()`, `….map(o, o.total).sum()`.
+- `lists`: `from` a collection, with `where`, `order`, `limit`, `fields`
+  (as a view's; a field's expression may read `record`, the row, and every
+  collection by its name), and `only: <role>` for a list given to that role
+  alone.
+- `scope`: `<role>: condition`: the rows of every collection the report
+  reads, for that role, where the collection has the columns it names
+  (`shop == me.scope.shop` keeps a shopkeeper's orders and products, and
+  reads `shops` whole). `input` is the query (`?shop=…`): `input.shop ==
+  null` when it is not sent. **A report's rows are its scope's, not the
+  collections' access.**
+- `GET /api/reports/dashboard?shop=…` answers one object: each value and
+  each list by its name.
+
+## Exports
+
+A CSV download.
+
+```yaml
+app: exports-example
+timezone: Asia/Kolkata
+roles:
+  owner: { from: staff }
+collections:
+  orders:
+    fields:
+      order_code: { type: sequence, prefix: "AD-" }
+      customer_name: text
+      grand_total: money
+    access: { list: owner }
+  order_items:
+    fields:
+      order: { type: ref, to: orders }
+      name: text
+      quantity: int
+exports:
+  orders:
+    from: orders
+    by: owner
+    range: { field: created_at, max_days: 366, message: "Choose a from and a to date, the first not after the second." }
+    format: csv
+    file: "orders-{from}-to-{to}.csv"
+    columns:
+      Order ID: order_code
+      Date: "date(created_at)"
+      Time: "time(created_at)"
+      Customer: customer_name
+      Items: "order_items.map(i, string(i.quantity) + ' x ' + i.name).join('; ')"
+      Total: grand_total
+```
+
+`GET /api/exports/orders?from=2026-11-01&to=2026-11-30` downloads the rows
+whose `range.field` (a timestamp, `created_at` or `updated_at`) falls from
+the start of `from` to the end of `to`, days in the app's zone. A day
+missing or unreadable, or `from` after `to`, is refused with `message`
+("Choose a from and a to date, the first not after the second." unset); a
+range longer than `max_days` (366 unset) with "Choose a range of 92 days
+or less." (or "of one year or less." at 365 and 366). `columns` are `Header: expression`,
+in order, over the row; `scope` is a report's; `file` may hold `{from}` and
+`{to}`. Money is written with two decimals.
+
+## Lookups
+
+Constant tables an expression reads as `lookups.<name>`, kept in the
+file's order.
+
+```yaml
+app: lookups-example
+lookups:
+  category_keywords:
+    drinks: [cold drink, coke, juice, water]
+    snacks: [biscuit, chips, namkeen]
+  fees: { small_order: 20, free_above: 100 }
+collections:
+  products:
+    fields:
+      name: { type: text, required: true }
+      category: { type: text, default: "=keyword_match(name, lookups.category_keywords, 'other')" }
+      fee: { type: money, default: "=lookups.fees.small_order" }
+```
+
+`keyword_match(text, table, fallback)` is the first key of `table` one of
+whose words (or runs of words) is a whole word of `text`, lower-cased:
+`keyword_match('Coke 750 ml', lookups.category_keywords, 'other')` is
+`drinks`.
+
+## Expressions
+
+Every expression is [CEL](https://cel.dev). Conditions are always
+expressions; a value is one where it starts with `=`; a message's `{…}`
+pieces are.
+
+**The names each place sees**
+
+| Where | Names |
+|---|---|
+| `computed` | the row, `now`, `lookups` |
+| `rules`, `default`, `keep_when`, access `where`, `filters`, an action's or a transition's `when` and `set` | the row, `me`, `now`, `input`, `lookups` |
+| a checkout's `require`, `totals`, `set`, `snapshot` | the order, `me`, `now`, `input`, `lookups`, `items`, `lines` |
+| `stock.short` / `short_item` | `list` / a line's `name`, `qty`, `qty_left` |
+| a view's include | its collection's row, `me`, `now`, `input`, `lookups` |
+| a report's `values` | `me`, `now`, `input`, `lookups`, and every collection by its name |
+| a report list's `where` / `fields` | the list's row (and in `fields` `record`, and every collection) |
+| an export's `scope`, `columns` | its row, `me`, `now`, `input`, `lookups`; `file`: `from`, `to` |
+
+- **The row**: its fields by name, `id`, `created_at`, `updated_at`, each
+  flow and `<flow>_since`, the totals, its computed values, `record` (the
+  row itself), and each collection with a ref to it by that collection's
+  name (an order's `order_items`, a list of its rows).
+- **A ref** compares (`==`, `in`) by its key (or id) and reads the row it
+  points to on a field: `shop.open_now`, `address.area.kind`.
+- **`me`**: `me.id`, `me.name`, `me.email`, `me.phone`, `me.roles`,
+  `me.scope.<key>`, `me.profile`, `me.signed_in`.
+- **`now`**: the moment (`=now` copies it; `x < now` compares it), with
+  `now.at` (the timestamp), `now.time` (`"HH:MM"`), `now.date`
+  (`"YYYY-MM-DD"`), `now.day` and `now.month` (the start of today and of
+  this month), `now.hour`, `now.minute`, all in the app's zone.
+- **`input`**: what a step, an action, a report or an export was sent; a
+  key not sent is empty (`input.shop == null`).
+- **Numbers**: an int is whole, money is a decimal; `price * qty` mixes
+  them, and comparisons work across them. Only `sum()` rounds (to paise);
+  money is rounded where it is stored.
+
+**Functions**, beside CEL's own (`size`, `contains`, `startsWith`,
+`endsWith`, `matches`, `int`, `double`, `string`, `timestamp`, `duration`,
+`has`, `in`, `?:`, the macros `filter`, `map`, `exists`, `exists_one`,
+`all`):
+
+| Function | |
+|---|---|
+| `list.sum()` | the sum (0 for none): an int of ints, money of any decimal |
+| `list.join(sep)` | any values, each as `string()` writes it |
+| `string(x)` | 40, 40.5 (never 40.000000); a ref its key; empty `""` |
+| `date(ts)`, `time(ts)` | `"YYYY-MM-DD"`, `"HH:MM"` in the app's zone |
+| `keyword_match(text, table, fallback)` | [lookups](#lookups) |
+| `math.greatest(a, b)`, `math.least`, `math.round`, `math.floor`, `math.ceil`, `math.abs` | |
+| `s.trim()`, `s.lowerAscii()`, `s.upperAscii()`, `s.replace(a, b)`, `s.split(sep)`, `s.substring(i, j)`, `s.indexOf(x)`, `s.charAt(i)`, `'%s: %.2f'.format([a, b])` | |
+| `l.sort()`, `l.distinct()`, `l.flatten()`, `l.slice(i, j)`, `l.reverse()`, `lists.range(n)` | |
+| `ts + duration('2h')`, `ts.getHours('Asia/Kolkata')`, `ts.getDayOfWeek('Asia/Kolkata')` | a timestamp's parts in a zone (UTC without one) |
+
+Lists are CEL's macros: `orders.filter(o, o.status == 'pending').size()`,
+`lines.map(l, l.price * l.qty).sum()`, `[a, b].filter(s, s != '').join(',
+')`. There is no `sum(list, e)`, no `now()` and no `upper()`.
+
+**On empty values** a condition reads empty as false: `a < b` with an
+empty side is false, `!x` of an empty `x` is true, and `&&`, `||` and `?:`
+read an empty value as false.
+
+## What the engine answers
+
+Every answer is JSON and never cached; the typed client calls each route.
+A row is named in a path by its id, its single-field key, or a get grant's
+`by`; a singleton by any word.
+
+| Route | |
+|---|---|
+| `GET /api/c/<coll>` | a list: `{"items": [...], "next": "…"}`. `?filter=<name>`, `?q=<words>` (each in a text field), `?sort=-created_at,name`, `?limit=` (200 at most), `?after=<next>`, `?<field>=<value>` |
+| `POST /api/c/<coll>` | a create: `201` and the row |
+| `GET /api/c/<coll>/<id>` | a row |
+| `PATCH /api/c/<coll>/<id>` | an update: the row |
+| `DELETE /api/c/<coll>/<id>` | `204` |
+| `POST /api/c/<coll>/checkout` | a checkout: `201`, `{id, …answer}` |
+| `POST /api/c/<coll>/<id>/flows/<flow>/<step>` | a step, its input as the body: the row |
+| `POST /api/c/<coll>/<id>/actions/<action>` | an action, its input as the body: the row |
+| `GET /api/views/<name>` | `{collection: [rows]}` |
+| `GET /api/reports/<name>` | `{value or list: …}`; the query is its `input` |
+| `GET /api/exports/<name>?from=&to=` | a CSV download |
+| `GET /api/me` | `{signed_in, user: {id, name, email, phone} \| null, name, roles, scope, profile, staff, pin}` |
+| `GET /api/_schema` | the app as this person may use it (what the admin and the client read) |
+| `/api/auth/*` | RAK Kit's sign-in: `GET /api/auth/google/start`, `POST /api/auth/otp/send` `{phone}`, `POST /api/auth/otp/verify` `{phone, code}`, `GET /api/auth/me`, `POST /api/auth/logout` |
+| `POST /api/uploads/ticket` | a photo upload's ticket, for the roles `uploads.by` names |
+| `GET /healthz`, `GET /api/health` | the server is up (`ok`); `{status, database: "ready"\|"starting"}` |
+| `/admin` | the admin, every collection, step, action, report and export the person may use |
+| anything else | the app's built pages (`index.html` for a path of its own) |
+
+**A row's `_can`.** Every row an answer carries says what this person may
+do to it now, as the engine would decide each:
+
+```json
+"_can": {"update": false, "delete": false, "transitions": ["status.ready", "status.cancel"], "actions": ["bill_sent"]}
+```
+
+Show a button only where `_can` says so; the server still decides. `_can`
+is left out for someone not signed in, and on a collection with no write,
+step or action for the person.
+
+**A refusal** is `{"error": "<the sentence>", "code": "<code>", "field":
+"<field>"}`, the sentence the app.yaml's where it gives one: show it as it
+is. `400 invalid` a value is wrong (`field` says which), `403 forbidden` not
+allowed, `404 not_found` not there or not theirs, `409 conflict` not
+possible now, `503 starting` the server is starting (try again).
+
+## How rows are stored
+
+What an `import.sql` writes, moving an app's rows from its old tables into
+the engine's. The engine makes the tables from the file at start.
+
+- Each collection is the table `app.<collection>` in the app's Postgres;
+  RAK Kit's `users` and `sessions` stay in `public`.
+- Columns: `id` (text: keep the old id, a uuid as text), one a field,
+  `created_at`, `updated_at` (with `timestamps`), each flow (its state, a
+  word) and `<flow>_since`, each checkout total, and a profile's `user`
+  (the RAK Kit user's id, as text). `_seq` is the engine's: never write it.
+- Types: text fields are `text`; `int` is `bigint`; `money` is
+  `numeric(12,2)` rupees (an old price in paise is `/ 100.0`); `bool` is
+  `boolean`; `timestamp`, `created_at`, `updated_at`, `<flow>_since` are
+  `timestamptz`; `phone` is `+91XXXXXXXXXX`; `time_of_day` `HH:MM`.
+- A ref holds the target's key where it has a single-field key (a
+  category's slug), else its id. The database checks refs: insert the rows
+  a ref names first.
+- A sequence's values are written as they were (`AD-1042`); once the import
+  has run, the next row made takes the number after the largest.
+
+The import runs once, after the tables are made and before seeds, in one
+transaction: no `BEGIN`, `COMMIT` or `ROLLBACK` in the file. The old tables
+stay where they are.
+
+## Example: a shop
+
+Apni Dukaan, Sidhpura's shops: its whole backend.
+
+```yaml
+# Apni Dukaan (Sidhpura) — its whole backend as one app.yaml (rak-engine v1).
+#
+# Written from Rakthesoftwarebuilder/apni-dukaan-sidhpura-s-bpx7z at 60c7c19
+# (backend/: 44 routes, 12 tables, one background job). Every route and rule
+# of that code is here; docs/plans/rak-engine.md maps each one.
+#
+# Conventions:
+#   - Expressions are CEL (cel.dev/cel-go), lists with CEL's own macros:
+#     orders.filter(o, o.status == 'pending').size(), lines.map(l, l.price *
+#     l.qty).sum(). v0 (the PocketBase prototype) wrote sum(xs, e) instead.
+#   - Expressions are CEL. `me` is the signed-in person, `me.scope.shop` a
+#     shopkeeper's shop, `now` the time in the app's time zone, `input` what a
+#     transition or action was sent, `record` the row (its fields are also in
+#     scope by name).
+#   - A rule's message is what the customer or seller reads, as the Go code
+#     says it today.
+#   - Access: `anyone` (no sign-in), a role, or a role with a row filter.
+#   - In `set`, `default` and `initial` a value is a literal unless it starts
+#     with `=`, which makes it an expression: `cancelled_by: shop` is the word
+#     shop, `cancel_reason: "=input.reason"` the reason sent. Conditions
+#     (`check`, `when`, `where`, `computed`, totals, report values) are always
+#     expressions. A message may hold `{expression}`.
+
+app: apni-dukaan
+timezone: Asia/Kolkata
+currency: INR
+
+# ── Who is who ───────────────────────────────────────────────────────────────
+auth:
+  sign_in: [phone_otp, google]        # RAK Kit: /api/auth/*
+  admin_pin: ADMIN_PIN                 # optional: a PIN opens /admin as owner
+
+roles:
+  owner:
+    from: staff                        # ADMIN_STAFF: the phones/emails the owner set
+  shopkeeper:
+    from: shopkeepers                  # a shopkeepers row whose phone or email is me's
+    match: [phone, email]
+    scope: { shop: shop }              # me.scope.shop
+  customer:
+    from: signed_in                    # anyone signed in
+    profile: customers                 # their customers row, made at first sign-in
+
+lookups:
+  # adminrules.go: the first category with a keyword in the name wins.
+  category_keywords:
+    beverages: [cold drink, coke, cola, pepsi, thums up, sprite, limca, fanta, maaza, frooti, slice, juice, real, water, bisleri, soda, red bull, sting, chai, tea, coffee, lassi, sharbat]
+    groceries-staples: [atta, aata, rice, chawal, dal, daal, besan, maida, suji, sugar, cheeni, namak, salt, tel, oil, ghee, masala, haldi, jeera, poha, rajma, chana]
+    dairy-bakery: [milk, doodh, dahi, curd, paneer, butter, makhan, cheese, bread, pav, bun, rusk, cake, egg, anda]
+    snacks-biscuits: [biscuit, parle, good day, marie, namkeen, bhujia, kurkure, lays, chips, chocolate, toffee, maggi, noodles]
+    personal-care: [soap, sabun, shampoo, toothpaste, colgate, brush, cream, face wash, hair oil, razor, pad, deo, powder]
+    household-essentials: [surf, detergent, vim, harpic, lizol, phenyl, jhadu, agarbatti, machis, candle, all out, good knight, bulb, battery]
+    fruits-vegetables: [aloo, pyaz, tamatar, potato, onion, tomato, sabzi, bhindi, lauki, mirchi, adrak, lahsun, nimbu, kela, seb, aam, apple, banana]
+
+# ── Data ─────────────────────────────────────────────────────────────────────
+collections:
+
+  categories:
+    key: slug
+    fields:
+      slug: { type: slug }
+      name: { type: text, max: 60 }
+      short: { type: text, max: 30 }
+      name_hindi: { type: text, max: 60 }
+      short_hindi: { type: text, max: 30 }
+      position: { type: int }
+    order: position
+    access: { list: anyone, get: anyone }
+    seed:
+      columns: [slug, name, short, name_hindi, short_hindi, position]
+      rows:
+        - [beverages, Beverages, Beverages, पेय पदार्थ, पेय, 1]
+        - [groceries-staples, Groceries & Staples, Groceries, किराना और राशन, किराना, 2]
+        - [dairy-bakery, Dairy & Bakery, Dairy & Bakery, डेयरी और बेकरी, डेयरी, 3]
+        - [snacks-biscuits, Snacks & Biscuits, Snacks, नमकीन और बिस्कुट, नमकीन, 4]
+        - [personal-care, Personal Care, Personal Care, पर्सनल केयर, पर्सनल केयर, 5]
+        - [household-essentials, Household Essentials, Household, घरेलू सामान, घरेलू, 6]
+        - [fruits-vegetables, Fruits & Vegetables, Fruits & Veg, फल और सब्ज़ियाँ, फल-सब्ज़ी, 7]
+        - [other, Other, Other, अन्य, अन्य, 8]
+
+  shops:
+    fields:
+      slug: { type: slug, from: name, unique: true }      # "tanya-agency", "-2" on a clash
+      name: { type: text, required: "Enter the shop's name.", max: 80 }
+      photo: { type: photo }
+      description: { type: text, max: 300 }
+      address: { type: text, required: "Enter the shop's address.", max: 200 }
+      area: { type: text, required: "Enter the shop's area.", max: 100 }
+      phone: { type: phone, country: IN, message: "Enter a 10-digit mobile number for the phone and WhatsApp." }
+      whatsapp: { type: phone, country: IN, message: "Enter a 10-digit mobile number for the phone and WhatsApp." }
+      upi_id: { type: upi_id, message: "That UPI ID does not look right. It is like name@bank." }
+      opens_at: { type: time_of_day, default: "07:00", message: "Enter the opening and closing time as hours and minutes, like 07:00." }
+      closes_at: { type: time_of_day, default: "22:00", message: "Enter the opening and closing time as hours and minutes, like 07:00." }
+      is_open: { type: bool, default: true }
+      pickup_available: { type: bool, default: true }
+      delivery_available: { type: bool, default: true }
+    computed:
+      open_now: "is_open && now.time >= opens_at && now.time < closes_at"
+    rules:
+      - check: "pickup_available || delivery_available"
+        message: "Keep at least one of pickup and delivery on."
+    access:
+      list: anyone
+      get: anyone
+      create: owner
+      update:
+        owner: all
+        shopkeeper:                    # the shop's other fields keep their values
+          where: "id == me.scope.shop"
+          fields: [photo, phone, whatsapp, upi_id, opens_at, closes_at, is_open, pickup_available, delivery_available]
+      delete: nobody
+    seed:
+      - { name: Tanya Agency, description: "Cold drinks, juice, paani aur energy drinks — hamesha thande.",
+          address: "Sidhpura — Main Bazaar, Kasganj 207246", area: "Sidhpura — Main Bazaar" }
+
+  shopkeepers:
+    fields:
+      shop: { type: ref, to: shops, on_delete: cascade }
+      name: { type: text, required: "Enter the shopkeeper's name.", max: 80 }
+      phone: { type: phone, country: IN, required: "Enter the shopkeeper's 10-digit mobile number.",
+               unique: "That mobile number is already a shopkeeper." }
+      email: { type: email, lower: true, message: "That Google email does not look right." }
+    access: { list: owner, get: owner, create: owner, delete: owner }
+
+  products:
+    fields:
+      shop: { type: ref, to: shops, by: slug, on_delete: cascade }   # by: the seed names it by its slug
+      name: { type: text, required: "Enter the product's name.", max: 80 }
+      name_hindi: { type: text, max: 80 }
+      category: { type: ref, to: categories, message: "Choose one of the categories.",
+                  default: "=keyword_match(name, lookups.category_keywords, 'other')" }
+      unit: { type: text, required: "Enter the unit, like 750 ml or 1 kg.", max: 30 }
+      price: { type: money, min_exclusive: 0, max: 100000, message: "Enter a price above ₹0." }
+      mrp: { type: money, optional: true }
+      stock_count: { type: int, min: 0, max: 100000, default: 0, message: "Stock must be 0 or more." }
+      is_active: { type: bool, default: true }
+      photo: { type: photo }
+      featured: { type: bool, default: false }
+    computed:
+      pack: "category == 'beverages' ? 'bottle' : 'carton'"
+    rules:
+      - check: "mrp == null || mrp >= price"
+        message: "The MRP cannot be less than the price."
+    access:
+      list:
+        anyone: { where: is_active }
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+      get: { anyone: { where: is_active } }
+      create:
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+      update:
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+      delete:
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+    actions:
+      # The list's quick change: stock moved by a step, never below 0.
+      adjust_stock:
+        by: [owner, shopkeeper]
+        input: { delta: { type: int, min: -100000, max: 100000 } }
+        set: { stock_count: "=math.greatest(0, stock_count + input.delta)" }
+    seed:                                                # Tanya Agency's 12 drinks
+      columns: [shop, name, name_hindi, category, unit, price, mrp, stock_count, featured]
+      rows:
+        - [tanya-agency, Thums Up, थम्स अप, beverages, 750 ml, 40, 40, 48, true]
+        - [tanya-agency, Coca-Cola, कोका-कोला, beverages, 750 ml, 40, 40, 36, false]
+        - [tanya-agency, Sprite, स्प्राइट, beverages, 750 ml, 40, 40, 36, true]
+        - [tanya-agency, Limca, लिम्का, beverages, 750 ml, 40, 40, 24, false]
+        - [tanya-agency, Pepsi, पेप्सी, beverages, 2.25 L, 95, 100, 12, false]
+        - [tanya-agency, Maaza Mango, माज़ा मैंगो, beverages, 600 ml, 40, 42, 30, true]
+        - [tanya-agency, Frooti, फ्रूटी, beverages, 600 ml, 38, 40, 30, false]
+        - [tanya-agency, Real Mixed Fruit Juice, रियल मिक्स्ड फ्रूट जूस, beverages, 1 L, 115, 125, 10, true]
+        - [tanya-agency, Bisleri Water, बिसलेरी पानी, beverages, 1 L, 20, 20, 60, true]
+        - [tanya-agency, Sting Energy, स्टिंग एनर्जी, beverages, 250 ml, 20, 20, 40, true]
+        - [tanya-agency, Red Bull, रेड बुल, beverages, 250 ml, 120, 125, 8, false]
+        - [tanya-agency, Amul Kool Kesar, अमूल कूल केसर, beverages, 180 ml, 25, 25, 0, true]
+
+  delivery_areas:
+    fields:
+      name: { type: text, required: "Enter the area's name.", max: 80, unique: true }
+      kind: { type: enum, values: [town, village], message: "Choose town or village." }
+      position: { type: int, default: 0 }
+    order: [position, id]
+    access: { list: anyone, get: anyone, create: owner, delete: owner }
+    seed:
+      - { name: Sidhpura (town), kind: town, position: 1 }
+      - { name: Sidhpura — Main Bazaar, kind: town, position: 2 }
+      - { name: Sidhpura — Station Road, kind: town, position: 3 }
+      - { name: Nearby village (type name), kind: village, position: 4 }
+
+  # One row: the owner's contact details, read by the footer and Contact page.
+  business:
+    singleton: true
+    fields:
+      phone: { type: phone, country: IN, message: "Enter a 10-digit mobile number for the phone and WhatsApp." }
+      whatsapp: { type: phone, country: IN, message: "Enter a 10-digit mobile number for the phone and WhatsApp." }
+      email: { type: email, message: "That email does not look right." }
+      address: { type: text, max: 300 }
+    access: { get: anyone, update: owner }
+    seed: { phone: "+918171516616", whatsapp: "+918171516616" }
+
+  customers:
+    profile_of: users                    # made at first sign-in from the sign-in's name, phone, email
+    fields:
+      name: { type: text, required: "Please tell us your name.", max: 80 }
+      phone: { type: phone, country: IN, message: "Enter a 10-digit Indian mobile number." }
+      email: { type: email, readonly: true }
+      language: { type: enum, values: [hinglish, hindi], default: hinglish, message: "Choose Hinglish or Hindi." }
+    access:
+      get: { customer: { where: "id == me.profile" } }
+      update: { customer: { where: "id == me.profile", fields: [name, phone, language] } }
+
+  addresses:
+    owner: { field: customer, is: me.profile }   # rows are the signed-in customer's own
+    fields:
+      customer: { type: ref, to: customers, on_delete: cascade }
+      label: { type: enum, values: [Home, Work, Other], message: "Choose Home, Work or Other as the label." }
+      custom_label: { type: text, max: 30, keep_when: "label == 'Other'" }
+      house_street: { type: text, required: "Please enter the house or street.", max: 200 }
+      area: { type: ref, to: delivery_areas, by: name, required: true, message: "Choose an area from the list." }
+      village: { type: text, max: 60 }
+      landmark: { type: text, max: 120 }
+      pincode: { type: text, pattern: '^\d{6}$', default: "207246", message: "The pincode must be 6 digits." }
+      is_default: { type: bool, one_per_owner: true }    # first is default; the oldest takes over when the default goes
+    rules:
+      - check: "area.kind != 'village' || village != ''"
+        message: "Please type the name of your village."
+    limits:
+      per_owner: { max: 10, message: "You can save up to 10 addresses. Delete one first." }
+    access: { list: customer, get: customer, create: customer, update: customer, delete: customer }
+
+  wishlist:
+    owner: { field: customer, is: me.profile }
+    key: [customer, product]
+    fields:
+      customer: { type: ref, to: customers, on_delete: cascade }
+      product: { type: ref, to: products, on_delete: cascade, message: "That product was not found." }
+    access: { list: customer, create: customer, delete: customer }
+
+  orders:
+    fields:
+      order_code: { type: sequence, prefix: "AD-", start: 1001 }
+      customer: { type: ref, to: customers }
+      shop: { type: ref, to: shops, by: slug, message: "We could not find that shop." }
+      customer_name: { type: text, required: "Please tell us your name.", max: 80 }
+      customer_phone: { type: phone, country: IN, required: "Enter a 10-digit Indian mobile number." }
+      fulfilment: { type: enum, values: [delivery, pickup], message: "Choose delivery or pickup." }
+      address: { type: ref, to: addresses, owned: true, optional: true, message: "Choose one of your saved addresses." }
+      address_text: { type: text, snapshot: "[address.house_street, address.landmark, address.village != '' ? address.village : address.area.name, address.pincode].filter(s, s != '').join(', ')" }
+      note: { type: text, max: 200, message: "The note is too long (200 letters at most)." }
+      payment_method: { type: enum, values: [cod, upi], message: "Choose how you will pay." }
+      upi_reference: { type: text, pattern: '^[A-Z0-9]{6,30}$', normalize: [upper, no_spaces],
+                       message: "The UTR is 6 to 30 letters and digits. Leave it empty if you do not have it." }
+      cancelled_by: { type: enum, values: ["", customer, shop, system], default: "" }
+      cancel_reason: { type: text, max: 200 }
+      promise_min: { type: int }
+      promise_max: { type: int }
+      delivery_otp: { type: random_digits, length: 4 }
+      whatsapp_bill_sent_at: { type: timestamp, optional: true }
+    timestamps: true                     # created_at, updated_at
+
+    # Placing an order is the built-in checkout: a cart of one shop's products.
+    checkout:
+      by: customer
+      lines:
+        into: order_items
+        product: products
+        merge_same: true                 # the same product twice is one line
+        max_qty: 99
+        snapshot: [name, unit, price]
+        same_shop: shop                  # every product of the order's shop, and active
+        unavailable: "An item in your cart is no longer available. Please check your cart."
+      stock:
+        field: products.stock_count      # checked and locked (in product order), taken when placed,
+        short: "Sorry, {list}. Please update your cart."    # given back when cancelled
+        short_item: "{qty_left == 0 ? name + ' is out of stock' : 'only ' + string(qty_left) + ' of ' + name + ' left'}"
+      require:
+        - check: "items.size() > 0"
+          message: "Your cart is empty."
+        - check: "shop.open_now"
+          message: "{shop.name} is closed right now. Orders open again at {shop.opens_at}."
+        - check: "fulfilment != 'pickup' || shop.pickup_available"
+          message: "This shop does not offer pickup."
+        - check: "fulfilment != 'delivery' || shop.delivery_available"
+          message: "This shop does not offer delivery."
+        - check: "fulfilment != 'delivery' || address != null"
+          message: "Choose a delivery address."
+        - check: "payment_method != 'upi' || shop.upi_id != ''"
+          message: "This shop does not take UPI yet. Choose Cash on Delivery."
+      totals:
+        items_total: "lines.map(l, l.price * l.qty).sum()"
+        delivery_fee: "fulfilment == 'pickup' || items_total >= 100 ? 0 : 20"
+        grand_total: "items_total + delivery_fee"
+      set:
+        promise_min: "=fulfilment == 'pickup' ? 10 : (address.area.kind == 'village' ? 30 : 15)"
+        promise_max: "=fulfilment == 'pickup' ? 15 : (address.area.kind == 'village' ? 45 : 20)"
+      answer: [order_code]
+
+    flows:
+      status:
+        initial: pending
+        history: order_events              # one row a step: (order, status, at)
+        transitions:
+          confirm:  { from: pending, to: confirmed, by: [owner, shopkeeper] }
+          pack:     { from: confirmed, to: packed, by: [owner, shopkeeper] }
+          dispatch: { from: packed, to: out_for_delivery, by: [owner, shopkeeper], when: "fulfilment == 'delivery'" }
+          ready:    { from: packed, to: ready_for_pickup, by: [owner, shopkeeper], when: "fulfilment == 'pickup'" }
+          deliver:  { from: [out_for_delivery, ready_for_pickup], to: delivered, by: [owner, shopkeeper] }
+          cancel:
+            to: cancelled
+            by:
+              customer:
+                from: [pending, confirmed]
+                when: "status == 'pending' || (payment_method == 'upi' && payment_status in ['upi_pending', 'upi_claimed'])"
+                refused: "This order can no longer be cancelled. Please call the shop."
+                set: { cancelled_by: customer, cancel_reason: "Cancelled by customer" }
+              owner, shopkeeper:
+                from: [pending, confirmed, packed, out_for_delivery, ready_for_pickup]
+                input: { reason: { type: text, required: "Write a reason for cancelling.", cut: 200 } }
+                set: { cancelled_by: shop, cancel_reason: "=input.reason" }
+              system:
+                from: pending
+                after: 30m                      # in pending this long (from when the order was placed)
+                when: "payment_method == 'upi' && payment_status == 'upi_pending'"
+                set: { cancelled_by: system, cancel_reason: "UPI payment not received in 30 minutes" }
+        on_enter:
+          cancelled:
+            - release_stock                     # checkout's stock goes back
+            - transition: { flow: payment_status, to: refund_due, when: "payment_status in ['paid', 'upi_claimed']" }
+        refused: "This order cannot move to that status now."
+
+      payment_status:
+        initial: "=payment_method == 'upi' ? 'upi_pending' : 'cod_due'"
+        transitions:
+          claim:                                # "Maine pay kar diya"
+            from: [upi_pending, upi_claimed]
+            to: upi_claimed
+            by: customer
+            when: "status != 'cancelled'"
+            input: { utr: { field: upi_reference, optional: true } }
+            set: { upi_reference: "=input.utr" }
+            refused: "This order cannot take a payment note now."
+          mark_paid:
+            from: [upi_pending, upi_claimed]
+            to: paid
+            by: [owner, shopkeeper]
+            when: "payment_method == 'upi' && status != 'cancelled'"
+            refused: "This order has no UPI payment to mark."
+          refund_due: { from: [paid, upi_claimed], to: refund_due, by: system }
+          refunded:
+            from: refund_due
+            to: refunded
+            by: [owner, shopkeeper]
+            refused: "No refund is due on this order."
+
+    actions:
+      bill_sent:
+        by: [owner, shopkeeper]
+        set: { whatsapp_bill_sent_at: "=now" }
+
+    access:
+      list:
+        customer: { where: "customer == me.profile", order: -id, limit: 200 }
+        owner: { order: -id, limit: 200 }
+        shopkeeper: { where: "shop == me.scope.shop", order: -id, limit: 200 }
+      get:
+        customer: { where: "customer == me.profile", by: order_code }
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+      expand: [shop, order_items, order_events]
+    filters:                                     # the admin's tabs: ?tab=
+      new: "status == 'pending'"
+      progress: "status in ['confirmed', 'packed', 'out_for_delivery', 'ready_for_pickup']"
+      done: "status == 'delivered'"
+      cancelled: "status == 'cancelled'"
+
+  order_items:
+    fields:
+      order: { type: ref, to: orders, on_delete: cascade }
+      product: { type: ref, to: products, on_delete: set_null }
+      name: { type: text }
+      unit: { type: text }
+      price: { type: money }
+      quantity: { type: int, min: 1 }
+    access: { via: order }                       # read with its order; written only by checkout
+
+  order_events:
+    fields:
+      order: { type: ref, to: orders, on_delete: cascade }
+      status: { type: text }
+      at: { type: timestamp, default: "=now" }
+    access: { via: order }                       # written only by the status flow
+
+# ── Reads that are not one collection ────────────────────────────────────────
+views:
+  catalog:                                       # GET /api/catalog: the pages' one read
+    by: anyone
+    include:
+      categories: { order: position }
+      shops: { order: id }
+      products: { where: is_active, order: id, fields: [id, shop.slug as shop, name, name_hindi, category, unit, price, mrp, stock_count, is_active, photo, pack, featured] }
+
+reports:
+  dashboard:                                     # GET /api/admin/dashboard?shop=
+    by: [owner, shopkeeper]
+    scope: { shopkeeper: "shop == me.scope.shop", owner: "input.shop == null || shop == input.shop" }
+    values:
+      today_orders: "orders.filter(o, o.created_at >= now.day && o.status != 'cancelled').size()"
+      today_sales: "orders.filter(o, o.created_at >= now.day && o.status == 'delivered').map(o, o.grand_total).sum()"
+      cod_to_collect: "orders.filter(o, o.created_at >= now.day && o.payment_method == 'cod' && !(o.status in ['delivered', 'cancelled'])).map(o, o.grand_total).sum()"
+      upi_received: "orders.filter(o, o.created_at >= now.day && o.payment_status == 'paid').map(o, o.grand_total).sum()"
+      new_orders: "orders.filter(o, o.status == 'pending').size()"
+    lists:
+      low_stock:
+        from: products
+        where: "is_active && stock_count <= 5"
+        order: [stock_count, name]
+        limit: 50
+        fields: [id, name, unit, shop.name as shop, stock_count]
+      shops:
+        only: owner
+        from: shops
+        order: name
+        fields:
+          shop_id: id
+          name: name
+          today_orders: "orders.filter(o, o.shop == record.id && o.created_at >= now.day && o.status != 'cancelled').size()"
+          today_sales: "orders.filter(o, o.shop == record.id && o.created_at >= now.day && o.status == 'delivered').map(o, o.grand_total).sum()"
+          month_orders: "orders.filter(o, o.shop == record.id && o.created_at >= now.month && o.status != 'cancelled').size()"
+          month_sales: "orders.filter(o, o.shop == record.id && o.created_at >= now.month && o.status == 'delivered').map(o, o.grand_total).sum()"
+
+exports:
+  orders:                                        # GET /api/admin/orders/export?from=&to=&shop=
+    from: orders
+    by: [owner, shopkeeper]
+    scope: { shopkeeper: "shop == me.scope.shop", owner: "input.shop == null || shop == input.shop" }
+    range: { field: created_at, max_days: 366,
+             message: "Choose a from and a to date, the first not after the second." }
+    format: csv
+    file: "orders-{from}-to-{to}.csv"
+    columns:
+      Order ID: order_code
+      Date: "date(created_at)"
+      Time: "time(created_at)"
+      Shop: shop.name
+      Customer: customer_name
+      Phone: customer_phone
+      Type: fulfilment
+      Address: address_text
+      Items: "order_items.map(i, string(i.quantity) + ' x ' + i.name + ' (' + i.unit + ')').join('; ')"
+      Items total: items_total
+      Delivery fee: delivery_fee
+      Total: grand_total
+      Payment method: payment_method
+      Payment status: payment_status
+      UTR: upi_reference
+      Status: status
+      Cancelled by: cancelled_by
+      Cancel reason: cancel_reason
+
+uploads:
+  by: [owner, shopkeeper]                        # RAK Kit: shop and product photos
+
+hooks: {}                                        # none: see docs/plans/rak-engine.md
+```
+
+## Example: a booking app
+
+Glow Studio, a salon: customers book a service with a stylist at a time.
+
+```yaml
+# Glow Studio: a salon's appointments. Customers book a service with a
+# stylist at a time; the stylist confirms it, marks it done or a no-show,
+# and the owner sees the day. A request nobody confirms in 4 hours lapses.
+
+app: glow-studio
+timezone: Asia/Kolkata
+currency: INR
+
+auth:
+  sign_in: [phone_otp, google]
+  admin_pin: ADMIN_PIN
+
+roles:
+  owner:
+    from: staff                          # ADMIN_STAFF
+  stylist:
+    from: stylists                       # a stylists row whose phone or email is theirs
+    match: [phone, email]
+    scope: { stylist: slug }             # me.scope.stylist: their row's slug, its key
+  customer:
+    from: signed_in
+    profile: customers                   # made at first sign-in
+
+collections:
+
+  studio:
+    singleton: true
+    fields:
+      name: { type: text, required: "Enter the studio's name.", max: 80 }
+      phone: { type: phone, country: IN }
+      address: { type: text, max: 200 }
+      opens_at: { type: time_of_day, default: "10:00" }
+      closes_at: { type: time_of_day, default: "20:00" }
+    access: { get: anyone, update: owner }
+    seed: { name: Glow Studio, address: "12 MG Road, Agra" }
+
+  services:
+    key: slug
+    fields:
+      slug: { type: slug, from: name }
+      name: { type: text, required: "Enter the service's name.", max: 60 }
+      minutes: { type: int, min: 15, max: 480, default: 30, message: "A service takes 15 minutes to 8 hours." }
+      price: { type: money, min: 0, message: "Enter a price of ₹0 or more." }
+      active: { type: bool, default: true }
+    order: name
+    access:
+      list: { anyone: { where: active }, owner: all }
+      get: { anyone: { where: active }, owner: all }
+      create: owner
+      update: owner
+      delete: owner
+    seed:
+      columns: [name, minutes, price]
+      rows:
+        - [Haircut, 30, 300]
+        - [Hair colour, 90, 1500]
+        - [Manicure, 45, 400]
+
+  stylists:
+    key: slug                            # a ref to a stylist holds their slug
+    fields:
+      slug: { type: slug, from: name }
+      name: { type: text, required: "Enter the stylist's name.", max: 80 }
+      phone: { type: phone, country: IN, required: "Enter the stylist's 10-digit mobile number.",
+               unique: "That mobile number is already a stylist's." }
+      email: { type: email, lower: true }
+      photo: { type: photo }
+      active: { type: bool, default: true }
+    access:
+      list: { anyone: { where: active }, owner: all }
+      get: { anyone: { where: active }, owner: all }
+      create: owner
+      update:
+        owner: all
+        stylist: { where: "slug == me.scope.stylist", fields: [photo] }
+      delete: owner
+
+  customers:
+    profile_of: users
+    fields:
+      name: { type: text, required: "Please tell us your name.", max: 80 }
+      phone: { type: phone, country: IN }
+      email: { type: email, readonly: true }
+    access:
+      get: { customer: { where: "id == me.profile" }, owner: all }
+      update: { customer: { where: "id == me.profile", fields: [name, phone] } }
+
+  appointments:
+    owner: { field: customer, is: me.profile }    # a customer's rows are their own
+    key: [stylist, starts_at]                     # one appointment a stylist a time
+    fields:
+      code: { type: sequence, prefix: "GS-", start: 101 }
+      customer: { type: ref, to: customers }
+      service: { type: ref, to: services, required: "Choose a service.", message: "That service was not found." }
+      stylist: { type: ref, to: stylists, required: "Choose a stylist.", message: "That stylist was not found." }
+      starts_at: { type: timestamp, required: "Choose a time." }
+      note: { type: text, max: 200, message: "The note is too long (200 letters at most)." }
+      price: { type: money, default: "=service.price" }
+      cancel_reason: { type: text, max: 200 }
+      reminder_sent_at: { type: timestamp, optional: true }
+    computed:
+      today: "date(starts_at) == now.date"
+    rules:
+      - check: "starts_at > now.at"
+        message: "Choose a time that has not passed."
+      - check: "service.active && stylist.active"
+        message: "That service or stylist is not taking bookings."
+    timestamps: true
+    flows:
+      status:
+        initial: requested
+        history: appointment_events
+        transitions:
+          confirm:  { from: requested, to: confirmed, by: [stylist, owner] }
+          done:     { from: confirmed, to: done, by: [stylist, owner] }
+          no_show:  { from: confirmed, to: no_show, by: [stylist, owner] }
+          cancel:
+            to: cancelled
+            by:
+              customer:
+                from: [requested, confirmed]
+                refused: "This appointment can no longer be cancelled. Please call the studio."
+                set: { cancel_reason: "Cancelled by the customer" }
+              stylist, owner:
+                from: [requested, confirmed]
+                input: { reason: { type: text, required: "Write a reason for cancelling.", cut: 200 } }
+                set: { cancel_reason: "=input.reason" }
+          lapse:
+            to: cancelled
+            by:
+              system:
+                from: requested
+                after: 4h                 # in requested this long: nobody confirmed it
+                set: { cancel_reason: "Not confirmed in time" }
+        refused: "This appointment cannot move to that status now."
+    actions:
+      reminder_sent:
+        by: [stylist, owner]
+        set: { reminder_sent_at: "=now" }
+    access:
+      list:
+        customer: { order: -starts_at, limit: 100 }
+        stylist: { where: "stylist == me.scope.stylist", order: starts_at, limit: 200 }
+        owner: { order: starts_at, limit: 200 }
+      get:
+        customer: { by: code }
+        stylist: { where: "stylist == me.scope.stylist" }
+        owner: all
+      create: customer
+      expand: [service, stylist, appointment_events]
+    filters:
+      upcoming: "status in ['requested', 'confirmed'] && starts_at >= now.day"
+      past: "status in ['done', 'no_show', 'cancelled']"
+
+  appointment_events:
+    fields:
+      appointment: { type: ref, to: appointments, on_delete: cascade }
+      status: { type: text }
+      at: { type: timestamp, default: "=now" }
+    access: { via: appointment }
+
+views:
+  booking:                                 # the booking page's one read
+    by: anyone
+    include:
+      services: { where: active, order: name, fields: [slug, name, minutes, price] }
+      stylists: { where: active, order: name, fields: [slug, name, photo] }
+      studio: {}
+
+reports:
+  today:
+    by: [owner, stylist]
+    scope: { stylist: "stylist == me.scope.stylist" }
+    values:
+      booked: "appointments.filter(a, a.starts_at >= now.day && a.status in ['requested', 'confirmed']).size()"
+      to_confirm: "appointments.filter(a, a.status == 'requested').size()"
+      takings_this_month: "appointments.filter(a, a.starts_at >= now.month && a.status == 'done').map(a, a.price).sum()"
+    lists:
+      next:
+        from: appointments
+        where: "status in ['requested', 'confirmed'] && starts_at >= now.day"
+        order: starts_at
+        limit: 20
+        fields: [code, starts_at, status, service.name as service, stylist.name as stylist, customer.name as customer]
+
+exports:
+  appointments:
+    from: appointments
+    by: owner
+    range: { field: starts_at, max_days: 92, message: "Choose the first and the last day to export." }
+    format: csv
+    file: "appointments-{from}-to-{to}.csv"
+    columns:
+      Code: code
+      Date: "date(starts_at)"
+      Time: "time(starts_at)"
+      Service: service.name
+      Stylist: stylist.name
+      Customer: customer.name
+      Price: price
+      Status: status
+      Cancel reason: cancel_reason
+
+uploads:
+  by: [owner, stylist]
+```
+
+## Common mistakes
+
+What the check answers for each, and what to write instead. A problem's
+path says where it is (`collections.orders.flows.status.transitions.cancel.by.customer.when`).
+
+**Values and expressions**
+
+- `set: { cancel_reason: input.reason }` sets the words "input.reason":
+  the check cannot see it. A value that is worked out starts with `=`:
+  `cancel_reason: "=input.reason"`.
+- `at: { type: timestamp, default: now }` → `'now' is not a time: for the
+  moment the row is made write "=now"`. Write `default: "=now"`.
+- `check: "prise > 0"` → `undeclared reference to 'prise' (did you mean
+  'price'?)`: every name an expression reads is checked where it stands.
+- `check: "at < now()"` → `undeclared reference to 'now'`: `now` is a
+  value, not a function: `at < now`, `at < now.at`.
+- `"sum(orders, o.total)"` → `found no matching overload for 'sum'`: lists
+  are CEL's macros: `orders.map(o, o.total).sum()`.
+- `fields: ["name.upper()"]` in a view → `'name.upper()' needs a name in
+  the answer` and `undeclared reference to 'upper' (did you mean
+  'upperAscii'?)`: write `"name.upperAscii() as name_caps"`.
+- `message: "Enter {name"` → `is never closed with }`.
+- `kind: { type: enum, values: [a, b], default: c }` → `'c' is not one of
+  the values of kind: 'a' and 'b'.`; `on: { type: bool, default: "yes" }` →
+  `yes is not true or false, and on is a bool.`; `at: { type: time_of_day,
+  default: 7 }` → `7 is not a time of day: write hours and minutes in
+  quotes, like "07:00".`
+
+**Types and fields**
+
+- `price: { type: decimal }` → `'decimal' is not a type. Did you mean
+  money?`; `datetime` is `timestamp`, `string` is `text`, `image` is
+  `photo`.
+- `id: text` → `id is the engine's own (every row has an id); call the
+  field something else.`
+- `who: { type: ref, to: users }` → `users is RAK Kit's sign-ins, not a
+  collection: point the ref to the profile collection instead.`
+- `n: { type: int, required: true, optional: true }` → `The field is both
+  required and optional; it is one or the other.`
+- `order: [-createdAt]` → `items has no 'createdAt'. Did you mean
+  created_at?`
+
+**Roles and access**
+
+- `access: { list: admin }` → `'admin' is no role.`: declare every role
+  under `roles` (only `anyone` and `system` are there by themselves).
+- `access: { list: all }` → `all is a role's terms (owner: all), not a
+  role.`
+- `owner: "shop == me.scope.shop"` under an access → `A role's terms are
+  all, or a map of where, fields, order, limit and by, not 'shop ==
+  me.scope.shop'. For a row filter write where: shop == me.scope.shop.`
+- `list: { owner: { fields: [name] } }` → `fields limits what an update may
+  change; list takes none.`; `list: { owner: { by: code } }` → `by names a
+  row in a path, for get, update and delete; list takes none.`
+- `scope: { me: id }` on a role → `members has no field 'id'.`: a scope
+  names a field of the member row. To be named by it, give the collection a
+  key (`key: slug`) and scope to that.
+- A collection with `profile_of: users` and no role naming it →
+  `customers is a profile, but no role makes it: give a signed_in role
+  profile: customers.`
+- `limits: { per_owner: … }` on a collection with no `owner` → `per_owner
+  limits the rows a person owns, but items has no owner.`
+- `access: { via: order, list: anyone }` → `Rows read via order take its
+  access, and only the engine writes them; give list no access of its
+  own.`
+
+**Flows**
+
+- `set: { status: closed }` in a step of `status` → `status is a flow's
+  state: a transition moves it, never a set.`
+- `from: open` where nothing reaches `open` → `'open' is not a state of
+  status: no transition goes there and the flow does not start there.`
+- `by: owner, after: 30m` → `after is a timer: the engine takes the step,
+  so it is by system alone`; and a timer with no `from` → `A timer waits in
+  a state: say which with from.`
+- `history: order_log` whose collection lacks `status` or `at` →
+  `order_log keeps the steps of status, so it has a status field (type:
+  text).`
+- `transition: { flow: payment, to: refund_due }` in `on_enter` where no
+  step of `payment` to `refund_due` is `system`'s → `payment has no
+  transition to 'refund_due' that system may take; give it one (by:
+  system).`
+
+**Checkout, reports and the file**
+
+- `lines.into` a collection with no `quantity` → `lines holds lines, so it
+  has a quantity field (type: int, min: 1).`
+- `"order.filter(o, …)"` in a report → `'order' is no collection. Did you
+  mean orders?`: a report reads each collection by its name.
+- `scope: { orders: "…" }` in a report → `orders is a collection, not a
+  role.`: a scope is per role.
+- `models:` (or any key the format does not have) → `'models' is not a key
+  an app.yaml takes.`
+- `hooks: { place_order: … }` → `Hooks are not built yet: say what
+  place_order does in the app.yaml itself, and leave hooks empty.`

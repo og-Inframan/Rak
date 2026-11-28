@@ -53,8 +53,10 @@ func TestRAKsEngineService(t *testing.T) {
 	if !ok {
 		t.Fatalf("RAK's inframan.yaml has no service %q, where the api reads the engine's image", names.Service)
 	}
-	if e.Type != "web" || e.Path != "engine" || e.Port != 8080 || e.StartCommand != "exec /rak-engine tools" ||
-		e.Build["method"] != "docker" || e.Build["dockerfile"] != "./Dockerfile" {
+	// No start command: Inframan runs one through /bin/sh, which the
+	// engine's distroless image has none of. Its image's own is tools.
+	if e.Type != "web" || e.Path != "engine" || e.Port != 8080 || e.StartCommand != "" ||
+		e.Build["method"] != "docker" || e.Build["dockerfile"] != "./Dockerfile.tools" {
 		t.Errorf("the engine service is %+v", e)
 	}
 	if e.Scaling["type"] != "off" || e.Scaling["min_replicas"] != 1 {
@@ -83,30 +85,45 @@ func TestRAKsEngineService(t *testing.T) {
 	}
 }
 
-// The engine service's start command runs through a shell (Inframan renders
-// one as /bin/sh -c), so the engine's image must have one. A distroless or
-// scratch image has none, and the service would never start. Where the
-// engine's Dockerfile is beside RAK's, its last image is held to that.
+// The engine service's image is the engine's own (engine/Dockerfile) but
+// for its command, tools: Inframan runs a start command through /bin/sh,
+// which the engine's distroless image has none of. Every line of
+// Dockerfile.tools but its comments is the engine's Dockerfile's, CMD
+// ["serve"] written CMD ["tools"]; and the image apps are built FROM is
+// that one, each app's Dockerfile saying serve itself.
 func TestRAKsEngineServiceCanStart(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(repoRoot, "engine", "Dockerfile"))
-	if os.IsNotExist(err) {
-		t.Skip("the engine's Dockerfile is not in this tree")
+	read := func(name string) string {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(repoRoot, "engine", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
 	}
-	if err != nil {
-		t.Fatal(err)
+	// code is a Dockerfile's lines but its comments (its syntax line kept).
+	code := func(raw string) string {
+		var out []string
+		for _, line := range strings.Split(raw, "\n") {
+			if strings.HasPrefix(line, "#") && !strings.HasPrefix(line, "# syntax=") {
+				continue
+			}
+			out = append(out, line)
+		}
+		return strings.Join(out, "\n")
 	}
-	froms := regexp.MustCompile(`(?mi)^FROM\s+(\S+)`).FindAllStringSubmatch(string(raw), -1)
-	if len(froms) == 0 {
-		t.Fatal("the engine's Dockerfile has no FROM")
+	engineDF, toolsDF := read("Dockerfile"), read("Dockerfile.tools")
+	if strings.Count(engineDF, `CMD ["serve"]`) != 1 {
+		t.Fatal(`the engine's Dockerfile no longer says CMD ["serve"] once: write Dockerfile.tools again from it`)
 	}
-	last := froms[len(froms)-1][1]
-	manifest, err := os.ReadFile(filepath.Join(repoRoot, "inframan.yaml"))
-	if err != nil {
-		t.Fatal(err)
+	if want := strings.Replace(code(engineDF), `CMD ["serve"]`, `CMD ["tools"]`, 1); code(toolsDF) != want {
+		t.Fatal("engine/Dockerfile.tools is not engine/Dockerfile with CMD [\"tools\"]: copy it again")
 	}
-	startsWithShell := regexp.MustCompile(`(?m)^    start_command: exec /rak-engine tools$`).Match(manifest)
-	if startsWithShell && (strings.Contains(last, "distroless") || last == "scratch") {
-		t.Fatalf("the engine service starts with start_command, which runs /bin/sh -c, but its image is %s, which has "+
-			"no shell: give the engine's image a way to run its tools with no start command, or a shell", last)
+	if !strings.HasPrefix(toolsDF, "# syntax=") {
+		t.Error("Dockerfile.tools does not begin with its syntax line")
+	}
+	// The app's image says serve, so it never runs the tools.
+	docker := string(must(EngineDockerfile("example.com/rak/engine:1@sha256:" + strings.Repeat("a", 64))))
+	if !regexp.MustCompile(`(?m)^CMD \["serve"\]$`).MatchString(docker) {
+		t.Error("an app's Dockerfile does not say its command, serve")
 	}
 }
