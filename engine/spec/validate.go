@@ -590,7 +590,7 @@ func (v *validator) roleDef(r *Role) {
 		}
 		mp := join(path, "match")
 		if len(r.Match) == 0 {
-			v.add(mp, "Say which of %s's fields hold a member's phone or email: match: [phone, email].", c.Name)
+			v.add(mp, "Say which fields of %s hold a member's phone or email: match: [phone, email].", c.Name)
 		}
 		for _, m := range r.Match {
 			if f := v.fieldOf(mp, c, m, "a field to match"); f != nil && f.Type != TypePhone && f.Type != TypeEmail {
@@ -1044,7 +1044,7 @@ func literalProblem(f *Field, val any) string {
 		return ""
 	}
 	if b, ok := val.(bool); ok && f.Type != TypeBool {
-		return fmt.Sprintf("This is %v (YAML reads yes, no, on and off as true or false); for the word, write it in quotes.", b)
+		return fmt.Sprintf("This is %v, not a word; for the word %s, write it in quotes.", b, quote(fmt.Sprint(b)))
 	}
 	switch f.Type {
 	case TypeEnum:
@@ -1054,7 +1054,7 @@ func literalProblem(f *Field, val any) string {
 				return ""
 			}
 		}
-		return fmt.Sprintf("%s is not one of %s's values: %s.", quote(s), f.Name, listWords(quoted(f.Values)))
+		return fmt.Sprintf("%s is not one of the values of %s: %s.", quote(s), f.Name, listWords(quoted(f.Values)))
 	case TypeInt:
 		switch x := val.(type) {
 		case int64, int:
@@ -1348,15 +1348,15 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 				}
 			}
 			if !ref {
-				v.add(hp, "%s keeps %s's steps, so it has a ref to %s (type: ref, to: %s).", h.Name, f.Name, c.Name, c.Name)
+				v.add(hp, "%s keeps the steps of %s, so it has a ref to %s (type: ref, to: %s).", h.Name, f.Name, c.Name, c.Name)
 			}
 			if sf := h.Field("status"); sf == nil {
-				v.add(hp, "%s keeps %s's steps, so it has a status field (type: text).", h.Name, f.Name)
+				v.add(hp, "%s keeps the steps of %s, so it has a status field (type: text).", h.Name, f.Name)
 			} else if sf.Type != TypeText && sf.Type != TypeEnum {
 				v.add(hp, "%s.status holds a state, so it is text, not %s.", h.Name, sf.Type)
 			}
 			if af := h.Field("at"); af == nil {
-				v.add(hp, "%s keeps %s's steps, so it has an at field (type: timestamp, default: \"=now\").", h.Name, f.Name)
+				v.add(hp, "%s keeps the steps of %s, so it has an at field (type: timestamp, default: \"=now\").", h.Name, f.Name)
 			} else if af.Type != TypeTimestamp {
 				v.add(hp, "%s.at is when a step was taken, so it is a timestamp, not %s.", h.Name, af.Type)
 			}
@@ -1441,7 +1441,7 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			}
 			xp := index(ep, i)
 			if e.ReleaseStock && (c.Checkout == nil || c.Checkout.Stock == nil) {
-				v.add(xp, "release_stock gives back what a checkout took, but %s's checkout takes no stock.", c.Name)
+				v.add(xp, "release_stock gives back what a checkout took, but the checkout of %s takes no stock.", c.Name)
 			}
 			if et := e.Transition; et != nil {
 				tp := join(xp, "transition")
@@ -1538,7 +1538,7 @@ func (v *validator) checkout(path string, c *Collection, co *Checkout) {
 			return false
 		}
 		if !refTo(c.Name) {
-			v.add(join(lp, "into"), "%s holds %s's lines, so it has a ref to %s (type: ref, to: %s).", lines.Name, c.Name, c.Name, c.Name)
+			v.add(join(lp, "into"), "%s holds the lines of %s, so it has a ref to %s (type: ref, to: %s).", lines.Name, c.Name, c.Name, c.Name)
 		}
 		if product != nil && !refTo(product.Name) {
 			v.add(join(lp, "into"), "%s holds lines of %s, so it has a ref to %s (type: ref, to: %s).", lines.Name, product.Name, product.Name, product.Name)

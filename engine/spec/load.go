@@ -1348,8 +1348,19 @@ func describe(n *yaml.Node) string {
 }
 
 // suggest is the word of ws closest to w, where one is close enough to be
-// what was meant.
+// what was meant: a word w begins (the shortest), or one a typo or two away.
 func suggest(w string, ws []string) string {
+	if len(w) >= 3 {
+		prefix := ""
+		for _, c := range ws {
+			if c != w && strings.HasPrefix(c, w) && (prefix == "" || len(c) < len(prefix)) {
+				prefix = c
+			}
+		}
+		if prefix != "" {
+			return prefix
+		}
+	}
 	best, bestD := "", 1<<30
 	for _, c := range ws {
 		if d := distance(w, c); d < bestD {
@@ -1357,10 +1368,10 @@ func suggest(w string, ws []string) string {
 		}
 	}
 	limit := 2
-	if len(w) <= 3 {
+	if len([]rune(w)) <= 3 {
 		limit = 1
 	}
-	if bestD <= limit || (best != "" && (strings.HasPrefix(best, w) || strings.HasPrefix(w, best)) && len(w) >= 3) {
+	if bestD <= limit {
 		return best
 	}
 	return ""
