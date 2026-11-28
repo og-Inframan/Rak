@@ -1090,6 +1090,24 @@
         ],
         "answer": [
           "order_code"
+        ],
+        "item": [
+          {
+            "name": "product",
+            "label": "Product",
+            "type": "ref",
+            "required": true,
+            "to": "products",
+            "hint": "An item in your cart is no longer available. Please check your cart."
+          },
+          {
+            "name": "quantity",
+            "label": "Quantity",
+            "type": "int",
+            "required": true,
+            "min": 1,
+            "max": 99
+          }
         ]
       }
     },

@@ -345,6 +345,26 @@ func (e *Engine) checkoutDoc(c *spec.Collection) *CheckoutDoc {
 	for _, t := range co.Totals {
 		d.Totals = append(d.Totals, t.Name)
 	}
+	// a cart's line: the lines collection's ref to the product, and its count
+	productKey := "product"
+	if lines := e.App.Collection(co.Lines.Into); lines != nil {
+		for _, f := range lines.Fields {
+			if f.Type == spec.TypeRef && f.To == co.Lines.Product {
+				productKey = f.Name
+				break
+			}
+		}
+	}
+	one := 1.0
+	qty := FieldDoc{Name: "quantity", Label: "Quantity", Type: spec.TypeInt, Required: true, Min: &one}
+	if co.Lines.MaxQty > 0 {
+		max := float64(co.Lines.MaxQty)
+		qty.Max = &max
+	}
+	d.Item = []FieldDoc{
+		{Name: productKey, Label: Humanize(productKey), Type: spec.TypeRef, Required: true, To: co.Lines.Product, Hint: co.Lines.Unavailable},
+		qty,
+	}
 	return d
 }
 
