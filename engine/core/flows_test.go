@@ -19,7 +19,7 @@ import (
 // Apni Dukaan's Go code, as experiments/rak-engine/test_sidhpura.py checks
 // them over HTTP.
 
-type shop struct {
+type orderWorld struct {
 	t     *testing.T
 	ctx   context.Context
 	e     *Engine
@@ -28,44 +28,44 @@ type shop struct {
 	clock time.Time
 
 	owner, keeper, keeper2, cust, cust2, anon Me
-	tanya, gupta                             string
-	home                                     string // cust's village address
+	tanya, gupta                              string
+	home                                      string // cust's village address
 }
 
-// notBuiltYet says err is a part of the engine not built yet.
-func notBuiltYet(err error) bool {
+// flNotBuiltYet says err is a part of the engine not built yet.
+func flNotBuiltYet(err error) bool {
 	var r *Refusal
 	return errors.Is(err, expr.ErrNotBuilt) || errors.Is(err, spec.ErrNotBuilt) ||
 		(errors.As(err, &r) && r.Code == "not_built")
 }
 
-func (s *shop) now() time.Time {
+func (s *orderWorld) now() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.clock
 }
 
-func (s *shop) advance(d time.Duration) {
+func (s *orderWorld) advance(d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clock = s.clock.Add(d)
 }
 
-func newShop(t *testing.T) *shop {
+func newOrderWorld(t *testing.T) *orderWorld {
 	t.Helper()
-	app := sidhpura(t)
-	s := &shop{t: t, ctx: context.Background(), db: mem.New(),
+	app := flowsApp(t)
+	s := &orderWorld{t: t, ctx: context.Background(), db: mem.New(),
 		clock: time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)} // 11:30 in Sidhpura
 	s.db.Clock = s.now
 	e, err := New(app, s.db, Options{Staff: []string{"owner@test.in"}, Clock: s.now})
-	if notBuiltYet(err) {
+	if flNotBuiltYet(err) {
 		t.Skip("the engine's crud or expressions are not built yet: ", err)
 	}
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
 	if err := e.Boot(s.ctx); err != nil {
-		if notBuiltYet(err) {
+		if flNotBuiltYet(err) {
 			t.Skip("boot is not built yet: ", err)
 		}
 		t.Fatalf("boot: %v", err)
@@ -75,11 +75,11 @@ func newShop(t *testing.T) *shop {
 	s.anon = s.me(User{})
 
 	tanya := s.rowBy("shops", "slug", "tanya-agency")
-	s.tanya = asString(tanya["id"])
+	s.tanya = flString(tanya["id"])
 	s.ok(s.e.Update(s.ctx, s.owner, "shops", s.tanya, Record{"opens_at": "00:00", "closes_at": "23:59", "upi_id": "tanya@upi"}))
 	g := s.ok(s.e.Create(s.ctx, s.owner, "shops", Record{"name": "Gupta Kirana", "address": "Station Road",
 		"area": "Sidhpura — Station Road", "opens_at": "00:00", "closes_at": "23:59"}))
-	s.gupta = asString(g["id"])
+	s.gupta = flString(g["id"])
 	s.ok(s.e.Create(s.ctx, s.owner, "shopkeepers", Record{"shop": s.tanya, "name": "Tanya Keeper", "phone": "98765 43210", "email": "keeper@test.in"}))
 	s.ok(s.e.Create(s.ctx, s.owner, "shopkeepers", Record{"shop": s.gupta, "name": "Gupta Keeper", "phone": "9876500000", "email": "keeper2@test.in"}))
 
@@ -93,11 +93,11 @@ func newShop(t *testing.T) *shop {
 	s.ok(s.e.Create(s.ctx, s.keeper2, "products", Record{"shop": s.gupta, "name": "Parle-G", "unit": "250 g", "price": 10, "stock_count": 50}))
 	home := s.ok(s.e.Create(s.ctx, s.cust, "addresses", Record{"label": "Home", "house_street": "H 12, Gali 3",
 		"area": "Nearby village (type name)", "village": "Bhoganpur", "landmark": "Near temple"}))
-	s.home = asString(home["id"])
+	s.home = flString(home["id"])
 	return s
 }
 
-func (s *shop) me(u User) Me {
+func (s *orderWorld) me(u User) Me {
 	s.t.Helper()
 	m, err := s.e.Me(s.ctx, u)
 	if err != nil {
@@ -106,7 +106,7 @@ func (s *shop) me(u User) Me {
 	return m
 }
 
-func (s *shop) ok(r Record, err error) Record {
+func (s *orderWorld) ok(r Record, err error) Record {
 	s.t.Helper()
 	if err != nil {
 		s.t.Fatalf("%v", err)
@@ -115,7 +115,7 @@ func (s *shop) ok(r Record, err error) Record {
 }
 
 // rowBy is the stored row of coll whose field holds v.
-func (s *shop) rowBy(coll, field string, v any) store.Row {
+func (s *orderWorld) rowBy(coll, field string, v any) store.Row {
 	s.t.Helper()
 	var row store.Row
 	err := s.db.Tx(s.ctx, func(tx store.Tx) error {
@@ -130,13 +130,13 @@ func (s *shop) rowBy(coll, field string, v any) store.Row {
 }
 
 // rows are the stored rows of coll whose field holds v, oldest first.
-func (s *shop) rows(coll, field string, v any) []store.Row {
+func (s *orderWorld) rows(coll, field string, v any) []store.Row {
 	s.t.Helper()
 	var out []store.Row
 	err := s.db.Tx(s.ctx, func(tx store.Tx) error {
 		all, err := tx.Find(s.ctx, coll, store.Query{})
 		for _, r := range all {
-			if asString(r[field]) == asString(v) {
+			if flString(r[field]) == flString(v) {
 				out = append(out, r)
 			}
 		}
@@ -148,25 +148,27 @@ func (s *shop) rows(coll, field string, v any) []store.Row {
 	return out
 }
 
-func (s *shop) product(name string) string { return asString(s.rowBy("products", "name", name)["id"]) }
+func (s *orderWorld) product(name string) string {
+	return flString(s.rowBy("products", "name", name)["id"])
+}
 
-func (s *shop) stock(name string) int64 {
-	n, _ := asInt(s.rowBy("products", "name", name)["stock_count"])
+func (s *orderWorld) stock(name string) int64 {
+	n, _ := flInt(s.rowBy("products", "name", name)["stock_count"])
 	return n
 }
 
-func (s *shop) order(code string) store.Row { return s.rowBy("orders", "order_code", code) }
+func (s *orderWorld) order(code string) store.Row { return s.rowBy("orders", "order_code", code) }
 
-func (s *shop) events(code string) []string {
+func (s *orderWorld) events(code string) []string {
 	var out []string
 	for _, r := range s.rows("order_events", "order", s.order(code)["id"]) {
-		out = append(out, asString(r["status"]))
+		out = append(out, flString(r["status"]))
 	}
 	return out
 }
 
 // place is a checkout of cust at Tanya's, with in laid over.
-func (s *shop) place(me Me, in Record) (Record, error) {
+func (s *orderWorld) place(me Me, in Record) (Record, error) {
 	body := Record{"shop": "tanya-agency", "customer_name": "Ramesh", "customer_phone": "9811111111"}
 	for k, v := range in {
 		body[k] = v
@@ -174,16 +176,16 @@ func (s *shop) place(me Me, in Record) (Record, error) {
 	return s.e.Checkout(s.ctx, me, "orders", body)
 }
 
-func (s *shop) placed(me Me, in Record) string {
+func (s *orderWorld) placed(me Me, in Record) string {
 	s.t.Helper()
 	r, err := s.place(me, in)
 	if err != nil {
 		s.t.Fatalf("checkout: %v", err)
 	}
-	return asString(r["order_code"])
+	return flString(r["order_code"])
 }
 
-func items(kv ...any) []any {
+func cart(kv ...any) []any {
 	var out []any
 	for i := 0; i+1 < len(kv); i += 2 {
 		out = append(out, map[string]any{"product": kv[i], "qty": kv[i+1]})
@@ -191,11 +193,11 @@ func items(kv ...any) []any {
 	return out
 }
 
-func (s *shop) step(me Me, idOrKey, flow, t string, in Record) (Record, error) {
+func (s *orderWorld) step(me Me, idOrKey, flow, t string, in Record) (Record, error) {
 	return s.e.Transition(s.ctx, me, "orders", idOrKey, flow, t, in)
 }
 
-func (s *shop) stepped(me Me, idOrKey, flow, t string, in Record) Record {
+func (s *orderWorld) stepped(me Me, idOrKey, flow, t string, in Record) Record {
 	s.t.Helper()
 	r, err := s.step(me, idOrKey, flow, t, in)
 	if err != nil {
@@ -204,8 +206,8 @@ func (s *shop) stepped(me Me, idOrKey, flow, t string, in Record) Record {
 	return r
 }
 
-// refused checks err is a refusal of status, saying msg where msg is given.
-func refused(t *testing.T, what string, err error, status int, msg string) {
+// flRefused checks err is a refusal of status, saying msg where msg is given.
+func flRefused(t *testing.T, what string, err error, status int, msg string) {
 	t.Helper()
 	var r *Refusal
 	if !errors.As(err, &r) {
@@ -217,26 +219,26 @@ func refused(t *testing.T, what string, err error, status int, msg string) {
 	}
 }
 
-func num(v any) float64 { f, _ := asFloat(v); return f }
+func flNum(v any) float64 { f, _ := flFloat(v); return f }
 
 func TestADeliveryOrderIsPlaced(t *testing.T) {
-	s := newShop(t)
+	s := newOrderWorld(t)
 	code := s.placed(s.cust, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "cod",
-		"items": items(s.product("Thums Up"), 1, s.product("Thums Up"), 1)})
+		"items": cart(s.product("Thums Up"), 1, s.product("Thums Up"), 1)})
 	if code != "AD-1001" {
 		t.Fatalf("the first order is AD-1001: %q", code)
 	}
 	o := s.order(code)
-	if num(o["items_total"]) != 80 || num(o["delivery_fee"]) != 20 || num(o["grand_total"]) != 100 {
+	if flNum(o["items_total"]) != 80 || flNum(o["delivery_fee"]) != 20 || flNum(o["grand_total"]) != 100 {
 		t.Errorf("₹80 of items: delivery ₹20, total ₹100: %v %v %v", o["items_total"], o["delivery_fee"], o["grand_total"])
 	}
-	if o["status"] != "pending" || o["payment_status"] != "cod_due" || num(o["promise_min"]) != 30 || num(o["promise_max"]) != 45 {
+	if o["status"] != "pending" || o["payment_status"] != "cod_due" || flNum(o["promise_min"]) != 30 || flNum(o["promise_max"]) != 45 {
 		t.Errorf("pending, COD due, a village's 30–45 minutes: %v %v %v %v", o["status"], o["payment_status"], o["promise_min"], o["promise_max"])
 	}
 	if o["address_text"] != "H 12, Gali 3, Near temple, Bhoganpur, 207246" {
 		t.Errorf("the address copied: %q", o["address_text"])
 	}
-	if otp := asString(o["delivery_otp"]); len(otp) != 4 || strings.Trim(otp, "0123456789") != "" {
+	if otp := flString(o["delivery_otp"]); len(otp) != 4 || strings.Trim(otp, "0123456789") != "" {
 		t.Errorf("a 4-digit delivery code: %q", otp)
 	}
 	if o["customer"] != s.cust.Profile {
@@ -252,7 +254,7 @@ func TestADeliveryOrderIsPlaced(t *testing.T) {
 		t.Errorf("stock taken: Thums Up 48 → %d, want 46", s.stock("Thums Up"))
 	}
 	lines := s.rows("order_items", "order", o["id"])
-	if len(lines) != 1 || lines[0]["name"] != "Thums Up" || num(lines[0]["quantity"]) != 2 || num(lines[0]["price"]) != 40 || lines[0]["unit"] != "750 ml" {
+	if len(lines) != 1 || lines[0]["name"] != "Thums Up" || flNum(lines[0]["quantity"]) != 2 || flNum(lines[0]["price"]) != 40 || lines[0]["unit"] != "750 ml" {
 		t.Errorf("one line of two, its name, unit and price kept: %v", lines)
 	}
 	if ev := s.events(code); len(ev) != 1 || ev[0] != "pending" {
@@ -260,34 +262,34 @@ func TestADeliveryOrderIsPlaced(t *testing.T) {
 	}
 
 	free := s.placed(s.cust, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "cod",
-		"items": items(s.product("Bisleri Water"), 5)})
-	if o := s.order(free); num(o["delivery_fee"]) != 0 || num(o["grand_total"]) != 100 || free != "AD-1002" {
+		"items": cart(s.product("Bisleri Water"), 5)})
+	if o := s.order(free); flNum(o["delivery_fee"]) != 0 || flNum(o["grand_total"]) != 100 || free != "AD-1002" {
 		t.Errorf("₹100 of items delivers free: %v %v %v", free, o["delivery_fee"], o["grand_total"])
 	}
 }
 
 func TestAPickupOrderIsPlaced(t *testing.T) {
-	s := newShop(t)
-	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "upi", "items": items(s.product("Sprite"), 3)})
+	s := newOrderWorld(t)
+	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "upi", "items": cart(s.product("Sprite"), 3)})
 	o := s.order(code)
-	if num(o["delivery_fee"]) != 0 || num(o["grand_total"]) != 120 || o["payment_status"] != "upi_pending" ||
-		num(o["promise_min"]) != 10 || num(o["promise_max"]) != 15 {
+	if flNum(o["delivery_fee"]) != 0 || flNum(o["grand_total"]) != 120 || o["payment_status"] != "upi_pending" ||
+		flNum(o["promise_min"]) != 10 || flNum(o["promise_max"]) != 15 {
 		t.Errorf("UPI pickup: no fee, ₹120, UPI pending, 10–15 minutes: %v", o)
 	}
 	if o["address_text"] != "" || o["address"] != nil {
 		t.Errorf("a pickup has no address, and its copy is empty: %q %v", o["address_text"], o["address"])
 	}
 	extra := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "cancelled_by": "system",
-		"promise_min": 1, "order_code": "X-1", "status": "delivered", "items": items(s.product("Sprite"), 1)})
-	if o := s.order(extra); o["cancelled_by"] != "" || num(o["promise_min"]) != 10 || o["status"] != "pending" {
+		"promise_min": 1, "order_code": "X-1", "status": "delivered", "items": cart(s.product("Sprite"), 1)})
+	if o := s.order(extra); o["cancelled_by"] != "" || flNum(o["promise_min"]) != 10 || o["status"] != "pending" {
 		t.Errorf("a checkout takes no field a flow or the engine sets: %v %v %v", o["cancelled_by"], o["promise_min"], o["status"])
 	}
 }
 
 func TestACheckoutIsRefusedInTheGoCodesWords(t *testing.T) {
-	s := newShop(t)
+	s := newOrderWorld(t)
 	_, err := s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod",
-		"items": items(s.product("Red Bull"), 200, s.product("Amul Kool Kesar"), 1)})
+		"items": cart(s.product("Red Bull"), 200, s.product("Amul Kool Kesar"), 1)})
 	var r *Refusal
 	if !errors.As(err, &r) || r.Status != 409 || (r.Message != "Sorry, only 8 of Red Bull left; Amul Kool Kesar is out of stock. Please update your cart." &&
 		r.Message != "Sorry, Amul Kool Kesar is out of stock; only 8 of Red Bull left. Please update your cart.") {
@@ -296,40 +298,40 @@ func TestACheckoutIsRefusedInTheGoCodesWords(t *testing.T) {
 	if s.stock("Red Bull") != 8 {
 		t.Errorf("a refused checkout takes no stock: %d", s.stock("Red Bull"))
 	}
-	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Parle-G"), 1)})
-	refused(t, "another shop's product", err, 409, "An item in your cart is no longer available. Please check your cart.")
-	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items("no-such-product", 1)})
-	refused(t, "a product that is not there", err, 409, "An item in your cart is no longer available. Please check your cart.")
-	_, err = s.place(s.cust, Record{"shop": "gupta-kirana", "fulfilment": "pickup", "payment_method": "upi", "items": items(s.product("Parle-G"), 1)})
-	refused(t, "UPI where the shop has no UPI ID", err, 409, "This shop does not take UPI yet. Choose Cash on Delivery.")
-	_, err = s.place(s.cust, Record{"fulfilment": "delivery", "payment_method": "cod", "items": items(s.product("Sprite"), 1)})
-	refused(t, "delivery with no address", err, 409, "Choose a delivery address.")
-	_, err = s.place(s.cust2, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "cod", "items": items(s.product("Sprite"), 1)})
-	refused(t, "someone else's address", err, 400, "Choose one of your saved addresses.")
+	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Parle-G"), 1)})
+	flRefused(t, "another shop's product", err, 409, "An item in your cart is no longer available. Please check your cart.")
+	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart("no-such-product", 1)})
+	flRefused(t, "a product that is not there", err, 409, "An item in your cart is no longer available. Please check your cart.")
+	_, err = s.place(s.cust, Record{"shop": "gupta-kirana", "fulfilment": "pickup", "payment_method": "upi", "items": cart(s.product("Parle-G"), 1)})
+	flRefused(t, "UPI where the shop has no UPI ID", err, 409, "This shop does not take UPI yet. Choose Cash on Delivery.")
+	_, err = s.place(s.cust, Record{"fulfilment": "delivery", "payment_method": "cod", "items": cart(s.product("Sprite"), 1)})
+	flRefused(t, "delivery with no address", err, 409, "Choose a delivery address.")
+	_, err = s.place(s.cust2, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "cod", "items": cart(s.product("Sprite"), 1)})
+	flRefused(t, "someone else's address", err, 400, "Choose one of your saved addresses.")
 	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod"})
-	refused(t, "an empty cart", err, 409, "Your cart is empty.")
-	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Sprite"), 0)})
-	refused(t, "a line of none", err, 400, "Your cart has an item that is not valid.")
-	_, err = s.place(s.anon, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Sprite"), 1)})
-	refused(t, "nobody signed in", err, 403, "Sign in to place an order.")
+	flRefused(t, "an empty cart", err, 409, "Your cart is empty.")
+	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Sprite"), 0)})
+	flRefused(t, "a line of none", err, 400, "Your cart has an item that is not valid.")
+	_, err = s.place(s.anon, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Sprite"), 1)})
+	flRefused(t, "nobody signed in", err, 403, "Sign in to place an order.")
 
 	s.ok(s.e.Update(s.ctx, s.owner, "shops", s.gupta, Record{"is_open": false}))
-	_, err = s.place(s.cust, Record{"shop": "gupta-kirana", "fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Parle-G"), 1)})
-	refused(t, "a closed shop", err, 409, "Gupta Kirana is closed right now. Orders open again at 00:00.")
+	_, err = s.place(s.cust, Record{"shop": "gupta-kirana", "fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Parle-G"), 1)})
+	flRefused(t, "a closed shop", err, 409, "Gupta Kirana is closed right now. Orders open again at 00:00.")
 	s.ok(s.e.Update(s.ctx, s.owner, "shops", s.tanya, Record{"pickup_available": false}))
-	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Sprite"), 1)})
-	refused(t, "a shop with no pickup", err, 409, "This shop does not offer pickup.")
+	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Sprite"), 1)})
+	flRefused(t, "a shop with no pickup", err, 409, "This shop does not offer pickup.")
 	if s.rows("orders", "shop", s.tanya) != nil {
 		t.Errorf("no order was placed")
 	}
 }
 
 func TestACustomerCancelsOnlyWhilePending(t *testing.T) {
-	s := newShop(t)
+	s := newOrderWorld(t)
 	code := s.placed(s.cust, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "cod",
-		"items": items(s.product("Thums Up"), 2)})
+		"items": cart(s.product("Thums Up"), 2)})
 	_, err := s.step(s.cust2, code, "status", "cancel", nil)
-	refused(t, "another customer's cancel", err, 404, "")
+	flRefused(t, "another customer's cancel", err, 404, "")
 	d := s.stepped(s.cust, strings.ToLower(code), "status", "cancel", nil)
 	if d["status"] != "cancelled" || d["cancelled_by"] != "customer" || d["cancel_reason"] != "Cancelled by customer" {
 		t.Errorf("the customer cancels a pending order: %v", d)
@@ -344,21 +346,21 @@ func TestACustomerCancelsOnlyWhilePending(t *testing.T) {
 		t.Errorf("a COD order cancelled is owed nothing: %v", o["payment_status"])
 	}
 	_, err = s.step(s.cust, code, "status", "cancel", nil)
-	refused(t, "a cancelled order cancelled again", err, 409, "This order can no longer be cancelled. Please call the shop.")
+	flRefused(t, "a cancelled order cancelled again", err, 409, "This order can no longer be cancelled. Please call the shop.")
 
-	cod := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Limca"), 1)})
+	cod := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Limca"), 1)})
 	s.stepped(s.keeper, cod, "status", "confirm", nil)
 	_, err = s.step(s.cust, cod, "status", "cancel", nil)
-	refused(t, "a confirmed COD order", err, 409, "This order can no longer be cancelled. Please call the shop.")
+	flRefused(t, "a confirmed COD order", err, 409, "This order can no longer be cancelled. Please call the shop.")
 	_, err = s.step(s.cust, cod, "status", "confirm", nil)
-	refused(t, "a customer cannot confirm", err, 403, "")
+	flRefused(t, "a customer cannot confirm", err, 403, "")
 }
 
 func TestUPIClaimedConfirmedCancelledAndRefunded(t *testing.T) {
-	s := newShop(t)
-	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "upi", "items": items(s.product("Sprite"), 3)})
+	s := newOrderWorld(t)
+	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "upi", "items": cart(s.product("Sprite"), 3)})
 	_, err := s.step(s.cust, code, "payment_status", "claim", Record{"utr": "ab"})
-	refused(t, "a UTR too short", err, 400, "The UTR is 6 to 30 letters and digits. Leave it empty if you do not have it.")
+	flRefused(t, "a UTR too short", err, 400, "The UTR is 6 to 30 letters and digits. Leave it empty if you do not have it.")
 	d := s.stepped(s.cust, code, "payment_status", "claim", Record{"utr": "abc 123456"})
 	if d["payment_status"] != "upi_claimed" || d["upi_reference"] != "ABC123456" {
 		t.Errorf("'Maine pay kar diya' with a UTR: %v %v", d["payment_status"], d["upi_reference"])
@@ -367,9 +369,9 @@ func TestUPIClaimedConfirmedCancelledAndRefunded(t *testing.T) {
 	if d["payment_status"] != "upi_claimed" || d["upi_reference"] != "" {
 		t.Errorf("…and again, with none: %v %v", d["payment_status"], d["upi_reference"])
 	}
-	id := asString(s.order(code)["id"])
+	id := flString(s.order(code)["id"])
 	_, err = s.step(s.keeper2, id, "status", "confirm", nil)
-	refused(t, "another shop's shopkeeper confirms", err, 404, "")
+	flRefused(t, "another shop's shopkeeper confirms", err, 404, "")
 	if d := s.stepped(s.keeper, id, "status", "confirm", nil); d["status"] != "confirmed" {
 		t.Errorf("the shopkeeper confirms: %v", d["status"])
 	}
@@ -381,14 +383,14 @@ func TestUPIClaimedConfirmedCancelledAndRefunded(t *testing.T) {
 		t.Errorf("the shopkeeper marks it refunded: %v", d["payment_status"])
 	}
 	_, err = s.step(s.keeper, id, "payment_status", "refunded", nil)
-	refused(t, "refunded once", err, 409, "No refund is due on this order.")
+	flRefused(t, "refunded once", err, 409, "No refund is due on this order.")
 	_, err = s.step(s.cust, code, "payment_status", "claim", nil)
-	refused(t, "no payment note on a cancelled order", err, 409, "This order cannot take a payment note now.")
+	flRefused(t, "no payment note on a cancelled order", err, 409, "This order cannot take a payment note now.")
 }
 
 func TestAPaidOrderCancelledTurnsToRefundDue(t *testing.T) {
-	s := newShop(t)
-	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "upi", "items": items(s.product("Frooti"), 2)})
+	s := newOrderWorld(t)
+	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "upi", "items": cart(s.product("Frooti"), 2)})
 	d := s.stepped(s.keeper, code, "payment_status", "mark_paid", nil)
 	if d["payment_status"] != "paid" {
 		t.Fatalf("marked paid: %v", d["payment_status"])
@@ -397,16 +399,16 @@ func TestAPaidOrderCancelledTurnsToRefundDue(t *testing.T) {
 	if d["status"] != "cancelled" || d["payment_status"] != "refund_due" || d["cancelled_by"] != "shop" {
 		t.Errorf("a paid order cancelled is a refund due: %v %v %v", d["status"], d["payment_status"], d["cancelled_by"])
 	}
-	cod := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Frooti"), 1)})
+	cod := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Frooti"), 1)})
 	_, err := s.step(s.keeper, cod, "payment_status", "mark_paid", nil)
-	refused(t, "a COD order has no UPI payment to mark", err, 409, "This order has no UPI payment to mark.")
+	flRefused(t, "a COD order has no UPI payment to mark", err, 409, "This order has no UPI payment to mark.")
 }
 
 func TestAShopkeeperWhoIsAlsoACustomerCancelsAsTheShop(t *testing.T) {
-	s := newShop(t)
-	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Frooti"), 2)})
+	s := newOrderWorld(t)
+	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Frooti"), 2)})
 	_, err := s.step(s.keeper, code, "status", "cancel", Record{"reason": "  "})
-	refused(t, "the shop must say why it cancels", err, 400, "Write a reason for cancelling.")
+	flRefused(t, "the shop must say why it cancels", err, 400, "Write a reason for cancelling.")
 	d := s.stepped(s.keeper, code, "status", "cancel", Record{"reason": "Frooti khatam"})
 	if d["cancelled_by"] != "shop" || d["cancel_reason"] != "Frooti khatam" {
 		t.Errorf("the shop cancels with a reason: %v %v", d["cancelled_by"], d["cancel_reason"])
@@ -418,7 +420,7 @@ func TestAShopkeeperWhoIsAlsoACustomerCancelsAsTheShop(t *testing.T) {
 	// Tanya's keeper orders at Tanya's as a customer: their own order, seen
 	// first as the customer, is cancelled on the customer's terms.
 	own := s.placed(s.keeper, Record{"customer_name": "Tanya Keeper", "customer_phone": "9876543210",
-		"fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Limca"), 1)})
+		"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Limca"), 1)})
 	d = s.stepped(s.keeper, own, "status", "cancel", nil)
 	if d["cancelled_by"] != "customer" {
 		t.Errorf("their own order, as its customer: %v", d["cancelled_by"])
@@ -426,27 +428,27 @@ func TestAShopkeeperWhoIsAlsoACustomerCancelsAsTheShop(t *testing.T) {
 }
 
 func TestTheSellersSteps(t *testing.T) {
-	s := newShop(t)
+	s := newOrderWorld(t)
 	code := s.placed(s.cust, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "cod",
-		"items": items(s.product("Bisleri Water"), 5)})
-	id := asString(s.order(code)["id"])
+		"items": cart(s.product("Bisleri Water"), 5)})
+	id := flString(s.order(code)["id"])
 	s.stepped(s.keeper, id, "status", "confirm", nil)
 	s.stepped(s.keeper, id, "status", "pack", nil)
 	_, err := s.step(s.keeper, id, "status", "ready", nil)
-	refused(t, "a delivery order is not Ready for Pickup", err, 409, "This order cannot move to that status now.")
+	flRefused(t, "a delivery order is not Ready for Pickup", err, 409, "This order cannot move to that status now.")
 	_, err = s.step(s.cust, code, "status", "cancel", nil)
-	refused(t, "a packed order, by the customer", err, 409, "This order can no longer be cancelled. Please call the shop.")
+	flRefused(t, "a packed order, by the customer", err, 409, "This order can no longer be cancelled. Please call the shop.")
 	s.stepped(s.owner, id, "status", "dispatch", nil)
 	s.stepped(s.keeper, id, "status", "deliver", nil)
 	if ev := s.events(code); strings.Join(ev, ",") != "pending,confirmed,packed,out_for_delivery,delivered" {
 		t.Errorf("history: %v", ev)
 	}
 	_, err = s.step(s.keeper, id, "status", "cancel", Record{"reason": "late"})
-	refused(t, "a delivered order, by the shop", err, 409, "This order cannot move to that status now.")
+	flRefused(t, "a delivered order, by the shop", err, 409, "This order cannot move to that status now.")
 	_, err = s.step(s.keeper, id, "status", "nope", nil)
-	refused(t, "a step the flow does not have", err, 404, "There is no nope.")
+	flRefused(t, "a step the flow does not have", err, 404, "There is no nope.")
 	_, err = s.step(s.keeper, id, "payment_status", "refund_due", nil)
-	refused(t, "the system's own step", err, 403, "")
+	flRefused(t, "the system's own step", err, 403, "")
 
 	d, err := s.e.Action(s.ctx, s.keeper, "orders", id, "bill_sent", nil)
 	if err != nil {
@@ -456,38 +458,38 @@ func TestTheSellersSteps(t *testing.T) {
 		t.Errorf("bill sent on WhatsApp is recorded: %v", d["whatsapp_bill_sent_at"])
 	}
 	_, err = s.e.Action(s.ctx, s.cust, "orders", code, "bill_sent", nil)
-	refused(t, "a customer sends no bill", err, 403, "")
+	flRefused(t, "a customer sends no bill", err, 403, "")
 	_, err = s.e.Action(s.ctx, s.keeper2, "orders", id, "bill_sent", nil)
-	refused(t, "another shop's keeper", err, 404, "")
+	flRefused(t, "another shop's keeper", err, 404, "")
 }
 
 func TestStockMovedByAStep(t *testing.T) {
-	s := newShop(t)
+	s := newOrderWorld(t)
 	rb := s.product("Red Bull")
 	d, err := s.e.Action(s.ctx, s.keeper, "products", rb, "adjust_stock", Record{"delta": -100})
-	if err != nil || num(d["stock_count"]) != 0 {
+	if err != nil || flNum(d["stock_count"]) != 0 {
 		t.Errorf("stock moved by a step never goes below 0: %v %v", d["stock_count"], err)
 	}
-	if d, err := s.e.Action(s.ctx, s.keeper, "products", rb, "adjust_stock", Record{"delta": 8}); err != nil || num(d["stock_count"]) != 8 {
+	if d, err := s.e.Action(s.ctx, s.keeper, "products", rb, "adjust_stock", Record{"delta": 8}); err != nil || flNum(d["stock_count"]) != 8 {
 		t.Errorf("and up: %v %v", d["stock_count"], err)
 	}
 	_, err = s.e.Action(s.ctx, s.keeper2, "products", rb, "adjust_stock", Record{"delta": 5})
-	refused(t, "another shop's shopkeeper cannot move its stock", err, 404, "")
+	flRefused(t, "another shop's shopkeeper cannot move its stock", err, 404, "")
 	_, err = s.e.Action(s.ctx, s.keeper, "products", rb, "adjust_stock", Record{"delta": 200000})
-	refused(t, "a step too large", err, 400, "")
+	flRefused(t, "a step too large", err, 400, "")
 	_, err = s.e.Action(s.ctx, s.keeper, "products", rb, "nope", nil)
-	refused(t, "an action the collection does not have", err, 404, "There is no nope.")
+	flRefused(t, "an action the collection does not have", err, 404, "There is no nope.")
 	if s.stock("Red Bull") != 8 {
 		t.Errorf("Red Bull: %d", s.stock("Red Bull"))
 	}
 }
 
 func TestTheUPIExpiryAfterThirtyMinutes(t *testing.T) {
-	s := newShop(t)
-	upi := s.placed(s.cust, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "upi", "items": items(s.product("Maaza Mango"), 1)})
-	claimed := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "upi", "items": items(s.product("Sprite"), 1)})
+	s := newOrderWorld(t)
+	upi := s.placed(s.cust, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "upi", "items": cart(s.product("Maaza Mango"), 1)})
+	claimed := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "upi", "items": cart(s.product("Sprite"), 1)})
 	s.stepped(s.cust, claimed, "payment_status", "claim", nil)
-	s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items(s.product("Frooti"), 2)})
+	s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Frooti"), 2)})
 	if s.stock("Maaza Mango") != 29 {
 		t.Errorf("Maaza 30 → 29 while the UPI order is unpaid: %d", s.stock("Maaza Mango"))
 	}

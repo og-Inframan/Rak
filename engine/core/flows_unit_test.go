@@ -12,7 +12,7 @@ import (
 
 // What flows, checkout and timers work out without running an expression.
 
-func sidhpura(t *testing.T) *spec.App {
+func flowsApp(t *testing.T) *spec.App {
 	t.Helper()
 	app, err := spec.Load("../testdata/sidhpura.app.yaml")
 	if err != nil {
@@ -31,7 +31,7 @@ func transitionNamed(t *testing.T, app *spec.App, coll, flow, name string) *spec
 	if fl == nil {
 		t.Fatalf("no flow %s.%s", coll, flow)
 	}
-	tr := transitionOf(fl, name)
+	tr := flTransition(fl, name)
 	if tr == nil {
 		t.Fatalf("no transition %s.%s.%s", coll, flow, name)
 	}
@@ -39,8 +39,8 @@ func transitionNamed(t *testing.T, app *spec.App, coll, flow, name string) *spec
 }
 
 func TestTheTermsOfACancelAreInFileOrder(t *testing.T) {
-	app := sidhpura(t)
-	ts := termsOf(transitionNamed(t, app, "orders", "status", "cancel"))
+	app := flowsApp(t)
+	ts := stepTermsOf(transitionNamed(t, app, "orders", "status", "cancel"))
 	if len(ts) != 3 {
 		t.Fatalf("terms: %d, want 3", len(ts))
 	}
@@ -58,23 +58,23 @@ func TestTheTermsOfACancelAreInFileOrder(t *testing.T) {
 	}
 
 	keeper := Me{Roles: []string{"shopkeeper", "customer", "anyone"}}
-	if got := rolesFor(ts, keeper); len(got) != 2 || got[0] != "customer" || got[1] != "shopkeeper" {
+	if got := stepRoles(ts, keeper); len(got) != 2 || got[0] != "customer" || got[1] != "shopkeeper" {
 		t.Errorf("a shopkeeper who is also a customer: %v, want the file's order [customer shopkeeper]", got)
 	}
-	if got := rolesFor(ts, Me{Roles: []string{"anyone"}}); len(got) != 0 {
+	if got := stepRoles(ts, Me{Roles: []string{"anyone"}}); len(got) != 0 {
 		t.Errorf("nobody signed in: %v", got)
 	}
-	if got := rolesFor(ts, System); len(got) != 0 {
+	if got := stepRoles(ts, System); len(got) != 0 {
 		t.Errorf("the system is never a person's role: %v", got)
 	}
-	if tm := termsFor(ts, "shopkeeper"); tm != ts[1] {
+	if tm := stepTermsFor(ts, "shopkeeper"); tm != ts[1] {
 		t.Errorf("a shopkeeper's terms are the shop's")
 	}
 }
 
 func TestATransitionByAListHasOneTerms(t *testing.T) {
-	app := sidhpura(t)
-	ts := termsOf(transitionNamed(t, app, "orders", "payment_status", "claim"))
+	app := flowsApp(t)
+	ts := stepTermsOf(transitionNamed(t, app, "orders", "payment_status", "claim"))
 	if len(ts) != 1 || len(ts[0].Roles) != 1 || ts[0].Roles[0] != "customer" {
 		t.Fatalf("claim's terms: %+v", ts)
 	}
@@ -89,22 +89,22 @@ func TestDurations(t *testing.T) {
 		"30m": 30 * time.Minute, "2h": 2 * time.Hour, "1d": 24 * time.Hour,
 		"1d12h": 36 * time.Hour, "90s": 90 * time.Second, "1h30m": 90 * time.Minute,
 	} {
-		got, err := parseAfter(s)
+		got, err := flParseAfter(s)
 		if err != nil || got != want {
 			t.Errorf("parseAfter(%q) = %v, %v; want %v", s, got, err, want)
 		}
 	}
 	for _, s := range []string{"", "soon", "0m", "-5m", "xd"} {
-		if _, err := parseAfter(s); err == nil {
+		if _, err := flParseAfter(s); err == nil {
 			t.Errorf("parseAfter(%q) is not refused", s)
 		}
 	}
 }
 
 func TestTheUPITimerIsDueAfterThirtyMinutes(t *testing.T) {
-	app := sidhpura(t)
+	app := flowsApp(t)
 	e := &Engine{App: app}
-	ts, err := e.timers()
+	ts, err := e.flowTimers()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestTheUPITimerIsDueAfterThirtyMinutes(t *testing.T) {
 }
 
 func TestWhatACheckoutMaySend(t *testing.T) {
-	app := sidhpura(t)
+	app := flowsApp(t)
 	c := app.Collection("orders")
 	got := checkoutSent(app, c, c.Checkout)
 	var names []string
@@ -161,10 +161,10 @@ func TestWhatACheckoutMaySend(t *testing.T) {
 }
 
 func TestTheLinesCollection(t *testing.T) {
-	app := sidhpura(t)
+	app := flowsApp(t)
 	e := &Engine{App: app}
 	c := app.Collection("orders")
-	lf, err := e.lineFieldsOf(c, c.Checkout)
+	lf, err := e.checkoutLinesOf(c, c.Checkout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestTheLinesCollection(t *testing.T) {
 }
 
 func TestACartIsReadAsSent(t *testing.T) {
-	lf := &lineFields{ref: "product", qty: "quantity"}
+	lf := &checkoutLines{ref: "product", qty: "quantity"}
 	lines := spec.Lines{Invalid: ""}
 	got, err := parseCart(Record{"items": []any{
 		map[string]any{"product": "p1", "qty": float64(2)},
@@ -186,7 +186,7 @@ func TestACartIsReadAsSent(t *testing.T) {
 	if got, err := parseCart(Record{}, lf, lines); err != nil || len(got) != 0 {
 		t.Errorf("no items is an empty cart: %+v %v", got, err)
 	}
-	for name, items := range map[string]any{
+	for name, cart := range map[string]any{
 		"no product":    []any{map[string]any{"qty": 1}},
 		"no quantity":   []any{map[string]any{"product": "p1"}},
 		"zero":          []any{map[string]any{"product": "p1", "qty": 0}},
@@ -196,9 +196,9 @@ func TestACartIsReadAsSent(t *testing.T) {
 		"not a line":    []any{"p1"},
 		"blank product": []any{map[string]any{"product": "  ", "qty": 1}},
 	} {
-		_, err := parseCart(Record{"items": items}, lf, lines)
+		_, err := parseCart(Record{"items": cart}, lf, lines)
 		r, ok := err.(*Refusal)
-		if !ok || r.Status != 400 || r.Message != msgBadLine || r.Field != "items" {
+		if !ok || r.Status != 400 || r.Message != flMsgBadLine || r.Field != "items" {
 			t.Errorf("%s: %v, want the invalid line's 400", name, err)
 		}
 	}
@@ -209,24 +209,24 @@ func TestACartIsReadAsSent(t *testing.T) {
 }
 
 func TestACopyOfAnEmptyRefIsEmpty(t *testing.T) {
-	app := sidhpura(t)
+	app := flowsApp(t)
 	c := app.Collection("orders")
 	src := c.Field("address_text").Snapshot
-	if !emptyRefIn(c, store.Row{"address": nil}, src) {
+	if !flEmptyRefIn(c, store.Row{"address": nil}, src) {
 		t.Errorf("a pickup order's address is empty: its copy is empty")
 	}
-	if emptyRefIn(c, store.Row{"address": "a1"}, src) {
+	if flEmptyRefIn(c, store.Row{"address": "a1"}, src) {
 		t.Errorf("a delivery order's address is not empty")
 	}
-	if emptyRefIn(c, store.Row{"address": nil, "shop": nil}, "note + 'x'") {
+	if flEmptyRefIn(c, store.Row{"address": nil, "shop": nil}, "note + 'x'") {
 		t.Errorf("an expression that reads no empty ref")
 	}
 }
 
 func TestEmptyValues(t *testing.T) {
-	app := sidhpura(t)
+	app := flowsApp(t)
 	c := app.Collection("orders")
-	row := fillEmpty(store.Row{"note": "hi"}, c.Fields)
+	row := flFill(store.Row{"note": "hi"}, c.Fields)
 	for f, want := range map[string]any{
 		"note": "hi", "upi_reference": "", "cancelled_by": "", "promise_min": int64(0),
 		"whatsapp_bill_sent_at": nil, "address": nil,
@@ -235,13 +235,13 @@ func TestEmptyValues(t *testing.T) {
 			t.Errorf("%s: %#v, want %#v", f, row[f], want)
 		}
 	}
-	if money(80.004) != 80 || money(0.1+0.2) != 0.3 {
+	if flMoney(80.004) != 80 || flMoney(0.1+0.2) != 0.3 {
 		t.Errorf("money is rounded to paise")
 	}
-	if v := stored(c.Field("whatsapp_bill_sent_at"), map[string]any{"at": time.Unix(0, 0)}); v != time.Unix(0, 0).UTC() {
+	if v := flStored(c.Field("whatsapp_bill_sent_at"), map[string]any{"at": time.Unix(0, 0)}); v != time.Unix(0, 0).UTC() {
 		t.Errorf("`now` stored in a timestamp: %v", v)
 	}
-	if v := stored(app.Collection("orders").Field("promise_min"), float64(10)); v != int64(10) {
+	if v := flStored(app.Collection("orders").Field("promise_min"), float64(10)); v != int64(10) {
 		t.Errorf("an int stored: %#v", v)
 	}
 }

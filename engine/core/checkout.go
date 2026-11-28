@@ -37,9 +37,9 @@ import (
 //  6. the order, its lines and each flow's first history row written, and
 //     `answer`'s fields answered.
 
-// lineFields are a checkout's lines collection and the fields it is read
+// checkoutLines are a checkout's lines collection and the fields it is read
 // by.
-type lineFields struct {
+type checkoutLines struct {
 	into    *spec.Collection // the lines' collection (order_items)
 	product *spec.Collection // the products' collection
 	parent  string           // the line's ref to the order
@@ -48,10 +48,10 @@ type lineFields struct {
 	stock   string           // the product field the stock is kept in, "" for none
 }
 
-// lineFieldsOf reads c's checkout's lines collection: a ref to c, one to
+// checkoutLinesOf reads c's checkout's lines collection: a ref to c, one to
 // the product and an int `quantity` (or `qty`).
-func (e *Engine) lineFieldsOf(c *spec.Collection, co *spec.Checkout) (*lineFields, error) {
-	lf := &lineFields{into: e.App.Collection(co.Lines.Into), product: e.App.Collection(co.Lines.Product)}
+func (e *Engine) checkoutLinesOf(c *spec.Collection, co *spec.Checkout) (*checkoutLines, error) {
+	lf := &checkoutLines{into: e.App.Collection(co.Lines.Into), product: e.App.Collection(co.Lines.Product)}
 	if lf.into == nil {
 		return nil, fmt.Errorf("core: the checkout of %s puts its lines into %q, which is not a collection", c.Name, co.Lines.Into)
 	}
@@ -93,8 +93,8 @@ type cartItem struct {
 
 // parseCart is the cart's lines (in["items"]), each with a product and a
 // whole quantity above 0, else the `invalid` sentence.
-func parseCart(in Record, lf *lineFields, lines spec.Lines) ([]cartItem, error) {
-	bad := invalid("items", firstOf(lines.Invalid, msgBadLine))
+func parseCart(in Record, lf *checkoutLines, lines spec.Lines) ([]cartItem, error) {
+	bad := flInvalid("items", flFirst(lines.Invalid, flMsgBadLine))
 	var raw []any
 	switch x := in["items"].(type) {
 	case nil:
@@ -113,9 +113,9 @@ func parseCart(in Record, lf *lineFields, lines spec.Lines) ([]cartItem, error) 
 		if !ok {
 			return nil, bad
 		}
-		p := firstPresent(m, lf.ref, "product")
-		q, ok := asInt(firstPresent(m, "qty", "quantity", lf.qty))
-		if s := strings.TrimSpace(asString(p)); s == "" || !ok || q <= 0 {
+		p := flPresent(m, lf.ref, "product")
+		q, ok := flInt(flPresent(m, "qty", "quantity", lf.qty))
+		if s := strings.TrimSpace(flString(p)); s == "" || !ok || q <= 0 {
 			return nil, bad
 		} else {
 			out = append(out, cartItem{product: s, qty: q})
@@ -124,7 +124,7 @@ func parseCart(in Record, lf *lineFields, lines spec.Lines) ([]cartItem, error) 
 	return out, nil
 }
 
-func firstPresent(m map[string]any, keys ...string) any {
+func flPresent(m map[string]any, keys ...string) any {
 	for _, k := range keys {
 		if v, ok := m[k]; ok && v != nil {
 			return v
@@ -145,7 +145,7 @@ type cartLine struct {
 // scope is the line as an expression reads it (`lines`, `items`, and a
 // short line's sentence): the product as the line refers to it, the
 // quantity, the snapshot fields and the stock left.
-func (l *cartLine) scope(lf *lineFields, snapshot []string) map[string]any {
+func (l *cartLine) scope(lf *checkoutLines, snapshot []string) map[string]any {
 	m := map[string]any{"product": l.ref, "qty": l.qty, "quantity": l.qty, "qty_left": l.left}
 	m[lf.qty] = l.qty
 	for _, f := range snapshot {
@@ -157,13 +157,13 @@ func (l *cartLine) scope(lf *lineFields, snapshot []string) map[string]any {
 // Checkout makes a row of coll from the cart and the fields in sends, as
 // me, and answers its id and the checkout's `answer` fields.
 func (e *Engine) Checkout(ctx context.Context, me Me, coll string, in Record) (Record, error) {
-	c, err := e.collection(coll)
+	c, err := e.flColl(coll)
 	if err != nil {
 		return nil, err
 	}
 	co := c.Checkout
 	if co == nil {
-		return nil, noSuch("checkout of " + coll)
+		return nil, flNoSuch("checkout of " + coll)
 	}
 	role := ""
 	for _, r := range co.By {
@@ -174,14 +174,14 @@ func (e *Engine) Checkout(ctx context.Context, me Me, coll string, in Record) (R
 	}
 	if role == "" {
 		if me.User.ID == "" {
-			return nil, forbidden(msgSignInToBuy)
+			return nil, flForbidden(flMsgSignIn)
 		}
-		return nil, forbidden(msgNotAllowed)
+		return nil, flForbidden(flMsgNotAllowed)
 	}
 	if in == nil {
 		in = Record{}
 	}
-	lf, err := e.lineFieldsOf(c, co)
+	lf, err := e.checkoutLinesOf(c, co)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (e *Engine) Checkout(ctx context.Context, me Me, coll string, in Record) (R
 	var out Record
 	err = e.DB.Tx(ctx, func(tx store.Tx) error {
 		var err error
-		out, err = e.checkout(ctx, tx, me, role, c, co, lf, cart, in)
+		out, err = e.checkoutIn(ctx, tx, me, role, c, co, lf, cart, in)
 		return err
 	})
 	if err != nil {
@@ -201,9 +201,9 @@ func (e *Engine) Checkout(ctx context.Context, me Me, coll string, in Record) (R
 	return out, nil
 }
 
-// checkout is Checkout inside its transaction.
-func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, c *spec.Collection, co *spec.Checkout, lf *lineFields, cart []cartItem, in Record) (Record, error) {
-	at := e.now()
+// checkoutIn is Checkout inside its transaction.
+func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string, c *spec.Collection, co *spec.Checkout, lf *checkoutLines, cart []cartItem, in Record) (Record, error) {
+	at := e.flNow()
 	order, err := e.orderValues(ctx, tx, me, c, co, in)
 	if err != nil {
 		return nil, err
@@ -217,7 +217,7 @@ func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, 
 		lineScopes[i] = l.scope(lf, co.Lines.Snapshot)
 	}
 	over := map[string]any{"lines": lineScopes, "items": lineScopes}
-	scope := func() expr.Scope { return layer(over, e.Scope(ctx, tx, me, c, order, in)) }
+	scope := func() expr.Scope { return flLayer(over, e.Scope(ctx, tx, me, c, order, in)) }
 
 	for _, r := range co.Require {
 		ok, err := e.Expr.Bool(r.Check, scope())
@@ -232,7 +232,7 @@ func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, 
 		if msg, err := e.shortStock(co.Stock, lines, lineScopes, scope()); err != nil {
 			return nil, err
 		} else if msg != "" {
-			return nil, conflict(msg)
+			return nil, flConflict(msg)
 		}
 	}
 	for _, t := range co.Totals {
@@ -240,19 +240,19 @@ func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, 
 		if err != nil {
 			return nil, fmt.Errorf("core: the total %s: %w", t.Name, err)
 		}
-		f, ok := asFloat(v)
+		f, ok := flFloat(v)
 		if !ok {
 			return nil, fmt.Errorf("core: the total %s is %v, not a number", t.Name, v)
 		}
-		over[t.Name] = money(f) // the totals after it read it
-		order[t.Name] = money(f)
+		over[t.Name] = flMoney(f) // the totals after it read it
+		order[t.Name] = flMoney(f)
 	}
 	if len(co.Set) > 0 {
 		vals, err := e.Assign(ctx, tx, me, c, co.Set, scope())
 		if err != nil {
 			return nil, err
 		}
-		for k, v := range storedRow(c, vals) {
+		for k, v := range flStoredRow(c, vals) {
 			order[k] = v
 		}
 	}
@@ -261,15 +261,15 @@ func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, 
 		case f.Snapshot != "":
 			v, err := e.Expr.Value(f.Snapshot, scope())
 			if err != nil {
-				if !emptyRefIn(c, order, f.Snapshot) {
+				if !flEmptyRefIn(c, order, f.Snapshot) {
 					return nil, fmt.Errorf("core: the copy into %s: %w", f.Name, err)
 				}
 				v = nil // a copy of an empty ref is empty
 			}
 			if v == nil {
-				v = emptyOf(f)
+				v = flEmptyOf(f)
 			}
-			order[f.Name] = stored(f, v)
+			order[f.Name] = flStored(f, v)
 		case f.Type == spec.TypeSequence:
 			start := f.Start
 			if start == 0 {
@@ -281,7 +281,7 @@ func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, 
 			}
 			order[f.Name] = f.Prefix + strconv.FormatInt(n, 10)
 		case f.Type == spec.TypeRandomDigits:
-			order[f.Name] = randomDigits(f.Length)
+			order[f.Name] = flDigits(f.Length)
 		}
 	}
 	for _, fl := range c.Flows {
@@ -291,7 +291,7 @@ func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, 
 				return nil, fmt.Errorf("core: the first state of %s: %w", fl.Name, err)
 			}
 		}
-		order[fl.Name] = asString(v)
+		order[fl.Name] = flString(v)
 		order[fl.Name+"_since"] = at
 	}
 
@@ -299,13 +299,13 @@ func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, 
 	if err != nil {
 		return nil, err
 	}
-	parent := refValueOf(c, saved)
+	parent := flRefValue(c, saved)
 	for _, l := range lines {
 		r := store.Row{lf.parent: parent, lf.ref: l.ref, lf.qty: l.qty}
 		for _, f := range co.Lines.Snapshot {
 			r[f] = l.p[f]
 		}
-		if _, err := tx.Insert(ctx, lf.into.Name, fillEmpty(r, lf.into.Fields)); err != nil {
+		if _, err := tx.Insert(ctx, lf.into.Name, flFill(r, lf.into.Fields)); err != nil {
 			return nil, err
 		}
 		if lf.stock != "" {
@@ -318,7 +318,7 @@ func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, 
 		if fl.History == "" {
 			continue
 		}
-		if err := e.writeHistory(ctx, tx, c, saved, fl, asString(saved[fl.Name]), me, role, at); err != nil {
+		if err := e.writeHistory(ctx, tx, c, saved, fl, flString(saved[fl.Name]), me, role, at); err != nil {
 			return nil, err
 		}
 	}
@@ -333,13 +333,13 @@ func (e *Engine) checkout(ctx context.Context, tx store.Tx, me Me, role string, 
 // {…} pieces filled.
 func (e *Engine) refusedBy(msg string, scope expr.Scope) error {
 	if msg == "" {
-		return conflict(msgNotPossible)
+		return flConflict(flMsgNotPossible)
 	}
 	s, err := e.Expr.Template(msg, scope)
 	if err != nil {
 		return err
 	}
-	return conflict(s)
+	return flConflict(s)
 }
 
 // checkoutSent says which of c's fields a person may send at checkout:
@@ -350,7 +350,7 @@ func checkoutSent(app *spec.App, c *spec.Collection, co *spec.Checkout) map[stri
 	engine := map[string]bool{}
 	for _, fl := range c.Flows {
 		for _, t := range fl.Transitions {
-			for _, tm := range termsOf(t) {
+			for _, tm := range stepTermsOf(t) {
 				for _, a := range tm.Set {
 					engine[a.Field] = true
 				}
@@ -367,7 +367,7 @@ func checkoutSent(app *spec.App, c *spec.Collection, co *spec.Checkout) map[stri
 	}
 	sent := map[string]bool{}
 	for _, f := range c.Fields {
-		if engine[f.Name] || f.Readonly || engineMade(f) || isProfileRef(app, c, f) {
+		if engine[f.Name] || f.Readonly || flEngineMade(f) || flProfileRef(app, c, f) {
 			continue
 		}
 		sent[f.Name] = true
@@ -375,14 +375,14 @@ func checkoutSent(app *spec.App, c *spec.Collection, co *spec.Checkout) map[stri
 	return sent
 }
 
-// engineMade is a field the engine fills at checkout itself.
-func engineMade(f *spec.Field) bool {
+// flEngineMade is a field the engine fills at checkout itself.
+func flEngineMade(f *spec.Field) bool {
 	return f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits || f.Snapshot != ""
 }
 
-// isProfileRef is a ref to the person's profile, or c's owner field: the
+// flProfileRef is a ref to the person's profile, or c's owner field: the
 // engine fills it with me.profile.
-func isProfileRef(app *spec.App, c *spec.Collection, f *spec.Field) bool {
+func flProfileRef(app *spec.App, c *spec.Collection, f *spec.Field) bool {
 	if c.Owner != nil && c.Owner.Field == f.Name {
 		return true
 	}
@@ -399,7 +399,7 @@ func (e *Engine) orderValues(ctx context.Context, tx store.Tx, me Me, c *spec.Co
 	sentOK := checkoutSent(e.App, c, co)
 	var fields []*spec.Field // checked: those sent, and the others with a default
 	for _, f := range c.Fields {
-		if sentOK[f.Name] || (f.Default != nil && !engineMade(f) && !isProfileRef(e.App, c, f)) {
+		if sentOK[f.Name] || (f.Default != nil && !flEngineMade(f) && !flProfileRef(e.App, c, f)) {
 			fields = append(fields, f)
 		}
 	}
@@ -417,7 +417,7 @@ func (e *Engine) orderValues(ctx context.Context, tx store.Tx, me Me, c *spec.Co
 		order = store.Row{}
 	}
 	for _, f := range c.Fields {
-		if !isProfileRef(e.App, c, f) {
+		if !flProfileRef(e.App, c, f) {
 			continue
 		}
 		t := e.App.Collection(f.To)
@@ -430,25 +430,25 @@ func (e *Engine) orderValues(ctx context.Context, tx store.Tx, me Me, c *spec.Co
 			if err != nil {
 				return nil, err
 			}
-			order[f.Name] = refValueOf(t, p)
+			order[f.Name] = flRefValue(t, p)
 		} else {
 			order[f.Name] = me.Profile
 		}
 	}
 	var rest []*spec.Field
 	for _, f := range c.Fields {
-		if !engineMade(f) {
+		if !flEngineMade(f) {
 			rest = append(rest, f)
 		}
 	}
-	order = fillEmpty(order, rest)
-	if same := co.Lines.SameShop; same != "" && isEmpty(order[same]) {
+	order = flFill(order, rest)
+	if same := co.Lines.SameShop; same != "" && flEmpty(order[same]) {
 		f := c.Field(same)
-		msg := fmt.Sprintf(msgChooseFirst, same)
+		msg := fmt.Sprintf(flMsgChooseFirst, same)
 		if f != nil {
-			msg = firstOf(f.RequiredMessage, f.Message, msg)
+			msg = flFirst(f.RequiredMessage, f.Message, msg)
 		}
-		return nil, invalid(same, msg)
+		return nil, flInvalid(same, msg)
 	}
 	if err := e.orderRules(ctx, tx, me, c, order, in); err != nil {
 		return nil, err
@@ -469,7 +469,7 @@ func (e *Engine) orderRules(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 			return err
 		}
 		if !ok {
-			msg, err := e.Expr.Template(firstOf(r.Message, msgNotPossible), scope)
+			msg, err := e.Expr.Template(flFirst(r.Message, flMsgNotPossible), scope)
 			if err != nil {
 				return err
 			}
@@ -482,24 +482,24 @@ func (e *Engine) orderRules(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 // readLines are the cart's lines, merged, capped, and in product id order,
 // each product locked and read: there, seen by me and of the order's shop,
 // else the `unavailable` sentence.
-func (e *Engine) readLines(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, co *spec.Checkout, lf *lineFields, order store.Row, cart []cartItem) ([]*cartLine, error) {
-	gone := conflict(firstOf(co.Lines.Unavailable, msgUnavailable))
+func (e *Engine) readLines(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, co *spec.Checkout, lf *checkoutLines, order store.Row, cart []cartItem) ([]*cartLine, error) {
+	gone := flConflict(flFirst(co.Lines.Unavailable, flMsgUnavailable))
 	byID := map[string]*cartLine{}
 	var lines []*cartLine
 	for _, it := range cart {
-		p, err := target(ctx, tx, lf.product, it.product)
+		p, err := flTarget(ctx, tx, lf.product, it.product)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, gone
 		}
 		if err != nil {
 			return nil, err
 		}
-		id := asString(p["id"])
+		id := flString(p["id"])
 		if l, ok := byID[id]; ok && co.Lines.MergeSame {
 			l.qty += it.qty
 			continue
 		}
-		l := &cartLine{id: id, ref: refValueOf(lf.product, p), qty: it.qty}
+		l := &cartLine{id: id, ref: flRefValue(lf.product, p), qty: it.qty}
 		byID[id] = l
 		lines = append(lines, l)
 	}
@@ -535,7 +535,7 @@ func (e *Engine) readLines(ctx context.Context, tx store.Tx, me Me, c *spec.Coll
 		if !ok {
 			return nil, gone
 		}
-		if same := co.Lines.SameShop; same != "" && asString(p[same]) != asString(order[same]) {
+		if same := co.Lines.SameShop; same != "" && flString(p[same]) != flString(order[same]) {
 			return nil, gone
 		}
 		read[id] = p
@@ -543,7 +543,7 @@ func (e *Engine) readLines(ctx context.Context, tx store.Tx, me Me, c *spec.Coll
 	for _, l := range lines {
 		l.p = read[l.id]
 		if lf.stock != "" {
-			l.left, _ = asInt(l.p[lf.stock])
+			l.left, _ = flInt(l.p[lf.stock])
 		}
 	}
 	return lines, nil
@@ -578,15 +578,15 @@ func (e *Engine) shortStock(st *spec.Stock, lines []*cartLine, lineScopes []any,
 	if st.Short == "" {
 		return "Sorry, " + list + ". Please update your cart.", nil
 	}
-	return e.Expr.Template(st.Short, layer(map[string]any{"list": list}, order))
+	return e.Expr.Template(st.Short, flLayer(map[string]any{"list": list}, order))
 }
 
 // shortItem is one short line's part of the list.
 func (e *Engine) shortItem(st *spec.Stock, l *cartLine, line map[string]any, order expr.Scope) (string, error) {
 	if st.ShortItem != "" {
-		return e.Expr.Template(st.ShortItem, layer(line, order))
+		return e.Expr.Template(st.ShortItem, flLayer(line, order))
 	}
-	name := asString(line["name"])
+	name := flString(line["name"])
 	if l.left <= 0 {
 		return name + " is out of stock", nil
 	}
@@ -600,31 +600,31 @@ func (e *Engine) releaseStock(ctx context.Context, tx store.Tx, c *spec.Collecti
 	if co == nil || co.Stock == nil {
 		return nil
 	}
-	lf, err := e.lineFieldsOf(c, co)
+	lf, err := e.checkoutLinesOf(c, co)
 	if err != nil {
 		return err
 	}
 	if lf.stock == "" {
 		return nil
 	}
-	lines, err := tx.Find(ctx, lf.into.Name, store.Query{Where: filter.EqOf(lf.parent, refValueOf(c, row))})
+	lines, err := tx.Find(ctx, lf.into.Name, store.Query{Where: filter.EqOf(lf.parent, flRefValue(c, row))})
 	if err != nil {
 		return err
 	}
 	give := map[string]int64{}
 	for _, l := range lines {
-		q, ok := asInt(l[lf.qty])
-		if isEmpty(l[lf.ref]) || !ok || q <= 0 {
+		q, ok := flInt(l[lf.qty])
+		if flEmpty(l[lf.ref]) || !ok || q <= 0 {
 			continue // its product was deleted
 		}
-		p, err := target(ctx, tx, lf.product, l[lf.ref])
+		p, err := flTarget(ctx, tx, lf.product, l[lf.ref])
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		give[asString(p["id"])] += q
+		give[flString(p["id"])] += q
 	}
 	if len(give) == 0 {
 		return nil
@@ -645,7 +645,7 @@ func (e *Engine) releaseStock(ctx context.Context, tx store.Tx, c *spec.Collecti
 		if err != nil {
 			return err
 		}
-		left, _ := asInt(p[lf.stock])
+		left, _ := flInt(p[lf.stock])
 		if _, err := tx.Update(ctx, lf.product.Name, id, store.Row{lf.stock: left + give[id]}); err != nil {
 			return err
 		}
@@ -653,8 +653,8 @@ func (e *Engine) releaseStock(ctx context.Context, tx store.Tx, c *spec.Collecti
 	return nil
 }
 
-// randomDigits is n random digits (4 where n is 0), from crypto/rand.
-func randomDigits(n int) string {
+// flDigits is n random digits (4 where n is 0), from crypto/rand.
+func flDigits(n int) string {
 	if n <= 0 {
 		n = 4
 	}

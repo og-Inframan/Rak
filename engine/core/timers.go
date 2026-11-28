@@ -25,30 +25,30 @@ import (
 // own (the row locked and read again, so a row is never taken twice), so
 // one row that fails does not keep the others waiting.
 
-// timer is one system transition with `after`.
-type timer struct {
+// flowTimer is one system transition with `after`.
+type flowTimer struct {
 	c     *spec.Collection
 	fl    *spec.Flow
 	t     *spec.Transition
-	tm    *terms
+	tm    *stepTerms
 	after time.Duration
 }
 
-// timers is every timer of the app, in file order.
-func (e *Engine) timers() ([]timer, error) {
-	var out []timer
+// flowTimers is every timer of the app, in file order.
+func (e *Engine) flowTimers() ([]flowTimer, error) {
+	var out []flowTimer
 	for _, c := range e.App.Collections {
 		for _, fl := range c.Flows {
 			for _, t := range fl.Transitions {
-				for _, tm := range termsOf(t) {
-					if tm.After == "" || !hasRole(tm.Roles, "system") {
+				for _, tm := range stepTermsOf(t) {
+					if tm.After == "" || !flHas(tm.Roles, "system") {
 						continue
 					}
-					d, err := parseAfter(tm.After)
+					d, err := flParseAfter(tm.After)
 					if err != nil {
 						return nil, fmt.Errorf("core: %s.%s.%s: %w", c.Name, fl.Name, t.Name, err)
 					}
-					out = append(out, timer{c: c, fl: fl, t: t, tm: tm, after: d})
+					out = append(out, flowTimer{c: c, fl: fl, t: t, tm: tm, after: d})
 				}
 			}
 		}
@@ -56,8 +56,8 @@ func (e *Engine) timers() ([]timer, error) {
 	return out, nil
 }
 
-// parseAfter is a timer's duration: "30m", "2h", "1d", "1d12h", "90s".
-func parseAfter(s string) (time.Duration, error) {
+// flParseAfter is a timer's duration: "30m", "2h", "1d", "1d12h", "90s".
+func flParseAfter(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
 	var d time.Duration
 	if i := strings.IndexByte(s, 'd'); i >= 0 {
@@ -83,11 +83,11 @@ func parseAfter(s string) (time.Duration, error) {
 
 // cutoff is the moment a row must have entered its state before, to be due
 // at at.
-func (t timer) cutoff(at time.Time) time.Time { return at.UTC().Add(-t.after) }
+func (t flowTimer) cutoff(at time.Time) time.Time { return at.UTC().Add(-t.after) }
 
 // due is the filter of the rows due at at: in one of the timer's states
 // (any, where it names none) since before its cutoff.
-func (t timer) due(at time.Time) *filter.Filter {
+func (t flowTimer) due(at time.Time) *filter.Filter {
 	since := &filter.Filter{Op: filter.Lt, Field: t.fl.Name + "_since", Value: t.cutoff(at)}
 	if len(t.tm.From) == 0 {
 		return since
@@ -100,8 +100,8 @@ func (t timer) due(at time.Time) *filter.Filter {
 }
 
 // isDue says whether row, as it is now, is due at at.
-func (t timer) isDue(row store.Row, at time.Time) bool {
-	if len(t.tm.From) > 0 && !hasRole(t.tm.From, asString(row[t.fl.Name])) {
+func (t flowTimer) isDue(row store.Row, at time.Time) bool {
+	if len(t.tm.From) > 0 && !flHas(t.tm.From, flString(row[t.fl.Name])) {
 		return false
 	}
 	since, ok := row[t.fl.Name+"_since"].(time.Time)
@@ -120,13 +120,13 @@ func (e *Engine) timerLock() int64 {
 // once across replicas, and answers how many it took. A row whose step
 // fails is left for the next run, and the failures are answered joined.
 func (e *Engine) RunTimers(ctx context.Context, at time.Time) (int, error) {
-	ts, err := e.timers()
+	ts, err := e.flowTimers()
 	if err != nil || len(ts) == 0 {
 		return 0, err
 	}
 	at = at.UTC()
 	type dueRow struct {
-		t  timer
+		t  flowTimer
 		id string
 	}
 	var dues []dueRow
@@ -146,7 +146,7 @@ func (e *Engine) RunTimers(ctx context.Context, at time.Time) (int, error) {
 				return err
 			}
 			for _, r := range rows {
-				dues = append(dues, dueRow{t: t, id: asString(r["id"])})
+				dues = append(dues, dueRow{t: t, id: flString(r["id"])})
 			}
 		}
 		return nil
@@ -180,7 +180,7 @@ func (e *Engine) RunTimers(ctx context.Context, at time.Time) (int, error) {
 			if now := e.Expr.Now(at); now != nil {
 				s.over = map[string]any{"now": now}
 			}
-			_, err = e.step(ctx, tx, s, row, Record{})
+			_, err = e.takeStep(ctx, tx, s, row, Record{})
 			var r *Refusal
 			if errors.As(err, &r) && r.Status == 409 {
 				return nil // its `when` does not hold: not due

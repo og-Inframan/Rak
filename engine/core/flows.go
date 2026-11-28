@@ -22,9 +22,9 @@ import (
 // and then what entering the state does: stock given back, another flow
 // moved as the system. All of it in one transaction.
 
-// terms are a transition's terms for some of its roles, with what they
+// stepTerms are a transition's terms for some of its roles, with what they
 // leave out taken from the transition itself.
-type terms struct {
+type stepTerms struct {
 	Roles   []string
 	From    []string
 	When    string
@@ -34,16 +34,16 @@ type terms struct {
 	After   string
 }
 
-// termsOf is t's terms in file order: one for a `by` list, else one per
+// stepTermsOf is t's terms in file order: one for a `by` list, else one per
 // entry of the `by` map.
-func termsOf(t *spec.Transition) []*terms {
-	base := &terms{Roles: t.By, From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After}
+func stepTermsOf(t *spec.Transition) []*stepTerms {
+	base := &stepTerms{Roles: t.By, From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After}
 	if len(t.Terms) == 0 {
-		return []*terms{base}
+		return []*stepTerms{base}
 	}
-	out := make([]*terms, 0, len(t.Terms))
+	out := make([]*stepTerms, 0, len(t.Terms))
 	for _, x := range t.Terms {
-		tm := &terms{Roles: x.Roles, From: x.From, When: x.When, Refused: x.Refused, Input: x.Input, Set: x.Set, After: x.After}
+		tm := &stepTerms{Roles: x.Roles, From: x.From, When: x.When, Refused: x.Refused, Input: x.Input, Set: x.Set, After: x.After}
 		if tm.From == nil {
 			tm.From = base.From
 		}
@@ -64,13 +64,13 @@ func termsOf(t *spec.Transition) []*terms {
 	return out
 }
 
-// rolesFor is the roles of ts that me has, in file order, once each. The
+// stepRoles is the roles of ts that me has, in file order, once each. The
 // system is never a person's role.
-func rolesFor(ts []*terms, me Me) []string {
+func stepRoles(ts []*stepTerms, me Me) []string {
 	var out []string
 	for _, tm := range ts {
 		for _, r := range tm.Roles {
-			if r == "system" || !me.Has(r) || hasRole(out, r) {
+			if r == "system" || !me.Has(r) || flHas(out, r) {
 				continue
 			}
 			out = append(out, r)
@@ -79,30 +79,30 @@ func rolesFor(ts []*terms, me Me) []string {
 	return out
 }
 
-// termsFor is the first of ts that names role.
-func termsFor(ts []*terms, role string) *terms {
+// stepTermsFor is the first of ts that names role.
+func stepTermsFor(ts []*stepTerms, role string) *stepTerms {
 	for _, tm := range ts {
-		if hasRole(tm.Roles, role) {
+		if flHas(tm.Roles, role) {
 			return tm
 		}
 	}
 	return nil
 }
 
-// pickTerms is the terms me acts under on row, and the role it is through:
+// pickStepTerms is the terms me acts under on row, and the role it is through:
 // the system's own terms for the system, else the first of the
 // transition's roles me has, in file order, through which me sees row.
 // None that sees it is the 404 of a row not theirs.
-func (e *Engine) pickTerms(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, row store.Row, ts []*terms) (*terms, string, error) {
+func (e *Engine) pickStepTerms(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, row store.Row, ts []*stepTerms) (*stepTerms, string, error) {
 	if me.Has("system") {
-		if tm := termsFor(ts, "system"); tm != nil {
+		if tm := stepTermsFor(ts, "system"); tm != nil {
 			return tm, "system", nil
 		}
-		return nil, "", forbidden(msgNotAllowed)
+		return nil, "", flForbidden(flMsgNotAllowed)
 	}
-	roles := rolesFor(ts, me)
+	roles := stepRoles(ts, me)
 	if len(roles) == 0 {
-		return nil, "", forbidden(msgNotAllowed)
+		return nil, "", flForbidden(flMsgNotAllowed)
 	}
 	role, ok, err := e.SeeAs(ctx, tx, me, c, row, roles)
 	if err != nil {
@@ -111,15 +111,15 @@ func (e *Engine) pickTerms(ctx context.Context, tx store.Tx, me Me, c *spec.Coll
 	if !ok {
 		return nil, "", e.Refused(store.ErrNotFound)
 	}
-	tm := termsFor(ts, role)
+	tm := stepTermsFor(ts, role)
 	if tm == nil {
-		return nil, "", forbidden(msgNotAllowed)
+		return nil, "", flForbidden(flMsgNotAllowed)
 	}
 	return tm, role, nil
 }
 
-// transitionOf is the transition of that name in fl, nil for none.
-func transitionOf(fl *spec.Flow, name string) *spec.Transition {
+// flTransition is the transition of that name in fl, nil for none.
+func flTransition(fl *spec.Flow, name string) *spec.Transition {
 	for _, t := range fl.Transitions {
 		if t.Name == name {
 			return t
@@ -131,21 +131,21 @@ func transitionOf(fl *spec.Flow, name string) *spec.Transition {
 // Transition takes the step transition of flow on the row of coll named by
 // idOrKey, as me, given in.
 func (e *Engine) Transition(ctx context.Context, me Me, coll, idOrKey, flow, transition string, in Record) (Record, error) {
-	c, err := e.collection(coll)
+	c, err := e.flColl(coll)
 	if err != nil {
 		return nil, err
 	}
 	fl := c.Flow(flow)
 	if fl == nil {
-		return nil, noSuch(flow)
+		return nil, flNoSuch(flow)
 	}
-	t := transitionOf(fl, transition)
+	t := flTransition(fl, transition)
 	if t == nil {
-		return nil, noSuch(transition)
+		return nil, flNoSuch(transition)
 	}
-	ts := termsOf(t)
-	if !me.Has("system") && len(rolesFor(ts, me)) == 0 {
-		return nil, forbidden(msgNotAllowed)
+	ts := stepTermsOf(t)
+	if !me.Has("system") && len(stepRoles(ts, me)) == 0 {
+		return nil, flForbidden(flMsgNotAllowed)
 	}
 	if in == nil {
 		in = Record{}
@@ -156,14 +156,14 @@ func (e *Engine) Transition(ctx context.Context, me Me, coll, idOrKey, flow, tra
 		if err != nil {
 			return err
 		}
-		if row, err = lockRow(ctx, tx, c, row); err != nil {
+		if row, err = flLockRow(ctx, tx, c, row); err != nil {
 			return err
 		}
-		tm, role, err := e.pickTerms(ctx, tx, me, c, row, ts)
+		tm, role, err := e.pickStepTerms(ctx, tx, me, c, row, ts)
 		if err != nil {
 			return err
 		}
-		saved, err := e.step(ctx, tx, stepOf{me: me, role: role, c: c, fl: fl, t: t, tm: tm, at: e.now()}, row, in)
+		saved, err := e.takeStep(ctx, tx, stepOf{me: me, role: role, c: c, fl: fl, t: t, tm: tm, at: e.flNow()}, row, in)
 		if err != nil {
 			return err
 		}
@@ -176,9 +176,9 @@ func (e *Engine) Transition(ctx context.Context, me Me, coll, idOrKey, flow, tra
 	return out, nil
 }
 
-// lockRow locks row for the transaction and reads it again, as it is now.
-func lockRow(ctx context.Context, tx store.Tx, c *spec.Collection, row store.Row) (store.Row, error) {
-	id := asString(row["id"])
+// flLockRow locks row for the transaction and reads it again, as it is now.
+func flLockRow(ctx context.Context, tx store.Tx, c *spec.Collection, row store.Row) (store.Row, error) {
+	id := flString(row["id"])
 	if err := tx.Lock(ctx, c.Name, []string{id}); err != nil {
 		return nil, err
 	}
@@ -195,17 +195,17 @@ type stepOf struct {
 	c     *spec.Collection
 	fl    *spec.Flow
 	t     *spec.Transition
-	tm    *terms
+	tm    *stepTerms
 	at    time.Time
 	over  map[string]any
 	depth int
 }
 
 func (s stepOf) refused() string {
-	return firstOf(s.tm.Refused, s.fl.Refused, msgNotPossible)
+	return flFirst(s.tm.Refused, s.fl.Refused, flMsgNotPossible)
 }
 
-func firstOf(ss ...string) string {
+func flFirst(ss ...string) string {
 	for _, s := range ss {
 		if s != "" {
 			return s
@@ -218,17 +218,17 @@ func firstOf(ss ...string) string {
 func (e *Engine) stepScope(ctx context.Context, tx store.Tx, s stepOf, row store.Row, input Record) expr.Scope {
 	sc := e.Scope(ctx, tx, s.me, s.c, row, input)
 	if s.over != nil {
-		sc = layer(s.over, sc)
+		sc = flLayer(s.over, sc)
 	}
 	return sc
 }
 
-// step takes s on row (locked, as it is now), given in, inside tx, and
+// takeStep takes s on row (locked, as it is now), given in, inside tx, and
 // answers the row as stored after the state's effects.
-func (e *Engine) step(ctx context.Context, tx store.Tx, s stepOf, row store.Row, in Record) (store.Row, error) {
-	state := asString(row[s.fl.Name])
-	if len(s.tm.From) > 0 && !hasRole(s.tm.From, state) {
-		return nil, conflict(s.refused())
+func (e *Engine) takeStep(ctx context.Context, tx store.Tx, s stepOf, row store.Row, in Record) (store.Row, error) {
+	state := flString(row[s.fl.Name])
+	if len(s.tm.From) > 0 && !flHas(s.tm.From, state) {
+		return nil, flConflict(s.refused())
 	}
 	if s.tm.When != "" {
 		ok, err := e.Expr.Bool(s.tm.When, e.stepScope(ctx, tx, s, row, in))
@@ -236,7 +236,7 @@ func (e *Engine) step(ctx context.Context, tx store.Tx, s stepOf, row store.Row,
 			return nil, err
 		}
 		if !ok {
-			return nil, conflict(s.refused())
+			return nil, flConflict(s.refused())
 		}
 	}
 	input := Record{}
@@ -245,7 +245,7 @@ func (e *Engine) step(ctx context.Context, tx store.Tx, s stepOf, row store.Row,
 		if err != nil {
 			return nil, err
 		}
-		input = Record(fillEmpty(checked, s.tm.Input))
+		input = Record(flFill(checked, s.tm.Input))
 	}
 	set := store.Row{}
 	if len(s.tm.Set) > 0 {
@@ -257,7 +257,7 @@ func (e *Engine) step(ctx context.Context, tx store.Tx, s stepOf, row store.Row,
 			set[k] = v
 		}
 	}
-	set = storedRow(s.c, set)
+	set = flStoredRow(s.c, set)
 	set[s.fl.Name] = s.t.To
 	entered := state != s.t.To
 	if entered {
@@ -275,17 +275,17 @@ func (e *Engine) step(ctx context.Context, tx store.Tx, s stepOf, row store.Row,
 	if !entered {
 		return saved, nil
 	}
-	return e.onEnter(ctx, tx, s, saved)
+	return e.enterState(ctx, tx, s, saved)
 }
 
-// onEnter does what entering s's state does, in order, and answers the row
+// enterState does what entering s's state does, in order, and answers the row
 // as it is after.
-func (e *Engine) onEnter(ctx context.Context, tx store.Tx, s stepOf, row store.Row) (store.Row, error) {
+func (e *Engine) enterState(ctx context.Context, tx store.Tx, s stepOf, row store.Row) (store.Row, error) {
 	effects := s.fl.OnEnter[s.t.To]
 	if len(effects) == 0 {
 		return row, nil
 	}
-	id := asString(row["id"])
+	id := flString(row["id"])
 	for _, ef := range effects {
 		if ef.ReleaseStock {
 			if err := e.releaseStock(ctx, tx, s.c, row); err != nil {
@@ -309,8 +309,8 @@ func (e *Engine) onEnter(ctx context.Context, tx store.Tx, s stepOf, row store.R
 // and one of that flow's system transitions goes to x.To from where it is
 // (its `from` and `when` holding). Where none does, nothing moves.
 func (e *Engine) effectStep(ctx context.Context, tx store.Tx, s stepOf, row store.Row, x *spec.EffectTransition) (store.Row, error) {
-	if s.depth >= maxEffectNested {
-		return nil, fmt.Errorf("core: the effects of %s.%s move flows more than %d deep", s.c.Name, s.fl.Name, maxEffectNested)
+	if s.depth >= flMaxEffectDepth {
+		return nil, fmt.Errorf("core: the effects of %s.%s move flows more than %d deep", s.c.Name, s.fl.Name, flMaxEffectDepth)
 	}
 	tf := s.c.Flow(x.Flow)
 	if tf == nil {
@@ -323,16 +323,16 @@ func (e *Engine) effectStep(ctx context.Context, tx store.Tx, s stepOf, row stor
 			return row, err
 		}
 	}
-	cur := asString(row[tf.Name])
+	cur := flString(row[tf.Name])
 	for _, t := range tf.Transitions {
 		if t.To != x.To {
 			continue
 		}
-		for _, tm := range termsOf(t) {
-			if !hasRole(tm.Roles, "system") || tm.After != "" {
+		for _, tm := range stepTermsOf(t) {
+			if !flHas(tm.Roles, "system") || tm.After != "" {
 				continue // a timer's terms are the timer's
 			}
-			if len(tm.From) > 0 && !hasRole(tm.From, cur) {
+			if len(tm.From) > 0 && !flHas(tm.From, cur) {
 				continue
 			}
 			sys.t, sys.tm = t, tm
@@ -345,14 +345,14 @@ func (e *Engine) effectStep(ctx context.Context, tx store.Tx, s stepOf, row stor
 					continue
 				}
 			}
-			return e.step(ctx, tx, sys, row, Record{})
+			return e.takeStep(ctx, tx, sys, row, Record{})
 		}
 	}
 	return row, nil
 }
 
-// historyRef is the field of the history collection h that refers to c.
-func historyRef(h, c *spec.Collection) string {
+// flHistoryRef is the field of the history collection h that refers to c.
+func flHistoryRef(h, c *spec.Collection) string {
 	for _, f := range h.Fields {
 		if f.Type == spec.TypeRef && f.To == c.Name {
 			return f.Name
@@ -370,11 +370,11 @@ func (e *Engine) writeHistory(ctx context.Context, tx store.Tx, c *spec.Collecti
 	if h == nil {
 		return fmt.Errorf("core: the history of %s.%s, %q, is not a collection", c.Name, fl.Name, fl.History)
 	}
-	ref := historyRef(h, c)
+	ref := flHistoryRef(h, c)
 	if ref == "" {
 		return fmt.Errorf("core: the history %s has no ref to %s", h.Name, c.Name)
 	}
-	r := store.Row{ref: refValueOf(c, row)}
+	r := store.Row{ref: flRefValue(c, row)}
 	put := func(field string, v any) {
 		if h.Field(field) != nil {
 			r[field] = v
@@ -386,17 +386,17 @@ func (e *Engine) writeHistory(ctx context.Context, tx store.Tx, c *spec.Collecti
 	put("by", role)
 	put("by_user", me.User.ID)
 	put("by_name", me.User.Name)
-	r = fillEmpty(r, h.Fields)
+	r = flFill(r, h.Fields)
 	_, err := tx.Insert(ctx, h.Name, r)
 	return err
 }
 
-// emptyRefIn says whether src reads a field of a ref of row that is empty
+// flEmptyRefIn says whether src reads a field of a ref of row that is empty
 // (`address.house_street` of a pickup order): the copy of an empty ref is
 // empty.
-func emptyRefIn(c *spec.Collection, row store.Row, src string) bool {
+func flEmptyRefIn(c *spec.Collection, row store.Row, src string) bool {
 	for _, f := range c.Fields {
-		if f.Type != spec.TypeRef || !isEmpty(row[f.Name]) {
+		if f.Type != spec.TypeRef || !flEmpty(row[f.Name]) {
 			continue
 		}
 		if regexp.MustCompile(`\b` + regexp.QuoteMeta(f.Name) + `\s*\.`).MatchString(src) {

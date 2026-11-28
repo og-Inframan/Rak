@@ -17,8 +17,8 @@ import (
 // row. Then its input is checked and its `set` worked out and saved, in one
 // transaction.
 
-// actionOf is the action of that name of c, nil for none.
-func actionOf(c *spec.Collection, name string) *spec.Action {
+// flAction is the action of that name of c, nil for none.
+func flAction(c *spec.Collection, name string) *spec.Action {
 	for _, a := range c.Actions {
 		if a.Name == name {
 			return a
@@ -29,22 +29,22 @@ func actionOf(c *spec.Collection, name string) *spec.Action {
 
 // Action takes action on the row of coll named by idOrKey, as me, given in.
 func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string, in Record) (Record, error) {
-	c, err := e.collection(coll)
+	c, err := e.flColl(coll)
 	if err != nil {
 		return nil, err
 	}
-	a := actionOf(c, action)
+	a := flAction(c, action)
 	if a == nil {
-		return nil, noSuch(action)
+		return nil, flNoSuch(action)
 	}
 	var roles []string
 	for _, r := range a.By {
-		if r != "system" && me.Has(r) && !hasRole(roles, r) {
+		if r != "system" && me.Has(r) && !flHas(roles, r) {
 			roles = append(roles, r)
 		}
 	}
 	if len(roles) == 0 && !me.Has("system") {
-		return nil, forbidden(msgNotAllowed)
+		return nil, flForbidden(flMsgNotAllowed)
 	}
 	if in == nil {
 		in = Record{}
@@ -55,7 +55,7 @@ func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string
 		if err != nil {
 			return err
 		}
-		if row, err = lockRow(ctx, tx, c, row); err != nil {
+		if row, err = flLockRow(ctx, tx, c, row); err != nil {
 			return err
 		}
 		if !me.Has("system") {
@@ -73,7 +73,7 @@ func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string
 			if err != nil {
 				return err
 			}
-			input = Record(fillEmpty(checked, a.Input))
+			input = Record(flFill(checked, a.Input))
 		}
 		set := store.Row{}
 		if len(a.Set) > 0 {
@@ -85,7 +85,7 @@ func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string
 				set[k] = v
 			}
 		}
-		saved, err := e.Save(ctx, tx, me, c, row, storedRow(c, set))
+		saved, err := e.Save(ctx, tx, me, c, row, flStoredRow(c, set))
 		if err != nil {
 			return err
 		}
@@ -111,7 +111,7 @@ func (e *Engine) actsOn(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 		if !ok {
 			continue
 		}
-		holds, err := e.grantHolds(ctx, tx, me, c, row, g)
+		holds, err := e.flGrantHolds(ctx, tx, me, c, row, g)
 		if err != nil {
 			return false, err
 		}
