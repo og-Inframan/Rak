@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -20,11 +19,7 @@ func check(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
-	problems, err := checkFile(path)
-	if err != nil {
-		fmt.Fprintf(stderr, "rak-engine check: %v\n", err)
-		return 2
-	}
+	problems := checkFile(path)
 	for _, p := range problems {
 		fmt.Fprintln(stdout, p)
 	}
@@ -35,30 +30,15 @@ func check(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// checkFile is everything wrong with the app.yaml at path, each a line:
-// its shape (Parse), its structure (Validate), every expression compiling,
-// and whatever else the engine refuses to run. err is only a file that
-// cannot be read.
-func checkFile(path string) ([]string, error) {
-	app, err := spec.Load(path)
-	var pe *spec.ParseError
-	switch {
-	case errors.As(err, &pe):
-		var out []string
-		for _, p := range pe.Problems {
-			out = append(out, p.String())
-		}
-		return out, nil
-	case err != nil:
-		return nil, err
-	}
-	return appProblems(app), nil
-}
-
-// appProblems is what is wrong with a parsed app, each once and each on
-// one line: Validate's, then the engine's own (an expression it runs that
-// Validate did not reach, a pattern) at a place Validate named nothing.
-func appProblems(app *spec.App) []string {
+// checkFile is everything wrong with the app.yaml at path, each a line,
+// exactly what serve refuses: spec.CheckFile's problems (the file's shape,
+// then its structure, every expression checked where it stands by
+// expr.Checker), then the engine's own compile check (core.New) at any
+// place CheckFile named nothing.
+func checkFile(path string) []string {
+	var env *expr.Env
+	// A file that does not parse or cannot be read is CheckFile's to say.
+	app, loadErr := spec.Load(path)
 	var out []string
 	seen := map[string]bool{}   // a problem's line
 	places := map[string]bool{} // a problem's path, as core writes paths
@@ -74,17 +54,25 @@ func appProblems(app *spec.App) []string {
 		places[normPath(path)] = true
 		out = append(out, line)
 	}
-	env, err := expr.New(app)
-	if err != nil {
-		add("", err.Error())
-		return out
+	if loadErr == nil {
+		e, err := expr.New(app)
+		if err != nil {
+			add("", err.Error())
+			return out
+		}
+		env = e
 	}
 	compile := func(where, src string) error {
-		_, err := env.Compile(src)
-		return err
+		if env == nil {
+			return nil
+		}
+		return env.Check(where, src)
 	}
-	for _, p := range spec.Validate(app, compile) {
+	for _, p := range spec.CheckFile(path, compile) {
 		add(p.Path, p.Message)
+	}
+	if app == nil {
+		return out
 	}
 	// The engine's own checks: it lists each problem as "\n  path: what".
 	if _, err := core.New(app, mem.New(), core.Options{}); err != nil {

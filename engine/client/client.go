@@ -52,7 +52,7 @@ type gen struct {
 }
 
 func (g *gen) p(format string, args ...any) { fmt.Fprintf(&g.b, format, args...) }
-func (g *gen) line(s string)                 { g.b.WriteString(s); g.b.WriteByte('\n') }
+func (g *gen) line(s string)                { g.b.WriteString(s); g.b.WriteByte('\n') }
 
 // names gives every collection's types their names: the singular of the
 // collection, in Pascal case (delivery_areas: DeliveryArea), or its
@@ -101,7 +101,43 @@ func (g *gen) header() {
 
 func (g *gen) runtime() {
 	g.line(runtimeTS)
+	lists, exports := false, len(g.app.Exports) > 0
+	for _, c := range g.app.Collections {
+		if g.grants(c.Access.List) || c.Access.Via != "" {
+			lists = true
+		}
+	}
+	if lists {
+		g.line(listTS)
+	}
+	if exports {
+		g.line(downloadTS)
+	}
 }
+
+// listTS is the client's list query, where the app has a list.
+const listTS = `function listParams(query: ListQuery | undefined): Record<string, unknown> | undefined {
+  if (!query) return undefined;
+  const { where, order, ...rest } = query;
+  const params: Record<string, unknown> = { ...rest };
+  if (order !== undefined) params.order = Array.isArray(order) ? order.join(',') : order;
+  if (where) for (const [k, v] of Object.entries(where)) params[k] = v;
+  return params;
+}`
+
+// downloadTS is the client's downloads, where the app has an export.
+const downloadTS = `function downloadURL(path: string, params?: Record<string, unknown>): string {
+  return settings.base + path + queryOf(params);
+}
+
+async function download(path: string, params?: Record<string, unknown>): Promise<Download> {
+  const res = await send('GET', path, undefined, params);
+  if (!res.ok) throw await refusal(res);
+  const disposition = res.headers.get('Content-Disposition') ?? '';
+  const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+  const filename = m ? decodeURIComponent(m[1]) : path.split('/').pop() ?? 'download';
+  return { blob: await res.blob(), filename };
+}`
 
 // runtimeTS is the part of every client that is not the app's.
 const runtimeTS = `/** A time as the engine sends one: RFC 3339, in UTC. */
@@ -180,15 +216,6 @@ function queryOf(params: Record<string, unknown> | undefined): string {
   return s ? '?' + s : '';
 }
 
-function listParams(query: ListQuery | undefined): Record<string, unknown> | undefined {
-  if (!query) return undefined;
-  const { where, order, ...rest } = query;
-  const params: Record<string, unknown> = { ...rest };
-  if (order !== undefined) params.order = Array.isArray(order) ? order.join(',') : order;
-  if (where) for (const [k, v] of Object.entries(where)) params[k] = v;
-  return params;
-}
-
 /** The sentence of a refusal: the engine's own, else one for its status. */
 function sentenceOf(data: { error?: unknown }, status: number): string {
   if (typeof data.error === 'string' && data.error.trim()) return data.error;
@@ -235,19 +262,6 @@ async function call<T>(method: string, path: string, body?: unknown, params?: Re
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
-}
-
-function downloadURL(path: string, params?: Record<string, unknown>): string {
-  return settings.base + path + queryOf(params);
-}
-
-async function download(path: string, params?: Record<string, unknown>): Promise<Download> {
-  const res = await send('GET', path, undefined, params);
-  if (!res.ok) throw await refusal(res);
-  const disposition = res.headers.get('Content-Disposition') ?? '';
-  const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
-  const filename = m ? decodeURIComponent(m[1]) : path.split('/').pop() ?? 'download';
-  return { blob: await res.blob(), filename };
 }
 
 /** The app's shape as the person asking may use it: what the admin draws. */
@@ -372,7 +386,7 @@ func (g *gen) collectionTypes(c *spec.Collection) {
 	row := g.row(c.Name)
 	g.p("// ── %s ──\n\n", c.Name)
 	for _, fl := range c.Flows {
-		g.p("/** %s's %s. */\nexport type %s%s = %s;\n\n", c.Name, fl.Name, row, pascal(fl.Name), g.states(fl))
+		g.p("/** The states of the flow %s of %s. */\nexport type %s%s = %s;\n\n", fl.Name, c.Name, row, pascal(fl.Name), g.states(fl))
 	}
 
 	g.p("/** A row of %s, as the engine answers it. */\nexport interface %s {\n", c.Name, row)
@@ -445,13 +459,13 @@ func (g *gen) collectionTypes(c *spec.Collection) {
 				continue
 			}
 			if in := inputsOf(t); len(in) > 0 {
-				g.inputType(row+pascal(fl.Name)+pascal(t.Name)+"Input", fmt.Sprintf("What %s's %s step %s takes.", c.Name, fl.Name, t.Name), in)
+				g.inputType(row+pascal(fl.Name)+pascal(t.Name)+"Input", fmt.Sprintf("What the step %s of the flow %s of %s takes.", t.Name, fl.Name, c.Name), in)
 			}
 		}
 	}
 	for _, a := range c.Actions {
 		if len(a.Input) > 0 {
-			g.inputType(row+pascal(a.Name)+"Input", fmt.Sprintf("What %s's action %s takes.", c.Name, a.Name), [][]*spec.Field{a.Input})
+			g.inputType(row+pascal(a.Name)+"Input", fmt.Sprintf("What the action %s of %s takes.", a.Name, c.Name), [][]*spec.Field{a.Input})
 		}
 	}
 }
@@ -642,7 +656,7 @@ func (g *gen) checkoutType(c *spec.Collection, co *spec.Checkout) {
 	if co.Lines.MaxQty > 0 {
 		most = fmt.Sprintf(" (at most %d)", co.Lines.MaxQty)
 	}
-	g.p("/** A line of a %s checkout's cart: a product and how many%s. */\nexport interface %sLine {\n  product: string;\n  qty: number;\n}\n\n",
+	g.p("/** A line of the cart a checkout of %s sends: a product and how many%s. */\nexport interface %sLine {\n  product: string;\n  qty: number;\n}\n\n",
 		c.Name, most, row)
 	g.p("/** What a checkout of %s sends: the cart and the row's own fields. */\nexport interface %sCheckout {\n", c.Name, row)
 	g.p("  items: %sLine[];\n", row)

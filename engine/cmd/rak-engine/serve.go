@@ -104,8 +104,9 @@ func serve(args []string, stderr io.Writer) int {
 		log.Error("rak-engine: cannot serve", "error", err.Error())
 		return 1
 	}
-	// An app the engine would refuse is refused before anything listens.
-	if problems := appProblems(s.app); len(problems) > 0 {
+	// An app the engine would refuse is refused before anything listens,
+	// with check's sentences.
+	if problems := checkFile(path); len(problems) > 0 {
 		log.Error("rak-engine: the app.yaml is not valid", "app", path, "problems", problems)
 		return 1
 	}
