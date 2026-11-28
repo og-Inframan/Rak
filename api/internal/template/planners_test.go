@@ -273,9 +273,11 @@ func TestTheLightPlannersInstructions(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"**one round of questions**, at most four", "**a plan of one to six steps, of which their plan builds step 1**",
-		"**three palettes, then exactly one design**", "the later steps wait for Pro",
-		"`backend: true` only where that version must save what people send", "a few words each",
+		"**one round of questions**, at most four", "**a plan of one to six steps** (`plan.max_steps`), every one of them built",
+		"**three palettes, then exactly one design**", "as far as their credits pay",
+		"`rak_propose_spec` refuses a step 1 that needs the server", "its `description` for the builder too",
+		// Every change is a plan of steps, one made at a time.
+		"every change is a plan", "`steps`, one to six", "A small ask is one step", "`amends`",
 		"`rak_propose_design` refuses a second", "`rak_get_project`'s `plan`",
 		"exactly one", "Something else", "`other: false`", "`keep_look: true`", "`edits`", "Build with this design",
 		"Never ask about technology", "Write in the customer's language",
@@ -294,15 +296,19 @@ func TestTheLightPlannersInstructions(t *testing.T) {
 		"every step `backend: false`, and never has a server or a database",
 		// A step's description names its pages and data: the builder reads
 		// those sections of SPEC.md alone (buildtask.StepSections).
-		"the pages it builds by their names and paths, as Pages names them", "the Data it adds, each entity with its main fields"} {
+		"the pages it builds by their names and paths, as Pages names them", "the Data it adds, each entity with its main fields",
+		// Every step is built on every plan, and every change is a plan.
+		"on every plan, as far as their credits pay", "Pro does not build more steps", "every change is a plan",
+		"A small ask (a bigger logo, a new price) is a plan of one step", "send `amends` with its `id`",
+		"past six, propose the first six"} {
 		if !strings.Contains(fullWords, want) {
 			t.Errorf("AGENT.md does not say %q", want)
 		}
 	}
-	// Every plan it plans for builds one step and shows one design, as it
-	// says.
+	// Every plan it plans for plans up to six steps, each built, and shows
+	// one design, as it says.
 	for _, p := range plans.All() {
-		if p.Agents == plans.AgentsLite && (p.MaxSteps != 1 || p.Designs != 1) {
+		if p.Agents == plans.AgentsLite && (p.MaxSteps != 6 || p.Designs != 1) {
 			t.Errorf("%s is planned by the light planner, but has %d steps and %d designs", p.Name, p.MaxSteps, p.Designs)
 		}
 	}

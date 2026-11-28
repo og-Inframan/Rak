@@ -18,8 +18,8 @@ func TestGetProjectSaysThePlan(t *testing.T) {
 		plan plans.ID
 		want map[string]any
 	}{
-		{plans.Free, map[string]any{"id": "free", "name": "Free", "designs": 1.0, "max_steps": 1.0}},
-		{plans.GoLive, map[string]any{"id": "go_live", "name": "Go Live", "designs": 1.0, "max_steps": 1.0}},
+		{plans.Free, map[string]any{"id": "free", "name": "Free", "designs": 1.0, "max_steps": 6.0}},
+		{plans.GoLive, map[string]any{"id": "go_live", "name": "Go Live", "designs": 1.0, "max_steps": 6.0}},
 		{plans.Pro, map[string]any{"id": "pro", "name": "Pro", "designs": 3.0, "max_steps": 6.0}},
 	} {
 		f := newFixtureOn(t, tc.plan)
@@ -33,8 +33,9 @@ func TestGetProjectSaysThePlan(t *testing.T) {
 	}
 }
 
-// Every plan plans the whole app, frontend first, in one to six steps; a
-// plan's max_steps is how many of them it builds (docs/plans/live-build.md).
+// Every plan plans the whole app, frontend first, in one to six steps, and
+// builds every one of them as far as the customer's credits pay
+// (docs/plans/change-plans.md).
 func TestEveryPlanPlansTheWholeApp(t *testing.T) {
 	for _, plan := range []plans.ID{plans.Free, plans.GoLive, plans.Pro} {
 		f := newFixtureOn(t, plan)
@@ -66,42 +67,37 @@ func TestEveryPlanPlansTheWholeApp(t *testing.T) {
 	}
 }
 
-// Step 1 is the frontend alone, but on a plan of one step, where it is all
-// that is built and the app's smallest version may need to save what people
-// send.
-func TestStepOneNeedsTheServerOnlyOnAPlanOfOne(t *testing.T) {
+// Step 1 is the frontend alone on every plan: every step after it is built,
+// so what saves what people send is step 2.
+func TestStepOneIsTheFrontendOnEveryPlan(t *testing.T) {
 	needs := map[string]any{"kind": "web_app", "title": "Bakery", "summary": "Cakes.", "markdown": "# Bakery", "steps": []any{
 		map[string]any{"title": "Order a cake", "description": "The cakes and an order form, saved.", "backend": true},
 		map[string]any{"title": "The orders", "description": "The admin page of orders.", "backend": true},
 	}}
-	for _, plan := range []plans.ID{plans.Free, plans.GoLive} {
+	for _, plan := range []plans.ID{plans.Free, plans.GoLive, plans.Pro} {
 		f := newFixtureOn(t, plan)
-		if text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", needs), nil)); isErr {
-			t.Errorf("%s: %q", plan, text)
+		text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", needs), nil))
+		if !isErr || text != "steps[0].backend is true, and step 1 is the frontend alone (backend false), its sample content "+
+			"in the pages themselves, so it goes live fast. Move what needs the server to a later step, with backend true, "+
+			"and send steps again." {
+			t.Fatalf("%s: step 1 on the server: %v %q", plan, isErr, text)
 		}
-	}
-	f := newFixtureOn(t, plans.Pro)
-	text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", needs), nil))
-	if !isErr || text != "steps[0].backend is true, and on the customer's Pro plan step 1 is the frontend alone (backend false), "+
-		"its sample content in the pages themselves, so it goes live fast. Move what needs the server to a later step, with "+
-		"backend true, and send steps again." {
-		t.Fatalf("step 1 on the server on Pro: %v %q", isErr, text)
-	}
-	if _, err := f.st.LatestSpec(context.Background(), f.project.ID); err == nil {
-		t.Fatal("a refused spec was kept")
+		if _, err := f.st.LatestSpec(context.Background(), f.project.ID); err == nil {
+			t.Fatalf("%s: a refused spec was kept", plan)
+		}
 	}
 }
 
-// A spec proposed on a plan of one step, its step 1 on the server, edited
-// once the plan builds several, is held to the new plan's rule.
-func TestAnEditOfASpecFromAPlanOfOneStep(t *testing.T) {
-	f := newFixtureOn(t, plans.Pro)
+// A spec proposed before, its step 1 on the server, edited now, is held to
+// the rule.
+func TestAnEditOfASpecWithStepOneOnTheServer(t *testing.T) {
+	f := newFixtureOn(t, plans.Free)
 	ctx := context.Background()
 	_, _ = f.st.ProposeSpec(ctx, f.project.ID, store.SpecWebApp, "Bakery", "Cakes.", "# Bakery\n\nCakes.",
 		[]store.Step{{Title: "a", Description: "a", Backend: true}, {Title: "b", Description: "b"}})
 	edit := map[string]any{"edits": []any{map[string]any{"find": "Cakes.", "replace": "Bread."}}}
 	text, isErr, _ := toolResult(t, f.post(t, call("propose_spec", edit), nil))
-	if !isErr || !strings.HasPrefix(text, "The spec proposed now has a step 1 that needs the server (backend true), and on the customer's Pro plan") {
+	if !isErr || !strings.HasPrefix(text, "The spec proposed now has a step 1 that needs the server (backend true), and step 1 is the frontend alone") {
 		t.Fatalf("an edit keeping step 1 on the server: %v %q", isErr, text)
 	}
 	edit["steps"] = []any{map[string]any{"title": "See the bread", "description": "The bread."},

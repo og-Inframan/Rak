@@ -645,112 +645,6 @@ func (s *Store) AcceptSpec(_ context.Context, id string) (store.Spec, error) {
 	return *sp, nil
 }
 
-func (s *Store) ProposeChange(_ context.Context, projectID, description string) (store.ChangeRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.fail("ProposeChange"); err != nil {
-		return store.ChangeRequest{}, err
-	}
-	if _, ok := s.projects[projectID]; !ok {
-		return store.ChangeRequest{}, store.ErrNotFound
-	}
-	for _, c := range s.changes {
-		if c.ProjectID == projectID && c.Status == store.ChangeProposed {
-			c.Status = store.ChangeSuperseded
-		}
-	}
-	s.order++
-	c := &store.ChangeRequest{ID: newID(), ProjectID: projectID, Description: description, Status: store.ChangeProposed,
-		CreatedAt: s.now().Add(time.Duration(s.order))}
-	s.changes[c.ID] = c
-	return *c, nil
-}
-
-func (s *Store) Change(_ context.Context, id string) (store.ChangeRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c, ok := s.changes[id]
-	if !ok {
-		return store.ChangeRequest{}, store.ErrNotFound
-	}
-	return *c, nil
-}
-
-func (s *Store) LatestChange(_ context.Context, projectID string) (store.ChangeRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var latest *store.ChangeRequest
-	for _, c := range s.changes {
-		if c.ProjectID == projectID && (latest == nil || c.CreatedAt.After(latest.CreatedAt)) {
-			latest = c
-		}
-	}
-	if latest == nil {
-		return store.ChangeRequest{}, store.ErrNotFound
-	}
-	return *latest, nil
-}
-
-func (s *Store) AcceptChange(_ context.Context, id string) (store.ChangeRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c, ok := s.changes[id]
-	if !ok {
-		return store.ChangeRequest{}, store.ErrNotFound
-	}
-	if c.Status != store.ChangeProposed {
-		return store.ChangeRequest{}, store.ErrConflict
-	}
-	c.Status = store.ChangeAccepted
-	return *c, nil
-}
-
-func (s *Store) MarkChangeDone(_ context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.fail("MarkChangeDone"); err != nil {
-		return err
-	}
-	c, ok := s.changes[id]
-	if !ok {
-		return store.ErrNotFound
-	}
-	c.Status = store.ChangeDone
-	return nil
-}
-
-func (s *Store) NextAcceptedChange(_ context.Context, projectID string) (store.ChangeRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if next := s.nextAcceptedChange(projectID); next != nil {
-		return *next, nil
-	}
-	return store.ChangeRequest{}, store.ErrNotFound
-}
-
-// nextAcceptedChange is the project's oldest change accepted and not done
-// that no build has been made for, under the lock.
-func (s *Store) nextAcceptedChange(projectID string) *store.ChangeRequest {
-	var next *store.ChangeRequest
-	for _, c := range s.changes {
-		if c.ProjectID != projectID || c.Status != store.ChangeAccepted {
-			continue
-		}
-		built := false
-		for _, l := range s.builds {
-			// A change a steps build has taken as its task waits for it while
-			// it runs, and is the build's once it failed at it, as a change
-			// build's is; a build that ended short of it (its run ended with
-			// work left, or it was cancelled) lets it go.
-			built = built || l.b.ChangeID == c.ID || (l.b.TaskChangeID == c.ID && (active(l.b) || l.b.Status == store.BuildFailed))
-		}
-		if !built && (next == nil || c.CreatedAt.Before(next.CreatedAt)) {
-			next = c
-		}
-	}
-	return next
-}
-
 // PrewarmBuild queues the project's background build, where it has no
 // build active and no repository yet.
 func (s *Store) PrewarmBuild(_ context.Context, projectID string) (store.Build, bool, error) {
@@ -833,6 +727,13 @@ func checkBuild(b *store.Build) error {
 		return errors.New("storefake: a move to the engine builds no step, spec or change")
 	case b.Kind == store.BuildSteps && b.Step < 2:
 		return fmt.Errorf("storefake: a steps build begins at step 2 or later, not step %d", b.Step)
+	case b.ChangeStep < 0 || b.ChangeStep > store.MaxChangeSteps:
+		return fmt.Errorf("storefake: a change's step is 1 to %d, not %d", store.MaxChangeSteps, b.ChangeStep)
+	case b.ChangeStep > 0 && (b.ChangeID == "" || (b.Kind != store.BuildChange && b.Kind != store.BuildFix)):
+		return errors.New("storefake: only a change build, or its fix, builds a step of a change")
+	}
+	if b.Kind == store.BuildChange && b.ChangeStep == 0 && b.ChangeID != "" {
+		b.ChangeStep = 1
 	}
 	if b.Kind == store.BuildSteps {
 		if b.FirstStep == 0 {
@@ -898,7 +799,7 @@ func (s *Store) written(l *leased, b store.Build) (store.Build, error) {
 	if err := checkTask(keep.Kind, b); err != nil {
 		return store.Build{}, err
 	}
-	b.ProjectID, b.Kind, b.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
+	b.ProjectID, b.Kind, b.CreatedAt, b.ChangeStep = keep.ProjectID, keep.Kind, keep.CreatedAt, keep.ChangeStep
 	// What the builder said it published is the MCP server's to write
 	// (PublishTask), never a write of the build's.
 	b.PublishedPR, b.PublishedSeq, b.PublishedNone = keep.PublishedPR, keep.PublishedSeq, keep.PublishedNone
@@ -963,7 +864,7 @@ func (s *Store) finishBuild(ctx context.Context, finished store.Build, next stor
 	l.b = w
 	if next.Kind == store.BuildStep || next.Kind == store.BuildSteps || next.Kind == "" {
 		if c := s.nextAcceptedChange(next.ProjectID); c != nil {
-			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID}
+			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID, ChangeStep: 1}
 		}
 	}
 	if next.Kind != "" {

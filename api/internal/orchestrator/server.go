@@ -34,8 +34,9 @@ import (
 // before the engine) keeps it, and is given ApplyBackend's where it lacks
 // one; one found with a server RAK never recorded is recorded as Go.
 //
-// A plan's MaxSteps is how many of a spec's steps are built: a Free
-// project's step 1 goes live, and its later steps wait for a paid plan.
+// Every step of a spec is built, on every plan, as far as the owner's
+// credits pay: a step that cannot start for them waits, and starts once
+// they come (credits.go).
 
 // serverNeed is what a step's build does about the app's server.
 type serverNeed int
@@ -355,18 +356,11 @@ func (w *work) stepInputFor(ctx context.Context, sp store.Spec, n int) (string, 
 	return stepInput(sp, n, need), nil
 }
 
-// builtSteps is how many of sp's steps the owner's plan builds: all of them,
-// or the plan's MaxSteps where that is fewer.
-func (w *work) builtSteps(ctx context.Context, sp store.Spec) (int, error) {
-	plan, err := w.plan(ctx)
-	if err != nil {
-		return 0, err
-	}
-	n := len(stepsOf(sp))
-	if plan.MaxSteps > 0 && plan.MaxSteps < n {
-		return plan.MaxSteps, nil
-	}
-	return n, nil
+// builtSteps is how many of sp's steps are built: every one, as far as the
+// owner's credits pay, on every plan; a spec accepted before change plans
+// keeps building what its owner's plan built then (Spec.BuiltSteps).
+func (w *work) builtSteps(_ context.Context, sp store.Spec) (int, error) {
+	return sp.BuiltSteps(), nil
 }
 
 // serverLine is what a step's input says of the app's server.

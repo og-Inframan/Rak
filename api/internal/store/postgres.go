@@ -754,7 +754,7 @@ func (p *Postgres) CustomerMessagesSince(ctx context.Context, userID string, sin
 // left out; specColsWithHTML keeps it.
 const (
 	specColsHead = "id::text, project_id::text, version, kind, title, summary, markdown, steps, palette, "
-	specColsTail = ", status, created_at"
+	specColsTail = ", status, created_at, built_steps_cap"
 	specCols     = specColsHead + `CASE WHEN design IS NULL THEN NULL
 		ELSE (design - 'html') || jsonb_build_object('has_html', COALESCE(design->>'html', '') <> '') END` + specColsTail
 	specColsWithHTML = specColsHead + `CASE WHEN design IS NULL THEN NULL
@@ -766,7 +766,7 @@ func scanSpec(row pgx.Row) (Spec, error) {
 	var status, kind string
 	var steps, palette, design []byte
 	err := row.Scan(&s.ID, &s.ProjectID, &s.Version, &kind, &s.Title, &s.Summary, &s.Markdown, &steps, &palette, &design,
-		&status, &s.CreatedAt)
+		&status, &s.CreatedAt, &s.BuiltStepsCap)
 	if err != nil {
 		return Spec{}, mapErr(err)
 	}
@@ -922,21 +922,88 @@ func newestProposedSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error)
 
 // ---- Change requests ----
 
-const changeCols = "id::text, project_id::text, description, status, created_at"
+const changeCols = `id::text, project_id::text, title, description, steps, status, COALESCE(amends::text, ''), created_at,
+	replaced_from, replaced_at, accepted_at`
 
 func scanChange(row pgx.Row) (ChangeRequest, error) {
 	var c ChangeRequest
 	var status string
-	err := row.Scan(&c.ID, &c.ProjectID, &c.Description, &status, &c.CreatedAt)
+	var steps []byte
+	err := row.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Description, &steps, &status, &c.Amends, &c.CreatedAt,
+		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt)
+	if err != nil {
+		return ChangeRequest{}, mapErr(err)
+	}
 	c.Status = ChangeStatus(status)
-	return c, mapErr(err)
+	var kept []ChangeStep
+	if len(steps) > 0 {
+		if err := json.Unmarshal(steps, &kept); err != nil {
+			return ChangeRequest{}, fmt.Errorf("store: a change's steps could not be read: %w", err)
+		}
+	}
+	c.Steps = readChangeSteps(kept, c.Description)
+	return c, nil
 }
 
-// ProposeChange keeps the planner's change request as the project's newest
-// and supersedes the one proposed before it.
+// changeBuildsOf is every build of change id: its change builds and their
+// fixes, and a steps build that took it as its task.
+func changeBuildsOf(ctx context.Context, q db, id string) ([]Build, error) {
+	rows, err := q.Query(ctx, "SELECT "+buildCols+` FROM builds WHERE change_id = $1 OR task_change_id = $1
+		ORDER BY created_at, id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Build
+	for rows.Next() {
+		b, err := scanBuild(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// readChange is the change sql reads (returns), with its progress, read
+// from its builds.
+func readChange(ctx context.Context, q db, sql string, args ...any) (ChangeRequest, error) {
+	c, err := scanChange(q.QueryRow(ctx, sql, args...))
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	bs, err := changeBuildsOf(ctx, q, c.ID)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	c.Progress, c.StepNow = ChangeProgress(c, bs)
+	return c, nil
+}
+
+// ProposeChange keeps the planner's change request, of one step, as the
+// project's newest and supersedes the one proposed before it.
 func (p *Postgres) ProposeChange(ctx context.Context, projectID, description string) (ChangeRequest, error) {
-	if !isID(projectID) {
+	return p.ProposeChangePlan(ctx, projectID, ChangePlan{Description: description})
+}
+
+// ProposeChangePlan keeps the planner's plan as the project's newest change
+// and supersedes the one proposed before it. A plan of no steps is one step,
+// its description the change's.
+func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan ChangePlan) (ChangeRequest, error) {
+	if !isID(projectID) || (plan.Amends != "" && !isID(plan.Amends)) {
 		return ChangeRequest{}, ErrNotFound
+	}
+	plan = plan.Clean()
+	if why := plan.Problem(); why != "" {
+		return ChangeRequest{}, fmt.Errorf("store: %s", why)
+	}
+	steps := plan.Steps
+	if steps == nil {
+		steps = []ChangeStep{}
+	}
+	stepsJSON, err := json.Marshal(steps)
+	if err != nil {
+		return ChangeRequest{}, err
 	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
@@ -946,18 +1013,28 @@ func (p *Postgres) ProposeChange(ctx context.Context, projectID, description str
 	if _, err := lockProject(ctx, tx, projectID); err != nil {
 		return ChangeRequest{}, err
 	}
+	if plan.Amends != "" {
+		var of string
+		if err := tx.QueryRow(ctx, "SELECT project_id::text FROM changes WHERE id = $1", plan.Amends).Scan(&of); err != nil {
+			return ChangeRequest{}, mapErr(err)
+		}
+		if of != projectID {
+			return ChangeRequest{}, ErrNotFound
+		}
+	}
 	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'superseded' WHERE project_id = $1 AND status = 'proposed'", projectID); err != nil {
 		return ChangeRequest{}, err
 	}
-	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, description, status)
-		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, 'proposed' FROM changes WHERE project_id = $2
-		RETURNING `+changeCols, newID(), projectID, description))
+	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status)
+		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed' FROM changes WHERE project_id = $2
+		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends)))
 	if err != nil {
 		return ChangeRequest{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return ChangeRequest{}, mapErr(err)
 	}
+	c.Progress, c.StepNow = ChangeProgress(c, nil)
 	return c, nil
 }
 
@@ -965,7 +1042,7 @@ func (p *Postgres) Change(ctx context.Context, id string) (ChangeRequest, error)
 	if !isID(id) {
 		return ChangeRequest{}, ErrNotFound
 	}
-	return scanChange(p.pool.QueryRow(ctx, "SELECT "+changeCols+" FROM changes WHERE id = $1", id))
+	return readChange(ctx, p.pool, "SELECT "+changeCols+" FROM changes WHERE id = $1", id)
 }
 
 // LatestChange is the project's newest change request, whatever its status.
@@ -973,7 +1050,46 @@ func (p *Postgres) LatestChange(ctx context.Context, projectID string) (ChangeRe
 	if !isID(projectID) {
 		return ChangeRequest{}, ErrNotFound
 	}
-	return scanChange(p.pool.QueryRow(ctx, "SELECT "+changeCols+" FROM changes WHERE project_id = $1 ORDER BY seq DESC LIMIT 1", projectID))
+	return readChange(ctx, p.pool, "SELECT "+changeCols+" FROM changes WHERE project_id = $1 ORDER BY seq DESC LIMIT 1", projectID)
+}
+
+// ChangesOf is the project's plans accepted, being built, done or failed,
+// newest first, each with its progress: none proposed or superseded, and
+// no amendment applied to its plan.
+func (p *Postgres) ChangesOf(ctx context.Context, projectID string) ([]ChangeRequest, error) {
+	if !isID(projectID) {
+		return []ChangeRequest{}, nil
+	}
+	rows, err := p.pool.Query(ctx, "SELECT "+changeCols+` FROM changes
+		WHERE project_id = $1 AND status IN ('accepted', 'done', 'failed') AND amends IS NULL
+		ORDER BY seq DESC`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	var out []ChangeRequest
+	for rows.Next() {
+		c, err := scanChange(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	builds, err := p.BuildsOf(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Progress, out[i].StepNow = ChangeProgress(out[i], builds)
+	}
+	if out == nil {
+		out = []ChangeRequest{}
+	}
+	return out, nil
 }
 
 func (p *Postgres) AcceptChange(ctx context.Context, id string) (ChangeRequest, error) {
@@ -982,7 +1098,7 @@ func (p *Postgres) AcceptChange(ctx context.Context, id string) (ChangeRequest, 
 		return ChangeRequest{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	c, err := acceptChange(ctx, tx, id)
+	c, _, err := acceptChange(ctx, tx, id)
 	if err != nil {
 		return ChangeRequest{}, err
 	}
@@ -992,46 +1108,104 @@ func (p *Postgres) AcceptChange(ctx context.Context, id string) (ChangeRequest, 
 	return c, nil
 }
 
-func acceptChange(ctx context.Context, tx pgx.Tx, id string) (ChangeRequest, error) {
+// acceptChange accepts the project's newest change proposed, in tx, the
+// project's row taken: an amendment of a plan being built (accepted, or
+// failed) is applied to it (applyAmendment), and the plan returned, amended
+// true; an amendment of any other is accepted as a plan of its own.
+func acceptChange(ctx context.Context, tx pgx.Tx, id string) (c ChangeRequest, amended bool, err error) {
 	if !isID(id) {
-		return ChangeRequest{}, ErrNotFound
+		return ChangeRequest{}, false, ErrNotFound
 	}
 	var projectID string
 	if err := tx.QueryRow(ctx, "SELECT project_id::text FROM changes WHERE id = $1", id).Scan(&projectID); err != nil {
-		return ChangeRequest{}, mapErr(err)
+		return ChangeRequest{}, false, mapErr(err)
 	}
 	if _, err := lockProject(ctx, tx, projectID); err != nil {
-		return ChangeRequest{}, err
+		return ChangeRequest{}, false, err
 	}
 	var status string
 	var seq, newest int
 	if err := tx.QueryRow(ctx, "SELECT status, seq FROM changes WHERE id = $1", id).Scan(&status, &seq); err != nil {
-		return ChangeRequest{}, mapErr(err)
+		return ChangeRequest{}, false, mapErr(err)
 	}
 	if err := tx.QueryRow(ctx, "SELECT MAX(seq) FROM changes WHERE project_id = $1", projectID).Scan(&newest); err != nil {
-		return ChangeRequest{}, err
+		return ChangeRequest{}, false, err
 	}
 	if ChangeStatus(status) != ChangeProposed || seq != newest {
-		return ChangeRequest{}, fmt.Errorf("%w: the change request is %s, and not the newest proposed", ErrConflict, status)
+		return ChangeRequest{}, false, fmt.Errorf("%w: the change request is %s, and not the newest proposed", ErrConflict, status)
 	}
-	return scanChange(tx.QueryRow(ctx, "UPDATE changes SET status = 'accepted' WHERE id = $1 RETURNING "+changeCols, id))
+	x, err := scanChange(tx.QueryRow(ctx, "SELECT "+changeCols+" FROM changes WHERE id = $1", id))
+	if err != nil {
+		return ChangeRequest{}, false, err
+	}
+	if x.Amends != "" {
+		plan, err := readChange(ctx, tx, "SELECT "+changeCols+" FROM changes WHERE id = $1 FOR UPDATE", x.Amends)
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return ChangeRequest{}, false, err
+		case plan.Status == ChangeAccepted || plan.Status == ChangeFailed:
+			c, err := applyAmendment(ctx, tx, plan, x)
+			return c, true, err
+		}
+		// Its plan is built (or gone): the amendment is a plan of its own.
+		if _, err := tx.Exec(ctx, "UPDATE changes SET amends = NULL WHERE id = $1", id); err != nil {
+			return ChangeRequest{}, false, err
+		}
+	}
+	c, err = readChange(ctx, tx, "UPDATE changes SET status = 'accepted', accepted_at = clock_timestamp() WHERE id = $1 RETURNING "+changeCols, id)
+	return c, false, err
+}
+
+// applyAmendment replaces plan's steps not started with amendment's
+// (AmendedSteps), accepts a plan that failed again, and marks the amendment
+// done, in tx.
+func applyAmendment(ctx context.Context, tx pgx.Tx, plan, amendment ChangeRequest) (ChangeRequest, error) {
+	steps, from, why := AmendedSteps(plan, plan.Progress, amendment)
+	if why != "" {
+		return ChangeRequest{}, fmt.Errorf("%w: %s", ErrPlanTooLong, why)
+	}
+	stepsJSON, err := json.Marshal(steps)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	title := plan.Title
+	if title == "" {
+		title = amendment.Title
+	}
+	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'done', accepted_at = clock_timestamp() WHERE id = $1", amendment.ID); err != nil {
+		return ChangeRequest{}, err
+	}
+	return readChange(ctx, tx, `UPDATE changes SET steps = $2::jsonb, title = $3, status = 'accepted',
+		replaced_from = $4, replaced_at = clock_timestamp() WHERE id = $1 RETURNING `+changeCols,
+		plan.ID, string(stepsJSON), title, from)
 }
 
 // MarkChangeDone marks an accepted change request done; one done already is
 // left as it is, and any other is ErrConflict.
 func (p *Postgres) MarkChangeDone(ctx context.Context, id string) error {
+	return p.markChange(ctx, id, ChangeDone)
+}
+
+// MarkChangeFailed marks an accepted plan failed; one failed already is left
+// as it is, and any other is ErrConflict.
+func (p *Postgres) MarkChangeFailed(ctx context.Context, id string) error {
+	return p.markChange(ctx, id, ChangeFailed)
+}
+
+func (p *Postgres) markChange(ctx context.Context, id string, to ChangeStatus) error {
 	if !isID(id) {
 		return ErrNotFound
 	}
 	var status string
 	err := p.pool.QueryRow(ctx, `WITH prior AS (SELECT status FROM changes WHERE id = $1),
-		done AS (UPDATE changes SET status = 'done' WHERE id = $1 AND status = 'accepted' RETURNING id)
-		SELECT status FROM prior`, id).Scan(&status)
+		marked AS (UPDATE changes SET status = $2 WHERE id = $1 AND status = 'accepted' RETURNING id)
+		SELECT status FROM prior`, id, string(to)).Scan(&status)
 	if err != nil {
 		return mapErr(err)
 	}
 	switch ChangeStatus(status) {
-	case ChangeAccepted, ChangeDone:
+	case ChangeAccepted, to:
 		return nil
 	}
 	return fmt.Errorf("%w: the change request is %s, not accepted", ErrConflict, status)
@@ -1043,7 +1217,7 @@ const buildCols = `id::text, project_id::text, kind, COALESCE(spec_id::text, '')
 	step, attempt, status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error,
 	not_before, started_at, finished_at, created_at, updated_at,
 	first_step, live_through, task, COALESCE(task_change_id::text, ''), task_error, task_seq, tasks_live,
-	last_pr, run_fixes, published_pr, published_seq, published_none`
+	last_pr, run_fixes, published_pr, published_seq, published_none, change_step`
 
 func scanBuild(row pgx.Row) (Build, error) {
 	var b Build
@@ -1052,7 +1226,7 @@ func scanBuild(row pgx.Row) (Build, error) {
 		&b.RunID, &b.PRNumber, &b.PRURL, &b.MergedSHA, &b.Revision, &b.CostMicros, &b.Error,
 		&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt,
 		&b.FirstStep, &b.LiveThrough, &task, &b.TaskChangeID, &b.TaskError, &b.TaskSeq, &b.TasksLive,
-		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone)
+		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone, &b.ChangeStep)
 	b.Kind, b.Status, b.Stage, b.Task = BuildKind(kind), BuildStatus(status), BuildStage(stage), BuildTask(task)
 	return b, mapErr(err)
 }
@@ -1131,6 +1305,14 @@ func checkBuild(b *Build) error {
 		return errors.New("store: a move to the engine builds no step, spec or change")
 	case b.Kind == BuildSteps && b.Step < 2:
 		return fmt.Errorf("store: a steps build begins at step 2 or later, not step %d", b.Step)
+	case b.ChangeStep < 0 || b.ChangeStep > MaxChangeSteps:
+		return fmt.Errorf("store: a change's step is 1 to %d, not %d", MaxChangeSteps, b.ChangeStep)
+	case b.ChangeStep > 0 && (b.ChangeID == "" || (b.Kind != BuildChange && b.Kind != BuildFix)):
+		return errors.New("store: only a change build, or its fix, builds a step of a change")
+	}
+	if b.Kind == BuildChange && b.ChangeStep == 0 && b.ChangeID != "" {
+		// A change build builds its plan's first step unless it says.
+		b.ChangeStep = 1
 	}
 	if b.Kind == BuildSteps {
 		// A steps build begins at its first step, given to its run as its
@@ -1180,14 +1362,14 @@ func insertBuild(ctx context.Context, q querier, b Build) (Build, error) {
 	return scanBuild(q.QueryRow(ctx, `INSERT INTO builds (id, project_id, kind, spec_id, change_id, step, attempt,
 		status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error, not_before,
 		started_at, finished_at, first_step, live_through, task, task_change_id, task_error, task_seq,
-		tasks_live, last_pr, run_fixes)
+		tasks_live, last_pr, run_fixes, change_step)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-		        $20, $21, $22, $23, $24, $25, $26, $27, $28)
+		        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
 		RETURNING `+buildCols,
 		newID(), b.ProjectID, string(b.Kind), nullID(b.SpecID), nullID(b.ChangeID), b.Step, b.Attempt,
 		string(b.Status), string(b.Stage), b.RunID, b.PRNumber, b.PRURL, b.MergedSHA, b.Revision,
 		b.CostMicros, b.Error, b.NotBefore, b.StartedAt, b.FinishedAt, b.FirstStep, b.LiveThrough,
-		string(b.Task), nullID(b.TaskChangeID), b.TaskError, b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes))
+		string(b.Task), nullID(b.TaskChangeID), b.TaskError, b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes, b.ChangeStep))
 }
 
 // CreateBuild keeps a new build, queued at the repo stage on attempt 1 unless
@@ -1297,7 +1479,7 @@ type execQuerier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// UpdateBuild writes everything of the build but its ID, project, kind and
+// UpdateBuild writes everything of the build but its ID, project, kind, change step and
 // creation, and renews its lease for as long as its claim gave while it runs.
 // A build no longer running holds none: one written queued (a wait handed
 // back) is let go of, claimable again from its not_before. A spec or change
@@ -1438,7 +1620,7 @@ func (p *Postgres) finishBuild(ctx context.Context, finished Build, next Build, 
 		c, err := nextAcceptedChange(ctx, tx, projectID)
 		switch {
 		case err == nil:
-			next = Build{ProjectID: projectID, Kind: BuildChange, ChangeID: c.ID}
+			next = Build{ProjectID: projectID, Kind: BuildChange, ChangeID: c.ID, ChangeStep: 1}
 		case !errors.Is(err, ErrNotFound):
 			return Build{}, err
 		}
@@ -1522,38 +1704,136 @@ func (p *Postgres) QueueSpecBuild(ctx context.Context, specID string) (Spec, Bui
 }
 
 // QueueChangeBuild is the customer's accepting a change request, as
-// QueueSpecBuild: the change accepted, its build queued, the project changing.
-// While another build of the project is queued or running, the change is
-// accepted and no build is made: it waits, for the orchestrator to run next
+// QueueSpecBuild: the change accepted, its first step's build queued, the
+// project changing. While another build of the project is queued or
+// running, or another plan is being built, the change is accepted and no
+// build is made: it waits, for the orchestrator to run next
 // (NextAcceptedChange), and the build returned is the one it waits for, which
-// is not the change's (its ChangeID is another's, or none).
+// is not the change's (its ChangeID is another's, or none). An amendment is
+// applied to its plan as it is accepted (acceptChange), and the plan is
+// returned, with its build: the one running, or its next step's, queued
+// where none is.
 func (p *Postgres) QueueChangeBuild(ctx context.Context, changeID string) (ChangeRequest, Build, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return ChangeRequest{}, Build{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	c, err := acceptChange(ctx, tx, changeID)
+	c, amended, err := acceptChange(ctx, tx, changeID)
 	if err != nil {
 		return ChangeRequest{}, Build{}, err
 	}
+	b, err := queuePlanWork(ctx, tx, c, !amended)
+	if err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if b.ChangeID == c.ID && b.Status == BuildQueued {
+		if c, err = readChange(ctx, tx, "SELECT "+changeCols+" FROM changes WHERE id = $1", c.ID); err != nil {
+			return ChangeRequest{}, Build{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ChangeRequest{}, Build{}, mapErr(err)
+	}
+	return c, b, nil
+}
+
+// queuePlanWork is the build a plan accepted (or amended, or resumed) waits
+// for, in tx with the project's row taken: the project's build queued or
+// running; else, where waitForOthers and another plan is being built with no
+// build (one its last build left behind), that plan's next step, queued, c
+// waiting for it; else c's next step, queued, and the project changing.
+func queuePlanWork(ctx context.Context, tx pgx.Tx, c ChangeRequest, waitForOthers bool) (Build, error) {
 	active, err := scanBuild(tx.QueryRow(ctx, "SELECT "+buildCols+` FROM builds
 		WHERE project_id = $1 AND status IN ('queued', 'running') LIMIT 1`, c.ProjectID))
 	switch {
 	case err == nil:
-		if err := tx.Commit(ctx); err != nil {
-			return ChangeRequest{}, Build{}, mapErr(err)
-		}
-		return c, active, nil
+		return active, nil
 	case !errors.Is(err, ErrNotFound):
-		return ChangeRequest{}, Build{}, err
+		return Build{}, err
 	}
-	b, err := insertBuild(ctx, tx, Build{ProjectID: c.ProjectID, Kind: BuildChange, ChangeID: c.ID})
+	plan, step := c, c.NextStep()
+	if waitForOthers {
+		other, err := readChange(ctx, tx, "SELECT "+changeCols+" FROM changes c WHERE project_id = $1 AND status = 'accepted' AND id <> $2 AND "+
+			changeBuilt+" ORDER BY seq LIMIT 1", c.ProjectID, c.ID)
+		switch {
+		case err == nil && other.StepNow == 0 && other.NextStep() > 0:
+			plan, step = other, other.NextStep()
+		case err != nil && !errors.Is(err, ErrNotFound):
+			return Build{}, err
+		}
+	}
+	if step < 1 {
+		step = 1
+	}
+	b, err := insertBuild(ctx, tx, Build{ProjectID: c.ProjectID, Kind: BuildChange, ChangeID: plan.ID, ChangeStep: step})
 	if err != nil {
-		return ChangeRequest{}, Build{}, err
+		return Build{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE projects SET status = 'changing', error = '', updated_at = clock_timestamp()
 		WHERE id = $1`, c.ProjectID); err != nil {
+		return Build{}, err
+	}
+	return b, nil
+}
+
+// changeBuilt is SQL's "c has been built": a build made for it, or a steps
+// build that holds it as its task (running, or failed at it).
+const changeBuilt = `(EXISTS (SELECT 1 FROM builds b WHERE b.change_id = c.id)
+	OR EXISTS (SELECT 1 FROM builds b WHERE b.task_change_id = c.id AND b.status IN ('queued', 'running', 'failed')))`
+
+// ErrNotResumable is a plan that cannot be resumed: one not failed (nor
+// left with no build), or done. It is ErrConflict.
+var ErrNotResumable = fmt.Errorf("%w: the plan has no step to build again", ErrConflict)
+
+// ResumeChange builds a failed plan's failed step again, in one transaction:
+// the plan accepted again, the step's build queued, the project changing. A
+// plan accepted whose last build ended with no build after it (none of its
+// steps building, and the project building nothing) is resumed alike.
+// ErrConflict while another build of the project is queued or running;
+// ErrNotResumable for a plan with nothing to build again.
+func (p *Postgres) ResumeChange(ctx context.Context, id string) (ChangeRequest, Build, error) {
+	if !isID(id) {
+		return ChangeRequest{}, Build{}, ErrNotFound
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var projectID string
+	if err := tx.QueryRow(ctx, "SELECT project_id::text FROM changes WHERE id = $1", id).Scan(&projectID); err != nil {
+		return ChangeRequest{}, Build{}, mapErr(err)
+	}
+	if _, err := lockProject(ctx, tx, projectID); err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	c, err := readChange(ctx, tx, "SELECT "+changeCols+" FROM changes WHERE id = $1", id)
+	if err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if !Resumable(c) {
+		return ChangeRequest{}, Build{}, ErrNotResumable
+	}
+	var one int
+	switch err := tx.QueryRow(ctx, "SELECT 1 FROM builds WHERE project_id = $1 AND status IN ('queued', 'running') LIMIT 1", projectID).Scan(&one); {
+	case err == nil:
+		return ChangeRequest{}, Build{}, fmt.Errorf("%w: builds_one_active", ErrConflict)
+	case !errors.Is(mapErr(err), ErrNotFound):
+		return ChangeRequest{}, Build{}, err
+	}
+	b, err := insertBuild(ctx, tx, Build{ProjectID: projectID, Kind: BuildChange, ChangeID: c.ID, ChangeStep: c.NextStep()})
+	if err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'accepted' WHERE id = $1", c.ID); err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE projects SET status = 'changing', error = '', updated_at = clock_timestamp()
+		WHERE id = $1`, projectID); err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if c, err = readChange(ctx, tx, "SELECT "+changeCols+" FROM changes WHERE id = $1", c.ID); err != nil {
 		return ChangeRequest{}, Build{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

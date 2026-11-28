@@ -568,7 +568,9 @@ func TestAFailedChangeLeavesTheAppLive(t *testing.T) {
 	if p.Status != store.ProjectLive || p.Error != want || p.LiveURL == "" {
 		t.Fatalf("project = %+v", p)
 	}
-	if got, _ := e.st.Change(context.Background(), ch.ID); got.Status != store.ChangeAccepted {
+	// It failed for good: it waits to be tried again (ResumeChange).
+	if got, _ := e.st.Change(context.Background(), ch.ID); got.Status != store.ChangeFailed || got.Progress[0].State != store.StepFailed ||
+		got.Progress[0].Error != want || got.StepNow != 0 || got.NextStep() != 1 {
 		t.Fatalf("change = %+v", got)
 	}
 }
