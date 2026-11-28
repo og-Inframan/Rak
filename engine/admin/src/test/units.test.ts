@@ -3,32 +3,28 @@
 import { describe, expect, it } from 'vitest';
 import { applyBrand, contrast } from '../brand';
 import { humanize, money, setLocale, singular, timeOfDay, titleOf } from '../format';
-import { actingRole, createFields, editFields, inputFields, isOwn, isStaff, navSections, openSteps, stepperOf, summaryFields } from '../model';
-import { evalWhen } from '../when';
+import { guessType } from '../format';
+import {
+  actingRole,
+  createFields,
+  editFields,
+  inputFields,
+  isOwn,
+  isStaff,
+  navSections,
+  openActions,
+  openSteps,
+  rowDeletable,
+  rowEditable,
+  stepperOf,
+  summaryFields,
+  typeIn,
+} from '../model';
+import { signInWays } from '../pages/SignIn';
 import { schemaFor } from './fixtures';
 
 const coll = (who: Parameters<typeof schemaFor>[0], name: string) => schemaFor(who).collections.find((c) => c.name === name)!;
-
-describe('when', () => {
-  const row = { fulfilment: 'delivery', payment_method: 'upi', status: 'packed', payment_status: 'upi_claimed', mrp: null };
-  it('reads the conditions a step is written with', () => {
-    expect(evalWhen("fulfilment == 'delivery'", row)).toBe(true);
-    expect(evalWhen("fulfilment == 'pickup'", row)).toBe(false);
-    expect(evalWhen("payment_method == 'upi' && status != 'cancelled'", row)).toBe(true);
-    expect(evalWhen("status == 'pending' || (payment_method == 'upi' && payment_status in ['upi_pending', 'upi_claimed'])", row)).toBe(true);
-    expect(evalWhen("!(status in ['delivered', 'cancelled'])", row)).toBe(true);
-    expect(evalWhen('mrp == null', row)).toBe(true);
-    expect(evalWhen('', row)).toBe(true);
-  });
-  it('cannot tell what it does not read: a function, a path, a field the row lacks', () => {
-    expect(evalWhen('items.size() > 0', row)).toBeUndefined();
-    expect(evalWhen('shop.open_now', row)).toBeUndefined();
-    expect(evalWhen("nothing == 'x'", row)).toBeUndefined();
-    expect(evalWhen("fulfilment == 'pickup' && nothing == 'x'", row)).toBe(false);
-    expect(evalWhen("fulfilment == 'delivery' || nothing == 'x'", row)).toBe(true);
-    expect(evalWhen("fulfilment == ", row)).toBeUndefined();
-  });
-});
+const can = (transitions: string[], actions: string[] = [], update = false, del = false) => ({ update, delete: del, transitions, actions });
 
 describe('the schema, read', () => {
   it('groups the owner’s menu: work, what is kept, what is read, their own', () => {
@@ -39,13 +35,28 @@ describe('the schema, read', () => {
     expect(nav.own.map((c) => c.name)).toEqual(['customers', 'addresses', 'wishlist']);
   });
 
-  it('knows who the admin is for', () => {
+  it('knows who the admin is for: the engine says', () => {
     expect(isStaff(schemaFor('owner'))).toBe(true);
     expect(isStaff(schemaFor('shopkeeper'))).toBe(true);
     expect(isStaff(schemaFor('customer'))).toBe(false);
+    // Read, not guessed: a customer the engine calls staff is staff, an owner it does not is not.
+    const cust = schemaFor('customer');
+    cust.me.staff = true;
+    expect(isStaff(cust)).toBe(true);
+    const owner = schemaFor('owner');
+    owner.me.staff = false;
+    expect(isStaff(owner)).toBe(false);
+  });
+
+  it('groups a person’s own collections by what the engine says is theirs', () => {
     const s = schemaFor('customer');
     expect(isOwn(s, coll('customer', 'addresses'))).toBe(true);
     expect(isOwn(s, coll('customer', 'orders'))).toBe(false);
+    expect(navSections(s).own.map((c) => c.name)).toEqual(['customers', 'addresses', 'wishlist']);
+    // The flag, not the shape: a collection it calls the person's own is theirs.
+    s.collections.find((c) => c.name === 'orders')!.own = true;
+    s.collections.find((c) => c.name === 'wishlist')!.own = false;
+    expect(navSections(s).own.map((c) => c.name)).toEqual(['customers', 'addresses', 'orders']);
   });
 
   it('draws forms with the fields a person writes, and none the engine sets', () => {
@@ -58,32 +69,66 @@ describe('the schema, read', () => {
     expect(editFields(coll('owner', 'shops')).map((f) => f.name)).not.toContain('slug');
   });
 
-  it('opens the steps of a row’s state through the role the person acts as', () => {
+  it('offers a row the steps and actions its _can names, in the file’s order', () => {
+    const owner = schemaFor('owner');
+    const orders = coll('owner', 'orders');
+    const names = (row: Record<string, unknown>) => openSteps(orders, row, owner.me).map((s) => `${s.flow.name}.${s.transition.name}`);
+    // A packed pickup order: Ready, never Dispatch.
+    expect(names({ status: 'packed', fulfilment: 'pickup', _can: can(['status.ready', 'status.cancel']) })).toEqual(['status.ready', 'status.cancel']);
+    expect(names({ status: 'packed', fulfilment: 'delivery', _can: can(['status.dispatch', 'status.cancel']) })).toEqual(['status.dispatch', 'status.cancel']);
+    // _can is the engine's word even where the state says otherwise.
+    expect(names({ status: 'delivered', _can: can(['payment_status.refunded', 'status.cancel']) })).toEqual(['status.cancel', 'payment_status.refunded']);
+    expect(names({ status: 'pending', _can: can([]) })).toEqual([]);
+    expect(openActions(orders, { _can: can([], []) })).toEqual([]);
+    expect(openActions(orders, { _can: can([], ['bill_sent']) }).map((a) => a.name)).toEqual(['bill_sent']);
+    // update and delete are the row's.
+    const shops = coll('shopkeeper', 'shops');
+    expect(rowEditable(shops, { id: 'shop-gupta', _can: can([], [], false) })).toBe(false);
+    expect(rowEditable(shops, { id: 'shop-tanya', _can: can([], [], true) })).toBe(true);
+    expect(rowDeletable(coll('owner', 'products'), { _can: can([], [], true, false) })).toBe(false);
+  });
+
+  it('opens a step by its state where an engine sends no _can', () => {
     const owner = schemaFor('owner');
     const orders = coll('owner', 'orders');
     expect(actingRole(orders, owner.me)).toBe('owner');
     const names = (row: Record<string, unknown>) => openSteps(orders, row, owner.me).map((s) => s.transition.name);
     // The customer's "I have paid" is not the owner's, though the owner is a customer too.
     expect(names({ status: 'pending', payment_status: 'upi_claimed' })).toEqual(['confirm', 'cancel', 'mark_paid']);
-    expect(names({ status: 'packed', payment_status: 'cod_due' })).toEqual(['dispatch', 'ready', 'cancel']);
     expect(names({ status: 'delivered', payment_status: 'refund_due' })).toEqual(['refunded']);
-    // With a `when` (proposed), the one a pickup order cannot take goes.
-    const withWhen = structuredClone(orders);
-    withWhen.flows![0].transitions.find((t) => t.name === 'dispatch')!.when = "fulfilment == 'delivery'";
-    withWhen.flows![0].transitions.find((t) => t.name === 'ready')!.when = "fulfilment == 'pickup'";
-    expect(openSteps(withWhen, { status: 'packed', payment_status: 'cod_due', fulfilment: 'pickup' }, owner.me).map((s) => s.transition.name)).toEqual(['ready', 'cancel']);
-    // A row the server says more of wins.
-    expect(openSteps(orders, { status: 'pending', _can: { transitions: { status: ['cancel'] } } }, owner.me).map((s) => s.transition.name)).toEqual(['cancel']);
-
     const cust = schemaFor('customer');
-    const corders = coll('customer', 'orders');
-    expect(openSteps(corders, { status: 'pending', payment_status: 'upi_pending' }, cust.me).map((s) => s.transition.name)).toEqual(['cancel', 'claim']);
+    expect(openSteps(coll('customer', 'orders'), { status: 'pending', payment_status: 'upi_pending' }, cust.me).map((s) => s.transition.name)).toEqual(['cancel', 'claim']);
   });
 
-  it('finds the step that moves stock, and the number it moves', () => {
-    const s = stepperOf(coll('owner', 'products'))!;
+  it('finds the step that moves stock, and the number it moves, from what the action sets', () => {
+    const products = coll('owner', 'products');
+    expect(products.actions![0].sets).toEqual(['stock_count']);
+    const s = stepperOf(products)!;
     expect(s.action.name).toBe('adjust_stock');
     expect(s.field?.name).toBe('stock_count');
+    // Named for nothing it moves, it still moves what it sets.
+    const renamed = structuredClone(products);
+    renamed.actions![0].name = 'restock';
+    expect(stepperOf(renamed)!.field?.name).toBe('stock_count');
+    // What it sets, not its name: an action that sets nothing whole moves no number shown.
+    renamed.actions![0].name = 'adjust_stock';
+    renamed.actions![0].sets = ['name'];
+    expect(stepperOf(renamed)!.field).toBeUndefined();
+  });
+
+  it('formats a value by the type the engine says', () => {
+    const r = schemaFor('owner').reports[0];
+    expect(typeIn(r.value_types, 'today_sales', 120, guessType)).toBe('money');
+    expect(typeIn(r.value_types, 'today_orders', 3, guessType)).toBe('count');
+    expect(typeIn(coll('owner', 'shops').computed_types, 'open_now', true, guessType)).toBe('bool');
+    // An engine that says nothing: a guess from the name.
+    expect(typeIn(undefined, 'today_sales', 120, guessType)).toBe('money');
+  });
+
+  it('offers only the ways to sign in the app turns on', () => {
+    expect(signInWays({ sign_in: ['phone_otp', 'google'], pin: false })).toEqual({ google: true, phone: true, pin: false });
+    expect(signInWays({ sign_in: ['google'], pin: true })).toEqual({ google: true, phone: false, pin: true });
+    expect(signInWays(undefined)).toEqual({ google: true, phone: true, pin: true });
   });
 
   it('says a row by its name, a card by a few facts', () => {

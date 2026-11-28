@@ -1,6 +1,6 @@
 // The SchemaDoc /api/_schema answers (engine/core/schema.go), as the admin
-// reads it. Fields marked "proposed" are not in schema.go yet: the admin uses
-// them where the engine sends them and does without otherwise.
+// reads it. Every field here is the engine's; the few the admin does without
+// where an older engine leaves them out are optional.
 
 export interface SchemaDoc {
   app: string;
@@ -13,6 +13,22 @@ export interface SchemaDoc {
   exports: ExportDoc[];
   uploads: boolean;
   brand?: Record<string, string>;
+  /** How a person signs in, and whether an admin PIN is set (never the PIN). */
+  auth?: AuthDoc;
+}
+
+export interface AuthDoc {
+  /** The ways to sign in the app turns on: phone_otp, google. */
+  sign_in: string[];
+  /** An admin PIN is set: the admin may be opened with it. */
+  pin: boolean;
+}
+
+/** A value of an answer and its type: money, int, count, text, timestamp, bool, or ref (to its collection). */
+export interface ValueDoc {
+  name: string;
+  type?: string;
+  to?: string;
 }
 
 export interface MeDoc {
@@ -21,7 +37,7 @@ export interface MeDoc {
   roles: string[];
   scope: Record<string, string>;
   profile?: string;
-  /** proposed: whether the admin is for this person (a staff role). */
+  /** The person keeps the app: one of their roles is a staff role (from staff, or one that manages data not its own). */
   staff?: boolean;
   /** what /api/me also carries: the signed-in user, and whether the admin PIN opened the request */
   user?: { id: string; name: string; email: string; phone: string } | null;
@@ -48,8 +64,10 @@ export interface CollectionDoc {
   via?: string;
   /** What a checkout is sent, where checkout is true. */
   checkout_input?: CheckoutDoc;
-  /** proposed: the rows are the person's own (an owner field, or a profile). */
+  /** The rows are the person's own: the collection is owned by them, or their profile. */
   own?: boolean;
+  /** The computed values, each with its type. */
+  computed_types?: ValueDoc[];
 }
 
 export interface CheckoutDoc {
@@ -96,6 +114,8 @@ export interface ActionDoc {
   name: string;
   label: string;
   input?: FieldDoc[];
+  /** The row's fields the action sets (adjust_stock sets stock_count). */
+  sets?: string[];
 }
 
 export interface FlowDoc {
@@ -112,13 +132,11 @@ export interface TransitionDoc {
   input?: FieldDoc[];
   /** the person's roles it is theirs through */
   as?: string[];
-  /** proposed: the transition's `when`, as the app.yaml writes it. */
-  when?: string;
 }
 
 export interface NamedDoc {
   name: string;
-  include?: { collection: string; fields: string[] }[];
+  include?: { collection: string; fields: string[]; types?: ValueDoc[] }[];
 }
 
 export interface ReportDoc {
@@ -129,8 +147,17 @@ export interface ReportDoc {
   input?: string[];
   /** each list's item keys */
   list_fields?: Record<string, string[]>;
-  /** proposed: each value's type (int, money). */
-  types?: Record<string, string>;
+  /** each value, with its type */
+  value_types?: ValueDoc[];
+  /** each list: the collection its items are rows of, the item field that names that row, and its fields' types */
+  list_docs?: ReportListDoc[];
+}
+
+export interface ReportListDoc {
+  name: string;
+  from: string;
+  key?: string;
+  fields: ValueDoc[];
 }
 
 export interface ExportDoc {
@@ -147,17 +174,16 @@ export interface ExportDoc {
 /** A row as the engine answers it. */
 export type Row = Record<string, unknown> & {
   id?: string | number;
-  /** proposed: what the person may do to this row, as the server decided. */
+  /** What the person may do to this row now, as the engine decided each. */
   _can?: RowCan;
 };
 
 export interface RowCan {
-  update?: boolean;
-  delete?: boolean;
-  fields?: string[];
-  /** flow -> the transitions open now */
-  transitions?: Record<string, string[]>;
-  actions?: string[];
+  update: boolean;
+  delete: boolean;
+  /** "<flow>.<step>": the steps the engine would let the person take now (given nothing). */
+  transitions: string[];
+  actions: string[];
 }
 
 export interface Page {

@@ -1,9 +1,10 @@
 // A stand-in for rak-engine's HTTP contract over Sidhpura's rows, for the
 // tests and for running the admin without an engine (scripts/mock-server.ts).
 // It does what the admin needs to see: access by role, named filters, search,
-// order, cursor paging, expand, refusals at their field, flows, actions, the
-// dashboard and the CSV. It is not the engine.
+// order, cursor paging, expand, each row's _can, refusals at their field,
+// flows, actions, the dashboard and the CSV. It is not the engine.
 
+import type { RowCan } from '../schema.ts';
 import { KEEPERS_SHOP, PEOPLE, schemaFor, type Who } from './fixtures.ts';
 
 type Row = Record<string, unknown> & { id: string };
@@ -281,6 +282,70 @@ export class MockEngine {
   /** The admin PIN this engine opens to (auth.admin_pin); '' for none. */
   pin = '4321';
 
+  /** The ways to sign in the app turns on (auth.sign_in). */
+  signIn = ['phone_otp', 'google'];
+
+  /** Changes the schema the engine answers (a test's own). */
+  schemaPatch?: (s: ReturnType<typeof schemaFor>) => void;
+
+  /**
+   * What the person may do to row now: its _can, by Sidhpura's app.yaml (the
+   * engine works it out from the grants, the steps' terms and their `when`).
+   * None for someone not signed in, nor where nothing may be done.
+   */
+  can(coll: string, row: Row): RowCan | undefined {
+    const who = this.who;
+    if (!who) return undefined;
+    const owner = who === 'owner';
+    const keeper = who === 'shopkeeper';
+    const profile = PEOPLE[who].profile;
+    const none = (): RowCan => ({ update: false, delete: false, transitions: [], actions: [] });
+    const is = (v: unknown, ...xs: string[]) => xs.includes(String(v));
+    switch (coll) {
+      case 'shops':
+        return owner ? { ...none(), update: true } : keeper ? { ...none(), update: row.id === TANYA } : undefined;
+      case 'products': {
+        if (!owner && !keeper) return undefined;
+        const mine = owner || row.shop === TANYA;
+        return { update: mine, delete: mine, transitions: [], actions: mine ? ['adjust_stock'] : [] };
+      }
+      case 'shopkeepers':
+      case 'delivery_areas':
+        return owner ? { ...none(), delete: true } : undefined;
+      case 'business':
+        return owner ? { ...none(), update: true } : undefined;
+      case 'customers':
+        return { ...none(), update: row.id === profile };
+      case 'addresses':
+        return { ...none(), update: true, delete: true };
+      case 'wishlist':
+        return { ...none(), delete: true };
+      case 'orders': {
+        const out = none();
+        const step = (key: string, ok: boolean) => ok && out.transitions.push(key);
+        const shop = owner || (keeper && row.shop === TANYA);
+        const st = row.status;
+        const pay = row.payment_status;
+        if (shop) {
+          step('status.confirm', is(st, 'pending'));
+          step('status.pack', is(st, 'confirmed'));
+          step('status.dispatch', is(st, 'packed') && row.fulfilment === 'delivery');
+          step('status.ready', is(st, 'packed') && row.fulfilment === 'pickup');
+          step('status.deliver', is(st, 'out_for_delivery', 'ready_for_pickup'));
+          step('status.cancel', is(st, 'pending', 'confirmed', 'packed', 'out_for_delivery', 'ready_for_pickup'));
+          step('payment_status.mark_paid', is(pay, 'upi_pending', 'upi_claimed') && row.payment_method === 'upi' && st !== 'cancelled');
+          step('payment_status.refunded', is(pay, 'refund_due'));
+          out.actions.push('bill_sent');
+        } else if (row.customer === profile) {
+          step('status.cancel', is(st, 'pending', 'confirmed') && (st === 'pending' || (row.payment_method === 'upi' && is(pay, 'upi_pending', 'upi_claimed'))));
+          step('payment_status.claim', is(pay, 'upi_pending', 'upi_claimed') && st !== 'cancelled');
+        }
+        return out;
+      }
+    }
+    return undefined;
+  }
+
   private visible(coll: string, rows: Row[]): Row[] {
     const who = this.who;
     if (coll === 'orders') {
@@ -306,11 +371,16 @@ export class MockEngine {
     return rows;
   }
 
+  /** A row as the engine answers it: with its _can, and what it expands. */
   private expand(coll: string, row: Row): Record<string, unknown> {
-    if (coll !== 'orders') return { ...row };
+    const can = this.can(coll, row);
+    const out: Record<string, unknown> = can ? { ...row, _can: can } : { ...row };
+    if (coll !== 'orders') return out;
+    const shop = this.db.shops.find((s) => s.id === row.shop);
+    const shopCan = shop ? this.can('shops', shop) : undefined;
     return {
-      ...row,
-      shop: this.db.shops.find((s) => s.id === row.shop) || row.shop,
+      ...out,
+      shop: shop ? (shopCan ? { ...shop, _can: shopCan } : { ...shop }) : row.shop,
       order_items: this.db.order_items.filter((i) => i.order === row.id),
       order_events: this.db.order_events.filter((e) => e.order === row.id),
     };
@@ -337,6 +407,8 @@ export class MockEngine {
     const seg = path.split('/').filter(Boolean).map(decodeURIComponent);
     if (seg[0] !== 'api') return refuse(404, 'not_found', 'Not here.');
     const s = schemaFor(this.who);
+    s.auth = { sign_in: [...this.signIn], pin: Boolean(this.pin) };
+    this.schemaPatch?.(s);
 
     if (path === '/api/_schema') return { status: 200, body: this.brand ? { ...s, brand: this.brand } : s };
     if (path === '/api/me') return { status: 200, body: this.me() };

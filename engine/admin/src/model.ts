@@ -2,8 +2,7 @@
 // steps a row may take now, how the menu is grouped. Nothing here knows an
 // app.
 
-import type { ActionDoc, CollectionDoc, FieldDoc, FlowDoc, MeDoc, Row, SchemaDoc, TransitionDoc } from './schema';
-import { evalWhen } from './when';
+import type { ActionDoc, CollectionDoc, FieldDoc, FlowDoc, MeDoc, Row, SchemaDoc, TransitionDoc, ValueDoc } from './schema';
 
 export const ENGINE_SET = new Set(['id', 'sequence', 'random_digits']);
 
@@ -33,8 +32,8 @@ export function createFields(coll: CollectionDoc): FieldDoc[] {
 }
 
 /** The fields an edit form shows: the role's own where its update is limited. */
-export function editFields(coll: CollectionDoc, row?: Row): FieldDoc[] {
-  const limit = row?._can?.fields || coll.can.fields;
+export function editFields(coll: CollectionDoc): FieldDoc[] {
+  const limit = coll.can.fields;
   const base = createFields(coll);
   if (!limit || !limit.length) return base;
   const allowed = new Set(limit);
@@ -47,30 +46,14 @@ export function scopedValue(me: MeDoc, field: FieldDoc): string | undefined {
   return me.scope[field.name];
 }
 
-/** Whether the person may change row (the server still decides). */
-export function rowEditable(coll: CollectionDoc, row: Row, me: MeDoc): boolean {
-  if (row._can && row._can.update !== undefined) return row._can.update;
-  if (!coll.can.update) return false;
-  return inScope(coll, row, me);
+/** Whether the person may change row now: the engine's word (its _can), else what the collection allows. */
+export function rowEditable(coll: CollectionDoc, row: Row): boolean {
+  return row._can ? row._can.update : coll.can.update;
 }
 
-export function rowDeletable(coll: CollectionDoc, row: Row, me: MeDoc): boolean {
-  if (row._can && row._can.delete !== undefined) return row._can.delete;
-  if (!coll.can.delete) return false;
-  return inScope(coll, row, me);
-}
-
-// A role limited to some fields of a collection, whose scope names that
-// collection ("shop" for shops), is limited to its own row: a shopkeeper
-// edits their shop and no other.
-function inScope(coll: CollectionDoc, row: Row, me: MeDoc): boolean {
-  if (!coll.can.fields || !coll.can.fields.length || !me.scope) return true;
-  for (const [k, v] of Object.entries(me.scope)) {
-    if (coll.name === k || coll.name === `${k}s` || coll.name === `${k}es` || coll.name === k.replace(/y$/, 'ies')) {
-      return idOf(row) === String(v);
-    }
-  }
-  return true;
+/** Whether the person may delete row now: the engine's word, else what the collection allows. */
+export function rowDeletable(coll: CollectionDoc, row: Row): boolean {
+  return row._can ? row._can.delete : coll.can.delete;
 }
 
 export interface OpenStep {
@@ -78,28 +61,33 @@ export interface OpenStep {
   transition: TransitionDoc;
 }
 
-/** The transitions row may take now, as far as the admin can tell. */
+/**
+ * The transitions row may take now: those its _can names ("<flow>.<step>"),
+ * the engine having judged each as it would the step. A row from an engine
+ * that sends no _can takes the steps whose `from` holds, through the role
+ * the person acts as (and the engine refuses what does not apply).
+ */
 export function openSteps(coll: CollectionDoc, row: Row, me?: MeDoc): OpenStep[] {
   const out: OpenStep[] = [];
-  const role = me ? actingRole(coll, me) : undefined;
+  const served = row._can?.transitions;
+  const role = !served && me ? actingRole(coll, me) : undefined;
   for (const flow of coll.flows || []) {
     const state = row[flow.name];
-    const served = row._can?.transitions ? row._can.transitions[flow.name] || [] : undefined;
     for (const t of flow.transitions) {
       if (served) {
-        if (served.includes(t.name)) out.push({ flow, transition: t });
+        if (served.includes(`${flow.name}.${t.name}`)) out.push({ flow, transition: t });
         continue;
       }
       if (role && t.as && t.as.length && !t.as.includes(role)) continue;
       if (state !== undefined && t.to === state) continue;
       if (t.from && t.from.length && state !== undefined && !t.from.includes(String(state))) continue;
-      if (evalWhen(t.when, row) === false) continue;
       out.push({ flow, transition: t });
     }
   }
   return out;
 }
 
+/** The actions row may take now: those its _can names (every one of the collection's, from an engine that sends none). */
 export function openActions(coll: CollectionDoc, row: Row): ActionDoc[] {
   const served = row._can?.actions;
   return (coll.actions || []).filter((a) => !served || served.includes(a.name));
@@ -110,16 +98,25 @@ export function isGrave(name: string, label = ''): boolean {
   return /cancel|reject|refund|void|delete|remove|block|ban|decline|close/i.test(`${name} ${label}`);
 }
 
-/** An action that moves a number by a step (stock by ±1): its input, and the field it moves. */
+/**
+ * An action that moves a number by a step (stock by ±1): its one whole-number
+ * input that may go below 0, and the field it moves, the one whole-number
+ * field the action sets (from an engine that does not say what an action
+ * sets, the int field its name names).
+ */
 export function stepperOf(coll: CollectionDoc): { action: ActionDoc; input: FieldDoc; field?: FieldDoc } | undefined {
   for (const a of coll.actions || []) {
     const ins = a.input || [];
     if (ins.length !== 1 || ins[0].type !== 'int') continue;
     if (ins[0].min !== undefined && ins[0].min >= 0) continue;
-    const words = a.name.split('_').filter((w) => !['adjust', 'change', 'move', 'set', 'update', 'add', 'by'].includes(w));
-    const field = coll.fields.find(
-      (f) => f.type === 'int' && words.some((w) => w && f.name.split('_').includes(w)),
-    );
+    let field: FieldDoc | undefined;
+    if (a.sets) {
+      const set = a.sets.length === 1 ? fieldOf(coll, a.sets[0]) : undefined;
+      field = set && set.type === 'int' ? set : undefined;
+    } else {
+      const words = a.name.split('_').filter((w) => !['adjust', 'change', 'move', 'set', 'update', 'add', 'by'].includes(w));
+      field = coll.fields.find((f) => f.type === 'int' && words.some((w) => w && f.name.split('_').includes(w)));
+    }
     return { action: a, input: ins[0], field };
   }
   return undefined;
@@ -177,12 +174,13 @@ export function summaryFields(schema: SchemaDoc, coll: CollectionDoc, me: MeDoc,
     .slice(0, 4);
 }
 
-/** A profile collection: rows reached by their id alone, the person's own. */
+/** A profile collection: the person's own row, reached by its id alone (not listed). */
 function isProfile(coll: CollectionDoc): boolean {
+  if (coll.own !== undefined) return coll.own && coll.can.get && !coll.can.list && !coll.singleton;
   return coll.can.get && !coll.can.list && !coll.can.create && !coll.singleton;
 }
 
-/** Whether coll's rows are the person's own (an owner field or a profile). */
+/** Whether coll's rows are the person's own: the engine says (own); an older engine's, guessed from its refs. */
 export function isOwn(schema: SchemaDoc, coll: CollectionDoc): boolean {
   if (coll.own !== undefined) return coll.own;
   if (isProfile(coll)) return true;
@@ -227,14 +225,15 @@ export function navSections(schema: SchemaDoc): NavSections {
   return out;
 }
 
-/** Whether the admin is for this person: the schema says, or they can change something not their own. */
+/** Whether the admin is for this person: the engine says (me.staff: a staff role of theirs). */
 export function isStaff(schema: SchemaDoc): boolean {
-  if (schema.me.staff !== undefined) return schema.me.staff;
-  if (schema.reports.length || schema.exports.length || schema.uploads) return true;
-  const nav = navSections(schema);
-  // A collection the person checks out into holds their own purchases: steps
-  // on those (cancel, "I have paid") do not make them staff.
-  return nav.manage.length > 0 || nav.work.some((c) => !c.checkout);
+  return schema.me.staff === true;
+}
+
+/** The type of a named value an answer carries, as the schema's docs say (docs), else a guess from its name and value. */
+export function typeIn(docs: ValueDoc[] | undefined, name: string, v: unknown, guess: (name: string, v: unknown) => string): string {
+  const t = docs?.find((d) => d.name === name)?.type;
+  return t || guess(name, v);
 }
 
 /** The expanded relation `name` of row: in place, or under row.expand. */

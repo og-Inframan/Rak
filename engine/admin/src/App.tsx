@@ -6,7 +6,7 @@ import { api, getPIN, onSignedOut, setPIN } from './api';
 import { applyBrand } from './brand';
 import { Ctx, useApp, type AppCtx } from './ctx';
 import { setLocale } from './format';
-import { collection, idOf, isStaff } from './model';
+import { collection, idOf, isStaff, rowEditable } from './model';
 import { forget } from './refs';
 import { match, useLocation } from './router';
 import type { CollectionDoc, MeDoc, Row, SchemaDoc } from './schema';
@@ -23,7 +23,7 @@ import { SignIn } from './pages/SignIn';
 type Boot =
   | { phase: 'loading' }
   | { phase: 'error'; error: unknown }
-  | { phase: 'out'; name: string }
+  | { phase: 'out'; name: string; auth?: SchemaDoc['auth'] }
   | { phase: 'in'; schema: SchemaDoc; me: MeDoc; name: string };
 
 /** The person, from /api/me where it answers, else the schema's me. */
@@ -57,7 +57,7 @@ export default function App() {
       document.title = `${name} · Admin`;
       const person = personOf(schema, me);
       forget();
-      if (!isIn(person)) setBoot({ phase: 'out', name });
+      if (!isIn(person)) setBoot({ phase: 'out', name, auth: schema.auth });
       else setBoot({ phase: 'in', schema, me: person, name });
     } catch (e) {
       setBoot({ phase: 'error', error: e });
@@ -90,7 +90,7 @@ export default function App() {
   if (boot.phase === 'out') {
     return (
       <Toasts>
-        <SignIn name={boot.name} onSignedIn={load} />
+        <SignIn name={boot.name} onSignedIn={load} auth={boot.auth} />
       </Toasts>
     );
   }
@@ -224,7 +224,7 @@ function SingletonPage({ coll }: { coll: CollectionDoc }) {
     <>
       <div className="head">
         <h1>{coll.label}</h1>
-        {coll.can.update && idOf(row) ? (
+        {rowEditable(coll, row) && idOf(row) ? (
           <div className="head__actions">
             <button type="button" className="btn btn--primary" onClick={() => setEditing(true)}>
               <Icon name="edit" /> Edit
@@ -232,7 +232,7 @@ function SingletonPage({ coll }: { coll: CollectionDoc }) {
           </div>
         ) : null}
       </div>
-      <RowView coll={{ ...coll, can: { ...coll.can, update: false } }} row={row} onRow={setRow} reload={loadRow} head={false} />
+      <RowView coll={coll} row={row} onRow={setRow} reload={loadRow} head={false} edit={false} />
     </>
   );
 }

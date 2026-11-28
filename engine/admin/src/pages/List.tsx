@@ -264,18 +264,19 @@ export function RowCard({
   const amount = amountField(coll);
   const photo = photoField(coll);
   const summary = summaryFields(schema, coll, me, titleField(coll));
-  const editable = rowEditable(coll, row, me);
+  const editable = rowEditable(coll, row);
   const quick = editable ? quickToggleOf(coll) : undefined;
-  const quickAllowed = quick && editFields(coll, row).some((f) => f.name === quick.name);
-  const stepper = stepperOf(coll);
+  const quickAllowed = quick && editFields(coll).some((f) => f.name === quick.name);
+  const actions = openActions(coll, row);
+  const found = stepperOf(coll);
+  // The stepper is the row's where the engine lets the person take its action on it.
+  const stepper = found && actions.includes(found.action) ? found : undefined;
   const [busy, setBusy] = useState('');
   const [dialog, setDialog] = useState<Move | null>(null);
 
   const moves: Move[] = [
     ...openSteps(coll, row, me).map((s) => ({ kind: 'step' as const, flow: s.flow, transition: s.transition })),
-    ...openActions(coll, row)
-      .filter((a) => a !== stepper?.action)
-      .map((a) => ({ kind: 'action' as const, action: a })),
+    ...actions.filter((a) => a !== found?.action).map((a) => ({ kind: 'action' as const, action: a })),
   ];
   // The steps that move a row on come first, then those that ask, then the grave.
   const ranked = [...moves.filter(isDirect), ...moves.filter((m) => !isDirect(m))].slice(0, 4);
@@ -403,7 +404,7 @@ export function RowCard({
               </button>
             );
           })}
-          {stepper && editableForAction(coll) ? (
+          {stepper ? (
             <span className="stepper" role="group" aria-label={`${stepper.field?.label || stepper.action.label} of ${name}`}>
               {stepper.field ? <span className="stepper__label">{stepper.field.label}</span> : null}
               <button
@@ -465,10 +466,6 @@ export function scopedEq(coll: CollectionDoc, scope: Record<string, string>): Re
   const out: Record<string, string> = {};
   for (const f of coll.fields) if (f.type === 'ref' && scope[f.name] !== undefined) out[f.name] = String(scope[f.name]);
   return Object.keys(out).length ? out : undefined;
-}
-
-function editableForAction(coll: CollectionDoc): boolean {
-  return Boolean(coll.actions?.length);
 }
 
 function titleRef(r: Row): string {

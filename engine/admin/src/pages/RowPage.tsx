@@ -18,6 +18,7 @@ import {
   photoField,
   rowDeletable,
   rowEditable,
+  typeIn,
 } from '../model';
 import { forget, useRefLabels } from '../refs';
 import { Link, navigate } from '../router';
@@ -73,12 +74,15 @@ export function RowView({
   onRow,
   reload,
   head = true,
+  edit = true,
 }: {
   coll: CollectionDoc;
   row: Row;
   onRow: (r: Row) => void;
   reload: () => void;
   head?: boolean;
+  /** Offer Edit where the row may be changed (a page with an Edit of its own says no). */
+  edit?: boolean;
 }) {
   const { schema, me } = useApp();
   const toast = useToast();
@@ -96,6 +100,7 @@ export function RowView({
     ...openSteps(coll, row, me).map((s) => ({ kind: 'step' as const, flow: s.flow, transition: s.transition })),
     ...openActions(coll, row).map((a) => ({ kind: 'action' as const, action: a })),
   ];
+  const editable = edit && rowEditable(coll, row);
   const forward = moves.filter((m) => m.kind === 'step' && !moveIsGrave(m));
   const primary = forward[0];
   const rest = [...moves.filter((m) => m !== primary && !moveIsGrave(m)), ...moves.filter((m) => m !== primary && moveIsGrave(m))];
@@ -159,7 +164,7 @@ export function RowView({
       </header>
       ) : null}
 
-      {moves.length || rowEditable(coll, row, me) || rowDeletable(coll, row, me) ? (
+      {moves.length || editable || rowDeletable(coll, row) ? (
         <div className="acts" role="group" aria-label="What to do">
           {primary ? (
             <div className="acts__primary">
@@ -182,12 +187,12 @@ export function RowView({
                 {moveLabel(m)}
               </button>
             ))}
-            {rowEditable(coll, row, me) ? (
+            {editable ? (
               <Link className="btn" to={`/c/${coll.name}/${encodeURIComponent(id)}/edit`}>
                 <Icon name="edit" /> Edit
               </Link>
             ) : null}
-            {rowDeletable(coll, row, me) ? (
+            {rowDeletable(coll, row) ? (
               <button type="button" className="btn btn--danger" onClick={() => setDeleting(true)}>
                 <Icon name="trash" /> Delete
               </button>
@@ -212,7 +217,7 @@ export function RowView({
             row[c] !== undefined && typeof row[c] !== 'object' ? (
               <div key={c}>
                 <dt>{humanize(c)}</dt>
-                <dd>{plain({ type: guessType(c, row[c]) }, row[c])}</dd>
+                <dd>{plain({ type: typeIn(coll.computed_types, c, row[c], guessType) }, row[c])}</dd>
               </div>
             ) : null,
           )}

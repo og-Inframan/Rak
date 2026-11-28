@@ -4,14 +4,18 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import { useApp } from '../ctx';
 import { Field, fromForm, type FormValue } from '../fields';
-import { inputFields } from '../model';
+import { collection, inputFields, typeIn } from '../model';
 import { guessType, humanize, plain } from '../format';
-import type { ReportDoc, Row } from '../schema';
+import { Link } from '../router';
+import type { ReportDoc, ReportListDoc, Row } from '../schema';
 import { Badge, Empty, ErrorBox, Sk } from '../ui';
 
-function typeOf(r: ReportDoc, name: string, v: unknown): string {
-  return r.types?.[name] || guessType(name, v);
+/** A report value's type, as the engine says it (a guess from its name for an engine that does not). */
+function valueType(r: ReportDoc, name: string, v: unknown): string {
+  return typeIn(r.value_types, name, v, guessType);
 }
+
+const NUMERIC = new Set(['int', 'count', 'money']);
 
 export interface ReportState {
   data: Record<string, unknown> | null;
@@ -109,7 +113,7 @@ export function ReportValues({ report, state }: { report: ReportDoc; state: Repo
       {report.values.map((v) => (
         <div key={v} className={`card tile${lit(v, data[v]) ? ' tile--lit' : ''}`}>
           <span className="tile__label">{humanize(v)}</span>
-          <span className="tile__value">{plain({ type: typeOf(report, v, data[v]) }, data[v] ?? 0)}</span>
+          <span className="tile__value">{plain({ type: valueType(report, v, data[v]) }, data[v] ?? 0)}</span>
         </div>
       ))}
     </div>
@@ -133,13 +137,18 @@ export function ReportLists({ report, state }: { report: ReportDoc; state: Repor
 }
 
 function ReportList({ name, rows, report }: { name: string; rows: Row[] | null; report: ReportDoc }) {
+  const { schema } = useApp();
   if (rows === null) return null; // not given to this person
   const label = humanize(name);
-  const keys = (report.list_fields?.[name] || (rows.length ? Object.keys(rows[0]) : [])).filter((k) => k !== 'id' && !/(^|_)id$/.test(k));
-  const isNum = (k: string) => {
-    const t = typeOf(report, k, rows.find((r) => r[k] !== null && r[k] !== undefined)?.[k]);
-    return t === 'int' || t === 'money';
-  };
+  const doc: ReportListDoc | undefined = report.list_docs?.find((l) => l.name === name);
+  const typeOf = (k: string, v: unknown) => typeIn(doc?.fields, k, v, guessType);
+  // The item field that names its row, and the row's page where the person may open it.
+  const target = doc ? collection(schema, doc.from) : undefined;
+  const linkKey = doc?.key && target && (target.can.get || target.can.list) ? doc.key : undefined;
+  // The key names the row (its link), and is not said as a fact of it.
+  const hidden = (k: string) => (doc ? k === doc.key || k === 'id' : k === 'id' || /(^|_)id$/.test(k));
+  const keys = (report.list_fields?.[name] || (rows.length ? Object.keys(rows[0]) : [])).filter((k) => !hidden(k));
+  const isNum = (k: string) => NUMERIC.has(typeOf(k, rows.find((r) => r[k] !== null && r[k] !== undefined)?.[k]));
   const titleKey = keys.find((k) => !isNum(k)) || keys[0];
   const words = keys.filter((k) => k !== titleKey && !isNum(k));
   const nums = keys.filter((k) => k !== titleKey && isNum(k));
@@ -155,14 +164,20 @@ function ReportList({ name, rows, report }: { name: string; rows: Row[] | null; 
       ) : (
         <ul className="rows rows--grid">
           {rows.map((r, i) => (
-            <li key={String(r.id ?? i)} className="rowcard">
+            <li key={String((linkKey && r[linkKey]) ?? r.id ?? i)} className="rowcard">
               <div className="rowcard__top">
                 <div className="rowcard__main">
-                  <strong className="report-title">{String(r[titleKey] ?? '')}</strong>
+                  {linkKey && r[linkKey] !== undefined && r[linkKey] !== null && r[linkKey] !== '' ? (
+                    <Link className="rowcard__title" to={`/c/${target!.name}/${encodeURIComponent(String(r[linkKey]))}`}>
+                      {String(r[titleKey] ?? '')}
+                    </Link>
+                  ) : (
+                    <strong className="report-title">{String(r[titleKey] ?? '')}</strong>
+                  )}
                   {words.length ? (
                     <p className="rowcard__meta">
                       {words
-                        .map((k) => plain({ type: typeOf(report, k, r[k]) }, r[k]))
+                        .map((k) => plain({ type: typeOf(k, r[k]) }, r[k]))
                         .filter((x) => x && x !== '—')
                         .join(' · ')}
                     </p>
@@ -171,12 +186,12 @@ function ReportList({ name, rows, report }: { name: string; rows: Row[] | null; 
                 {lone ? (
                   <span className="lone">
                     <span className="lone__label">{humanize(lone)}</span>
-                    {Number(r[lone]) === 0 && typeOf(report, lone, r[lone]) === 'int' ? (
+                    {Number(r[lone]) === 0 && ['int', 'count'].includes(typeOf(lone, r[lone])) ? (
                       <Badge tone="err" plain>
                         0
                       </Badge>
                     ) : (
-                      <span className="lone__value">{plain({ type: typeOf(report, lone, r[lone]) }, r[lone])}</span>
+                      <span className="lone__value">{plain({ type: typeOf(lone, r[lone]) }, r[lone])}</span>
                     )}
                   </span>
                 ) : null}
@@ -186,7 +201,7 @@ function ReportList({ name, rows, report }: { name: string; rows: Row[] | null; 
                   {nums.map((k) => (
                     <div key={k}>
                       <dt>{humanize(k)}</dt>
-                      <dd>{plain({ type: typeOf(report, k, r[k]) }, r[k])}</dd>
+                      <dd>{plain({ type: typeOf(k, r[k]) }, r[k])}</dd>
                     </div>
                   ))}
                 </dl>

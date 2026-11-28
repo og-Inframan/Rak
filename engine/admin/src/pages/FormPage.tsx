@@ -6,11 +6,11 @@ import { api, ApiError } from '../api';
 import { useApp } from '../ctx';
 import { Field, fromForm, startValue, toForm, type FormValue } from '../fields';
 import { lowerFirst, singular, titleOf } from '../format';
-import { createFields, editFields, idOf, scopedValue } from '../model';
+import { createFields, editFields, idOf, rowEditable, scopedValue } from '../model';
 import { forget } from '../refs';
 import { Link, navigate } from '../router';
 import type { CollectionDoc, FieldDoc, Row } from '../schema';
-import { Banner, ErrorBox, Icon, PageSkeleton, Spinner, useToast } from '../ui';
+import { Banner, Empty, ErrorBox, Icon, PageSkeleton, Spinner, useToast } from '../ui';
 
 export function FormPage({ coll, id }: { coll: CollectionDoc; id?: string }) {
   const [row, setRow] = useState<Row | null>(null);
@@ -31,6 +31,14 @@ export function FormPage({ coll, id }: { coll: CollectionDoc; id?: string }) {
 
   if (id && error) return <ErrorBox error={error} title="This didn't load." />;
   if (id && !row) return <PageSkeleton />;
+  if (row && !rowEditable(coll, row)) {
+    return (
+      <Empty title={`You can't change ${titleOf(coll, row)}.`} icon="edit">
+        It is not yours to change.{' '}
+        <Link to={`/c/${coll.name}/${encodeURIComponent(idOf(row))}`}>See it</Link>
+      </Empty>
+    );
+  }
   return <RowForm coll={coll} row={row || undefined} />;
 }
 
@@ -38,7 +46,7 @@ export function RowForm({ coll, row, onSaved }: { coll: CollectionDoc; row?: Row
   const { me } = useApp();
   const toast = useToast();
   const isNew = !row;
-  const fields = isNew ? createFields(coll) : editFields(coll, row);
+  const fields = isNew ? createFields(coll) : editFields(coll);
   const locked = (f: FieldDoc) => (isNew ? scopedValue(me, f) : undefined);
   const [values, setValues] = useState<Record<string, FormValue>>(() =>
     Object.fromEntries(

@@ -30,6 +30,9 @@ describe('the owner’s orders', () => {
     expect(within(packed).getByText('Packed')).toBeInTheDocument();
     expect(within(packed).getByText('Paid')).toBeInTheDocument();
     expect(within(packed).getByText('₹210')).toBeInTheDocument();
+    // A packed delivery order's card offers Dispatch, never Ready.
+    expect(within(packed).getByRole('button', { name: 'Dispatch' })).toBeInTheDocument();
+    expect(within(packed).queryByRole('button', { name: 'Ready' })).not.toBeInTheDocument();
   });
 
   it('takes a step from a card: a pending order is confirmed and leaves New', async () => {
@@ -91,13 +94,31 @@ describe('the owner’s orders', () => {
     expect(screen.getByRole('button', { name: 'Mark paid' })).toBeInTheDocument();
   });
 
+  it('offers a packed order only the next step its fulfilment allows', async () => {
+    renderAdmin('/c/orders/4', 'owner');
+    await screen.findByRole('heading', { name: 'AD-1004', level: 1 });
+    // Packed, for delivery: Dispatch, never Ready (the engine's _can says).
+    const group = screen.getByRole('group', { name: 'What to do' });
+    expect(within(group).getByRole('button', { name: 'Dispatch' })).toBeInTheDocument();
+    expect(within(group).queryByRole('button', { name: 'Ready' })).not.toBeInTheDocument();
+  });
+
+  it('packs a pickup order, and then offers Ready, not Dispatch', async () => {
+    const { engine } = renderAdmin('/c/orders/5', 'owner');
+    await screen.findByRole('heading', { name: 'AD-1005', level: 1 });
+    const group = () => screen.getByRole('group', { name: 'What to do' });
+    await userEvent.click(within(group()).getByRole('button', { name: 'Pack' }));
+    await waitFor(() => expect(engine.db.orders.find((o) => o.id === '5')!.status).toBe('packed'));
+    await waitFor(() => expect(within(group()).getByRole('button', { name: 'Ready' })).toBeInTheDocument());
+    expect(within(group()).queryByRole('button', { name: 'Dispatch' })).not.toBeInTheDocument();
+  });
+
   it('says the server’s sentence where a step is refused', async () => {
     const { engine } = renderAdmin('/c/orders/4', 'owner');
     await screen.findByRole('heading', { name: 'AD-1004', level: 1 });
-    // Packed, for delivery: both next steps show (the schema has no `when`),
-    // and the engine refuses the one that is not this order's.
-    await userEvent.click(screen.getByRole('button', { name: 'Ready' }));
+    // Someone else dispatched it while the page was open: the engine refuses.
+    engine.db.orders.find((o) => o.id === '4')!.status = 'out_for_delivery';
+    await userEvent.click(screen.getByRole('button', { name: 'Dispatch' }));
     expect(await screen.findByText('This order cannot move to that status now.')).toBeInTheDocument();
-    expect(engine.db.orders.find((o) => o.id === '4')!.status).toBe('packed');
   });
 });

@@ -147,6 +147,7 @@ export function plain(field: Pick<FieldDoc, 'type' | 'values'> | undefined, v: u
     case 'money':
       return money(v);
     case 'int':
+    case 'count':
       return number(v);
     case 'bool':
       return v ? 'Yes' : 'No';
@@ -164,7 +165,7 @@ export function plain(field: Pick<FieldDoc, 'type' | 'values'> | undefined, v: u
   }
 }
 
-/** A guess at a value's type where no FieldDoc says (a report's values, expanded rows). */
+/** A guess at a value's type, for an engine that does not say it (a report's values, a computed value). */
 export function guessType(name: string, v: unknown): string {
   const n = name.toLowerCase();
   if (typeof v === 'boolean') return 'bool';

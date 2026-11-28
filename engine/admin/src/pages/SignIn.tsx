@@ -1,11 +1,19 @@
 // Signing in, through RAK Kit (/api/auth/*): Continue with Google, or a code
-// sent to an Indian mobile number. The calls are the template's rakkit
+// sent to an Indian mobile number, and the admin PIN: each only where the app
+// turns it on (the schema's auth). The calls are the template's rakkit
 // frontend's (PhoneSignIn, GoogleButton).
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError, kitPost, OFFLINE, sentenceOf, setPIN } from '../api';
 import { href } from '../router';
+import type { AuthDoc } from '../schema';
 import { Spinner } from '../ui';
+
+/** The ways to sign in the app offers: its auth.sign_in and a PIN where one is set (every way, from an engine that does not say). */
+export function signInWays(auth?: AuthDoc): { google: boolean; phone: boolean; pin: boolean } {
+  if (!auth) return { google: true, phone: true, pin: true };
+  return { google: auth.sign_in.includes('google'), phone: auth.sign_in.includes('phone_otp'), pin: auth.pin };
+}
 
 const RESEND_AFTER = 30;
 
@@ -27,10 +35,11 @@ const GOOGLE_ERRORS: Record<string, string> = {
   unavailable: "Signing in with Google isn't available right now. Try again later.",
 };
 
-export function SignIn({ name, onSignedIn, note }: { name: string; onSignedIn: () => void; note?: string }) {
+export function SignIn({ name, onSignedIn, note, auth }: { name: string; onSignedIn: () => void; note?: string; auth?: AuthDoc }) {
   const id = useId();
   const googleError = new URLSearchParams(window.location.search).get('signin_error');
   const next = href('/');
+  const ways = signInWays(auth);
   return (
     <div className="gate">
       <section className="card gate__card" aria-labelledby={`${id}-t`}>
@@ -44,18 +53,25 @@ export function SignIn({ name, onSignedIn, note }: { name: string; onSignedIn: (
           </div>
         </div>
         {note ? <p className="muted">{note}</p> : null}
-        <a className="google" href={`/api/auth/google/start?next=${encodeURIComponent(next)}`}>
-          <GoogleLogo />
-          Continue with Google
-        </a>
-        {googleError ? (
+        {ways.google ? (
+          <a className="google" href={`/api/auth/google/start?next=${encodeURIComponent(next)}`}>
+            <GoogleLogo />
+            Continue with Google
+          </a>
+        ) : null}
+        {ways.google && googleError ? (
           <p className="field__error" role="alert">
             {GOOGLE_ERRORS[googleError] || GOOGLE_ERRORS.failed}
           </p>
         ) : null}
-        <p className="or">or with your mobile number</p>
-        <PhoneSignIn onSignedIn={onSignedIn} />
-        <PINSignIn onIn={onSignedIn} />
+        {ways.google && ways.phone ? <p className="or">or with your mobile number</p> : null}
+        {ways.phone ? <PhoneSignIn onSignedIn={onSignedIn} /> : null}
+        {ways.pin ? <PINSignIn onIn={onSignedIn} open={!ways.google && !ways.phone} /> : null}
+        {!ways.google && !ways.phone && !ways.pin ? (
+          <p className="muted" role="status">
+            {name} has no way to sign in set up yet.
+          </p>
+        ) : null}
       </section>
     </div>
   );
@@ -258,9 +274,9 @@ export function PhoneSignIn({ onSignedIn }: { onSignedIn: () => void }) {
 
 // The admin PIN (the app's auth.admin_pin), where the app has one: it opens
 // the admin as its staff, kept for this browser tab.
-function PINSignIn({ onIn }: { onIn: () => void }) {
+function PINSignIn({ onIn, open: openAtFirst = false }: { onIn: () => void; open?: boolean }) {
   const id = useId();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(openAtFirst);
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

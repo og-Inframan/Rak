@@ -41,6 +41,25 @@ describe('a shopkeeper', () => {
     expect(screen.queryByRole('link', { name: /Add shop/ })).not.toBeInTheDocument();
   });
 
+  it('is told another shop is not theirs to change, by its address', async () => {
+    const { engine } = renderAdmin('/c/shops/shop-gupta/edit', 'shopkeeper');
+    expect(await screen.findByText("You can't change Gupta Kirana Store.")).toBeInTheDocument();
+    expect(screen.queryByRole('form')).not.toBeInTheDocument();
+    expect(engine.calls.some((c) => c.method === 'PATCH')).toBe(false);
+  });
+
+  it('is offered no Edit on another shop’s page', async () => {
+    renderAdmin('/c/shops/shop-gupta', 'shopkeeper');
+    await screen.findByRole('heading', { name: 'Gupta Kirana Store', level: 1 });
+    expect(screen.queryByRole('link', { name: 'Edit' })).not.toBeInTheDocument();
+  });
+
+  it('is offered Edit on their own shop’s page', async () => {
+    renderAdmin('/c/shops/shop-tanya', 'shopkeeper');
+    await screen.findByRole('heading', { name: 'Tanya Agency', level: 1 });
+    expect(screen.getByRole('link', { name: 'Edit' })).toHaveAttribute('href', '/admin/c/shops/shop-tanya/edit');
+  });
+
   it('adds a product to their own shop, which is chosen for them', async () => {
     const { engine } = renderAdmin('/c/products/new', 'shopkeeper');
     const form = await screen.findByRole('form', { name: 'Add product' });

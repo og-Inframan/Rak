@@ -59,6 +59,38 @@ describe('the home screen', () => {
     expect(within(keep).getByRole('link', { name: /Orders.*New first/ })).toHaveAttribute('href', '/admin/c/orders');
   });
 
+  const tileValue = async (label: string) =>
+    (await screen.findAllByText(label)).find((e) => e.closest('.tile'))!.closest('.tile')!.querySelector('.tile__value')!.textContent;
+
+  it('formats each number by the type the engine says', async () => {
+    renderAdmin('/', 'owner');
+    await waitFor(async () => expect(await tileValue('Today sales')).toMatch(/^₹/));
+    expect(await tileValue('COD to collect')).toMatch(/^₹/);
+    expect(await tileValue('Today orders')).not.toMatch(/₹/);
+  });
+
+  it('formats by the type, not the name: a value said money is money, one said a count is a number', async () => {
+    const engine = new MockEngine('owner');
+    engine.schemaPatch = (s) => {
+      for (const v of s.reports[0].value_types!) {
+        if (v.name === 'today_orders') v.type = 'money';
+        if (v.name === 'today_sales') v.type = 'count';
+      }
+    };
+    renderAdmin('/', 'owner', engine);
+    await waitFor(async () => expect(await tileValue('Today orders')).toMatch(/^₹/));
+    expect(await tileValue('Today sales')).not.toMatch(/₹/);
+  });
+
+  it('links each row of a report’s list to its record', async () => {
+    renderAdmin('/', 'owner');
+    const low = (await screen.findByRole('heading', { name: 'Low stock' })).closest('section')!;
+    await waitFor(() => expect(within(low).getAllByRole('link').length).toBeGreaterThan(0));
+    expect(within(low).getByRole('link', { name: 'Amul Kool Kesar' })).toHaveAttribute('href', '/admin/c/products/12');
+    const shops = screen.getByRole('heading', { name: 'Shops', level: 2 }).closest('section')!;
+    expect(within(shops).getByRole('link', { name: 'Tanya Agency' })).toHaveAttribute('href', '/admin/c/shops/shop-tanya');
+  });
+
   it('a shopkeeper’s says their numbers without the owner’s list of shops', async () => {
     renderAdmin('/', 'shopkeeper');
     await screen.findByRole('heading', { name: 'Low stock' });
@@ -134,6 +166,28 @@ describe('downloads', () => {
     const err = await screen.findByText('Choose a from and a to date, the first not after the second.');
     expect(from).toHaveAttribute('aria-describedby', err.id);
     URL.createObjectURL = orig;
+  });
+});
+
+describe('the ways to sign in', () => {
+  it('offers only those the app turns on', async () => {
+    const engine = new MockEngine(null);
+    engine.signIn = ['google'];
+    engine.pin = '';
+    renderAdmin('/', null, engine);
+    await screen.findByRole('heading', { name: 'Sign in' });
+    expect(screen.getByRole('link', { name: 'Continue with Google' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Mobile number')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use the admin PIN instead' })).not.toBeInTheDocument();
+  });
+
+  it('opens the PIN at once where it is the only way', async () => {
+    const engine = new MockEngine(null);
+    engine.signIn = [];
+    renderAdmin('/', null, engine);
+    await screen.findByRole('heading', { name: 'Sign in' });
+    expect(screen.queryByRole('link', { name: 'Continue with Google' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Admin PIN')).toBeInTheDocument();
   });
 });
 
