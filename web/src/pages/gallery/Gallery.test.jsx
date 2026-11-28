@@ -319,7 +319,7 @@ describe('the gallery on the admin page', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/admin');
+    renderApp('/admin/gallery');
     const list = within(await screen.findByRole('list', { name: 'Live apps' }));
     const noor = () => within(list.getByText('Studio Noor').closest('li'));
     expect(noor().getByText('Pro: kept out')).toBeInTheDocument();
@@ -346,7 +346,7 @@ describe('the gallery on the admin page', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/admin');
+    renderApp('/admin/gallery');
     const list = within(await screen.findByRole('list', { name: 'Live apps' }));
     const rosie = within(list.getByText("Rosie's Bakery").closest('li'));
     await user.click(rosie.getByRole('button', { name: "Feature Rosie's Bakery in the gallery" }));
