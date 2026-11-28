@@ -20,8 +20,10 @@ import (
 //     input was not sent): it equals null, '' and every other empty value,
 //     and selecting a field of it is empty again (address.area.name of an
 //     order with no address is empty, never an error).
-//   - refVal is a Ref: it equals its key (or id) as a string and reads the
-//     row it points to on selection.
+//   - refVal is a Ref: it equals its Key as a string (the target's key, or
+//     its id where the target has no single-field key) and reads the row
+//     it points to on selection. ID is read only for .id: a keyed ref's ID
+//     may cost a row read, and comparing by the key never needs it.
 //   - nowVal is `now`: a timestamp that also has fields (now.day, now.time).
 
 var (
@@ -61,7 +63,7 @@ func (emptyVal) Value() any              { return nil }
 // Get is a field of the empty value: empty.
 func (emptyVal) Get(ref.Val) ref.Val { return empty }
 
-// isEmpty says v reads as empty: null, ”, an empty ref.
+// isEmpty says v reads as empty: null, the empty string, an empty ref.
 func isEmpty(v ref.Val) bool {
 	switch x := v.(type) {
 	case emptyVal:
@@ -71,27 +73,28 @@ func isEmpty(v ref.Val) bool {
 	case types.String:
 		return x == ""
 	case refVal:
-		return x.key == "" && x.id == ""
+		return x.key == ""
 	}
 	return v == nil
 }
 
 // refVal is a ref field's value.
 type refVal struct {
-	r       Ref
-	key, id string
-	a       *adapter
+	r   Ref
+	key string
+	a   *adapter
 }
 
+// newRef is a Ref as a value. Only its Key is read: ID is read where .id
+// is (and where the Key is "", to tell an empty ref from a degenerate one).
 func newRef(r Ref, a *adapter) ref.Val {
-	k, id := r.Key(), r.ID()
-	if k == "" && id == "" {
-		return empty
-	}
+	k := r.Key()
 	if k == "" {
-		k = id
+		if k = r.ID(); k == "" {
+			return empty
+		}
 	}
-	return refVal{r: r, key: k, id: id, a: a}
+	return refVal{r: r, key: k, a: a}
 }
 
 func (r refVal) ConvertToNative(t reflect.Type) (any, error) {
@@ -124,19 +127,18 @@ func (r refVal) Get(idx ref.Val) ref.Val {
 	if !ok {
 		return types.NewErr("a ref's field is named by a string, not %s", idx.Type().TypeName())
 	}
+	if name == "id" {
+		return types.String(r.r.ID())
+	}
 	v, found := r.r.Field(string(name))
 	if !found {
-		switch name {
-		case "id":
-			return types.String(r.id)
-		}
 		return types.NewErr("no such field '%s'", name)
 	}
 	return r.a.NativeToValue(v)
 }
 
-// matches says the ref names s: its key, or its id.
-func (r refVal) matches(s string) bool { return s != "" && (s == r.key || s == r.id) }
+// matches says the ref names s: by its Key (the target's key, or its id).
+func (r refVal) matches(s string) bool { return s != "" && s == r.key }
 
 // nowVal is `now`.
 type nowVal struct {

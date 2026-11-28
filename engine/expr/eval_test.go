@@ -100,7 +100,7 @@ func TestRefs(t *testing.T) {
 		"category == 'beverages'":                       true,
 		"'beverages' == category":                       true,
 		"category != 'beverages'":                       false,
-		"category == 'c1'":                              true, // its id too
+		"category == 'c1'":                              false, // a keyed ref compares by its key alone
 		"category == 'other'":                           false,
 		"category in ['groceries', 'beverages']":        true,
 		"category == 'beverages' ? 'bottle' : 'carton'": "bottle",
