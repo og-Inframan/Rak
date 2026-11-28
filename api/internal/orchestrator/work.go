@@ -12,6 +12,7 @@ import (
 
 	sdk "github.com/inframan-tech/inframan-go"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/kit"
@@ -116,7 +117,7 @@ func (w *work) run(ctx context.Context) error {
 		case errors.Is(err, errDone):
 			return nil
 		case errors.As(err, &short):
-			return w.failForCredits(ctx, short.sentence)
+			return w.outOfCredits(ctx, short.sentence)
 		case errors.As(err, &f):
 			return w.fail(ctx, f.sentence)
 		case err != nil:
@@ -290,8 +291,9 @@ func (w *work) firstBuild(ctx context.Context) (bool, error) {
 // projectStarted puts the project in the status of the build it is having. A
 // background build leaves it as it is: the customer has not built yet.
 func (w *work) projectStarted(ctx context.Context) error {
-	if w.background() || w.moving() {
-		// A move is RAK's own: the app reads as live while it runs.
+	if w.background() || w.moving() || w.waitingForCredits() {
+		// A move is RAK's own: the app reads as live while it runs. A build
+		// waiting for credits leaves the project saying so.
 		return nil
 	}
 	first, err := w.firstBuild(ctx)
@@ -355,6 +357,11 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 	said := sentence
 	var next *store.Build
 	if !first {
+		// A plan's step that failed for good stops the plan there, before
+		// the work after it is looked for: another plan may go on.
+		if err := w.planFailed(ctx); err != nil {
+			return err
+		}
 		if label, err := w.stepFailed(ctx); err != nil {
 			return err
 		} else if label != "" {
@@ -647,7 +654,16 @@ func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message 
 		var md strings.Builder
 		md.WriteString("# Changes\n\nWhat the app's owner asked to change since it was first built, oldest first.\n")
 		for _, c := range changes {
-			fmt.Fprintf(&md, "\n## %s\n\n%s\n", c.CreatedAt.UTC().Format("2006-01-02"), strings.TrimSpace(c.Description))
+			date := c.CreatedAt.UTC().Format("2006-01-02")
+			if !planned(&c) {
+				fmt.Fprintf(&md, "\n## %s\n\n%s\n", date, strings.TrimSpace(c.Description))
+				continue
+			}
+			// A plan: its title, overview and steps, each built in turn.
+			fmt.Fprintf(&md, "\n## %s: %s\n\n%s\n\n", date, buildtask.ChangeTitle(c), strings.TrimSpace(c.Description))
+			for i, st := range c.Steps {
+				fmt.Fprintf(&md, "%d. **%s**: %s\n", i+1, strings.TrimSpace(st.Title), strings.Join(strings.Fields(st.Description), " "))
+			}
 		}
 		return map[string][]byte{"CHANGES.md": []byte(md.String())}, "RAK: a change request", plans.Shape{}, nil
 	}
@@ -970,7 +986,15 @@ func (w *work) merge(ctx context.Context) error {
 		}
 		if w.b.Kind == store.BuildChange {
 			// A change that built steps of the spec puts them live with it.
-			w.b.LiveThrough = titleSteps(pr.Title)
+			// A plan's step is titled "Change step N: …", never a step of
+			// the spec.
+			c, err := w.changeOf(ctx)
+			if err != nil {
+				return err
+			}
+			if !planned(c) {
+				w.b.LiveThrough = titleSteps(pr.Title)
+			}
 		}
 		if pr.Merged && pr.MergeSHA != "" {
 			return w.merged(ctx, pr.MergeSHA)
@@ -1223,8 +1247,12 @@ func (w *work) queueFix(ctx context.Context, revision int, msg string) error {
 		ProjectID: w.b.ProjectID, Kind: store.BuildFix, SpecID: w.b.SpecID, ChangeID: w.b.ChangeID,
 		Step: stepOf(w.b), Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo,
 	}
+	if w.b.ChangeID != "" {
+		// The fix of a change's step is of the same step.
+		fix.ChangeStep = w.b.ChangeStep
+	}
 	if w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "" {
-		fix.ChangeID, fix.Step = w.b.TaskChangeID, 0
+		fix.ChangeID, fix.Step, fix.ChangeStep = w.b.TaskChangeID, 0, 1
 	}
 	refused, err := w.try(ctx, func() error {
 		_, err := w.e.store.FinishBuildAndQueue(ctx, w.b, fix)
@@ -1418,9 +1446,16 @@ func (w *work) done(ctx context.Context) error {
 	}
 	t := w.now()
 	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildSucceeded, "", &t
-	next, err := w.nextBuild(ctx)
+	// A change's next step goes first; after its last, the change is done,
+	// and the work after it is looked for.
+	next, err := w.planNext(ctx)
 	if err != nil {
 		return err
+	}
+	if next == nil {
+		if next, err = w.nextBuild(ctx); err != nil {
+			return err
+		}
 	}
 	if err := w.updateProject(ctx, func(p *store.Project) {
 		p.Status, p.LiveURL, p.Error = store.ProjectLive, live, ""
@@ -1430,11 +1465,6 @@ func (w *work) done(ctx context.Context) error {
 		}
 	}); err != nil {
 		return err
-	}
-	if w.b.ChangeID != "" {
-		if err := w.e.store.MarkChangeDone(ctx, w.b.ChangeID); err != nil {
-			return err
-		}
 	}
 	if w.b.Kind == store.BuildSteps {
 		return w.stepsDone(ctx, next)

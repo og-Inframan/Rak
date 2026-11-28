@@ -304,6 +304,18 @@ func (p Plan) MinToBuild() int64 {
 	return MinToBuildLite
 }
 
+// StepCredits is about what one step's build costs on agents, in whole
+// credits, low to high: one run of the builder, and now and then its fix.
+// A light run usually costs about twice MinToBuildLite, and a full one about
+// two and a half times MinToBuildFull. It is an estimate the customer reads
+// as "about": what is charged is what each run really cost.
+func StepCredits(a Agents) (low, high int64) {
+	if a == AgentsFull {
+		return 10, 30
+	}
+	return 2, 6
+}
+
 // Rupees is paise as the pricing page writes them: "₹499", "₹1,760".
 func Rupees(paise int64) string {
 	r := paise / 100

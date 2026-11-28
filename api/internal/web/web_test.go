@@ -910,9 +910,14 @@ func TestAcceptingAChange(t *testing.T) {
 			if bs, _ := r.store.BuildsOf(ctx, pr.ID); len(bs) != 1 {
 				t.Fatalf("%d builds", len(bs))
 			}
-			// The change build runs first; the one accepted after it waits.
+			// The change build runs first; the one accepted after it waits
+			// until it is done: one plan at a time.
 			running.Status = store.BuildSucceeded
 			_ = r.store.UpdateBuild(ctx, running)
+			if _, err := r.store.NextAcceptedChange(ctx, pr.ID); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("a change waiting while the one before is not done: %v", err)
+			}
+			_ = r.store.MarkChangeDone(ctx, ch.ID)
 			if waiting, err := r.store.NextAcceptedChange(ctx, pr.ID); err != nil || waiting.ID != next.ID {
 				t.Fatalf("the change waiting: %+v %v", waiting, err)
 			}

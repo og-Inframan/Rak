@@ -309,9 +309,14 @@ type Spec struct {
 	// Design is the one the customer built with, set at Build with this
 	// design. Its HTML is left out of every read but the orchestrator's
 	// (Spec, by ID).
-	Design    *ChosenDesign `json:"design,omitempty"`
-	Status    SpecStatus    `json:"status"`
-	CreatedAt time.Time     `json:"created_at"`
+	Design *ChosenDesign `json:"design,omitempty"`
+	// BuiltStepsCap is how many of its steps are built: 0 for every one,
+	// as far as the account's credits pay. A spec accepted before change
+	// plans keeps building what its owner's plan built then: 1 on Free and
+	// Go Live, its later steps waiting (none starts by itself).
+	BuiltStepsCap int        `json:"built_steps_cap,omitempty"`
+	Status        SpecStatus `json:"status"`
+	CreatedAt     time.Time  `json:"created_at"`
 }
 
 // Step is a slice of the app built and released on its own.
@@ -336,6 +341,16 @@ func (s Spec) StepCount() int {
 	return len(s.Steps)
 }
 
+// BuiltSteps is how many of the spec's steps are built: all of them, or its
+// BuiltStepsCap where that is fewer.
+func (s Spec) BuiltSteps() int {
+	n := len(s.Steps)
+	if s.BuiltStepsCap > 0 && s.BuiltStepsCap < n {
+		return s.BuiltStepsCap
+	}
+	return n
+}
+
 // ChosenDesign is the design a spec was accepted with: its card's message
 // and what the card held.
 type ChosenDesign struct {
@@ -351,16 +366,42 @@ const (
 	ChangeAccepted   ChangeStatus = "accepted"
 	ChangeDone       ChangeStatus = "done"
 	ChangeSuperseded ChangeStatus = "superseded"
+	// ChangeFailed is a plan a step of which failed past its fix: the steps
+	// after it wait, for a resume (ResumeChange) or an amendment of the
+	// steps left.
+	ChangeFailed ChangeStatus = "failed"
 )
 
 // ChangeRequest is a change to a live app, proposed by the planner and
-// accepted by the customer.
+// accepted by the customer: a plan of one to six steps, each built and
+// released on its own, one after another (docs/plans/change-plans.md).
 type ChangeRequest struct {
-	ID          string       `json:"id"`
-	ProjectID   string       `json:"project_id"`
-	Description string       `json:"description"`
-	Status      ChangeStatus `json:"status"`
-	CreatedAt   time.Time    `json:"created_at"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	// Title is the plan's in a few words; "" for a change of one step
+	// proposed without one, and every change kept before plans.
+	Title string `json:"title"`
+	// Description is the plan's overview: what the change is and why.
+	Description string `json:"description"`
+	// Steps are the plan's, in the order they are built: one at least. A
+	// change kept before plans is read as one step, its title "" and its
+	// description the change's.
+	Steps  []ChangeStep `json:"steps"`
+	Status ChangeStatus `json:"status"`
+	// Amends is the plan whose steps not started yet this change replaces
+	// once accepted; "" for a plan of its own.
+	Amends    string    `json:"amends"`
+	CreatedAt time.Time `json:"created_at"`
+	// AcceptedAt is when the customer accepted it; nil before.
+	AcceptedAt *time.Time `json:"accepted_at"`
+	// Progress is each step's state, read with the change from its builds
+	// (ChangeProgress), and StepNow the step building now, or waiting for
+	// credits, from 1; 0 when none is (NextStep is the one to build next).
+	Progress []ChangeStepState `json:"progress"`
+	StepNow  int               `json:"step_now"`
+	// Replaced is where an amendment last replaced its steps, which its
+	// progress is read with.
+	Replaced Replaced `json:"-"`
 }
 
 // BuildKind is why a build runs.
@@ -435,6 +476,10 @@ type Build struct {
 	Kind      BuildKind `json:"kind"`
 	SpecID    string    `json:"spec_id,omitempty"` // "" for a background build until Build
 	ChangeID  string    `json:"change_id,omitempty"`
+	// ChangeStep is the step of ChangeID's plan a change build (and its
+	// fix) builds, from 1; 0 for every other build, and for a change build
+	// made before plans, which built its change's one step (StepOfChange).
+	ChangeStep int `json:"change_step,omitempty"`
 	// Step is the spec's step this build builds, from 1; 0 for a change (and
 	// a fix of one). A steps build's is the step it is at: the lowest of its
 	// steps not live yet (the last, once all are).
@@ -655,16 +700,35 @@ type Store interface {
 	// where the spec is not the newest proposed, or another build is active.
 	QueueDesignBuild(ctx context.Context, specID string, d ChosenDesign) (Spec, Build, error)
 
-	// Change requests, as specs.
+	// Change requests, as specs: each a plan of steps (change_plans.go).
+	// Every read of one gives its Progress and StepNow, from its builds.
+	// ProposeChange is a plan of one step, its description the change's;
+	// ProposeChangePlan keeps a plan checked against ChangePlan.Problem, and
+	// both supersede the change proposed before.
 	ProposeChange(ctx context.Context, projectID, description string) (ChangeRequest, error)
+	ProposeChangePlan(ctx context.Context, projectID string, plan ChangePlan) (ChangeRequest, error)
 	Change(ctx context.Context, id string) (ChangeRequest, error)
 	LatestChange(ctx context.Context, projectID string) (ChangeRequest, error)
+	// ChangesOf is the project's plans accepted (being built, done or
+	// failed), newest first: none proposed or superseded, and no amendment
+	// once it has replaced its plan's steps.
+	ChangesOf(ctx context.Context, projectID string) ([]ChangeRequest, error)
+	// AcceptChange accepts the newest change proposed. An amendment is
+	// applied as it is accepted (ApplyAmendment's rules): its plan's steps
+	// not started yet are replaced with its steps, a plan that failed is
+	// accepted again, and the amendment is done; the plan, so changed, is
+	// returned. An amendment of a plan that is no longer being built (done)
+	// is accepted as a plan of its own.
 	AcceptChange(ctx context.Context, id string) (ChangeRequest, error)
 	MarkChangeDone(ctx context.Context, id string) error
+	// MarkChangeFailed marks an accepted plan failed (a step failed past
+	// its fix); one failed already is left, and any other is ErrConflict.
+	MarkChangeFailed(ctx context.Context, id string) error
 	// NextAcceptedChange is the project's oldest change accepted and not done
 	// that no build has been made for, and no steps build holds as its task
 	// (one queued or running, or one that failed at it, as a change build
-	// that failed holds its change); ErrNotFound when none waits.
+	// that failed holds its change), while no other plan of the project is
+	// being built (one at a time); ErrNotFound when none waits.
 	NextAcceptedChange(ctx context.Context, projectID string) (ChangeRequest, error)
 
 	// Builds. CreateBuild refuses (ErrConflict) a project with a build queued
@@ -692,7 +756,7 @@ type Store interface {
 	// build's task seq, and why, as PublishTask keeps a pull request.
 	PublishNone(ctx context.Context, buildID string, seq int, why string) error
 	ClaimBuild(ctx context.Context, worker string, lease time.Duration) (b Build, ok bool, err error)
-	// UpdateBuild writes everything but ID, ProjectID, Kind and CreatedAt, and
+	// UpdateBuild writes everything but ID, ProjectID, Kind, ChangeStep and CreatedAt, and
 	// renews the caller's lease; a build written queued (a wait handed back)
 	// is let go of, claimable again from its NotBefore. A SpecID written ""
 	// keeps the one the build has: QueueDesignBuild gives a running

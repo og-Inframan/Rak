@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/og-inframan/rak/api/internal/plans"
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -97,6 +97,20 @@ func (d *noticeDraft) next(made store.Build, change *store.ChangeRequest) (*stor
 		}
 		if change != nil {
 			n.Change = changeWords(change.Description)
+		}
+		if change != nil && change.StepCount() > 1 {
+			// A step of a plan: the next of the plan this build built a step
+			// of, or the first of another.
+			k := store.StepOfChange(made)
+			n.ChangeStep, n.ChangeSteps, n.ChangeTitle = k, change.StepCount(), strings.Join(strings.Fields(change.Title), " ")
+			step := fmt.Sprintf("step %d of %d", k, change.StepCount())
+			if t := stepTitleOf(*change, k); t != "" {
+				step += ": " + t
+			}
+			if made.ChangeID == d.card.ChangeID {
+				return n, fmt.Sprintf("Now building %s.", step)
+			}
+			return n, fmt.Sprintf("Now making %s change, %s, %s.", your, buildtask.ChangeTitle(*change), step)
 		}
 		if n.Change == "" {
 			return n, fmt.Sprintf("Now making %s change.", your)
@@ -254,6 +268,18 @@ func (w *work) liveNotice(ctx context.Context, live string, next *store.Build) (
 	case w.changes():
 		d.card.Event = store.NoticeChangeLive
 		d.said = fmt.Sprintf("Your change is live: %s.", live)
+		c, err := w.changeOf(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if many(c) {
+			k := store.StepOfChange(w.b)
+			w.planCard(&d.card, *c, k)
+			d.said = fmt.Sprintf("%s, is live: %s.", planStepName(*c, k), live)
+			if k >= c.StepCount() {
+				d.said = fmt.Sprintf("%s is done: all %d steps are live: %s.", upperFirst(buildtask.ChangeTitle(*c)), c.StepCount(), live)
+			}
+		}
 	default:
 		step, steps, title, err := w.spanOf(ctx)
 		if err != nil {
@@ -264,14 +290,11 @@ func (w *work) liveNotice(ctx context.Context, live string, next *store.Build) (
 		case steps > 1 && step < steps:
 			d.card.Event = store.NoticeLive
 			d.said = fmt.Sprintf("Step %d of %d, %s, is live: %s.", step, steps, title, live)
-			if next == nil {
-				// The last step the owner's plan builds: the rest wait for a
-				// plan that builds them, and nothing says one comes next.
-				waits, err := w.stepsWaitWords(ctx, step, steps)
-				if err != nil {
-					return nil, err
-				}
-				d.said = strings.TrimSpace(d.said + " " + waits)
+			if sp, err := w.buildSpec(ctx); err == nil && sp != nil && step >= sp.BuiltSteps() {
+				// The last of the steps a spec accepted before change plans
+				// builds (Spec.BuiltStepsCap): the rest are not built, and
+				// nothing says one comes next.
+				d.said = strings.TrimSpace(d.said + " " + stepsLeftWords(step, steps))
 			}
 		case steps > 1:
 			d.card.Event = store.NoticeAllLive
@@ -306,6 +329,20 @@ func (w *work) failedNotice(ctx context.Context, sentence string, first bool, ne
 	case w.changes():
 		d.card.URL = live
 		d.said = fmt.Sprintf("Your change did not go live: %s. Your app stays live as it was: %s.", why, live)
+		c, err := w.changeOf(ctx)
+		var f failure
+		if err != nil && !errors.As(err, &f) {
+			return nil, err
+		}
+		if many(c) {
+			k := store.StepOfChange(w.b)
+			w.planCard(&d.card, *c, k)
+			again := fmt.Sprintf("The steps after it wait: you can try again from step %d, or ask the planner to change the steps left.", k)
+			if k >= c.StepCount() {
+				again = fmt.Sprintf("You can try again from step %d, or ask the planner to change it.", k)
+			}
+			d.said = fmt.Sprintf("%s, did not go live: %s. Your app stays live as it was: %s. %s", planStepName(*c, k), why, live, again)
+		}
 	default:
 		d.card.URL = live
 		step, steps, title, err := w.spanOf(ctx)
@@ -350,35 +387,22 @@ func (w *work) notify(ctx context.Context, d *noticeDraft) {
 	}
 }
 
-// stepsWaitWords is what a notice says of a spec's steps after step, where
-// the owner's plan builds no more of them: "Your Free plan builds step 1:
-// steps 2 to 4 wait for Pro." It is "" where the plan builds them.
-func (w *work) stepsWaitWords(ctx context.Context, step, steps int) (string, error) {
-	plan, err := w.plan(ctx)
-	if err != nil {
-		return "", err
+// stepsLeftWords is what a notice says of a spec's steps after step, where
+// they are not built: a spec accepted before change plans builds what its
+// owner's plan built then (Spec.BuiltStepsCap), and its later steps do not
+// start by themselves. "" where none is left.
+func stepsLeftWords(step, steps int) string {
+	switch {
+	case step >= steps:
+		return ""
+	case step+1 == steps:
+		return fmt.Sprintf("Step %d is not built yet: ask the planner when you want it.", steps)
 	}
-	if plan.MaxSteps <= 0 || plan.MaxSteps > step {
-		return "", nil
-	}
-	rest := fmt.Sprintf("steps %d to %d wait", step+1, steps)
-	if step+1 == steps {
-		rest = fmt.Sprintf("step %d waits", steps)
-	}
-	built := fmt.Sprintf("step %d", step)
-	if step > 1 {
-		built = fmt.Sprintf("steps 1 to %d", step)
-	}
-	return fmt.Sprintf("Your %s plan builds %s: %s for %s.", plan.Name, built, rest, plansBuilding(steps)), nil
+	return fmt.Sprintf("Steps %d to %d are not built yet: ask the planner when you want them.", step+1, steps)
 }
 
-// plansBuilding is the plan that builds a spec of steps steps, the cheapest
-// of them: "Pro".
-func plansBuilding(steps int) string {
-	for _, p := range plans.All() {
-		if p.MaxSteps >= steps {
-			return p.Name
-		}
-	}
-	return "a paid plan"
+// planCard is the notice's card naming step k of change plan c.
+func (w *work) planCard(card *store.NoticeCard, c store.ChangeRequest, k int) {
+	card.ChangeID, card.ChangeStep, card.ChangeSteps = c.ID, k, c.StepCount()
+	card.ChangeTitle = strings.Join(strings.Fields(c.Title), " ")
 }

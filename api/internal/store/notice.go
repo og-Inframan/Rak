@@ -6,7 +6,8 @@ package store
 // notice is a message of KindNotice, role assistant, its Text the sentence;
 // the customer did not write it, and neither did the planner.
 
-// NoticeEvent is what a notice tells.
+// NoticeEvent is what a notice tells. A change plan's step live is
+// NoticeChangeLive, its card naming the step (ChangeStep of ChangeSteps).
 type NoticeEvent string
 
 const (
@@ -36,6 +37,14 @@ type NoticeCard struct {
 	Step  int    `json:"step,omitempty"`
 	Steps int    `json:"steps,omitempty"`
 	Title string `json:"title,omitempty"`
+	// ChangeID, ChangeStep, ChangeSteps and ChangeTitle are a change plan's
+	// step the build built: the change, the step from 1, how many the plan
+	// has, and the plan's title; none for a change of one step, and every
+	// other build.
+	ChangeID    string `json:"change_id,omitempty"`
+	ChangeStep  int    `json:"change_step,omitempty"`
+	ChangeSteps int    `json:"change_steps,omitempty"`
+	ChangeTitle string `json:"change_title,omitempty"`
 	// URL is the live app, where there is one.
 	URL string `json:"url,omitempty"`
 	// Next is the build queued as this one ended, where one was.
@@ -53,6 +62,11 @@ type NoticeNext struct {
 	Title     string    `json:"title,omitempty"`
 	// Change is the change's description, in a few words.
 	Change string `json:"change,omitempty"`
+	// ChangeStep, ChangeSteps and ChangeTitle are a change plan's step
+	// queued: as NoticeCard's.
+	ChangeStep  int    `json:"change_step,omitempty"`
+	ChangeSteps int    `json:"change_steps,omitempty"`
+	ChangeTitle string `json:"change_title,omitempty"`
 }
 
 // Notice is a notice to keep, and the key it is kept once by: a notice of

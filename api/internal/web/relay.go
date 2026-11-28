@@ -713,7 +713,11 @@ func (s *Server) sendProposals(ctx context.Context, out *stream, projectID strin
 	if change, err := s.store.LatestChange(ctx, projectID); err == nil && change.ID != p.changeID {
 		p.changeID = change.ID
 		if change.Status == store.ChangeProposed {
-			out.send("change", map[string]any{"change": change})
+			agents := plans.AgentsLite
+			if pr, err := s.store.Project(ctx, projectID); err == nil {
+				agents = s.agentsOf(ctx, pr)
+			}
+			out.send("change", map[string]any{"change": changeView(change, agents)})
 		}
 	}
 }

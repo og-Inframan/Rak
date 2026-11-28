@@ -387,17 +387,19 @@ func newPullRequest(run inframan.Run, last int) *inframan.PullRequest {
 }
 
 // nextTask is what the steps build's run does after the task that went
-// live: a change accepted meanwhile, else the step after the last live,
-// where the owner's plan builds it (builtSteps), else nothing. A step that
+// live: a change of one step accepted meanwhile, else the step after the
+// last live, where it is built (builtSteps), else nothing. A change of
+// several steps is no task of the run: it waits, and its steps are change
+// builds of their own once the run ends (nextBuild). A step that
 // needs a server the app does not have yet is not the run's: the run ends,
 // and the next build gives the app its server before its own run builds the
 // step (declareServer), so the checkout it builds on has it.
 func (w *work) nextTask(ctx context.Context, sp store.Spec) (store.BuildTask, string, error) {
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
-	case err == nil:
+	case err == nil && c.StepCount() == 1:
 		return store.TaskChange, c.ID, nil
-	case !errors.Is(err, store.ErrNotFound):
+	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return "", "", err
 	}
 	built, err := w.builtSteps(ctx, sp)
