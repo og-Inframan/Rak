@@ -8,7 +8,6 @@ import (
 
 	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
-	"github.com/og-inframan/rak/engine/store/mem"
 )
 
 // What Sidhpura's file does not reach: products named by their key, the
@@ -61,6 +60,11 @@ collections:
           drop: { from: open, to: dropped, by: [staff, buyer] }
         on_enter:
           dropped: [release_stock]
+      payment:
+        initial: "=total > 50 ? 'due' : 'small'"
+        history: pay_log
+        transitions:
+          pay: { from: [due, small], to: paid, by: buyer }
     access:
       get: { staff: all, buyer: { where: "buyer == me.profile" } }
   basket_lines:
@@ -70,6 +74,12 @@ collections:
       quantity: { type: int }
       name: { type: text }
       price: { type: money }
+    access: { via: basket }
+  pay_log:
+    fields:
+      basket: { type: ref, to: baskets, on_delete: cascade }
+      status: { type: text }
+      at: { type: timestamp }
     access: { via: basket }
   basket_log:
     fields:
@@ -90,10 +100,9 @@ func TestTheGeneralCheckout(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	ctx := context.Background()
-	db := mem.New()
 	clock := time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)
 	tick := func() time.Time { clock = clock.Add(time.Millisecond); return clock }
-	db.Clock = tick
+	db := flTestDB(t, tick)
 	e, err := New(app, db, Options{Staff: []string{"staff@test.in"}, Clock: tick})
 	if flNotBuiltYet(err) {
 		t.Skip("crud or expr is not built yet")
@@ -145,6 +154,10 @@ func TestTheGeneralCheckout(t *testing.T) {
 	b := get("baskets", "ref", "B-7")
 	if flNum(b["total"]) != 52.5 || b["state"] != "open" || b["note"] != "hi" || b["buyer"] != buyer.Profile {
 		t.Errorf("the basket: %v", b)
+	}
+	if b["payment"] != "due" || len(all("basket_log")) != 1 || len(all("pay_log")) != 1 || all("pay_log")[0]["status"] != "due" {
+		t.Errorf("a checked-out row enters each flow once: state %v, payment %v, %d and %d first history rows",
+			b["state"], b["payment"], len(all("basket_log")), len(all("pay_log")))
 	}
 	var pens []int64
 	for _, l := range all("basket_lines") {
