@@ -457,9 +457,9 @@ export async function giveAdminCredits(userId, credits, note) {
 
 /**
  * A page of RAK's gallery of what it has built, for anyone: the newest live
- * apps first, `limit` of them (24 at most), after `cursor`. `next` is the
- * cursor of the page after, null at the end.
- * @returns {Promise<{apps: Array<{slug: string, name: string, description: string, live_url: string, live_at: string, has_preview: boolean}>, next: string | null, total: number}>}
+ * apps first, featured ones before the rest, `limit` of them (24 at most),
+ * after `cursor`. `next` is the cursor of the page after, null at the end.
+ * @returns {Promise<{apps: Array<{slug: string, name: string, description: string, live_url: string, live_at: string, has_preview: boolean, featured: boolean}>, next: string | null, total: number}>}
  */
 export async function getGallery({ cursor, limit, signal } = {}) {
   const q = new URLSearchParams();
@@ -488,5 +488,14 @@ export async function getAdminGallery() {
 /** Hides an app from the gallery, or shows it again; answers its row as it is now. */
 export async function setGalleryHidden(projectId, hidden) {
   const body = await request(`/api/admin/projects/${p(projectId)}/gallery`, { method: 'POST', body: { hidden } });
+  return body?.app ?? null;
+}
+
+/**
+ * Features an app in the gallery, whatever its owner's plan, or stops
+ * featuring it; answers its row as it is now. A hide wins over a feature.
+ */
+export async function setGalleryFeatured(projectId, featured) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/gallery/featured`, { method: 'POST', body: { featured } });
   return body?.app ?? null;
 }
