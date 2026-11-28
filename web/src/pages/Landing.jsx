@@ -10,6 +10,7 @@ import IdeasSection from './landing/IdeasFlow.jsx';
 import PlanCards from './pricing/PlanCards.jsx';
 import usePlans from './pricing/usePlans.js';
 import SignInOptions from './SignInOptions.jsx';
+import WhatRakDoes from './landing/WhatRakDoes.jsx';
 
 const STEPS = [
   {
@@ -249,6 +250,8 @@ export default function Landing() {
         </div>
       </section>
 
+      <WhatRakDoes />
+
       <section className="band band-examples" id="examples" aria-labelledby="examples-title">
         <div className="band-head">
           <h2 id="examples-title" className="band-title">
@@ -333,6 +336,7 @@ export default function Landing() {
           <p>Apps for shops, salons, clinics, clubs, schools and ideas, made and run by RAK.</p>
         </div>
         <nav className="footer-nav" aria-label="On this page">
+          <a href="#what-rak-does">What RAK does</a>
           <a href="#examples">What RAK can make</a>
           <a href="#built-with-rak">Built with RAK</a>
           <a href="#how">How it works</a>

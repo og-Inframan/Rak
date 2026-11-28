@@ -125,13 +125,23 @@ function ProjectState({
   );
 }
 
-/** On a phone the state is below the chat: this says what it holds, and jumps there. */
+/** Whether the app is being built now: on a phone, its build comes first then. */
+function isBuildingNow(data) {
+  const build = currentBuild(data);
+  return isActiveBuild(build) && !isBackgroundBuild(build);
+}
+
+/**
+ * On a phone the state is below the chat: this says what it holds, and
+ * jumps there. Not while the app is being built: its build is above the chat
+ * then, the app in the middle of the loop RAK builds it in.
+ */
 function StateStrip({ data }) {
   const build = currentBuild(data);
   let text = null;
   let tone = '';
-  if (isActiveBuild(build) && !isBackgroundBuild(build)) text = 'Your app is being built';
-  else if (data.change?.status === 'proposed') text = 'A change waits for you';
+  if (isBuildingNow(data)) return null;
+  if (data.change?.status === 'proposed') text = 'A change waits for you';
   else if (data.spec?.status === 'proposed') text = data.spec.palette ? 'Your plan is ready: pick a design' : 'Your plan is ready: pick a palette';
   else if (data.project.status === 'failed' || build?.status === 'failed') {
     text = 'The build needs attention';
@@ -426,7 +436,7 @@ export default function ProjectPage() {
 
       <StateStrip data={data} />
 
-      <div className="project-layout">
+      <div className={`project-layout${isBuildingNow(data) ? ' is-building' : ''}`}>
         <Chat
           projectId={project.id}
           spec={data.spec}

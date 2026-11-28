@@ -266,6 +266,27 @@ describe('the live view', () => {
     expect(feedWords()).toEqual(['Handing over what it built', 'Putting it live']);
   });
 
+  it('holds the app in the middle of the loop RAK builds in, the stage it is at lit', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let at = build({ step: 1, status: 'running', stage: 'run' });
+    mockFetch({ 'GET /api/projects/p1/builds/b1/events': () => json({ build: at, events: [], activity: [] }) });
+    const { container } = render(<BuildProgress projectId="p1" build={at} spec={designed()} />);
+    await settle();
+    const loop = () => within(screen.getByRole('list', { name: 'How RAK builds this step' }));
+    const now = () => loop().getAllByRole('listitem').find((li) => li.getAttribute('aria-current') === 'step');
+    // Plan and design are done; it is coding.
+    expect(now()).toHaveTextContent('Code: Writes the frontend, backend and database, now');
+    expect(loop().getByText('Plan').closest('li')).toHaveClass('is-done');
+    // The phone is in the middle of the loop, the feed beside it.
+    expect(container.querySelector('.sdlc-center .lb-screen iframe')).toHaveAttribute('src', '/api/projects/p1/designs/42');
+    expect(container.querySelector('.sdlc-loop .lb-feed')).toBeNull();
+
+    at = build({ step: 1, status: 'running', stage: 'release' });
+    await advance(POLL_MS);
+    expect(now()).toHaveTextContent('Release: Puts it live on its own servers, now');
+    expect(loop().getByText('Test').closest('li')).toHaveClass('is-done');
+  });
+
   it('says how far through the plan it is, and roughly how long is left, from what a step took', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const began = new Date(Date.now() - 4 * 60000).toISOString();

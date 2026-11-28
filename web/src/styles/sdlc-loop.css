@@ -1,0 +1,216 @@
+/* The loop RAK builds in (components/SdlcLoop.jsx): a string of lights hung
+   in an ellipse round the app. The wire runs round; each stage is a bulb on
+   it, lit once done, glowing while it is being done, dark before. */
+
+.sdlc-loop {
+  --loop-w: 320;
+  position: relative;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.sdlc-loop.is-tall {
+  max-width: 340px;
+  aspect-ratio: 100 / 155;
+}
+
+.sdlc-loop.is-wide {
+  max-width: 760px;
+  aspect-ratio: 160 / 100;
+}
+
+.sdlc-track {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.sdlc-track path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+/* Widths in the ellipse's own units: about 1.5 px of wire, 2.5 px lit. */
+.sdlc-loop {
+  --sdlc-unit: 0.45;
+}
+
+.sdlc-loop.is-wide {
+  --sdlc-unit: 0.32;
+}
+
+/* The wire. */
+.sdlc-line {
+  stroke: var(--wire);
+  stroke-width: var(--sdlc-unit);
+}
+
+/* The loop running round: dashes of light travelling clockwise on the wire. */
+.sdlc-flow {
+  stroke: var(--bulb);
+  stroke-width: calc(var(--sdlc-unit) * 1.4);
+  stroke-dasharray: 2 22;
+  opacity: 0.55;
+  animation: sdlc-run 2.4s linear infinite;
+}
+
+/* From the top to the stage being done: what this step has been through. */
+.sdlc-lit {
+  stroke: var(--bulb);
+  stroke-width: calc(var(--sdlc-unit) * 1.7);
+  filter: drop-shadow(0 0 3px var(--glow));
+  transition: stroke-dasharray var(--t-4) var(--ease);
+}
+
+@keyframes sdlc-run {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+/* --- The stages ---------------------------------------------------------- */
+
+.sdlc-stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sdlc-stage {
+  position: absolute;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transform: translate(-50%, -50%);
+  padding: 4px 10px 4px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--shadow-sm);
+  transition:
+    color var(--t-2) var(--ease),
+    border-color var(--t-2) var(--ease),
+    background var(--t-2) var(--ease);
+}
+
+.sdlc-dot {
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--bulb-off);
+  color: var(--accent-text);
+  transition:
+    background var(--t-2) var(--ease),
+    box-shadow var(--t-2) var(--ease);
+}
+
+.sdlc-stage.is-done {
+  color: var(--text-2);
+}
+
+.sdlc-stage.is-done .sdlc-dot {
+  background: var(--bulb-pale);
+  box-shadow: 0 0 8px var(--glow-faint);
+}
+
+.sdlc-stage.is-active {
+  color: var(--accent-soft-text);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.sdlc-stage.is-active .sdlc-dot {
+  background: var(--bulb);
+  box-shadow: 0 0 12px var(--glow);
+}
+
+/* The bulb being lit breathes. */
+.sdlc-stage.is-active .sdlc-dot::after {
+  content: '';
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+  border: 2px solid var(--bulb);
+  opacity: 0;
+  animation: sdlc-pulse 1.8s var(--ease-soft) infinite;
+}
+
+@keyframes sdlc-pulse {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+
+.sdlc-stage.is-failed {
+  color: var(--err);
+  border-color: var(--err-line);
+  background: var(--err-soft);
+}
+
+.sdlc-stage.is-failed .sdlc-dot {
+  background: var(--err);
+  color: var(--bg);
+}
+
+/* --- What sits in the middle --------------------------------------------- */
+
+.sdlc-center {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+}
+
+/* A phone held in the tall loop: 40% of its width. */
+.sdlc-loop.is-tall .sdlc-center {
+  --lb-scale: calc(var(--loop-w) * 0.4 / 390);
+}
+
+/* A narrow phone: smaller labels, so they clear the app in the middle. */
+@media (max-width: 360px) {
+  .sdlc-stage {
+    padding: 3px 8px 3px 4px;
+    font-size: 11px;
+  }
+
+  .sdlc-dot {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sdlc-flow {
+    animation: none;
+    opacity: 0;
+  }
+
+  .sdlc-stage.is-active .sdlc-dot::after {
+    animation: none;
+  }
+
+  .sdlc-lit {
+    transition: none;
+  }
+}

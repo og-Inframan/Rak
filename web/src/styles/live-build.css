@@ -109,6 +109,35 @@
   }
 }
 
+/* The phone held in the loop RAK builds in (sdlc-loop.css), the feed under
+   it; side by side where there is room for both. */
+.lb-view.has-loop .lb-view-in {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
+  gap: 14px;
+}
+
+.lb-view.has-loop .sdlc-loop {
+  max-width: 330px;
+}
+
+.lb-view.has-loop .lb-feed {
+  height: 168px;
+}
+
+@container lbview (min-width: 600px) {
+  .lb-view.has-loop .lb-view-in {
+    grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+    align-items: stretch;
+    gap: 24px;
+  }
+
+  .lb-view.has-loop .lb-feed {
+    height: auto;
+    min-height: 168px;
+  }
+}
+
 .lb-view.is-past .lb-view-in {
   grid-template-columns: minmax(0, 1fr);
   justify-items: stretch;

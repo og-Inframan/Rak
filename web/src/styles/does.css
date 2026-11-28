@@ -1,0 +1,191 @@
+/* What RAK does (pages/landing/WhatRakDoes.jsx): the four parts of an app it
+   makes and runs, beside the loop each step goes round. */
+
+.does {
+  display: grid;
+  gap: 40px;
+  align-items: center;
+}
+
+@media (min-width: 1000px) {
+  .does {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: 48px;
+  }
+}
+
+/* --- The four parts ------------------------------------------------------- */
+
+.does-parts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+@media (min-width: 560px) {
+  .does-parts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.does-part {
+  position: relative;
+  padding: 20px 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--rim);
+}
+
+.does-part h3 {
+  font-size: 18px;
+}
+
+.does-part p {
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+/* Each part a lit bulb, as each stage of the loop is. */
+.does-bulb {
+  display: block;
+  width: 11px;
+  height: 11px;
+  margin-bottom: 14px;
+  border-radius: 999px;
+  background: var(--bulb);
+  box-shadow: 0 0 12px var(--glow);
+}
+
+/* --- The loop, running ------------------------------------------------------ */
+
+.does-loop {
+  margin: 0;
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+}
+
+.does-loop .sdlc-loop.is-tall {
+  max-width: 330px;
+}
+
+.does-loop figcaption {
+  max-width: 46ch;
+  min-height: 3em;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+.does-loop figcaption strong {
+  color: var(--text);
+}
+
+.does-loop-more {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-3);
+  font-size: 14px;
+}
+
+/* What each stage makes, drawn small on the app's own paper. */
+.loop-scene {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: calc(var(--loop-w) * 0.5px);
+  max-width: 300px;
+  min-width: 128px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: #f6ecdc;
+  color: #2a1a10;
+  font-size: 12px;
+  line-height: 1.35;
+  box-shadow: var(--shadow-md);
+  animation: scene-in var(--t-3) var(--ease) both;
+}
+
+.sdlc-loop.is-tall .loop-scene {
+  width: calc(var(--loop-w) * 0.46px);
+}
+
+.loop-scene b {
+  font-size: 13px;
+}
+
+.scene-row {
+  color: #6b5a48;
+}
+
+.scene-row.is-on {
+  color: #2a1a10;
+  font-weight: 700;
+}
+
+.scene-row.is-ok {
+  color: #1f6b3d;
+  font-weight: 700;
+}
+
+.scene-swatches {
+  display: flex;
+  gap: 6px;
+}
+
+.scene-swatches i {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid rgba(42, 26, 16, 0.15);
+}
+
+.scene-type {
+  font-family: var(--display);
+  font-size: 26px;
+  line-height: 1;
+}
+
+.scene-code {
+  background: #1d1710;
+  color: #f4ede1;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.scene-code-line em {
+  display: block;
+  font-style: normal;
+  color: #ffb547;
+  font-size: 10px;
+}
+
+.scene-url {
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  color: #1f6b3d;
+}
+
+@keyframes scene-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loop-scene {
+    animation: none;
+  }
+}

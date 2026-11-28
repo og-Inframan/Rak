@@ -4920,6 +4920,15 @@ span.project-card-live {
   align-items: flex-start;
 }
 
+/* On a phone, while the app is being built, its build comes first: whoever
+   opens the project sees the app in the loop RAK builds it in, the chat
+   below. Beside the chat from 960 px, as always. */
+@media (max-width: 959px) {
+  .project-layout.is-building .project-state {
+    order: -1;
+  }
+}
+
 .state-empty .empty-icon {
   margin: -6px 0 2px -10px;
 }

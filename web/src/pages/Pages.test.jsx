@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { USER, json, mockFetch, project, renderApp } from '../test/helpers.jsx';
+import { DEMO_STAGE_MS } from './landing/WhatRakDoes.jsx';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -36,6 +37,35 @@ describe('the landing page', () => {
       'href',
       '/signin?next=%2Fprojects%3Fstart%3Dhave',
     );
+  });
+
+  it('says it builds every part of the app and runs it, beside the loop each step goes round', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    mockFetch({ 'GET /api/me': signedOut(), 'GET /api/auth/config': json({ google: true, dev_login: false }) });
+    renderApp('/');
+    const does = within(await screen.findByRole('region', { name: 'It builds the whole app, and runs it' }));
+    expect(does.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Frontend', 'Backend', 'Database', 'Servers']);
+    expect(does.getByText(/Nothing to host or set up/)).toBeInTheDocument();
+    // The footer leads to it.
+    expect(screen.getByRole('link', { name: 'What RAK does' })).toHaveAttribute('href', '#what-rak-does');
+
+    // The loop, at Code, then round to the next stage and on.
+    const loop = () => within(does.getByRole('list', { name: 'The loop RAK builds each step of your app in' }));
+    const now = () => loop().getAllByRole('listitem').find((li) => li.getAttribute('aria-current') === 'step');
+    expect(loop().getAllByRole('listitem')).toHaveLength(6);
+    expect(now()).toHaveTextContent(/^Code/);
+    expect(does.getByText('database')).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEMO_STAGE_MS);
+    });
+    expect(now()).toHaveTextContent(/^Test/);
+    expect(does.getByText('✓ 48 tests pass')).toBeInTheDocument();
+    // Round past Check live to Plan again.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEMO_STAGE_MS * 3);
+    });
+    expect(now()).toHaveTextContent(/^Plan/);
+    vi.useRealTimers();
   });
 
   it('plays the planner’s ideas for what someone has, a business at a time', async () => {

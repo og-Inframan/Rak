@@ -128,6 +128,35 @@ describe("a project's state", () => {
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1')).toHaveLength(2));
   });
 
+  it('while it is built, the build comes first on a phone, with no strip pointing down to it', async () => {
+    const running = build({ status: 'running', stage: 'run' });
+    mockFetch(
+      routes(
+        { project: project({ status: 'building' }), spec: spec({ status: 'accepted' }), build: running, builds: [running] },
+        { 'GET /api/projects/p1/builds/b1/events': json({ build: running, events: [], activity: [] }) },
+      ),
+    );
+    const { container } = renderApp('/projects/p1');
+    expect(await screen.findByRole('list', { name: 'How RAK builds this step' })).toBeInTheDocument();
+    // The layout says so, and app.css puts the build above the chat on a phone.
+    expect(container.querySelector('.project-layout')).toHaveClass('is-building');
+    expect(container.querySelector('.state-strip')).toBeNull();
+    expect(screen.queryByText('Your app is being built')).not.toBeInTheDocument();
+  });
+
+  it('once live, the strip points down to it again and the chat comes first', async () => {
+    mockFetch(
+      routes({
+        project: project({ status: 'live', live_url: LIVE }),
+        spec: spec({ status: 'accepted' }),
+        builds: [build({ status: 'succeeded', stage: 'done' })],
+      }),
+    );
+    const { container } = renderApp('/projects/p1');
+    expect(await screen.findByRole('link', { name: 'Your app is live' })).toHaveAttribute('href', '#project-state');
+    expect(container.querySelector('.project-layout')).not.toHaveClass('is-building');
+  });
+
   it('a project named from its plan is shown by its new name once it is read again', async () => {
     // Made with the customer's first words; RAK names it from the plan's
     // title before its repository is made (the orchestrator's repo stage).
