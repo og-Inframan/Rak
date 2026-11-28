@@ -124,7 +124,7 @@ collections:
 
   products:
     fields:
-      shop: { type: ref, to: shops, on_delete: cascade }
+      shop: { type: ref, to: shops, by: slug, on_delete: cascade }   # its seed names it by slug, as the Go code seeds it
       name: { type: text, required: "Enter the product's name.", max: 80 }
       name_hindi: { type: text, max: 80 }
       category: { type: ref, to: categories, message: "Choose one of the categories.",
