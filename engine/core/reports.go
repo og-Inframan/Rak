@@ -126,7 +126,7 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 					items = append(items, rec)
 					continue
 				}
-				sc := rowScope{
+				sc := projScope{
 					coll:   c,
 					row:    r,
 					refs:   refs,
@@ -193,7 +193,7 @@ func scopeFor(c *spec.Collection, src string) string {
 // names an expression sees that are not a row's columns
 var scopeConstNames = map[string]bool{"me": true, "now": true, "input": true, "lookups": true, "record": true}
 
-// readInput is in with every name names lists present (nil where it was
+// reportInput is in with every name names lists present (nil where it was
 // not sent), and a value sent empty as nil: "?shop=" is no shop.
 func reportInput(in Record, want []string) Record {
 	out := Record{}
@@ -333,7 +333,7 @@ func hasComputed(c *spec.Collection, name string) bool {
 	return false
 }
 
-// columnsOf are the columns of c's rows in a store.
+// readColumns are the columns of c's rows in a store.
 func readColumns(c *spec.Collection) map[string]bool {
 	cols := map[string]bool{"id": true, "created_at": true, "updated_at": true}
 	for _, f := range c.Fields {
@@ -353,7 +353,7 @@ func readColumns(c *spec.Collection) map[string]bool {
 
 // ── what an expression reads, from its parse ────────────────────────────────
 
-// names is what an expression reads: its free identifiers, and the fields
+// exprNames is what an expression reads: its free identifiers, and the fields
 // it selects on input (input.shop).
 type exprNames struct {
 	idents  map[string]bool
@@ -496,7 +496,7 @@ func resultLiterals(src string) []string {
 	return out
 }
 
-// maxDays is an export's longest range in days (a year where it names none).
+// rangeMaxDays is an export's longest range in days (a year where it names none).
 func rangeMaxDays(x *spec.Export) int {
 	if x.Range.MaxDays > 0 {
 		return x.Range.MaxDays

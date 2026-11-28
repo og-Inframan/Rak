@@ -56,7 +56,7 @@ func (e *Engine) View(ctx context.Context, me Me, name string) (map[string][]Rec
 				if len(inc.Fields) == 0 {
 					rec, err = e.Answer(ctx, tx, me, c, r)
 				} else {
-					rec, err = e.projectRow(inc.Fields, rowScope{coll: c, row: r, fields: e.Scope(ctx, tx, me, c, r, nil), refs: refs})
+					rec, err = e.projectRow(inc.Fields, projScope{coll: c, row: r, fields: e.Scope(ctx, tx, me, c, r, nil), refs: refs})
 				}
 				if err != nil {
 					return fmt.Errorf("view %s, %s: %w", v.Name, c.Name, err)
@@ -82,7 +82,7 @@ type readOpts struct {
 	limit int
 }
 
-// readRows reads c's rows where scope (an expression, "" for none), extra
+// findRows reads c's rows where scope (an expression, "" for none), extra
 // (a filter) and o.where hold, in o.order, at most o.limit. Each condition
 // is a store filter (expr.Filter): one read. A condition that is not a row
 // filter (ErrNotSQL) is held per row, on the rows the others read.
@@ -104,7 +104,11 @@ func (e *Engine) findRows(ctx context.Context, tx store.Tx, me Me, c *spec.Colle
 		}
 		fs = append(fs, f)
 	}
-	q := store.Query{Where: filter.AndOf(fs...), Order: storeOrder(o.order)}
+	order, err := e.Order(c, o.order)
+	if err != nil {
+		return nil, err
+	}
+	q := store.Query{Where: filter.AndOf(fs...), Order: order}
 	if len(perRow) == 0 {
 		q.Limit = o.limit
 	}
@@ -145,24 +149,7 @@ func (e *Engine) findRows(ctx context.Context, tx store.Tx, me Me, c *spec.Colle
 	return kept, nil
 }
 
-// orderOf is a file's order ("-id") as a store's.
-func storeOrder(keys []string) []store.Order {
-	var out []store.Order
-	for _, k := range keys {
-		k = strings.TrimSpace(k)
-		if k == "" {
-			continue
-		}
-		if strings.HasPrefix(k, "-") {
-			out = append(out, store.Order{Field: k[1:], Desc: true})
-		} else {
-			out = append(out, store.Order{Field: strings.TrimPrefix(k, "+")})
-		}
-	}
-	return out
-}
-
-// rowValue is a row as an expression's list holds it (orders in a report,
+// listRow is a row as an expression's list holds it (orders in a report,
 // order_items of an order): its columns, its refs as Refs, and the computed
 // values named.
 func (e *Engine) listRow(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, r store.Row, computed []string) map[string]any {
@@ -190,13 +177,13 @@ func (e *Engine) listRow(ctx context.Context, tx store.Tx, me Me, c *spec.Collec
 	return m
 }
 
-// rowScope is what a projection over a row of coll sees: first (record,
+// projScope is what a projection over a row of coll sees: first (record,
 // input), then the row's columns and computed values (fields), then other
 // names (a report's collections, an export's lists of rows referring to
 // the row), then the rest of fields (me, now, lookups). A ref whose target
 // was read ahead (refs) answers that row's columns without a read of its
 // own.
-type rowScope struct {
+type projScope struct {
 	coll   *spec.Collection
 	row    store.Row
 	first  expr.Scope
@@ -205,7 +192,7 @@ type rowScope struct {
 	refs   refTargets
 }
 
-func (s rowScope) Lookup(name string) (any, bool) {
+func (s projScope) Lookup(name string) (any, bool) {
 	if s.first != nil {
 		if v, ok := s.first.Lookup(name); ok {
 			return v, true
@@ -348,7 +335,7 @@ func projectionSources(ps []*spec.Projection) []string {
 	return out
 }
 
-// project is a row's projection: each named expression's value.
+// projectRow is a row's projection: each named expression's value.
 func (e *Engine) projectRow(fields []*spec.Projection, sc expr.Scope) (Record, error) {
 	rec := make(Record, len(fields))
 	for _, p := range fields {
@@ -361,7 +348,7 @@ func (e *Engine) projectRow(fields []*spec.Projection, sc expr.Scope) (Record, e
 	return rec, nil
 }
 
-// plain is an expression's value as an answer holds it: a ref as its key
+// answerValue is an expression's value as an answer holds it: a ref as its key
 // (or id), lists and maps of them likewise.
 func answerValue(v any) any {
 	switch x := v.(type) {

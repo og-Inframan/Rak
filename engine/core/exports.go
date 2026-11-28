@@ -95,7 +95,7 @@ func (e *Engine) Export(ctx context.Context, me Me, name string, in Record) (Exp
 		}
 		line := make([]string, len(x.Columns))
 		for _, r := range rows {
-			sc := rowScope{
+			sc := projScope{
 				coll:   c,
 				row:    r,
 				refs:   refs,
@@ -187,7 +187,7 @@ func (e *Engine) exportRange(x *spec.Export, in Record, zone *time.Location) (fr
 	return from, to, nil
 }
 
-// children are, per collection, the rows referring to each row of an
+// childRows are, per collection, the rows referring to each row of an
 // export: an order's order_items, read once for every order.
 type childRows struct {
 	lists map[string]map[string][]any // collection -> the parent's ref value -> its rows
@@ -241,12 +241,16 @@ func (e *Engine) childLists(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 				keys = append(keys, r[keyField])
 			}
 		}
+		order, err := e.Order(cc, cc.Order)
+		if err != nil {
+			return ch, err
+		}
 		const chunk = 1000
 		for i := 0; i < len(keys); i += chunk {
 			j := min(i+chunk, len(keys))
 			got, err := tx.Find(ctx, cname, store.Query{
 				Where: &filter.Filter{Op: filter.In, Field: ref.Name, Values: keys[i:j]},
-				Order: storeOrder(cc.Order),
+				Order: order,
 			})
 			if err != nil {
 				return ch, err

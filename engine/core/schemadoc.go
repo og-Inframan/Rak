@@ -108,12 +108,12 @@ func meDoc(me Me) MeDoc {
 	return d
 }
 
-// holds says whether me has role: "anyone" is everyone.
+// meHolds says whether me has role: "anyone" is everyone.
 func meHolds(me Me, role string) bool {
 	return role == "anyone" || me.Has(role)
 }
 
-// holdsAny says whether me has one of roles.
+// meHoldsAny says whether me has one of roles.
 func meHoldsAny(me Me, roles []string) bool {
 	for _, r := range roles {
 		if meHolds(me, r) {
@@ -123,7 +123,7 @@ func meHoldsAny(me Me, roles []string) bool {
 	return false
 }
 
-// granted says whether one of me's roles has a grant in g.
+// meGranted says whether one of me's roles has a grant in g.
 func meGranted(me Me, g spec.Grants) bool {
 	for role, gr := range g {
 		if gr != nil && meHolds(me, role) {
@@ -278,7 +278,7 @@ func answerKeys(c *spec.Collection) []string {
 	return out
 }
 
-// engineSet are the fields of c the engine sets and a request never does:
+// engineSetFields are the fields of c the engine sets and a request never does:
 // those a flow's step or the checkout assigns, the owner field, and a
 // checkout's ref to the person's profile.
 func engineSetFields(app *spec.App, c *spec.Collection) map[string]bool {
@@ -313,7 +313,7 @@ func engineSetFields(app *spec.App, c *spec.Collection) map[string]bool {
 	return set
 }
 
-// checkoutInputs are the fields of c a checkout is sent: those nothing
+// checkoutFields are the fields of c a checkout is sent: those nothing
 // else sets (no flow, action or checkout Set, sequence, random digits,
 // snapshot, readonly, profile ref).
 func checkoutFields(app *spec.App, c *spec.Collection) []*spec.Field {
@@ -348,7 +348,7 @@ func (e *Engine) checkoutDoc(c *spec.Collection) *CheckoutDoc {
 	return d
 }
 
-// fieldDocs are fields as a form and a table read them; engine names the
+// fieldDocsOf are fields as a form and a table read them; engine names the
 // fields the engine sets (readonly), nil for an input's fields.
 func (e *Engine) fieldDocsOf(c *spec.Collection, fields []*spec.Field, engine map[string]bool) []FieldDoc {
 	if len(fields) == 0 {
@@ -471,7 +471,7 @@ func (e *Engine) transitionDoc(me Me, c *spec.Collection, fl *spec.Flow, t *spec
 	return td, true
 }
 
-// flowStates are a flow's states in the order the file first names them:
+// flowStatesOf are a flow's states in the order the file first names them:
 // its initial state (each a literal answer of an initial expression), then
 // each transition's from and to, then on_enter's states and the states its
 // effects move to.
