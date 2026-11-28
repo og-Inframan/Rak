@@ -274,7 +274,7 @@ func TestValidateRefuses(t *testing.T) {
 			"collections.addresses.fields.area.by", "delivery_areas has no 'nam'. Did you mean name?"},
 		{"ref to users", [][2]string{{"customer: { type: ref, to: customers }", "customer: { type: ref, to: users }"}},
 			"collections.orders.fields.customer.to", "users is RAK Kit's sign-ins"},
-		{"owned without an owner", [][2]string{{"shop: { type: ref, to: shops, by: slug,", "shop: { type: ref, to: shops, owned: true, by: slug,"}},
+		{"owned without an owner", [][2]string{{"shop: { type: ref, to: shops, by: slug, message", "shop: { type: ref, to: shops, owned: true, by: slug, message"}},
 			"collections.orders.fields.shop.owned", "but shops has no owner"},
 		{"set_null on a required ref", [][2]string{{"product: { type: ref, to: products, on_delete: set_null }", "product: { type: ref, to: products, on_delete: set_null, required: true }"}},
 			"collections.order_items.fields.product.on_delete", "the field is required"},
