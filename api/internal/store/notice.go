@@ -6,7 +6,8 @@ package store
 // notice is a message of KindNotice, role assistant, its Text the sentence;
 // the customer did not write it, and neither did the planner.
 
-// NoticeEvent is what a notice tells.
+// NoticeEvent is what a notice tells. A notice of a change names its plan's
+// step in its card (ChangeStep of ChangeSteps).
 type NoticeEvent string
 
 const (
@@ -15,8 +16,12 @@ const (
 	// NoticeAllLive is the whole app live: its last step, or an app built
 	// in one.
 	NoticeAllLive NoticeEvent = "all_live"
-	// NoticeChangeLive is a change to the app live.
+	// NoticeChangeLive is a change to the app live: a change of one step,
+	// or a plan's last step, the plan done.
 	NoticeChangeLive NoticeEvent = "change_live"
+	// NoticeChangeStepLive is a step of a change plan live, with steps of
+	// it still to build.
+	NoticeChangeStepLive NoticeEvent = "change_step_live"
 	// NoticeFailed is a build that failed for good: the app serves as it
 	// did before it (nothing, where nothing was live).
 	NoticeFailed NoticeEvent = "failed"
@@ -36,6 +41,14 @@ type NoticeCard struct {
 	Step  int    `json:"step,omitempty"`
 	Steps int    `json:"steps,omitempty"`
 	Title string `json:"title,omitempty"`
+	// ChangeID, ChangeStep, ChangeSteps and ChangeTitle are the change plan's
+	// step the build built (or failed, or waits for credits to build): the
+	// change, the step from 1, how many the plan has (1 for a change of one
+	// step), and the plan's title; none for a build of no change.
+	ChangeID    string `json:"change_id,omitempty"`
+	ChangeStep  int    `json:"change_step,omitempty"`
+	ChangeSteps int    `json:"change_steps,omitempty"`
+	ChangeTitle string `json:"change_title,omitempty"`
 	// URL is the live app, where there is one.
 	URL string `json:"url,omitempty"`
 	// Next is the build queued as this one ended, where one was.
@@ -53,6 +66,11 @@ type NoticeNext struct {
 	Title     string    `json:"title,omitempty"`
 	// Change is the change's description, in a few words.
 	Change string `json:"change,omitempty"`
+	// ChangeStep, ChangeSteps and ChangeTitle are a change plan's step
+	// queued: as NoticeCard's.
+	ChangeStep  int    `json:"change_step,omitempty"`
+	ChangeSteps int    `json:"change_steps,omitempty"`
+	ChangeTitle string `json:"change_title,omitempty"`
 }
 
 // Notice is a notice to keep, and the key it is kept once by: a notice of

@@ -200,10 +200,19 @@ func (p *Postgres) NextAcceptedChange(ctx context.Context, projectID string) (Ch
 	return nextAcceptedChange(ctx, p.pool, projectID)
 }
 
+// nextAcceptedChange is the project's oldest change accepted that has not
+// been built (changeBuilt), while no other plan of it is: one plan at a time.
 func nextAcceptedChange(ctx context.Context, q querier, projectID string) (ChangeRequest, error) {
-	return scanChange(q.QueryRow(ctx, "SELECT "+changeCols+` FROM changes c
-		WHERE project_id = $1 AND status = 'accepted'
-		  AND NOT EXISTS (SELECT 1 FROM builds b WHERE b.change_id = c.id)
-		  AND NOT EXISTS (SELECT 1 FROM builds b WHERE b.task_change_id = c.id AND b.status IN ('queued', 'running', 'failed'))
+	c, err := scanChange(q.QueryRow(ctx, "SELECT "+changeCols+` FROM changes c
+		WHERE project_id = $1 AND status = 'accepted' AND NOT `+changeBuilt+`
+		  AND NOT EXISTS (SELECT 1 FROM changes o WHERE o.project_id = $1 AND o.status = 'accepted' AND o.id <> c.id
+		                  AND (EXISTS (SELECT 1 FROM builds b WHERE b.change_id = o.id)
+		                       OR EXISTS (SELECT 1 FROM builds b WHERE b.task_change_id = o.id AND b.status IN ('queued', 'running', 'failed'))))
 		ORDER BY seq LIMIT 1`, projectID))
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	// Not built: every step pending.
+	c.Progress, c.StepNow = ChangeProgress(c, nil)
+	return c, nil
 }

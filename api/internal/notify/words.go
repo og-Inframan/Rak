@@ -49,7 +49,8 @@ func Classify(src store.MomentSource) (store.MomentKind, *store.NoticeCard) {
 			return store.MomentLive, &card
 		case store.NoticeAllLive:
 			return store.MomentAllLive, &card
-		case store.NoticeChangeLive:
+		case store.NoticeChangeLive, store.NoticeChangeStepLive:
+			// A change live, or a step of a change plan.
 			return store.MomentChangeLive, &card
 		case store.NoticeMoved:
 			// RAK moved the app onto its engine (orchestrator.movedNotice).
@@ -91,6 +92,8 @@ func WordsFor(kind store.MomentKind, src store.MomentSource, card *store.NoticeC
 		switch {
 		case card.Next.Step > 0:
 			next = fmt.Sprintf(" Now RAK is on step %d.", card.Next.Step)
+		case card.Next.ChangeSteps > 1 && card.Next.ChangeStep > 1:
+			next = fmt.Sprintf(" Now RAK is on step %d of your change.", card.Next.ChangeStep)
 		case card.Next.Change != "":
 			next = " Now RAK is making your change."
 		}
@@ -134,6 +137,14 @@ func WordsFor(kind store.MomentKind, src store.MomentSource, card *store.NoticeC
 		w.Heading = w.Title
 		w.Text = fmt.Sprintf("%s has your change now. Have a look and see how it feels.%s", name, next)
 		w.Button = "See it"
+		if card != nil && card.Event == store.NoticeChangeStepLive && card.ChangeSteps > 1 {
+			// A step of the change, with more of it to come.
+			w.Title = fmt.Sprintf("Step %d of %d of your change is live ✅", card.ChangeStep, card.ChangeSteps)
+			w.Body = fmt.Sprintf("%s has it now. Take a look.%s", name, next)
+			w.Subject = fmt.Sprintf("%s: step %d of %d of your change is live ✅", name, card.ChangeStep, card.ChangeSteps)
+			w.Heading = w.Title
+			w.Text = fmt.Sprintf("%s has the next part of your change now. Have a look.%s", name, next)
+		}
 	case store.MomentFailed:
 		w.Title = fmt.Sprintf("%s hit a snag 🛠️", name)
 		if w.LiveURL != "" {

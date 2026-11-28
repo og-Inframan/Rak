@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -43,9 +42,12 @@ const (
 	retrySuffix = " RAK runs it once more."
 )
 
-func (w *work) what() string {
+func (w *work) what(ctx context.Context) string {
 	switch w.b.Kind {
 	case store.BuildChange:
+		if c, err := w.changeOf(ctx); err == nil && many(c) {
+			return fmt.Sprintf("step %d of %d of the change", store.StepOfChange(w.b), c.StepCount())
+		}
 		return "the change"
 	case store.BuildFix:
 		return "the fix"
@@ -100,14 +102,14 @@ func (w *work) runStage(ctx context.Context) error {
 		if none != "" {
 			// The builder said the task needed no change (rak_next_task's
 			// published.none): the build is done, the app as it was.
-			if err := w.event(ctx, noneWords, w.what(), sentence(none)); err != nil {
+			if err := w.event(ctx, noneWords, w.what(ctx), sentence(none)); err != nil {
 				return err
 			}
 			return w.advance(ctx, store.StageDone)
 		}
 		why := runEnding(run)
 		if w.b.Attempt >= 2 {
-			return fail("The builder could not finish %s: %s", w.what(), sentence(why))
+			return fail("The builder could not finish %s: %s", w.what(ctx), sentence(why))
 		}
 		if err := w.event(ctx, "%s%s%s", retryPrefix, sentence(why), retrySuffix); err != nil {
 			return err
@@ -159,8 +161,21 @@ func runEnding(r inframan.Run) string {
 
 // startRun starts the build's run, or finds the one it started already: the
 // app given its server first, where the step needs one it does not have
-// (declareServer), so the run's checkout has it.
+// (declareServer), so the run's checkout has it. A run is started only
+// while its owner has what the plan's builders need, which is asked before
+// anything is written for the run; one started already is followed
+// whatever is left.
 func (w *work) startRun(ctx context.Context) error {
+	marker := runMarker(w.b.ID, w.b.Attempt)
+	finder, _ := w.e.infra.(RunFinder)
+	agent := w.agentService()
+	found, err := w.foundRun(ctx, finder, agent, marker)
+	if err != nil || found {
+		return err
+	}
+	if err := w.creditsToRun(ctx); err != nil {
+		return err
+	}
 	if err := w.declareServer(ctx); err != nil {
 		return err
 	}
@@ -168,28 +183,11 @@ func (w *work) startRun(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	marker := runMarker(w.b.ID, w.b.Attempt)
 	input = strings.TrimSpace(input) + "\n\n" + marker
-	finder, _ := w.e.infra.(RunFinder)
-	agent := w.agentService()
 	var run inframan.Run
 	for i := 0; ; i++ {
-		if finder != nil {
-			found, ok, err := finder.FindRun(ctx, agent, marker)
-			if err != nil {
-				// Without knowing, a run is not started: it might be a second.
-				return err
-			}
-			if ok {
-				w.b.RunID = found.ID
-				return w.write(ctx)
-			}
-		}
-		if i == 0 {
-			// A run is started only while its owner has what the plan's
-			// builders need; one started already is followed whatever is
-			// left.
-			if err := w.creditsToRun(ctx); err != nil {
+		if i > 0 {
+			if found, err := w.foundRun(ctx, finder, agent, marker); err != nil || found {
 				return err
 			}
 		}
@@ -211,12 +209,22 @@ func (w *work) startRun(ctx context.Context) error {
 	if err := w.write(ctx); err != nil {
 		return err
 	}
+	if err := w.creditsCame(ctx); err != nil {
+		return err
+	}
 	again := ""
 	if w.b.Attempt > 1 {
 		again = ", once more"
 	}
 	switch w.b.Kind {
 	case store.BuildChange:
+		c, err := w.changeOf(ctx)
+		if err != nil {
+			return err
+		}
+		if many(c) {
+			return w.event(ctx, "The builder is building %s%s.", lowerFirst(planStepName(*c, store.StepOfChange(w.b))), again)
+		}
 		return w.event(ctx, "The builder is making the change%s.", again)
 	case store.BuildFix:
 		return w.event(ctx, "The builder is fixing the release%s.", again)
@@ -245,6 +253,32 @@ func (w *work) startRun(ctx context.Context) error {
 	return w.event(ctx, "The builder is writing the app%s.", again)
 }
 
+// foundRun records the run of the build's marker the platform finds, where
+// it started one already; found is false where it finds none, or cannot
+// look. Without knowing, a run is not started: it might be a second.
+func (w *work) foundRun(ctx context.Context, finder RunFinder, agent, marker string) (found bool, err error) {
+	if finder == nil {
+		return false, nil
+	}
+	run, ok, err := finder.FindRun(ctx, agent, marker)
+	if err != nil || !ok {
+		return false, err
+	}
+	if w.b.Kind == store.BuildFix && w.b.TaskError == "" {
+		// What rak_next_task answers the fix's run, as its input said it.
+		text, err := w.fixInput(ctx)
+		if err != nil {
+			return false, err
+		}
+		w.b.TaskError = text
+	}
+	w.b.RunID = run.ID
+	if err := w.write(ctx); err != nil {
+		return true, err
+	}
+	return true, w.creditsCame(ctx)
+}
+
 // runInput is what the builder is asked: to build a step of the app SPEC.md
 // describes (all of it, for a spec from before steps), to make the change
 // requested, or to mend the release that failed; and, on a second try, what
@@ -259,14 +293,12 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 		}
 		input = text
 	case store.BuildChange:
-		c, err := w.e.store.Change(ctx, w.b.ChangeID)
-		if errors.Is(err, store.ErrNotFound) {
-			return "", fail("The change request this build is of is gone.")
-		}
+		c, err := w.changeOf(ctx)
 		if err != nil {
 			return "", err
 		}
-		input = strings.TrimSpace(c.Description) + "\n\n" + buildtask.ChangeStart
+		// The change itself, or the step of its plan this build builds.
+		input = buildtask.ChangeInput(*c, store.StepOfChange(w.b))
 	case store.BuildFix:
 		text, err := w.fixInput(ctx)
 		if err != nil {
@@ -351,7 +383,15 @@ func (w *work) fixInput(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if sp != nil {
+	c, err := w.changeOf(ctx)
+	if err != nil {
+		return "", err
+	}
+	if many(c) {
+		k := store.StepOfChange(w.b)
+		intro = fmt.Sprintf("You were building step %d of %d of the change %q, %s, and its release failed. Fix what made it "+
+			"fail, so it releases; build nothing of the change's later steps.", k, c.StepCount(), buildtask.ChangeTitle(*c), stepTitleOf(*c, k))
+	} else if sp != nil {
 		if name := stepName(*sp, stepOf(w.b)); name != "" {
 			intro = fmt.Sprintf("You were building %s, and its release failed. Fix what made it fail, so it releases; build nothing of the later steps.", name)
 		}

@@ -104,6 +104,10 @@ type Config struct {
 	// that waits holds no worker.
 	DesignWait time.Duration
 	HandBack   time.Duration
+	// CreditWait is how long a build that waits for credits is let go of
+	// between two looks at its owner's credits (5 minutes): it starts once
+	// they come, holding no worker meanwhile.
+	CreditWait time.Duration
 
 	// Plans and credits (docs/plans/plans-and-credits.md). Rates turn a
 	// run's cost into the credits it is charged (plans.DefaultRates where
@@ -203,6 +207,9 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 	}
 	if cfg.HandBack <= 0 {
 		cfg.HandBack = 5 * time.Second
+	}
+	if cfg.CreditWait <= 0 {
+		cfg.CreditWait = 5 * time.Minute
 	}
 	if cfg.Rates == (plans.Rates{}) {
 		cfg.Rates = plans.DefaultRates

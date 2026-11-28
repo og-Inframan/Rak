@@ -5,6 +5,7 @@ import {
   creditsLabel,
   creditsWords,
   dayWords,
+  nextCreditsPhrase,
   numberWord,
   planLines,
   priceWords,
@@ -30,6 +31,7 @@ describe('plans in words', () => {
       before: null,
       lines: [
         'A first working version, made with lighter AI',
+        'Every step of your plan built, as far as your credits go',
         'One app',
         'Sleeps when nobody visits, and wakes on the next visit',
         'Google sign-in for your customers',
@@ -42,7 +44,7 @@ describe('plans in words', () => {
     });
     expect(planLines(PRO, GO_LIVE)).toEqual({
       before: 'Everything in Go Live, and:',
-      lines: ['The best AI, to plan and build it', 'Three designs to pick from', 'An app built step by step, in up to six steps', 'Up to three apps'],
+      lines: ['The best AI, to plan and build it', 'Three designs to pick from', 'Up to three apps'],
     });
   });
 
@@ -60,6 +62,15 @@ describe('plans in words', () => {
     expect(chargeWords(0.36)).toBe('0.4 credits');
     expect(chargeWords(1)).toBe('1.0 credit');
     expect(chargeWords(-5)).toBe('5.0 credits given');
+  });
+
+  it('says when the next credits come, from the plan that gives them', () => {
+    const period = { ends_at: '2026-12-19T20:00:00Z' };
+    expect(nextCreditsPhrase({ plan: FREE, period })).toMatch(/^your next 8 credits on 20 December/);
+    expect(nextCreditsPhrase({ plan: PRO, period })).toMatch(/^your next 100 credits on 20 December/);
+    // A paid plan that ends before the next month gives Free's.
+    expect(nextCreditsPhrase({ plan: PRO, plan_until: '2026-12-10T00:00:00Z', period }, [FREE, PRO])).toMatch(/^your next 8 credits/);
+    expect(nextCreditsPhrase({ plan: FREE })).toBe('');
   });
 
   it('says a date in India’s time, with the year only when it isn’t this year’s', () => {

@@ -178,18 +178,19 @@ func waitWords(d time.Duration) string {
 }
 
 // nextBuild is the work after this build, queued as it ends: the oldest
-// change request accepted and not built, else the spec's step after the last
-// one that went live; nil when there is none, when the last step built
-// failed for good (the steps stop there), or when the owner's plan builds no
-// more of the spec's steps (builtSteps: a Free project's later steps wait
-// for a paid plan). The steps after the first are one steps build where they
-// are built in one run (stepsInOneRun), each a step build of its own
-// otherwise.
+// change request accepted and not built (its first step), else the spec's
+// step after the last one that went live; nil when there is none, when the
+// last step built failed for good (the steps stop there), or when no more of
+// the spec's steps are built (builtSteps: a spec accepted before change
+// plans keeps to what its owner's plan built then). The steps after the
+// first are one steps build where they are built in one run
+// (stepsInOneRun), each a step build of its own otherwise. A change's next
+// step is not this: it is queued as its step before goes live (planNext).
 func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
 	case err == nil:
-		return &store.Build{ProjectID: w.b.ProjectID, Kind: store.BuildChange, ChangeID: c.ID,
+		return &store.Build{ProjectID: w.b.ProjectID, Kind: store.BuildChange, ChangeID: c.ID, ChangeStep: 1,
 			Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo}, nil
 	case !errors.Is(err, store.ErrNotFound):
 		return nil, err
@@ -290,6 +291,9 @@ func (w *work) stepFailed(ctx context.Context) (string, error) {
 	if w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "" {
 		return "Your change did not go live:", nil
 	}
+	if c, err := w.changeOf(ctx); err == nil && many(c) {
+		return planStepName(*c, store.StepOfChange(w.b)) + ", did not go live:", nil
+	}
 	sp, err := w.buildSpec(ctx)
 	if err != nil || sp == nil {
 		var f failure
@@ -307,6 +311,13 @@ func (w *work) stepFailed(ctx context.Context) (string, error) {
 
 // liveWords is the event a build that went live ends with.
 func (w *work) liveWords(ctx context.Context, live string) (string, error) {
+	c, err := w.changeOf(ctx)
+	if err != nil {
+		return "", err
+	}
+	if many(c) {
+		return fmt.Sprintf("%s, is live at %s.", planStepName(*c, store.StepOfChange(w.b)), live), nil
+	}
 	sp, err := w.buildSpec(ctx)
 	if err != nil {
 		return "", err

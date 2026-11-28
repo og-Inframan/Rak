@@ -484,17 +484,25 @@ func TestNextAcceptedChange(t *testing.T) {
 	if got := must(st.NextAcceptedChange(ctx, pr.ID)); got.ID != first.ID {
 		t.Fatalf("the oldest is %s, got %s", first.Description, got.Description)
 	}
-	// A change with its build made is passed over, whatever the build's end.
+	// A change with its build made is being built: one plan at a time, so
+	// the next waits for it, whatever the build's end, until it is done or
+	// failed.
 	b := must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildChange, ChangeID: first.ID}))
-	if got := must(st.NextAcceptedChange(ctx, pr.ID)); got.ID != second.ID {
-		t.Fatalf("the next is %s", got.Description)
+	if _, err := st.NextAcceptedChange(ctx, pr.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("while the first is built: %v", err)
 	}
 	b.Status = BuildFailed
 	if err := st.UpdateBuild(ctx, b); err != nil {
 		t.Fatal(err)
 	}
-	if got := must(st.NextAcceptedChange(ctx, pr.ID)); got.ID != second.ID {
-		t.Fatalf("after its build failed, the next is %s", got.Description)
+	if _, err := st.NextAcceptedChange(ctx, pr.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after its build failed, the first is still accepted: %v", err)
+	}
+	if err := st.MarkChangeFailed(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := must(st.NextAcceptedChange(ctx, pr.ID)); got.ID != second.ID || got.NextStep() != 1 || got.StepNow != 0 {
+		t.Fatalf("once the first failed, the next is %s", got.Description)
 	}
 	if err := st.MarkChangeDone(ctx, second.ID); err != nil {
 		t.Fatal(err)

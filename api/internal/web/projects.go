@@ -102,10 +102,10 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, "a spec could not be read", err)
 		return
 	}
-	change, err := s.store.LatestChange(ctx, pr.ID)
+	change, err := s.shownChange(ctx, pr.ID)
 	switch {
 	case err == nil:
-		out["change"] = change
+		out["change"] = changeView(change, s.agentsOf(ctx, pr))
 	case !errors.Is(err, store.ErrNotFound):
 		s.failed(w, "a change request could not be read", err)
 		return
@@ -295,10 +295,13 @@ func (s *Server) designToBuild(ctx context.Context, projectID string, spec store
 }
 
 // handleAcceptChange is the customer accepting a change request to their live
-// app: the change accepted and its build queued together, the project
-// changing. While another build runs (a later step of the app, or a change
-// before it), the change is accepted and waits, to run next: 202 with the
-// build it waits for.
+// app: the change accepted and its first step's build queued together, the
+// project changing; its later steps are built one after another, as far as
+// credits pay. While another build runs (a later step of the app, or a
+// change before it), the change is accepted and waits, to run next: 202 with
+// the build it waits for. An amendment is applied to its plan as it is
+// accepted: the plan's steps not started are replaced, and the plan, so
+// changed, is answered as change, with amended true.
 func (s *Server) handleAcceptChange(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pr := projectOf(r)
@@ -328,29 +331,43 @@ func (s *Server) handleAcceptChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	asked := change.ID
 	var build store.Build
 	if q, ok := s.store.(changeQueuer); ok {
 		change, build, err = q.QueueChangeBuild(ctx, change.ID)
 	} else {
 		change, build, err = s.acceptChangeAndQueue(ctx, pr, change)
 	}
+	if errors.Is(err, store.ErrPlanTooLong) {
+		writeError(w, http.StatusConflict, "plan_too_long", "The plan has moved on since this was proposed, and with it the plan "+
+			"would be more than six steps: ask the planner to propose the steps left again.")
+		return
+	}
 	if s.refusedQueue(w, err, "change_not_current", "This change request is no longer the newest one proposed.") {
+		return
+	}
+	view := changeView(change, s.agentsOf(ctx, pr))
+	if change.ID != asked {
+		// An amendment, applied to its plan.
+		s.note(ctx, pr.ID, "Change accepted: the steps left of the change being built are replaced with it.")
+		s.log.Info("amendment applied", "project", pr.ID, "amendment", asked, "change", change.ID, "build", build.ID)
+		writeJSON(w, http.StatusAccepted, map[string]any{"change": view, "amended": true, "build": build})
 		return
 	}
 	if build.ChangeID != change.ID {
 		s.note(ctx, pr.ID, "Change accepted: it runs once the build under way is done.")
 		s.log.Info("change accepted to wait", "project", pr.ID, "change", change.ID, "waits_for", build.ID)
-		writeJSON(w, http.StatusAccepted, map[string]any{"change": change, "waits_for": build})
+		writeJSON(w, http.StatusAccepted, map[string]any{"change": view, "waits_for": build})
 		return
 	}
 	s.note(ctx, pr.ID, "Change started.")
 	s.log.Info("build queued", "project", pr.ID, "build", build.ID, "kind", build.Kind)
-	writeJSON(w, http.StatusAccepted, map[string]any{"change": change, "build": build})
+	writeJSON(w, http.StatusAccepted, map[string]any{"change": view, "build": build})
 }
 
 // acceptChangeAndQueue is QueueChangeBuild for a store without it: the change
-// accepted, and its build queued unless another build is active, which it
-// waits for.
+// accepted (an amendment applied to its plan), and its next step's build
+// queued unless another build is active, which it waits for.
 func (s *Server) acceptChangeAndQueue(ctx context.Context, pr store.Project, change store.ChangeRequest) (store.ChangeRequest, store.Build, error) {
 	active, err := s.store.ActiveBuild(ctx, pr.ID)
 	switch {
@@ -361,8 +378,21 @@ func (s *Server) acceptChangeAndQueue(ctx context.Context, pr store.Project, cha
 		return store.ChangeRequest{}, store.Build{}, err
 	}
 	var accepted store.ChangeRequest
-	build, err := s.acceptAndQueue(ctx, pr, store.Build{ProjectID: pr.ID, Kind: store.BuildChange, ChangeID: change.ID, Attempt: 1},
-		store.ProjectChanging, func() error { var err error; accepted, err = s.store.AcceptChange(ctx, change.ID); return err })
+	b := store.Build{ProjectID: pr.ID, Kind: store.BuildChange, Attempt: 1}
+	build, err := s.acceptAndQueue(ctx, pr, &b, store.ProjectChanging, func() error {
+		var err error
+		if accepted, err = s.store.AcceptChange(ctx, change.ID); err != nil {
+			return err
+		}
+		b.ChangeID, b.ChangeStep = accepted.ID, max(accepted.NextStep(), 1)
+		return nil
+	})
+	if err == nil {
+		// Read again with its build.
+		if read, err := s.store.Change(ctx, accepted.ID); err == nil {
+			accepted = read
+		}
+	}
 	return accepted, build, err
 }
 
@@ -405,11 +435,11 @@ func (s *Server) refusedQueue(w http.ResponseWriter, err error, staleCode, stale
 // acceptAndQueue accepts and queues one after the other, for a store with no
 // transaction of both: the build is made only once the proposal is
 // accepted.
-func (s *Server) acceptAndQueue(ctx context.Context, pr store.Project, b store.Build, status store.ProjectStatus, accept func() error) (store.Build, error) {
+func (s *Server) acceptAndQueue(ctx context.Context, pr store.Project, b *store.Build, status store.ProjectStatus, accept func() error) (store.Build, error) {
 	if err := accept(); err != nil {
 		return store.Build{}, err
 	}
-	build, err := s.store.CreateBuild(ctx, b)
+	build, err := s.store.CreateBuild(ctx, *b)
 	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return store.Build{}, fmt.Errorf("%w: builds_one_active", store.ErrConflict)

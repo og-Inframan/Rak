@@ -374,7 +374,8 @@ func TestAReleaseThatFailsAfterTheRunEndedQueuesAFixBuild(t *testing.T) {
 
 // A change accepted while the run builds, whose release then fails for good
 // in the run, fails as a change does: the customer told the change did not
-// go live, and the steps go on in a new run; the change is not made again.
+// go live, and the steps go on in a new run; the change is failed, and not
+// made again.
 func TestAChangeThatFailsForGoodInTheRunLetsTheStepsGoOn(t *testing.T) {
 	e := stepsEnv(t, bakerySteps, true, true)
 	ctx := context.Background()
@@ -395,8 +396,10 @@ func TestAChangeThatFailsForGoodInTheRunLetsTheStepsGoOn(t *testing.T) {
 	if got := taskWords(e.stepsRuns()[0]); got != "step:2 change:0 fix:0 fix:0" {
 		t.Fatalf("the first run's tasks: %s", got)
 	}
-	if c, _ := e.st.Change(ctx, change.ID); c.Status != store.ChangeAccepted {
-		t.Fatalf("the change is %s", c.Status)
+	// The change failed: it can be tried again, and is not made again by
+	// itself.
+	if c, _ := e.st.Change(ctx, change.ID); c.Status != store.ChangeFailed || c.Progress[0].State != store.StepFailed {
+		t.Fatalf("the change is %s, %+v", c.Status, c.Progress)
 	}
 	ns := e.noticeTexts()
 	if len(ns) != 4 || !strings.HasPrefix(ns[2], "Your change did not go live:") || !strings.Contains(ns[2], "Now building step 3 of 3: See the orders.") ||
