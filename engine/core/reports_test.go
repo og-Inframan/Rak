@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+
+	"github.com/og-inframan/rak/engine/expr"
+	"github.com/og-inframan/rak/engine/store"
 )
 
 func readsKeys(m map[string]bool) []string {
@@ -225,6 +228,63 @@ func TestStripVar(t *testing.T) {
 		got, ok := stripVar(c.in, "o")
 		if ok != c.ok || (ok && got != c.out) {
 			t.Errorf("stripVar(%q) = %q, %v; want %q, %v", c.in, got, ok, c.out, c.ok)
+		}
+	}
+}
+
+func TestADashboardReadsOnlyTheOrdersItsValuesKeep(t *testing.T) {
+	w := newReadsWorld(t)
+	ctx := context.Background()
+	rp := w.e.App.Reports[0]
+	var srcs []string
+	for _, v := range rp.Values {
+		srcs = append(srcs, v.Expr)
+	}
+	for _, l := range rp.Lists {
+		for _, p := range l.Fields {
+			srcs = append(srcs, p.Expr)
+		}
+	}
+	orders := w.e.App.Collection("orders")
+	var names []string
+	err := w.e.DB.Tx(ctx, func(tx store.Tx) error {
+		need := w.e.rowsNeeded(orders, srcs, w.e.Scope(ctx, tx, w.owner, orders, nil, Record{"shop": nil}))
+		if need == nil {
+			t.Skip("expr's Filter is not built yet: every order is read")
+		}
+		rows, err := tx.Find(ctx, "orders", store.Query{Where: need})
+		for _, r := range rows {
+			names = append(names, r["customer_name"].(string))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(names)
+	// every order but October's: today's, yesterday's pending one, the 2nd's (this month)
+	want := []string{"=HYPERLINK(\"http://x\",\"y\")", "Early", "Gupta's", "Late", "Mohan", "Ramesh", "Suresh"}
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("read %v, want %v", names, want)
+	}
+}
+
+func TestRowsNeededReadsEveryRowWhereAUseIsNoFilter(t *testing.T) {
+	app := readsApp(t)
+	env, err := expr.New(app)
+	if err != nil {
+		t.Skip(err)
+	}
+	e := &Engine{App: app, Expr: env}
+	orders := e.App.Collection("orders")
+	for _, src := range []string{
+		"orders.size()",
+		"orders.map(o, o.grand_total).sum()",
+		"orders.all(o, o.status == 'pending')",
+		"[orders, orders]",
+	} {
+		if f := e.rowsNeeded(orders, []string{"orders.filter(o, o.status == 'pending').size()", src}, nil); f != nil {
+			t.Errorf("%q reads every order, not %v", src, f)
 		}
 	}
 }

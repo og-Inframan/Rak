@@ -340,7 +340,12 @@ func hasComputed(c *spec.Collection, name string) bool {
 }
 
 // readColumns are the columns of c's rows in a store.
+// A collection's are worked out once (a spec does not change); the map is
+// shared, never written.
 func readColumns(c *spec.Collection) map[string]bool {
+	if v, ok := columnsCache.Load(c); ok {
+		return v.(map[string]bool)
+	}
 	cols := map[string]bool{"id": true, "created_at": true, "updated_at": true}
 	for _, f := range c.Fields {
 		cols[f.Name] = true
@@ -354,8 +359,11 @@ func readColumns(c *spec.Collection) map[string]bool {
 			cols[t.Name] = true
 		}
 	}
+	columnsCache.Store(c, cols)
 	return cols
 }
+
+var columnsCache sync.Map // *spec.Collection -> map[string]bool
 
 // ── what an expression reads, from its parse ────────────────────────────────
 
