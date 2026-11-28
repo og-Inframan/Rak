@@ -53,7 +53,10 @@ type Column struct {
 	DefaultNow bool     // created_at, updated_at, <flow>_since: the transaction's time
 	Values     []string // an enum's: it holds one of them, "" or nil
 	Ref        *Ref
-	NotNull    bool // id and created_at
+	// NotNull is a column never nil: id, created_at, a flow's state and a
+	// required field (expr reads them so). A text one stores nil as "";
+	// any other refuses it.
+	NotNull bool
 }
 
 // Ref is a column naming another collection's row.
@@ -104,11 +107,18 @@ func (e *RefusedError) Error() string {
 }
 func (e *RefusedError) Unwrap() error { return ErrRefused }
 
+// InsertOrder is the store's own column of every table: the order rows
+// were inserted in, the last tie-break of every Find (rows inserted in one
+// transaction share created_at, and ids are random). It is never a column
+// of Table, never answered, filtered or ordered by.
+const InsertOrder = "_seq"
+
 // The columns every table has, and those the engine adds.
 var reserved = map[string]string{
 	"id":         "every row's id",
 	"created_at": "every row's creation time",
 	"updated_at": "the time a row last changed",
+	InsertOrder:  "the order rows were inserted in",
 }
 
 // Tables are the app's collections as tables, in the file's order, or a
@@ -191,7 +201,7 @@ func Tables(app *spec.App) ([]*Table, error) {
 				}
 				initial = s
 			}
-			add(&Column{Name: fl.Name, Kind: KindText, Default: initial}, fpath)
+			add(&Column{Name: fl.Name, Kind: KindText, Default: initial, NotNull: true}, fpath)
 			add(&Column{Name: fl.Name + "_since", Kind: KindTime, DefaultNow: true}, fpath)
 		}
 		if c.Checkout != nil {
@@ -266,7 +276,7 @@ func Tables(app *spec.App) ([]*Table, error) {
 }
 
 func fieldColumn(app *spec.App, c *spec.Collection, f *spec.Field) (*Column, error) {
-	col := &Column{Name: f.Name, Field: f}
+	col := &Column{Name: f.Name, Field: f, NotNull: f.Required}
 	switch f.Type {
 	case spec.TypeText, spec.TypeSlug, spec.TypePhone, spec.TypeEmail, spec.TypeUPIID, spec.TypeTimeOfDay,
 		spec.TypePhoto, spec.TypeSequence, spec.TypeRandomDigits:
@@ -276,12 +286,12 @@ func fieldColumn(app *spec.App, c *spec.Collection, f *spec.Field) (*Column, err
 		col.Values = append([]string{}, f.Values...)
 	case spec.TypeInt:
 		col.Kind = KindInt
-		if !f.Optional {
+		if !f.Optional || f.Required {
 			col.Default = int64(0)
 		}
 	case spec.TypeMoney:
 		col.Kind = KindMoney
-		if !f.Optional {
+		if !f.Optional || f.Required {
 			col.Default = 0.0
 		}
 	case spec.TypeBool:
@@ -303,6 +313,9 @@ func fieldColumn(app *spec.App, c *spec.Collection, f *spec.Field) (*Column, err
 		case OnDeleteCascade:
 			ref.OnDelete = OnDeleteCascade
 		case OnDeleteSetNull:
+			if f.Required {
+				return nil, errors.New("a required ref cannot be emptied when the row it names goes: on_delete is cascade or refuse")
+			}
 			ref.OnDelete = OnDeleteSetNull
 		default:
 			return nil, fmt.Errorf("on_delete is cascade, set_null or refuse, not %q", f.OnDelete)
@@ -332,13 +345,30 @@ func fieldColumn(app *spec.App, c *spec.Collection, f *spec.Field) (*Column, err
 
 // Value is v as Insert and Update store it in col, or why it cannot be:
 // an int64 for an int, a float64 rounded to paise for money, a time in UTC
-// to the microsecond, an enum's value, nil for an empty ref.
+// to the microsecond, an enum's value, nil for an empty ref; "" for nil in
+// a text column never nil, and an error for nil in any other.
 func (t *Table) Value(col *Column, v any) (any, error) {
 	out, err := writeValue(col, v)
 	if err != nil {
 		return nil, fmt.Errorf("store: %s.%s: %w", t.Name, col.Name, err)
 	}
+	if out == nil && col.NotNull {
+		if col.Kind == KindText && col.Ref == nil {
+			return "", nil
+		}
+		return nil, t.Empty(col)
+	}
 	return out, nil
+}
+
+// Empty is the error of a column never nil left empty.
+func (t *Table) Empty(col *Column) error {
+	return fmt.Errorf("store: %s.%s cannot be empty", t.Name, col.Name)
+}
+
+// Missing is a column never nil that has no default: a row must be given it.
+func (c *Column) Missing() bool {
+	return c.NotNull && c.Default == nil && !c.DefaultNow && c.Name != "id"
 }
 
 // FilterValue is v as a filter or GetBy compares col with: of col's kind,

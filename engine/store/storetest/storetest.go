@@ -71,6 +71,12 @@ func App() *spec.App {
 		{Name: "counters", Fields: []*spec.Field{
 			{Name: "n", Type: spec.TypeInt},
 		}},
+		{Name: "musts", Fields: []*spec.Field{
+			{Name: "name", Type: spec.TypeText, Required: true},
+			{Name: "n", Type: spec.TypeInt, Required: true},
+			{Name: "at", Type: spec.TypeTimestamp, Required: true},
+			{Name: "cat", Type: spec.TypeRef, To: "cats", Required: true},
+		}},
 	}}
 }
 
@@ -89,6 +95,8 @@ func Run(t *testing.T, newDB func(t *testing.T) store.DB) {
 		{"NotFound", s.notFound},
 		{"Filters", s.filters},
 		{"Order", s.order},
+		{"InsertOrder", s.insertOrder},
+		{"Required", s.required},
 		{"Unique", s.unique},
 		{"Refs", s.refs},
 		{"Rollback", s.rollback},
@@ -570,10 +578,11 @@ func (s *suite) filters(t *testing.T) {
 		{"created_at", op(filter.Ge, "created_at", t0.Add(3*time.Second)), "r4 r5"},
 		{"updated_at", op(filter.Le, "updated_at", time.Now().Add(time.Hour)), all},
 		{"a flow", eq("status", "new"), "r1 r2 r3 r4"},
-		{"not a flow in, with a nil state", not(inOf("status", "delivered", "cancelled")), all},
+		{"not a flow in", not(inOf("status", "delivered", "cancelled")), all},
 		{"a flow in", inOf("status", "new", "cancelled"), "r1 r2 r3 r4"},
 		{"not a flow in, holding a row's state", not(inOf("status", "new")), "r5"},
-		{"a flow ne, with a nil state", ne("status", "delivered"), "r1 r2 r3 r4"},
+		{"a flow ne: a nil state is stored as \"\"", ne("status", "delivered"), all},
+		{"a flow's empty state", eq("status", ""), "r5"},
 		{"not int eq holds for nil", not(eq("maybe", int64(10))), "r2 r3 r4 r5"},
 		{"int ne: nil is not ne", ne("maybe", int64(10)), "r3"},
 		{"money ne", ne("price", 0), "r1 r2 r4"},
@@ -664,6 +673,146 @@ func (s *suite) order(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// A required field and a flow's state are never nil: a text one stores nil
+// as "", any other refuses it (expr reads them as never NULL).
+func (s *suite) required(t *testing.T) {
+	db := s.open(t)
+	insert(t, db, "cats", store.Row{"slug": "drinks"})
+	at := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	in(t, db, func(tx store.Tx) error {
+		for _, r := range []store.Row{{}, {"at": at}, {"cat": "drinks"}} {
+			if _, err := tx.Insert(bg, "musts", r); err == nil || !strings.Contains(err.Error(), "cannot be empty") {
+				t.Errorf("an insert without a required timestamp or ref %v: %v", r, err)
+			}
+		}
+		r, err := tx.Insert(bg, "musts", store.Row{"at": at, "cat": "drinks"})
+		if err != nil {
+			return err
+		}
+		same(t, "required, with their defaults", r, map[string]any{"name": "", "n": int64(0), "at": at, "cat": "drinks"})
+		r, err = tx.Insert(bg, "musts", store.Row{"at": at, "cat": "drinks", "name": nil})
+		if err != nil {
+			return err
+		}
+		same(t, "a required text given nil", r, map[string]any{"name": ""})
+		id := r["id"].(string)
+		for _, set := range []store.Row{{"n": nil}, {"at": nil}, {"cat": nil}, {"cat": ""}} {
+			if _, err := tx.Update(bg, "musts", id, set); err == nil {
+				t.Errorf("a required field emptied %v: no error", set)
+			}
+		}
+		u, err := tx.Update(bg, "musts", id, store.Row{"name": nil})
+		if err != nil {
+			return err
+		}
+		same(t, "a required text emptied", u, map[string]any{"name": ""})
+		th, err := tx.Insert(bg, "things", store.Row{"status": nil})
+		if err != nil {
+			return err
+		}
+		same(t, "a flow's state given nil", th, map[string]any{"status": ""})
+		th, err = tx.Update(bg, "things", th["id"].(string), store.Row{"status": nil})
+		if err != nil {
+			return err
+		}
+		same(t, "a flow's state emptied", th, map[string]any{"status": ""})
+		return nil
+	})
+	bad := &spec.App{Name: "bad", Collections: []*spec.Collection{
+		{Name: "a", Fields: []*spec.Field{{Name: "x", Type: spec.TypeText}}},
+		{Name: "b", Fields: []*spec.Field{{Name: "a", Type: spec.TypeRef, To: "a", Required: true, OnDelete: "set_null"}}},
+	}}
+	if _, err := store.Tables(bad); err == nil {
+		t.Errorf("a required ref that a delete would empty: no error")
+	}
+}
+
+// Rows inserted in one transaction share created_at: they come back in the
+// order they were inserted, with no order and within an order's ties, and
+// the store's own column for it is never answered.
+func (s *suite) insertOrder(t *testing.T) {
+	db := s.open(t)
+	insert(t, db, "things", store.Row{"code": "before", "count": 1})
+	codes1 := []string{"l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8"}
+	in(t, db, func(tx store.Tx) error {
+		for i, c := range codes1 {
+			if _, err := tx.Insert(bg, "things", store.Row{"code": c, "count": i % 3}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	insert(t, db, "things", store.Row{"code": "after", "count": 1})
+	cases := []struct {
+		name string
+		q    store.Query
+		want string
+	}{
+		{"no order", store.Query{}, "before l1 l2 l3 l4 l5 l6 l7 l8 after"},
+		{"an order that ties", store.Query{Order: []store.Order{{Field: "count"}}}, "l1 l4 l7 before l2 l5 l8 after l3 l6"},
+		{"an order that ties, descending", store.Query{Order: []store.Order{{Field: "count", Desc: true}}}, "l3 l6 before l2 l5 l8 after l1 l4 l7"},
+		{"a filter", store.Query{Where: filter.EqOf("count", 0)}, "l1 l4 l7"},
+		{"a page", store.Query{Limit: 3, Offset: 2}, "l2 l3 l4"},
+	}
+	check := func(when string) {
+		in(t, db, func(tx store.Tx) error {
+			for _, c := range cases {
+				rows, err := tx.Find(bg, "things", c.q)
+				if err != nil {
+					t.Errorf("%s, %s: %v", when, c.name, err)
+					continue
+				}
+				if got := strings.Join(codes(rows), " "); got != c.want {
+					t.Errorf("%s, %s: %s, want %s", when, c.name, got, c.want)
+				}
+				for _, r := range rows {
+					if _, ok := r[store.InsertOrder]; ok {
+						t.Errorf("%s: the insertion order is answered as a field", c.name)
+						break
+					}
+				}
+			}
+			r, err := tx.GetBy(bg, "things", "count", 2)
+			if err != nil {
+				return err
+			}
+			if r["code"] != "l3" {
+				t.Errorf("%s: GetBy, among rows of one transaction: %v, want the first inserted, l3", when, r["code"])
+			}
+			return nil
+		})
+	}
+	check("inserted")
+	// An update keeps a row's place.
+	in(t, db, func(tx store.Tx) error {
+		r, err := tx.GetBy(bg, "things", "code", "l1")
+		if err != nil {
+			return err
+		}
+		_, err = tx.Update(bg, "things", r["id"].(string), store.Row{"title": "changed"})
+		return err
+	})
+	check("updated")
+	in(t, db, func(tx store.Tx) error {
+		for _, bad := range []store.Query{
+			{Where: filter.EqOf(store.InsertOrder, 1)},
+			{Order: []store.Order{{Field: store.InsertOrder}}},
+		} {
+			if _, err := tx.Find(bg, "things", bad); err == nil {
+				t.Errorf("a read by the insertion order: no error")
+			}
+		}
+		if _, err := tx.Insert(bg, "things", store.Row{store.InsertOrder: int64(1)}); err == nil {
+			t.Errorf("an insert of the insertion order: no error")
+		}
+		return nil
+	})
+	clash := &spec.App{Name: "x", Collections: []*spec.Collection{{Name: "a", Fields: []*spec.Field{{Name: store.InsertOrder, Type: spec.TypeInt}}}}}
+	if _, err := store.Tables(clash); err == nil {
+		t.Errorf("a field named %s: no error", store.InsertOrder)
+	}
 }
 
 func uniqueErr(t *testing.T, what string, err error, coll, field string) {
@@ -1204,6 +1353,30 @@ func (s *suite) migrateChanges(t *testing.T) {
 		_, err := tx.Insert(bg, "m", store.Row{"n": int64(3), "e": "y"})
 		return err
 	})
+
+	// Made required: a text's nils become "", another's refuse it, and a
+	// new one with no default is refused while rows have none.
+	aReq := &spec.Field{Name: "a", Type: spec.TypeText, Required: true}
+	in(t, db, func(tx store.Tx) error {
+		_, err := tx.Insert(bg, "m", store.Row{"a": nil, "n": nil})
+		return err
+	})
+	nReq := &spec.Field{Name: "n", Type: spec.TypeInt, Required: true}
+	refused("an int made required where rows hold none", versioned(a, nReq, e, r, b, u), "collections.m.fields.n", "required")
+	when := &spec.Field{Name: "when", Type: spec.TypeTimestamp, Required: true}
+	refused("a required field added where rows have none", versioned(a, n, e, r, b, u, when), "collections.m.fields.when")
+	mustMigrate("a text made required", versioned(aReq, n, e, r, b, u))
+	in(t, db, func(tx store.Tx) error {
+		n, err := tx.Count(bg, "m", &filter.Filter{Op: filter.IsNull, Field: "a"})
+		if err != nil {
+			return err
+		}
+		if n != 0 {
+			t.Errorf("a text made required: %d rows still nil", n)
+		}
+		return nil
+	})
+	mustMigrate("required no more", versioned(a, n, e, r, b, u))
 
 	// Once the rows allow them, each is made.
 	in(t, db, func(tx store.Tx) error {

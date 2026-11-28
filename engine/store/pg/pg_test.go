@@ -111,7 +111,7 @@ func TestTheSchemas(t *testing.T) {
 	}
 	tables := strings.Join(sql(t, url, `SELECT table_schema || '.' || table_name FROM information_schema.tables
 WHERE table_schema IN ('app', 'engine', 'public') ORDER BY 1`), " ")
-	want := "app.cats app.children app.counters app.holds app.pairs app.parents app.people app.things " +
+	want := "app.cats app.children app.counters app.holds app.musts app.pairs app.parents app.people app.things " +
 		"engine.migrations engine.sequences public.users"
 	if tables != want {
 		t.Errorf("tables:\n %s\nwant\n %s", tables, want)
@@ -120,7 +120,7 @@ WHERE table_schema IN ('app', 'engine', 'public') ORDER BY 1`), " ")
 THEN 'numeric(' || numeric_precision || ',' || numeric_scale || ')' ELSE data_type END || ' ' || is_nullable
 FROM information_schema.columns WHERE table_schema = 'app' AND table_name = 'things' ORDER BY ordinal_position`), ", ")
 	for _, w := range []string{"id text NO", "price numeric(12,2) YES", "mrp numeric(12,2) YES", "count bigint YES",
-		"on boolean YES", "at timestamp with time zone YES", "order bigint YES", "status text YES",
+		"on boolean YES", "at timestamp with time zone YES", "order bigint YES", "status text NO",
 		"status_since timestamp with time zone YES", "total numeric(12,2) YES", "created_at timestamp with time zone NO",
 		"updated_at timestamp with time zone YES"} {
 		if !strings.Contains(types, w) {
@@ -138,7 +138,7 @@ FROM information_schema.columns WHERE table_schema = 'app' AND table_name = 'thi
 	}
 	cons := strings.Join(sql(t, url, `SELECT conname FROM pg_constraint co JOIN pg_namespace n ON n.oid = co.connamespace
 WHERE n.nspname = 'app' AND co.contype = 'f' ORDER BY 1`), " ")
-	if cons != "children_parent_fk holds_parent_fk things_cat_fk things_parent_fk" {
+	if cons != "children_parent_fk holds_parent_fk musts_cat_fk things_cat_fk things_parent_fk" {
 		t.Errorf("foreign keys: %s", cons)
 	}
 }
@@ -505,7 +505,7 @@ func TestSidhpuraFromItsFile(t *testing.T) {
 		out := map[string]string{}
 		for _, tb := range tables {
 			for _, c := range tb.Columns {
-				d := fmt.Sprintf("%s default=%#v now=%v values=%v", c.Kind, c.Default, c.DefaultNow, c.Values)
+				d := fmt.Sprintf("%s default=%#v now=%v values=%v notnull=%v", c.Kind, c.Default, c.DefaultNow, c.Values, c.NotNull)
 				if c.Ref != nil {
 					d += fmt.Sprintf(" ref=%+v", *c.Ref)
 				}
@@ -527,5 +527,52 @@ func TestSidhpuraFromItsFile(t *testing.T) {
 		if _, ok := a[k]; !ok {
 			t.Errorf("%s: by hand %s, not from the file", k, v)
 		}
+	}
+}
+
+// A table made before the store kept insertion order gets the column, its
+// rows numbered as they lie.
+func TestInsertOrderIsAddedToTablesMadeBefore(t *testing.T) {
+	url := pgtest.URL(t)
+	db := openURL(t, url)
+	if err := db.Migrate(bg, storetest.App()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Tx(bg, func(tx store.Tx) error {
+		for _, c := range []string{"a", "b", "c"} {
+			if _, err := tx.Insert(bg, "things", store.Row{"code": c}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sql(t, url, `ALTER TABLE "app"."things" DROP COLUMN "_seq"`)
+	fresh := openURL(t, url)
+	if err := fresh.Migrate(bg, storetest.App()); err != nil {
+		t.Fatal(err)
+	}
+	if got := sql(t, url, `SELECT "code" FROM "app"."things" ORDER BY "_seq"`); strings.Join(got, " ") != "a b c" {
+		t.Errorf("rows numbered %v", got)
+	}
+	if err := fresh.Tx(bg, func(tx store.Tx) error {
+		if _, err := tx.Insert(bg, "things", store.Row{"code": "d"}); err != nil {
+			return err
+		}
+		rows, err := tx.Find(bg, "things", store.Query{})
+		if err != nil {
+			return err
+		}
+		var got []string
+		for _, r := range rows {
+			got = append(got, r["code"].(string))
+		}
+		if strings.Join(got, " ") != "a b c d" {
+			t.Errorf("after the column was added: %v", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
