@@ -130,11 +130,11 @@ func (e *Engine) findRows(ctx context.Context, tx store.Tx, me Me, c *spec.Colle
 		sc := e.Scope(ctx, tx, me, c, r, in)
 		ok := true
 		for _, src := range perRow {
-			meHolds, err := e.Expr.Bool(src, sc)
+			holds, err := e.Expr.Bool(src, sc)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %q: %w", c.Name, src, err)
 			}
-			if !meHolds {
+			if !holds {
 				ok = false
 				break
 			}
