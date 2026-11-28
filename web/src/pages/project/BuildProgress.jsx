@@ -80,9 +80,10 @@ function StepsMeter({ steps }) {
  * or the app itself once a version is live, loaded again as each step goes
  * live with a moment that says so, held in the loop RAK builds each step in
  * (plan, design, code, test, release, check live: SdlcLoop.jsx), the stage
- * it is at lit; beside it, what the builder does now, in the customer's
- * words (its live feed, played out a second or so apart); and how far
- * through the plan's steps it is, with roughly how long is left.
+ * it is at lit; under the phone, in the loop's middle, what the builder does
+ * now, in the customer's words (its live feed, played out a second or so
+ * apart); and how far through the plan's steps it is, with roughly how long
+ * is left. On a phone it all fits on one screen.
  *
  * A steps run (one run builds the steps after the first, each live as it
  * goes) is named by the step, change or fix it is at now, and says how many
@@ -257,7 +258,7 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
       {active ? (
         <div className="lb-view has-loop">
           <div className="lb-view-in">
-            <SdlcLoop states={loopStatesOf(build)} label="How RAK builds this step">
+            <SdlcLoop states={loopStatesOf(build)} label="How RAK builds this step" fitScreen>
               <BuildPreview
                 projectId={projectId}
                 spec={spec}
@@ -266,8 +267,8 @@ export default function BuildProgress({ projectId, build: initial, spec = null, 
                 reload={reload}
                 moment={moment}
               />
+              <LiveFeed lines={feed} loaded={loaded} current={writing} now={stageNow} />
             </SdlcLoop>
-            <LiveFeed lines={feed} loaded={loaded} current={writing} now={stageNow} />
           </div>
         </div>
       ) : feed.length ? (

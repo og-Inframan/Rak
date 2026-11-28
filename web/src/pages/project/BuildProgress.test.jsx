@@ -269,7 +269,9 @@ describe('the live view', () => {
   it('holds the app in the middle of the loop RAK builds in, the stage it is at lit', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let at = build({ step: 1, status: 'running', stage: 'run' });
-    mockFetch({ 'GET /api/projects/p1/builds/b1/events': () => json({ build: at, events: [], activity: [] }) });
+    mockFetch({
+      'GET /api/projects/p1/builds/b1/events': () => json({ build: at, events: [], activity: [act_(1, 'Adding the cart')] }),
+    });
     const { container } = render(<BuildProgress projectId="p1" build={at} spec={designed()} />);
     await settle();
     const loop = () => within(screen.getByRole('list', { name: 'How RAK builds this step' }));
@@ -277,9 +279,15 @@ describe('the live view', () => {
     // Plan and design are done; it is coding.
     expect(now()).toHaveTextContent('Code: Writes the frontend, backend and database, now');
     expect(loop().getByText('Plan').closest('li')).toHaveClass('is-done');
-    // The phone is in the middle of the loop, the feed beside it.
-    expect(container.querySelector('.sdlc-center .lb-screen iframe')).toHaveAttribute('src', '/api/projects/p1/designs/42');
-    expect(container.querySelector('.sdlc-loop .lb-feed')).toBeNull();
+    // The phone is in the middle of the loop, what the builder is doing under it.
+    const center = container.querySelector('.sdlc-center');
+    expect(center.querySelector('.lb-screen iframe')).toHaveAttribute('src', '/api/projects/p1/designs/42');
+    expect(within(center).getByRole('list', { name: 'What the builder is doing' })).toBeInTheDocument();
+    expect(center.querySelector('.lb-preview').compareDocumentPosition(center.querySelector('.lb-feed'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    // It is kept within the screen, from where it starts.
+    expect(container.querySelector('.sdlc-loop').style.getPropertyValue('--loop-above')).toMatch(/^\d+px$/);
 
     at = build({ step: 1, status: 'running', stage: 'release' });
     await advance(POLL_MS);

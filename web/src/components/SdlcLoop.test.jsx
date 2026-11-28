@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, within } from '@testing-library/react';
-import SdlcLoop, { WIDE_FROM, loopGeometry } from './SdlcLoop.jsx';
+import SdlcLoop, { SHAPES, WIDE_FROM, loopGeometry } from './SdlcLoop.jsx';
 import { loopStatesAt, loopStatesOf } from '../lib/loop.js';
 
 afterEach(() => {
@@ -34,10 +34,7 @@ function fakeResizeObserver() {
 
 describe('the loop, drawn', () => {
   it('starts at the top and goes round clockwise, the stages placed alike on either side', () => {
-    for (const shape of [
-      { w: 100, h: 155, rx: 44, ry: 71 },
-      { w: 160, h: 100, rx: 72, ry: 42 },
-    ]) {
+    for (const shape of [SHAPES.vertical, SHAPES.horizontal, { w: 100, h: 150, rx: 45, ry: 69 }]) {
       const nodes = loopGeometry(shape, 6);
       expect(nodes[0].along).toBe(0);
       expect(nodes[0].x).toBeCloseTo(shape.w / 2);
@@ -49,6 +46,7 @@ describe('the loop, drawn', () => {
       expect(nodes[1].along).toBeCloseTo(1 - nodes[5].along, 2);
       for (let i = 1; i < 6; i++) expect(nodes[i].along).toBeGreaterThan(nodes[i - 1].along);
       expect(nodes[3].along).toBeCloseTo(0.5, 2);
+      expect(nodes[3].x).toBeCloseTo(shape.w / 2);
       expect(nodes[3].y).toBeCloseTo(shape.h / 2 + shape.ry);
     }
   });
@@ -77,7 +75,7 @@ describe('the loop, drawn', () => {
     );
     const lit = container.querySelector('.sdlc-lit');
     // Round to the third stage, ending on it.
-    const third = loopGeometry({ w: 100, h: 155, rx: 44, ry: 71 }, 6)[2].along;
+    const third = loopGeometry(SHAPES.vertical, 6)[2].along;
     expect(third).toBeGreaterThan(0.3);
     expect(third).toBeLessThan(0.4);
     expect(lit).toHaveAttribute('stroke-dasharray', `${third * 1000} 1000`);
@@ -99,7 +97,7 @@ describe('the loop, drawn', () => {
     );
     const loop = container.querySelector('.sdlc-loop');
     expect(loop).toHaveClass('is-tall');
-    expect(container.querySelector('svg')).toHaveAttribute('viewBox', '0 0 100 155');
+    expect(container.querySelector('svg')).toHaveAttribute('viewBox', '0 0 100 150');
 
     // Its own width is given to what it holds; its room chooses its shape.
     resize((el) => (el === loop ? 330 : WIDE_FROM - 1));

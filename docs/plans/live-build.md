@@ -49,7 +49,7 @@ Three tracks run side by side in worktrees of this repository. Each commits on i
   - before the first version, the design being built;
   - once a version is live, the live app, reloaded as each step goes live, with a moment that says so.
 - **Progress through the steps, and how long is left,** from what the step took on average.
-- **The loop RAK builds each step in** (`web/src/components/SdlcLoop.jsx`, `web/src/lib/loop.js`, added later): plan, design, code, test, release and check live, drawn as an ellipse with the phone in its middle, the build's stage lit (the build's stages read as code until its pull request, then test, release and check live). Tall around the phone; on a phone the build comes above the chat while it runs. The landing page shows the same loop beside what RAK makes: the frontend, the backend, the database and the servers.
+- **The loop RAK builds each step in** (`web/src/components/SdlcLoop.jsx`, `web/src/lib/loop.js`, added later): plan, design, code, test, release and check live, drawn as an ellipse with the phone in its middle, the build's stage lit (the build's stages read as code until its pull request, then test, release and check live). Tall around the phone, a neon tube with a spark running round it, what the builder is doing under the phone in its middle; on a phone the build comes above the chat while it runs, and the loop is never taller than the rest of the screen (`fitScreen`), so all of it is seen at once. The landing page shows the same loop beside what RAK makes: the frontend, the backend, the database and the servers.
 
 ### R3: notifications and the Free plan's next steps (new `web/src/lib/notify.js`, new components, `web/src/pages/project/Project.jsx` wiring, `web/src/lib/plans.js` additions)
 

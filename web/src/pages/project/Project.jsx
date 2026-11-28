@@ -417,7 +417,7 @@ export default function ProjectPage() {
   const watchNotices = isActiveBuild(building) && !isBackgroundBuild(building);
 
   return (
-    <Page wide className="project-page">
+    <Page wide className={`project-page${isBuildingNow(data) ? ' is-building' : ''}`}>
       <div className="project-head">
         <BackLink to="/projects">Projects</BackLink>
         <div className="project-title-row">

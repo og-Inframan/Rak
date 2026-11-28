@@ -109,33 +109,79 @@
   }
 }
 
-/* The phone held in the loop RAK builds in (sdlc-loop.css), the feed under
-   it; side by side where there is room for both. */
+/* The phone held in the loop RAK builds in (sdlc-loop.css), what the builder
+   does now under it in the loop's middle. On a phone the loop is as large as
+   the screen allows with the card's head above it: never taller than what is
+   left of the screen, so the whole loop, its last stage included, is seen at
+   once. */
 .lb-view.has-loop .lb-view-in {
   grid-template-columns: minmax(0, 1fr);
-  justify-items: stretch;
-  gap: 14px;
+  justify-items: center;
+  gap: 0;
 }
 
-.lb-view.has-loop .sdlc-loop {
-  max-width: 330px;
+.lb-view.has-loop .sdlc-loop.is-tall {
+  --loop-room: 100vh;
+  width: min(100%, 340px, calc((var(--loop-room) - var(--loop-above, 300px)) * 100 / 150));
+  min-width: 248px;
+  margin-block: 14px;
 }
 
-.lb-view.has-loop .lb-feed {
-  height: 168px;
-}
-
-@container lbview (min-width: 600px) {
-  .lb-view.has-loop .lb-view-in {
-    grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
-    align-items: stretch;
-    gap: 24px;
+@supports (height: 100svh) {
+  .lb-view.has-loop .sdlc-loop.is-tall {
+    --loop-room: 100svh;
   }
+}
 
-  .lb-view.has-loop .lb-feed {
-    height: auto;
-    min-height: 168px;
+/* The feed under the phone: its newest lines in a short window, the older
+   fading out above, gone before they reach the caption. */
+.sdlc-center .lb-feed {
+  width: calc(var(--loop-w) * 0.56px);
+  max-width: 200px;
+  height: 64px;
+  margin-top: 2px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0, 0, 0, 0.18) 28%, #000 62%);
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0, 0, 0, 0.18) 28%, #000 62%);
+}
+
+/* On a phone the build's head is one row of steps and time left: the title
+   already says which step it is. */
+@media (max-width: 559px) {
+  .lb-view.has-loop .sdlc-loop.is-tall {
+    margin-block: 8px 4px;
   }
+}
+
+.sdlc-center .lb-line-in {
+  gap: 7px;
+  padding: 2px 0;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.sdlc-center .lb-line-dot {
+  width: 13px;
+  height: 13px;
+  margin-top: 1px;
+}
+
+.sdlc-center .lb-line-dot::before {
+  width: 6px;
+  height: 6px;
+}
+
+.sdlc-center .lb-caption {
+  font-size: 11px;
+}
+
+.sdlc-center .lb-open {
+  min-height: 32px;
+}
+
+/* The moment a step went live, in a loop as narrow as a phone's. */
+.sdlc-center .lb-moment {
+  padding: 5px 10px 5px 8px;
+  font-size: 12px;
 }
 
 .lb-view.is-past .lb-view-in {
