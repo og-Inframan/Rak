@@ -210,3 +210,21 @@ func TestDashboardRefusals(t *testing.T) {
 		t.Errorf("an unknown report: %v", err)
 	}
 }
+
+func TestStripVar(t *testing.T) {
+	for _, c := range []struct {
+		in, out string
+		ok      bool
+	}{
+		{`o.created_at >= now.day`, `created_at >= now.day`, true},
+		{`o.status != "o.x" && o.total > 1`, `status != "o.x" && total > 1`, true},
+		{`o in xs`, "", false},
+		{`foo.o == 1 && o.a == 'it\'s o.b'`, `foo.o == 1 && a == 'it\'s o.b'`, true},
+		{`ox.a == 1`, `ox.a == 1`, true},
+	} {
+		got, ok := stripVar(c.in, "o")
+		if ok != c.ok || (ok && got != c.out) {
+			t.Errorf("stripVar(%q) = %q, %v; want %q, %v", c.in, got, ok, c.out, c.ok)
+		}
+	}
+}

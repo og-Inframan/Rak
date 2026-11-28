@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 
 	"cel.dev/cel-go/cel"
 	celast "cel.dev/cel-go/common/ast"
 	"cel.dev/cel-go/common/types"
+	"cel.dev/cel-go/parser"
 
 	"github.com/og-inframan/rak/engine/expr"
+	"github.com/og-inframan/rak/engine/filter"
 	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
 )
@@ -70,7 +73,10 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 		data := map[string][]any{}
 		for _, cname := range collectionsRead(e.App, srcs) {
 			c := e.App.Collection(cname)
-			rows, err := e.findRows(ctx, tx, me, c, in, scopeFor(c, scopeSrc), nil, readOpts{})
+			// only the rows some use of the collection can keep: today's,
+			// this month's and the pending orders, not every order ever
+			need := e.rowsNeeded(c, srcs, e.Scope(ctx, tx, me, c, nil, in))
+			rows, err := e.findRows(ctx, tx, me, c, in, scopeFor(c, scopeSrc), need, readOpts{})
 			if err != nil {
 				return err
 			}
@@ -193,7 +199,7 @@ func scopeFor(c *spec.Collection, src string) string {
 // names an expression sees that are not a row's columns
 var scopeConstNames = map[string]bool{"me": true, "now": true, "input": true, "lookups": true, "record": true}
 
-// reportInput is in with every name names lists present (nil where it was
+// reportInput is in with every name want lists present (nil where it was
 // not sent), and a value sent empty as nil: "?shop=" is no shop.
 func reportInput(in Record, want []string) Record {
 	out := Record{}
@@ -503,3 +509,227 @@ func rangeMaxDays(x *spec.Export) int {
 	}
 	return 366
 }
+
+// ── reading only the rows a report's lists keep ─────────────────────────────
+
+var (
+	plainEnvOnce sync.Once
+	plainEnv     *cel.Env // parses with no macros: orders.filter(o, p) stays a call
+)
+
+// rowsNeeded is a filter that holds for every row of c that srcs can keep,
+// nil for every row. Where c is read only as c.filter(v, p) (or exists,
+// exists_one, or the three-argument map), the rows needed are those some p
+// holds for; each p is pushed into the store as far as it is a row filter
+// on v's columns, and what is not (a ref's field, record.id) is read as
+// "might hold", so the filter keeps a superset and the expressions still
+// decide each row.
+func (e *Engine) rowsNeeded(c *spec.Collection, srcs []string, consts expr.Scope) *filter.Filter {
+	plainEnvOnce.Do(func() { plainEnv, _ = cel.NewEnv(cel.ClearMacros()) })
+	if plainEnv == nil || e.Expr == nil {
+		return nil
+	}
+	type cond struct {
+		v string
+		p celast.Expr
+	}
+	var conds []cond
+	all := false
+	var walk func(x celast.Expr)
+	walk = func(x celast.Expr) {
+		if x == nil || all {
+			return
+		}
+		switch x.Kind() {
+		case celast.IdentKind:
+			if x.AsIdent() == c.Name {
+				all = true // read some other way: every row
+			}
+		case celast.CallKind:
+			call := x.AsCall()
+			args := call.Args()
+			if call.IsMemberFunction() && call.Target() != nil && call.Target().Kind() == celast.IdentKind &&
+				call.Target().AsIdent() == c.Name && len(args) >= 2 && args[0].Kind() == celast.IdentKind {
+				fn := call.FunctionName()
+				if fn == "filter" || fn == "exists" || fn == "exists_one" || (fn == "map" && len(args) == 3) {
+					conds = append(conds, cond{args[0].AsIdent(), args[1]})
+					for _, a := range args[1:] {
+						walk(a)
+					}
+					return
+				}
+			}
+			if call.IsMemberFunction() {
+				walk(call.Target())
+			}
+			for _, a := range args {
+				walk(a)
+			}
+		case celast.SelectKind:
+			walk(x.AsSelect().Operand())
+		case celast.ListKind:
+			for _, el := range x.AsList().Elements() {
+				walk(el)
+			}
+		case celast.MapKind:
+			for _, en := range x.AsMap().Entries() {
+				if en.Kind() == celast.MapEntryKind {
+					walk(en.AsMapEntry().Key())
+					walk(en.AsMapEntry().Value())
+				}
+			}
+		case celast.StructKind:
+			for _, f := range x.AsStruct().Fields() {
+				if f.Kind() == celast.StructFieldKind {
+					walk(f.AsStructField().Value())
+				}
+			}
+		case celast.ComprehensionKind:
+			all = true // not made by this parse; never mind
+		}
+	}
+	infos := map[celast.Expr]*celast.SourceInfo{}
+	for _, src := range srcs {
+		if src == "" {
+			continue
+		}
+		a, iss := plainEnv.Parse(src)
+		if iss != nil && iss.Err() != nil {
+			return nil
+		}
+		before := len(conds)
+		walk(a.NativeRep().Expr())
+		for _, cd := range conds[before:] {
+			infos[cd.p] = a.NativeRep().SourceInfo()
+		}
+		if all {
+			return nil
+		}
+	}
+	if len(conds) == 0 {
+		return nil // read by no condition at all: every row
+	}
+	var fs []*filter.Filter
+	for _, cd := range conds {
+		fs = append(fs, e.weakFilter(c, cd.v, cd.p, infos[cd.p], consts, true))
+	}
+	f := filter.OrOf(fs...)
+	if f.Op == filter.True {
+		return nil
+	}
+	return f
+}
+
+// weakFilter is p (a condition on v, a row of c) as a row filter: exact
+// where p is one, else, where pos, one that holds wherever p does (a part
+// that is no row filter read as true), and where !pos one that holds only
+// where p does (read as false), so a negation keeps the superset.
+func (e *Engine) weakFilter(c *spec.Collection, v string, p celast.Expr, info *celast.SourceInfo, consts expr.Scope, pos bool) *filter.Filter {
+	weak := func() *filter.Filter {
+		if pos {
+			return filter.All()
+		}
+		return filter.None()
+	}
+	if p.Kind() == celast.CallKind {
+		call := p.AsCall()
+		args := call.Args()
+		switch call.FunctionName() {
+		case "_&&_":
+			if len(args) == 2 {
+				return filter.AndOf(e.weakFilter(c, v, args[0], info, consts, pos), e.weakFilter(c, v, args[1], info, consts, pos))
+			}
+		case "_||_":
+			if len(args) == 2 {
+				return filter.OrOf(e.weakFilter(c, v, args[0], info, consts, pos), e.weakFilter(c, v, args[1], info, consts, pos))
+			}
+		case "!_":
+			if len(args) == 1 {
+				inner := e.weakFilter(c, v, args[0], info, consts, !pos)
+				switch inner.Op {
+				case filter.True:
+					return filter.None()
+				case filter.False:
+					return filter.All()
+				}
+				return &filter.Filter{Op: filter.Not, Args: []*filter.Filter{inner}}
+			}
+		}
+	}
+	// a leaf: a row filter only where it reads v's columns and constants
+	n := exprNamesOfNode(p)
+	for id := range n.idents {
+		if id != v && !scopeConstNames[id] || id == "record" {
+			return weak()
+		}
+	}
+	src, err := parser.Unparse(p, info)
+	if err != nil {
+		return weak()
+	}
+	src, ok := stripVar(src, v)
+	if !ok {
+		return weak()
+	}
+	f, err := e.Expr.Filter(c, src, consts)
+	if err != nil || f == nil {
+		return weak()
+	}
+	return f
+}
+
+// exprNamesOfNode is what one node of a parse reads.
+func exprNamesOfNode(x celast.Expr) *exprNames {
+	n := newExprNames()
+	walkNames(x, map[string]bool{}, n)
+	return n
+}
+
+// stripVar is src with "v." taken off each field v selects (o.status is
+// status), strings left as they are; ok is false where v is read any
+// other way.
+func stripVar(src, v string) (string, bool) {
+	var b strings.Builder
+	for i := 0; i < len(src); {
+		ch := src[i]
+		if ch == '"' || ch == '\'' {
+			j := i + 1
+			for j < len(src) && src[j] != ch {
+				if src[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j < len(src) {
+				j++
+			}
+			b.WriteString(src[i:j])
+			i = j
+			continue
+		}
+		if isIdentStart(ch) {
+			j := i
+			for j < len(src) && isIdentPart(src[j]) {
+				j++
+			}
+			word := src[i:j]
+			prevDot := i > 0 && src[i-1] == '.'
+			if word == v && !prevDot {
+				if j < len(src) && src[j] == '.' {
+					i = j + 1 // drop "v."
+					continue
+				}
+				return "", false
+			}
+			b.WriteString(word)
+			i = j
+			continue
+		}
+		b.WriteByte(ch)
+		i++
+	}
+	return b.String(), true
+}
+
+func isIdentStart(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+func isIdentPart(c byte) bool  { return isIdentStart(c) || c >= '0' && c <= '9' }
