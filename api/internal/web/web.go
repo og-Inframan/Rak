@@ -70,6 +70,9 @@ type Config struct {
 	// AdminEmails may use /api/admin (RAK_ADMIN_EMAILS), compared without
 	// case.
 	AdminEmails []string
+	// InframanConsoleURL is Inframan's console (INFRAMAN_URL without its
+	// /api), where the admin console links a build's run; "" links none.
+	InframanConsoleURL string
 	// FreeDayCapPaise and FreeMonthCapPaise are the most RAK spends on Free
 	// accounts in a day and a calendar month (IST), every Free account
 	// together; past either, Free work waits (RAK_FREE_DAY_CAP_RUPEES,
@@ -190,6 +193,7 @@ func (s *Server) routes() {
 	s.billingRoutes(m)
 	s.notifyRoutes(m)
 	s.showcaseRoutes(m)
+	s.adminRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})

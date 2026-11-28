@@ -157,7 +157,7 @@ describe('the account page', () => {
     expect(await screen.findByRole('link', { name: 'See every account' })).toHaveAttribute('href', '/admin');
     await user.click(screen.getByRole('button', { name: /^Account:/ }));
     const menu = within(screen.getByRole('menu'));
-    expect(menu.getByRole('menuitem', { name: 'Accounts' })).toHaveAttribute('href', '/admin');
+    expect(menu.getByRole('menuitem', { name: 'Admin' })).toHaveAttribute('href', '/admin');
     expect(menu.getByRole('menuitem', { name: 'Your plan and credits' })).toHaveAttribute('href', '/account');
   });
 });

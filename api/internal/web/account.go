@@ -3,15 +3,12 @@ package web
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/kit"
@@ -19,11 +16,11 @@ import (
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
-// The plans, a customer's account, their apps' test phone numbers and RAK's
-// admins' view of every account (docs/plans/plans-and-credits.md, Web API,
-// track A).
+// The plans, a customer's account and their apps' test phone numbers
+// (docs/plans/plans-and-credits.md, Web API, track A). RAK's admins' view of
+// every account is admin.go's.
 
-// accountRoutes is the account, plans, admin and test-number API.
+// accountRoutes is the account, plans and test-number API.
 func (s *Server) accountRoutes(m *http.ServeMux) {
 	user := s.auth.RequireUser
 	m.HandleFunc("GET /api/plans", s.handlePlans)
@@ -31,9 +28,6 @@ func (s *Server) accountRoutes(m *http.ServeMux) {
 	m.Handle("GET /api/projects/{id}/test-numbers", user(s.ownProject(s.handleTestNumbers)))
 	m.Handle("POST /api/projects/{id}/test-numbers", user(s.ownProject(s.handleAddTestNumber)))
 	m.Handle("DELETE /api/projects/{id}/test-numbers/{phone}", user(s.ownProject(s.handleDeleteTestNumber)))
-	m.Handle("GET /api/admin/accounts", s.admin(s.handleAdminAccounts))
-	m.Handle("POST /api/admin/accounts/{userId}/plan", s.admin(s.handleAdminPlan))
-	m.Handle("POST /api/admin/accounts/{userId}/credits", s.admin(s.handleAdminCredits))
 }
 
 // ---- Plans ----
@@ -373,182 +367,4 @@ func newTestCode() (string, error) {
 			return code, nil
 		}
 	}
-}
-
-// ---- Admin ----
-
-// admin is next for a signed-in customer whose email is one of
-// Config.AdminEmails; to anyone else the route is not there.
-func (s *Server) admin(next http.HandlerFunc) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u, ok, err := s.auth.User(r)
-		if err != nil {
-			s.failed(w, "a session could not be read", err)
-			return
-		}
-		if !ok || !s.isAdmin(u.Email) {
-			writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
-			return
-		}
-		next(w, r.WithContext(auth.WithUser(r.Context(), u)))
-	})
-}
-
-type adminUser struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-	Name  string `json:"name"`
-}
-
-// adminAccount is one customer as an admin sees them: their plan's ID, and
-// their credits this month.
-type adminAccount struct {
-	User      adminUser  `json:"user"`
-	Plan      plans.ID   `json:"plan"`
-	PlanUntil *time.Time `json:"plan_until"`
-	Balance   float64    `json:"balance"`
-	Granted   float64    `json:"granted"`
-	Projects  int        `json:"projects"`
-}
-
-func adminAccountOf(sum store.AccountSummary) adminAccount {
-	return adminAccount{
-		User: adminUser{ID: sum.User.ID, Email: sum.User.Email, Name: sum.User.Name},
-		Plan: sum.Account.Plan, PlanUntil: sum.Account.PlanUntil,
-		Balance: plans.CreditsFloat(sum.Period.BalanceMilli()), Granted: plans.CreditsFloat(sum.Period.GrantedMilli),
-		Projects: sum.Projects,
-	}
-}
-
-func (s *Server) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
-	sums, err := s.store.AccountSummaries(r.Context(), s.cfg.Now())
-	if err != nil {
-		s.failed(w, "accounts could not be read", err)
-		return
-	}
-	out := []adminAccount{}
-	for _, sum := range sums {
-		out = append(out, adminAccountOf(sum))
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": out})
-}
-
-// adminAccountAnswer answers an admin's change with the customer's account
-// as it is now.
-func (s *Server) adminAccountAnswer(ctx context.Context, w http.ResponseWriter, userID string) {
-	u, err := s.store.User(ctx, userID)
-	if err != nil {
-		s.failed(w, "an account could not be read", err)
-		return
-	}
-	a, err := s.accountOf(ctx, userID)
-	if err != nil {
-		s.failed(w, "an account could not be read", err)
-		return
-	}
-	projects, err := s.store.ProjectsOf(ctx, userID)
-	if err != nil {
-		s.failed(w, "projects could not be read", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"account": adminAccountOf(store.AccountSummary{
-		User: u, Account: a.Account, Period: a.Period, Projects: len(projects),
-	})})
-}
-
-// maxAdminDays is the longest plan an admin gives at once: ten years.
-const maxAdminDays = 3660
-
-// handleAdminPlan gives a customer a plan for days days, Free for none.
-func (s *Server) handleAdminPlan(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	userID := r.PathValue("userId")
-	var body struct {
-		Plan plans.ID `json:"plan"`
-		Days int      `json:"days"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	if !plans.Known(body.Plan) {
-		writeError(w, http.StatusBadRequest, "invalid_plan", fmt.Sprintf("There is no plan %q.", body.Plan))
-		return
-	}
-	now := s.cfg.Now()
-	var until *time.Time
-	if body.Plan != plans.Free {
-		if body.Days < 1 || body.Days > maxAdminDays {
-			writeError(w, http.StatusBadRequest, "invalid_days", fmt.Sprintf("A paid plan is given for 1 to %d days.", maxAdminDays))
-			return
-		}
-		end := now.Add(time.Duration(body.Days) * 24 * time.Hour)
-		until = &end
-	}
-	if _, _, err := s.store.SetPlan(ctx, userID, body.Plan, until, now); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "There is no such account.")
-			return
-		}
-		s.failed(w, "a plan could not be given", err)
-		return
-	}
-	admin, _ := auth.UserFrom(ctx)
-	s.log.Info("an admin gave a plan", "admin", admin.ID, "user", userID, "plan", body.Plan, "days", body.Days)
-	s.adminAccountAnswer(ctx, w, userID)
-}
-
-// maxAdminCredits is the most credits an admin gives or takes at once.
-const maxAdminCredits = 100_000
-
-// handleAdminCredits gives a customer credits (above zero) or takes them
-// (below): an entry spending minus the credits.
-func (s *Server) handleAdminCredits(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	userID := r.PathValue("userId")
-	var body struct {
-		Credits float64 `json:"credits"`
-		Note    string  `json:"note"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	milli := int64(0)
-	if math.Abs(body.Credits) <= maxAdminCredits {
-		milli = int64(math.Round(body.Credits * plans.MilliPerCredit))
-	}
-	if milli == 0 {
-		writeError(w, http.StatusBadRequest, "invalid_credits",
-			fmt.Sprintf("Give or take between 0.001 and %d credits.", maxAdminCredits))
-		return
-	}
-	note := strings.Join(strings.Fields(body.Note), " ")
-	if utf8.RuneCountInString(note) > 200 {
-		writeError(w, http.StatusBadRequest, "invalid_note", "A note is 200 characters at most.")
-		return
-	}
-	if note == "" {
-		note = "Credits from RAK"
-		if milli < 0 {
-			note = "Credits taken back by RAK"
-		}
-	}
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		s.failed(w, "an adjustment could not be named", err)
-		return
-	}
-	_, _, err := s.store.Charge(ctx, store.CreditEntry{
-		UserID: userID, Milli: -milli, Ref: store.RefAdmin, RefID: hex.EncodeToString(raw[:]), Note: note,
-	}, s.cfg.Now())
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "not_found", "There is no such account.")
-		return
-	}
-	if err != nil {
-		s.failed(w, "credits could not be given", err)
-		return
-	}
-	admin, _ := auth.UserFrom(ctx)
-	s.log.Info("an admin gave credits", "admin", admin.ID, "user", userID, "milli", milli)
-	s.adminAccountAnswer(ctx, w, userID)
 }

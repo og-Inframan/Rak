@@ -284,7 +284,7 @@ describe('the gallery on the admin page', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/admin');
+    renderApp('/admin/gallery');
     const list = within(await screen.findByRole('list', { name: 'Live apps' }));
     const rosie = () => within(list.getByText("Rosie's Bakery").closest('li'));
     expect(rosie().getByText('In the gallery')).toBeInTheDocument();
@@ -304,7 +304,7 @@ describe('the gallery on the admin page', () => {
 
   it('says so where the apps did not load', async () => {
     mockFetch(routes({ 'GET /api/admin/gallery': json({ error: 'RAK is restarting.', code: 'unavailable' }, { status: 503 }) }));
-    renderApp('/admin');
+    renderApp('/admin/gallery');
     const section = within(await screen.findByRole('region', { name: 'Built with RAK' }));
     expect(await section.findByRole('alert')).toHaveTextContent('The gallery’s apps didn’t load.');
   });

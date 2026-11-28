@@ -140,6 +140,9 @@ func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 		KnativeReady:       cfg.KnativeReady,
 		FullDesignsForLite: cfg.FullDesignsForLite,
 		AdminEmails:        cfg.AdminEmails,
+		// The admin console links a build's run in Inframan's console, which
+		// INFRAMAN_URL is with /api after it.
+		InframanConsoleURL: strings.TrimSuffix(strings.TrimRight(cfg.Inframan.URL, "/"), "/api"),
 		FreeDayCapPaise:    cfg.FreeDayCapPaise,
 		FreeMonthCapPaise:  cfg.FreeMonthCapPaise,
 		// The kit hashes test numbers' codes with the secret it makes app
