@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"strings"
@@ -364,3 +365,49 @@ func TestRefusedHidesTheDatabase(t *testing.T) {
 }
 
 func fmt3(xs []string) string { return strings.Join(xs, " ") }
+
+func TestBootRefusesASeedItsChecksRefuse(t *testing.T) {
+	app, err := spec.Parse([]byte(strings.Replace(teamsApp, "- { code: blue, name: Blue }", "- { code: blue }", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(app, mem.New(), Options{})
+	if errors.Is(err, expr.ErrNotBuilt) {
+		t.Skip("expr is not built yet")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = e.Boot(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "seeding teams") || !strings.Contains(err.Error(), "row 2: name: Enter the name.") {
+		t.Fatalf("Boot names the seed row and its refusal: %v", err)
+	}
+}
+
+func TestStaffByPhoneAndRefusalsNameTheirField(t *testing.T) {
+	h := newHarness(t, teamsApp, " 98111 11111 ", "BOSS@test.in")
+	ctx := h.ctx
+	byPhone := h.user("", "Phoned", "+919811111111")
+	byEmail := h.user("boss@test.in", "Boss", "")
+	if byPhone.Roles[0] != "admin" || byEmail.Roles[0] != "admin" {
+		t.Fatalf("ADMIN_STAFF names people by phone in any form, and by email in any case: %v %v", byPhone.Roles, byEmail.Roles)
+	}
+	nobody := h.user("x@test.in", "X", "")
+	if nobody.Has("admin") {
+		t.Fatal(nobody.Roles)
+	}
+	pat := h.user("pat@test.in", "Pat", "")
+	_, err := h.e.Create(ctx, pat, "notes", Record{"title": "x", "score": 9})
+	var r *Refusal
+	if !errors.As(err, &r) || r.Field != "score" || r.Code != CodeInvalid || r.Status != 400 {
+		t.Fatalf("a field's refusal names it: %#v", err)
+	}
+	_, err = h.e.Create(ctx, byEmail, "teams", Record{"code": "red", "name": "Again"})
+	if !errors.As(err, &r) || r.Field != "code" || r.Status != 409 || r.Message != "That code is taken." {
+		t.Fatalf("a key taken: %#v", err)
+	}
+	_, err = h.e.Create(ctx, byEmail, "teams", Record{"code": "Not A Slug!", "name": "x"})
+	refused(t, err, 400, "Code may have only small letters, digits and hyphens.")
+	_, err = h.e.Get(ctx, anyone(), "nope", "x")
+	refused(t, err, 404, "There is no nope.")
+}
