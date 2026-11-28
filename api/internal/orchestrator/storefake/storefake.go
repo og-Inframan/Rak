@@ -63,6 +63,10 @@ type Store struct {
 	// references are the repositories attached, oldest first
 	// (references.go).
 	references []store.Reference
+
+	// moves are the moves onto the engine and the projects' backends
+	// (engine_migrations.go).
+	moves *moveFake
 }
 
 type leased struct {
@@ -777,7 +781,7 @@ func (s *Store) activeBuild(projectID, except string) *leased {
 // step; queued at the repo stage on attempt 1 unless it says otherwise.
 func checkBuild(b *store.Build) error {
 	switch b.Kind {
-	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps:
+	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps, store.BuildMoveToEngine:
 	default:
 		return fmt.Errorf("storefake: %q is no build kind", b.Kind)
 	}
@@ -793,6 +797,8 @@ func checkBuild(b *store.Build) error {
 		return fmt.Errorf("storefake: a step build builds step 2 or later, not step %d", b.Step)
 	case b.Kind == store.BuildChange && b.Step != 0:
 		return fmt.Errorf("storefake: a change build builds no step, not step %d", b.Step)
+	case b.Kind == store.BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("storefake: a move to the engine builds no step, spec or change")
 	case b.Kind == store.BuildSteps && b.Step < 2:
 		return fmt.Errorf("storefake: a steps build begins at step 2 or later, not step %d", b.Step)
 	}
