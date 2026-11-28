@@ -131,6 +131,18 @@ func TestShopkeeperIsolation(t *testing.T) {
 			c.want(strings.Contains(body, str(w.custGupta, "order_code")), "the export lacks Gupta's own order %s:\n%s", str(w.custGupta, "order_code"), body)
 		})
 
+		ck("the schema and the catalog hold nothing of Tanya's but what is public", func(c *C) {
+			for _, path := range []string{"/api/_schema", "/api/views/catalog"} {
+				r := c.get(keeper2, path)
+				c.want(r.status == 200, "%s", r)
+				body := string(r.body)
+				for _, secret := range []string{"keeper@test.in", "9876543210", "Tanya Kulfi", w.tanyaHidden, w.keeperRow,
+					str(w.custOrder, "id"), str(w.custOrder, "order_code"), str(w.cust2Order, "order_code")} {
+					c.want(secret == "" || !strings.Contains(body, secret), "%s holds %q", path, secret)
+				}
+			}
+		})
+
 		// ── writes ──
 		ck("Tanya's shop cannot be changed or deleted", func(c *C) {
 			before := c.get(owner, pRow("shops", w.tanyaID)).obj()
