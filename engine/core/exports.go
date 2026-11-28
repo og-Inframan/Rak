@@ -42,13 +42,13 @@ func (e *Engine) Export(ctx context.Context, me Me, name string, in Record) (Exp
 	if c == nil {
 		return Export{}, e.Refused(fmt.Errorf("export %s: no collection %q", x.Name, x.From))
 	}
-	in = readInput(in, exportInputs(x))
+	in = reportInput(in, exportInputs(x))
 
 	var extra *filter.Filter
 	fromS, toS := "", ""
 	order := []string{"created_at"}
 	if x.Range.Field != "" {
-		zone := e.zone()
+		zone := e.appZone()
 		from, to, bad := e.exportRange(x, in, zone)
 		if bad != nil {
 			return Export{}, bad
@@ -81,11 +81,15 @@ func (e *Engine) Export(ctx context.Context, me Me, name string, in Record) (Exp
 	}
 
 	err := e.DB.Tx(ctx, func(tx store.Tx) error {
-		rows, err := e.readRows(ctx, tx, me, c, in, scopeFor(c, x.Scope[role]), extra, readOpts{order: order})
+		rows, err := e.findRows(ctx, tx, me, c, in, scopeFor(c, x.Scope[role]), extra, readOpts{order: order})
 		if err != nil {
 			return err
 		}
-		children, err := e.childLists(ctx, tx, me, c, rows, srcs, wants)
+		kids, err := e.childLists(ctx, tx, me, c, rows, srcs, wants)
+		if err != nil {
+			return err
+		}
+		refs, err := e.readRefsAhead(ctx, tx, c, rows, srcs)
 		if err != nil {
 			return err
 		}
@@ -93,9 +97,11 @@ func (e *Engine) Export(ctx context.Context, me Me, name string, in Record) (Exp
 		for _, r := range rows {
 			sc := rowScope{
 				coll:   c,
+				row:    r,
+				refs:   refs,
 				first:  expr.Map{"input": in},
 				fields: e.Scope(ctx, tx, me, c, r, in),
-				names:  children.of(r),
+				names:  kids.of(r),
 			}
 			for i, p := range x.Columns {
 				v, err := e.Expr.Value(p.Expr, sc)
@@ -130,7 +136,7 @@ func (e *Engine) Export(ctx context.Context, me Me, name string, in Record) (Exp
 	return Export{File: safeFileName(file, x.Name), ContentType: "text/csv; charset=utf-8", Body: buf.Bytes()}, nil
 }
 
-func (e *Engine) zone() *time.Location {
+func (e *Engine) appZone() *time.Location {
 	if e.Expr != nil && e.Expr.Zone != nil {
 		return e.Expr.Zone
 	}
@@ -169,7 +175,7 @@ func (e *Engine) exportRange(x *spec.Export, in Record, zone *time.Location) (fr
 	// calendar days between them, whatever the zone's clocks did
 	days := int(time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, time.UTC).
 		Sub(time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)).Hours() / 24)
-	if max := maxDays(x); days > max {
+	if max := rangeMaxDays(x); days > max {
 		long := "Choose a range of " + strconv.Itoa(max) + " days or less."
 		if max == 365 || max == 366 {
 			long = "Choose a range of one year or less."
@@ -183,12 +189,12 @@ func (e *Engine) exportRange(x *spec.Export, in Record, zone *time.Location) (fr
 
 // children are, per collection, the rows referring to each row of an
 // export: an order's order_items, read once for every order.
-type children struct {
+type childRows struct {
 	lists map[string]map[string][]any // collection -> the parent's ref value -> its rows
 	keyOf func(store.Row) string
 }
 
-func (ch children) of(r store.Row) expr.Scope {
+func (ch childRows) of(r store.Row) expr.Scope {
 	m := expr.Map{}
 	k := ch.keyOf(r)
 	for coll, by := range ch.lists {
@@ -203,12 +209,12 @@ func (ch children) of(r store.Row) expr.Scope {
 
 // childLists reads, for each collection srcs names that has a ref to c,
 // its rows referring to rows, in one read (a few, for many rows).
-func (e *Engine) childLists(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, rows []store.Row, srcs []string, wants map[string][]string) (children, error) {
+func (e *Engine) childLists(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, rows []store.Row, srcs []string, wants map[string][]string) (childRows, error) {
 	keyField := "id"
 	if len(c.Key) == 1 {
 		keyField = c.Key[0]
 	}
-	ch := children{lists: map[string]map[string][]any{}, keyOf: func(r store.Row) string { return fmt.Sprint(r[keyField]) }}
+	ch := childRows{lists: map[string]map[string][]any{}, keyOf: func(r store.Row) string { return fmt.Sprint(r[keyField]) }}
 	for _, cname := range collectionsRead(e.App, srcs) {
 		cc := e.App.Collection(cname)
 		var ref *spec.Field
@@ -240,14 +246,14 @@ func (e *Engine) childLists(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 			j := min(i+chunk, len(keys))
 			got, err := tx.Find(ctx, cname, store.Query{
 				Where: &filter.Filter{Op: filter.In, Field: ref.Name, Values: keys[i:j]},
-				Order: orderOf(cc.Order),
+				Order: storeOrder(cc.Order),
 			})
 			if err != nil {
 				return ch, err
 			}
 			for _, r := range got {
 				k := fmt.Sprint(r[ref.Name])
-				by[k] = append(by[k], e.rowValue(ctx, tx, me, cc, r, wants[cname]))
+				by[k] = append(by[k], e.listRow(ctx, tx, me, cc, r, wants[cname]))
 			}
 		}
 	}
@@ -274,7 +280,7 @@ func (e *Engine) csvCell(v any) string {
 	case float64:
 		return strconv.FormatFloat(x, 'f', 2, 64)
 	case time.Time:
-		return x.In(e.zone()).Format("2006-01-02 15:04:05")
+		return x.In(e.appZone()).Format("2006-01-02 15:04:05")
 	case expr.Ref:
 		return csvText(x.Key())
 	case []any:
@@ -284,7 +290,7 @@ func (e *Engine) csvCell(v any) string {
 		}
 		return csvText(strings.Join(parts, "; "))
 	}
-	b, err := json.Marshal(plain(v))
+	b, err := json.Marshal(answerValue(v))
 	if err != nil {
 		return csvText(fmt.Sprint(v))
 	}

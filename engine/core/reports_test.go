@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func keys(m map[string]bool) []string {
+func readsKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
 		out = append(out, k)
@@ -27,10 +27,10 @@ func TestExprInfo(t *testing.T) {
 		if n == nil {
 			t.Fatalf("%q did not parse", src)
 		}
-		if got := keys(n.idents); !reflect.DeepEqual(got, want[0]) {
+		if got := readsKeys(n.idents); !reflect.DeepEqual(got, want[0]) {
 			t.Errorf("%q reads %v, want %v", src, got, want[0])
 		}
-		if got := keys(n.inputs); len(got) != len(want[1]) || (len(got) > 0 && !reflect.DeepEqual(got, want[1])) {
+		if got := readsKeys(n.inputs); len(got) != len(want[1]) || (len(got) > 0 && !reflect.DeepEqual(got, want[1])) {
 			t.Errorf("%q reads input %v, want %v", src, got, want[1])
 		}
 	}
@@ -50,7 +50,7 @@ func TestResultLiterals(t *testing.T) {
 }
 
 func TestScopeAppliesWhereItsColumnsAre(t *testing.T) {
-	app := sidhpura(t)
+	app := readsApp(t)
 	orders, shops, products := app.Collection("orders"), app.Collection("shops"), app.Collection("products")
 	keeper := "shop == me.scope.shop"
 	owner := "input.shop == null || shop == input.shop"
@@ -66,7 +66,7 @@ func TestScopeAppliesWhereItsColumnsAre(t *testing.T) {
 }
 
 func TestReadInput(t *testing.T) {
-	got := readInput(Record{"shop": "", "x": "1"}, []string{"shop", "tab"})
+	got := reportInput(Record{"shop": "", "x": "1"}, []string{"shop", "tab"})
 	want := Record{"shop": nil, "x": "1", "tab": nil}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
@@ -74,19 +74,19 @@ func TestReadInput(t *testing.T) {
 }
 
 func TestActingRole(t *testing.T) {
-	if r, ok := actingRole(meOwner, []string{"owner", "shopkeeper"}); !ok || r != "owner" {
+	if r, ok := actingRole(asOwner, []string{"owner", "shopkeeper"}); !ok || r != "owner" {
 		t.Error(r, ok)
 	}
-	if r, ok := actingRole(meKeeper, []string{"owner", "shopkeeper"}); !ok || r != "shopkeeper" {
+	if r, ok := actingRole(asKeeper, []string{"owner", "shopkeeper"}); !ok || r != "shopkeeper" {
 		t.Error(r, ok)
 	}
-	if _, ok := actingRole(meCustomer, []string{"owner", "shopkeeper"}); ok {
+	if _, ok := actingRole(asCustomer, []string{"owner", "shopkeeper"}); ok {
 		t.Error("a customer reads no dashboard")
 	}
 }
 
 func TestWhatADashboardReads(t *testing.T) {
-	app := sidhpura(t)
+	app := readsApp(t)
 	rp := app.Reports[0]
 	var srcs []string
 	for _, v := range rp.Values {

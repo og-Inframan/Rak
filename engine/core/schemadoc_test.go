@@ -11,9 +11,9 @@ import (
 	"github.com/og-inframan/rak/engine/spec"
 )
 
-var update = flag.Bool("update", false, "write the golden files")
+var updateGolden = flag.Bool("update", false, "write the golden files")
 
-func sidhpura(t *testing.T) *spec.App {
+func readsApp(t *testing.T) *spec.App {
 	t.Helper()
 	app, err := spec.Load(filepath.Join("..", "testdata", "sidhpura.app.yaml"))
 	if err != nil {
@@ -24,30 +24,30 @@ func sidhpura(t *testing.T) *spec.App {
 
 // The people Sidhpura's tests sign in as.
 var (
-	meOwner = Me{
+	asOwner = Me{
 		User:    User{ID: "u-owner", Name: "Owner", Email: "owner@test.in", Phone: "+918171516616"},
 		Roles:   []string{"owner", "customer", "anyone"},
 		Scope:   map[string]string{},
 		Profile: "p-owner",
 	}
-	meKeeper = Me{
+	asKeeper = Me{
 		User:    User{ID: "u-keeper", Name: "Tanya Keeper", Email: "keeper@test.in", Phone: "+919876543210"},
 		Roles:   []string{"shopkeeper", "customer", "anyone"},
 		Scope:   map[string]string{"shop": "shop-tanya"},
 		Profile: "p-keeper",
 	}
-	meCustomer = Me{
+	asCustomer = Me{
 		User:    User{ID: "u-cust", Name: "Ramesh", Email: "cust@test.in", Phone: "+919811111111"},
 		Roles:   []string{"customer", "anyone"},
 		Scope:   map[string]string{},
 		Profile: "p-cust",
 	}
-	meAnyone = Me{Roles: []string{"anyone"}, Scope: map[string]string{}}
+	asAnyone = Me{Roles: []string{"anyone"}, Scope: map[string]string{}}
 )
 
 func TestSchemaGolden(t *testing.T) {
-	e := &Engine{App: sidhpura(t)}
-	for name, me := range map[string]Me{"owner": meOwner, "shopkeeper": meKeeper, "customer": meCustomer, "anyone": meAnyone} {
+	e := &Engine{App: readsApp(t)}
+	for name, me := range map[string]Me{"owner": asOwner, "shopkeeper": asKeeper, "customer": asCustomer, "anyone": asAnyone} {
 		t.Run(name, func(t *testing.T) {
 			got, err := json.MarshalIndent(e.Schema(me), "", "  ")
 			if err != nil {
@@ -55,7 +55,7 @@ func TestSchemaGolden(t *testing.T) {
 			}
 			got = append(got, '\n')
 			path := filepath.Join("testdata", "schema_"+name+".json")
-			if *update {
+			if *updateGolden {
 				if err := os.WriteFile(path, got, 0o644); err != nil {
 					t.Fatal(err)
 				}
@@ -66,14 +66,14 @@ func TestSchemaGolden(t *testing.T) {
 				t.Fatalf("%v (go test ./core -run TestSchemaGolden -update writes it)", err)
 			}
 			if !bytes.Equal(got, want) {
-				t.Errorf("%s's schema doc differs from %s (-update rewrites it):\n%s", name, path, firstDiff(string(want), string(got)))
+				t.Errorf("%s's schema doc differs from %s (-update rewrites it):\n%s", name, path, goldenDiff(string(want), string(got)))
 			}
 		})
 	}
 }
 
 // firstDiff is a few lines around where two texts first differ.
-func firstDiff(a, b string) string {
+func goldenDiff(a, b string) string {
 	al, bl := bytes.Split([]byte(a), []byte("\n")), bytes.Split([]byte(b), []byte("\n"))
 	for i := 0; i < len(al) || i < len(bl); i++ {
 		var x, y []byte
@@ -84,19 +84,19 @@ func firstDiff(a, b string) string {
 			y = bl[i]
 		}
 		if !bytes.Equal(x, y) {
-			return "line " + itoa(i+1) + ":\n  want " + string(x) + "\n  got  " + string(y)
+			return "line " + goldenItoa(i+1) + ":\n  want " + string(x) + "\n  got  " + string(y)
 		}
 	}
 	return ""
 }
 
-func itoa(i int) string { b, _ := json.Marshal(i); return string(b) }
+func goldenItoa(i int) string { b, _ := json.Marshal(i); return string(b) }
 
 func TestSchemaIsStable(t *testing.T) {
-	e := &Engine{App: sidhpura(t)}
-	a, _ := json.Marshal(e.Schema(meOwner))
+	e := &Engine{App: readsApp(t)}
+	a, _ := json.Marshal(e.Schema(asOwner))
 	for i := 0; i < 20; i++ {
-		b, _ := json.Marshal(e.Schema(meOwner))
+		b, _ := json.Marshal(e.Schema(asOwner))
 		if !bytes.Equal(a, b) {
 			t.Fatal("two calls answered different bytes")
 		}

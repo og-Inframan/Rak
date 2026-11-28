@@ -41,7 +41,7 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 	if !ok {
 		return nil, Refuse(403, CodeForbidden, "You may not see that.")
 	}
-	in = readInput(in, reportInputs(rp))
+	in = reportInput(in, reportInputs(rp))
 	scopeSrc := rp.Scope[role]
 
 	// the lists me is given, and every expression they and the values hold
@@ -51,7 +51,7 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 		srcs = append(srcs, v.Expr)
 	}
 	for _, l := range rp.Lists {
-		if l.Only != "" && !holds(me, l.Only) {
+		if l.Only != "" && !meHolds(me, l.Only) {
 			continue
 		}
 		lists = append(lists, l)
@@ -70,13 +70,13 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 		data := map[string][]any{}
 		for _, cname := range collectionsRead(e.App, srcs) {
 			c := e.App.Collection(cname)
-			rows, err := e.readRows(ctx, tx, me, c, in, scopeFor(c, scopeSrc), nil, readOpts{})
+			rows, err := e.findRows(ctx, tx, me, c, in, scopeFor(c, scopeSrc), nil, readOpts{})
 			if err != nil {
 				return err
 			}
 			items := make([]any, len(rows))
 			for i, r := range rows {
-				items[i] = e.rowValue(ctx, tx, me, c, r, wants[cname])
+				items[i] = e.listRow(ctx, tx, me, c, r, wants[cname])
 			}
 			data[cname] = items
 		}
@@ -95,7 +95,7 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 			if err != nil {
 				return fmt.Errorf("report %s, value %s: %w", rp.Name, v.Name, err)
 			}
-			out[v.Name] = plain(val)
+			out[v.Name] = answerValue(val)
 		}
 
 		for _, l := range rp.Lists {
@@ -106,9 +106,13 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 			if c == nil {
 				return fmt.Errorf("report %s, list %s: no collection %q", rp.Name, l.Name, l.From)
 			}
-			rows, err := e.readRows(ctx, tx, me, c, in, scopeFor(c, scopeSrc), nil, readOpts{
+			rows, err := e.findRows(ctx, tx, me, c, in, scopeFor(c, scopeSrc), nil, readOpts{
 				where: l.Where, order: l.Order, limit: l.Limit,
 			})
+			if err != nil {
+				return err
+			}
+			refs, err := e.readRefsAhead(ctx, tx, c, rows, projectionSources(l.Fields))
 			if err != nil {
 				return err
 			}
@@ -124,14 +128,16 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 				}
 				sc := rowScope{
 					coll:   c,
+					row:    r,
+					refs:   refs,
 					fields: e.Scope(ctx, tx, me, c, r, in),
 					first: expr.Map{
-						"record": e.rowValue(ctx, tx, me, c, r, computedNames(c)),
+						"record": e.listRow(ctx, tx, me, c, r, wants[c.Name]),
 						"input":  in,
 					},
 					names: dataScope,
 				}
-				rec, err := e.project(l.Fields, sc)
+				rec, err := e.projectRow(l.Fields, sc)
 				if err != nil {
 					return fmt.Errorf("report %s, list %s: %w", rp.Name, l.Name, err)
 				}
@@ -151,11 +157,11 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 // a report or an export through.
 func actingRole(me Me, by []string) (string, bool) {
 	for _, r := range me.Roles {
-		if contains(by, r) {
+		if strIn(by, r) {
 			return r, true
 		}
 	}
-	if contains(by, "anyone") {
+	if strIn(by, "anyone") {
 		return "anyone", true
 	}
 	return "", false
@@ -172,12 +178,12 @@ func scopeFor(c *spec.Collection, src string) string {
 	if info == nil {
 		return src // unreadable here: let the expression's own error say so
 	}
-	cols := columnsOf(c)
+	cols := readColumns(c)
 	for n := range info.idents {
-		if constNames[n] {
+		if scopeConstNames[n] {
 			continue
 		}
-		if !cols[n] && !isComputed(c, n) {
+		if !cols[n] && !hasComputed(c, n) {
 			return ""
 		}
 	}
@@ -185,11 +191,11 @@ func scopeFor(c *spec.Collection, src string) string {
 }
 
 // names an expression sees that are not a row's columns
-var constNames = map[string]bool{"me": true, "now": true, "input": true, "lookups": true, "record": true}
+var scopeConstNames = map[string]bool{"me": true, "now": true, "input": true, "lookups": true, "record": true}
 
 // readInput is in with every name names lists present (nil where it was
 // not sent), and a value sent empty as nil: "?shop=" is no shop.
-func readInput(in Record, names []string) Record {
+func reportInput(in Record, want []string) Record {
 	out := Record{}
 	for k, v := range in {
 		if s, ok := v.(string); ok && s == "" {
@@ -197,7 +203,7 @@ func readInput(in Record, names []string) Record {
 		}
 		out[k] = v
 	}
-	for _, n := range names {
+	for _, n := range want {
 		if _, ok := out[n]; !ok {
 			out[n] = nil
 		}
@@ -238,7 +244,7 @@ func exportInputs(x *spec.Export) []string {
 		out = []string{"from", "to"}
 	}
 	for _, n := range inputNames(srcs) {
-		if !contains(out, n) {
+		if !strIn(out, n) {
 			out = append(out, n)
 		}
 	}
@@ -301,7 +307,7 @@ func collectionsRead(app *spec.App, srcs []string) []string {
 func wantedComputed(app *spec.App, srcs []string) map[string][]string {
 	words := map[string]bool{}
 	for _, s := range srcs {
-		for _, w := range wordRe.FindAllString(s, -1) {
+		for _, w := range exprWordRe.FindAllString(s, -1) {
 			words[w] = true
 		}
 	}
@@ -316,9 +322,9 @@ func wantedComputed(app *spec.App, srcs []string) map[string][]string {
 	return out
 }
 
-var wordRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+var exprWordRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 
-func isComputed(c *spec.Collection, name string) bool {
+func hasComputed(c *spec.Collection, name string) bool {
 	for _, x := range c.Computed {
 		if x.Name == name {
 			return true
@@ -327,16 +333,8 @@ func isComputed(c *spec.Collection, name string) bool {
 	return false
 }
 
-func computedNames(c *spec.Collection) []string {
-	out := make([]string, len(c.Computed))
-	for i, x := range c.Computed {
-		out[i] = x.Name
-	}
-	return out
-}
-
 // columnsOf are the columns of c's rows in a store.
-func columnsOf(c *spec.Collection) map[string]bool {
+func readColumns(c *spec.Collection) map[string]bool {
 	cols := map[string]bool{"id": true, "created_at": true, "updated_at": true}
 	for _, f := range c.Fields {
 		cols[f.Name] = true
@@ -357,22 +355,27 @@ func columnsOf(c *spec.Collection) map[string]bool {
 
 // names is what an expression reads: its free identifiers, and the fields
 // it selects on input (input.shop).
-type names struct {
-	idents map[string]bool
-	inputs map[string]bool
+type exprNames struct {
+	idents  map[string]bool
+	inputs  map[string]bool
+	selects map[string]map[string]bool // a free identifier -> the fields selected on it (shop.slug)
+}
+
+func newExprNames() *exprNames {
+	return &exprNames{idents: map[string]bool{}, inputs: map[string]bool{}, selects: map[string]map[string]bool{}}
 }
 
 var (
 	parseEnvOnce sync.Once
 	parseEnv     *cel.Env
 	infoMu       sync.Mutex
-	infoCache    = map[string]*names{}
+	infoCache    = map[string]*exprNames{}
 )
 
 // exprInfo is what src reads; nil where it does not parse.
-func exprInfo(src string) *names {
+func exprInfo(src string) *exprNames {
 	if src == "" {
-		return &names{idents: map[string]bool{}, inputs: map[string]bool{}}
+		return newExprNames()
 	}
 	infoMu.Lock()
 	if n, ok := infoCache[src]; ok {
@@ -385,9 +388,9 @@ func exprInfo(src string) *names {
 		return nil
 	}
 	a, iss := parseEnv.Parse(src)
-	var n *names
+	var n *exprNames
 	if iss == nil || iss.Err() == nil {
-		n = &names{idents: map[string]bool{}, inputs: map[string]bool{}}
+		n = newExprNames()
 		walkNames(a.NativeRep().Expr(), map[string]bool{}, n)
 	}
 	infoMu.Lock()
@@ -396,7 +399,7 @@ func exprInfo(src string) *names {
 	return n
 }
 
-func walkNames(x celast.Expr, bound map[string]bool, n *names) {
+func walkNames(x celast.Expr, bound map[string]bool, n *exprNames) {
 	if x == nil {
 		return
 	}
@@ -407,8 +410,15 @@ func walkNames(x celast.Expr, bound map[string]bool, n *names) {
 		}
 	case celast.SelectKind:
 		s := x.AsSelect()
-		if op := s.Operand(); op != nil && op.Kind() == celast.IdentKind && op.AsIdent() == "input" && !bound["input"] {
-			n.inputs[s.FieldName()] = true
+		if op := s.Operand(); op != nil && op.Kind() == celast.IdentKind && !bound[op.AsIdent()] {
+			id := op.AsIdent()
+			if id == "input" {
+				n.inputs[s.FieldName()] = true
+			}
+			if n.selects[id] == nil {
+				n.selects[id] = map[string]bool{}
+			}
+			n.selects[id][s.FieldName()] = true
 		}
 		walkNames(s.Operand(), bound, n)
 	case celast.CallKind:
@@ -487,7 +497,7 @@ func resultLiterals(src string) []string {
 }
 
 // maxDays is an export's longest range in days (a year where it names none).
-func maxDays(x *spec.Export) int {
+func rangeMaxDays(x *spec.Export) int {
 	if x.Range.MaxDays > 0 {
 		return x.Range.MaxDays
 	}

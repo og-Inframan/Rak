@@ -64,7 +64,7 @@ func TestSafeFileName(t *testing.T) {
 func TestExportRange(t *testing.T) {
 	e := &Engine{App: &spec.App{Timezone: "Asia/Kolkata"}}
 	x := &spec.Export{Range: spec.Range{Field: "created_at", MaxDays: 366, Message: "Choose a from and a to date, the first not after the second."}}
-	zone := e.zone()
+	zone := e.appZone()
 	for _, c := range []struct {
 		from, to any
 		ok       bool
