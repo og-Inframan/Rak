@@ -35,7 +35,8 @@ func (r reader) Change(_ context.Context, id string) (store.ChangeRequest, error
 func TestAStepsWords(t *testing.T) {
 	a := Step(spec, 2)
 	if a.Task != KindStep || a.Step != 2 || a.Of != 3 || a.Title != "Order a cake." ||
-		a.WhatToDo != `Build step 2 of 3: Order a cake. A form. Step 1 is live: extend what is there. Build nothing of the later steps, and nothing that gets in their way. Open its pull request titled "Step 2: …", then call rak_next_task with it. `+NoneLine {
+		a.WhatToDo != `Build step 2 of 3: Order a cake. A form. Step 1 is live: extend what is there. Build nothing of the later steps, and nothing that gets in their way. `+
+			StepStart(spec, 2)+` Open its pull request titled "Step 2: …", then call rak_next_task with it. `+NoneLine {
 		t.Fatalf("step 2: %+v", a)
 	}
 	if last := Step(spec, 3); !strings.Contains(last.WhatToDo, "Steps 1 to 2 are live") || !strings.Contains(last.WhatToDo, "It is the last step") ||
@@ -58,6 +59,9 @@ func TestAFixsWords(t *testing.T) {
 	}
 	if !strings.HasPrefix(a.Input(), a.WhatToDo+"\n\n") {
 		t.Fatalf("a fix's input quotes the failure after the task: %q", a.Input()[:80])
+	}
+	if !strings.Contains(a.WhatToDo, FixStart) || !strings.Contains(FixStart, "sh .rak/map.sh") {
+		t.Fatalf("a fix does not start from the code map: %q", a.WhatToDo)
 	}
 	c := Fix(nil, 0, "Show prices.", "boom")
 	if c.Step != 0 || c.Change != "Show prices." || !strings.Contains(c.WhatToDo, `"Fix: …"`) {

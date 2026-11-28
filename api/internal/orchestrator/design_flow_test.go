@@ -192,6 +192,11 @@ func TestTheBackgroundBuildWaitsAtGoAndBuildsWithTheDesign(t *testing.T) {
 		buildtask.FrontendLine+" Later steps are for later runs: don't build them now, but don't make them harder.") {
 		t.Fatalf("the builder was asked %q", in)
 	}
+	// It starts from the code map, and its own sections of SPEC.md.
+	if in := e.pf.inputs()[0]; !strings.Contains(in, " "+buildtask.StepStart(e.spec, 1)+"\n\n(RAK build ") ||
+		!strings.Contains(in, "`sh .rak/map.sh`") {
+		t.Fatalf("the builder's start is not the code map's: %q", in)
+	}
 	lines := e.messages(bg.ID)
 	for _, want := range []string{
 		"go: Wrote SPEC.md, the design and the plan to rak-apps/bakery.",
@@ -567,7 +572,7 @@ func TestAnOldSpecWithNoStepsIsOneStep(t *testing.T) {
 	if len(e.builds()) != 1 || b.Step != 1 {
 		t.Fatalf("builds %+v", e.builds())
 	}
-	if !strings.HasPrefix(e.pf.inputs()[0], "Build the app SPEC.md describes.\n") {
+	if !strings.HasPrefix(e.pf.inputs()[0], "Build the app SPEC.md describes. "+buildtask.SpecStart+"\n") {
 		t.Fatalf("the builder was asked %q", e.pf.inputs()[0])
 	}
 	if got := e.gh.file(bakeryRepo, "SPEC.md"); got != strings.TrimSpace(specMarkdown)+"\n\n"+kindSection(store.Spec{}) || e.gh.file(bakeryRepo, "DESIGN.md") != "" {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
@@ -256,7 +257,7 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		input = c.Description
+		input = strings.TrimSpace(c.Description) + "\n\n" + buildtask.ChangeStart
 	case store.BuildFix:
 		text, err := w.fixInput(ctx)
 		if err != nil {
@@ -340,7 +341,7 @@ func (w *work) fixInput(ctx context.Context) (string, error) {
 			intro = fmt.Sprintf("You were building %s, and its release failed. Fix what made it fail, so it releases; build nothing of the later steps.", name)
 		}
 	}
-	return intro + "\n\n" + strings.TrimSpace(text), nil
+	return intro + " " + buildtask.FixStart + "\n\n" + strings.TrimSpace(text), nil
 }
 
 // followRun waits for the build's run to end, turning its tool calls into

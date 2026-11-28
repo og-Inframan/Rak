@@ -11,6 +11,7 @@ import (
 
 	sdk "github.com/inframan-tech/inframan-go"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
@@ -80,7 +81,7 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 	if len(e.builds()) != 1 {
 		t.Fatalf("a spec from before steps was built in %d builds", len(e.builds()))
 	}
-	if in := e.pf.inputs()[0]; in != fmt.Sprintf("Build the app SPEC.md describes.\n\n(RAK build %s, run 1.)", b.ID) {
+	if in := e.pf.inputs()[0]; in != fmt.Sprintf("Build the app SPEC.md describes. %s\n\n(RAK build %s, run 1.)", buildtask.SpecStart, b.ID) {
 		t.Fatalf("input = %q", in)
 	}
 	// Two applications of the repository's two sections, each linked to the
@@ -222,7 +223,7 @@ func TestARunThatFailsIsTriedOnceMore(t *testing.T) {
 		t.Fatalf("build = %+v", b)
 	}
 	in := e.pf.inputs()[1]
-	want := "Build the app SPEC.md describes.\n\nYour last run ended without a pull request: The run reached its limit of 60 turns: raise max_turns.\n\n(RAK build " + b.ID + ", run 2.)"
+	want := "Build the app SPEC.md describes. " + buildtask.SpecStart + "\n\nYour last run ended without a pull request: The run reached its limit of 60 turns: raise max_turns.\n\n(RAK build " + b.ID + ", run 2.)"
 	if in != want {
 		t.Fatalf("the second run's input:\n%q\nwant\n%q", in, want)
 	}
@@ -533,7 +534,8 @@ func TestAChangeBuild(t *testing.T) {
 	if e.gh.commits != commits+1 || !strings.Contains(e.gh.file("rak-apps/bakery", "inframan.yaml"), "web: {}") {
 		t.Fatal("a change wrote more than CHANGES.md")
 	}
-	if in := e.pf.inputs()[1]; in != "Add a gallery of cakes to the home page.\n\n(RAK build "+b.ID+", run 1.)" {
+	// The change as the owner asked for it, then where to start from.
+	if in := e.pf.inputs()[1]; in != "Add a gallery of cakes to the home page.\n\n"+buildtask.ChangeStart+"\n\n(RAK build "+b.ID+", run 1.)" {
 		t.Fatalf("input = %q", in)
 	}
 	if !hasLine(e.messages(b.ID), "run: The builder is making the change.") {
