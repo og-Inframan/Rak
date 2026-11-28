@@ -1,55 +1,34 @@
-/* What Go Pro builds next: after a Free build, the plan's later steps, each
-   waiting with its bulb off, and what a paid plan makes better. A working
-   surface, not a stage: it sits level, with no glow of its own. */
+/* What Pro adds: after a Free build, what a paid plan makes better, and the
+   next step where it waits for credits, its bulb off. A working surface, not
+   a stage: it sits level, with no glow of its own. */
 
 .go-pro-lede {
   color: var(--text-2);
   max-width: 52ch;
 }
 
-.go-pro-steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
+/* The next step, waiting for credits: said quietly, its bulb off. */
+.go-pro-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-/* A step not built yet: an unlit ring, as on the build's timeline. */
-.go-pro-step {
+.go-pro-next {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
-  padding: 10px 14px 10px 10px;
+  padding: 10px 14px;
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface-2);
-  color: var(--text-2);
-}
-
-.go-pro-step-n {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--wire);
-  border-radius: 999px;
-  background: var(--surface-3);
-  color: var(--text-3);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.go-pro-step-title {
-  flex: 1;
-  min-width: 0;
   font-size: 15px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
+  max-width: 52ch;
 }
 
-.go-pro-step .icon {
+.go-pro-next .icon {
+  flex: none;
+  margin-top: 3px;
   color: var(--text-3);
 }
 

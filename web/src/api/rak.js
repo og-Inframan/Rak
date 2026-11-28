@@ -109,6 +109,28 @@ export async function acceptChange(projectId, changeId) {
   return { build: body?.build ?? null, change: body?.change ?? null, waitsFor: body?.waits_for ?? null };
 }
 
+/**
+ * A failed change plan builds its failed step again: its build starts
+ * ({build}), and the plan reads accepted again ({change}). Refused (409)
+ * while another build runs, and (402) for credits.
+ * @returns {Promise<{build: object | null, change: object | null}>}
+ */
+export async function resumeChange(projectId, changeId) {
+  const body = await request(`/api/projects/${p(projectId)}/changes/${p(changeId)}/resume`, { method: 'POST' });
+  return { build: body?.build ?? null, change: body?.change ?? null };
+}
+
+/**
+ * The project's change plans, newest first, each with its steps' progress:
+ * what has been built since the app went live (docs/plans/change-plans.md).
+ * @returns {Promise<object[]>}
+ */
+export async function listChanges(projectId) {
+  const body = await request(`/api/projects/${p(projectId)}/changes`);
+  const list = Array.isArray(body) ? body : body?.changes;
+  return Array.isArray(list) ? list.filter((c) => c && typeof c === 'object') : [];
+}
+
 /** Where a design card's page is, for an iframe: the api serves it sandboxed. */
 export function designURL(projectId, messageId) {
   return `/api/projects/${p(projectId)}/designs/${p(messageId)}`;

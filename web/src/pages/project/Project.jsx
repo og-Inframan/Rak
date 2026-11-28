@@ -10,8 +10,10 @@ import { displayURL, safeHref } from '../../lib/format.js';
 import { MOMENT, momentOfNotice, momentOfTurn } from '../../lib/notify.js';
 import { usePresence } from '../../lib/presence.js';
 import { installPushProvider, pushReadiness } from '../../lib/push.js';
-import { isActiveBuild, isBackgroundBuild, projectStatus, stepsProgress } from '../../lib/words.js';
+import { changeOfBuild } from '../../lib/changes.js';
+import { isActiveBuild, isBackgroundBuild, projectStatus, stepsProgress, waitsForCredits } from '../../lib/words.js';
 import BuildProgress from './BuildProgress.jsx';
+import ChangePlans, { plansShown, useChangePlans } from './ChangePlans.jsx';
 import Chat from './Chat.jsx';
 import GoProNext, { GoProThanks, showsGoProNext } from './GoProNext.jsx';
 import Moments, { useMoments } from './Moments.jsx';
@@ -53,22 +55,46 @@ function ProjectState({
   account = null,
   upgraded = null,
   onPaid,
+  history = null,
 }) {
   const { project, spec, change } = data;
   const build = currentBuild(data);
   const active = isActiveBuild(build);
   // The background build, begun by a palette choice, is a quiet line until a design is built with.
   const background = active && isBackgroundBuild(build);
-  const failed = !active && ((build?.status === 'failed' && !isBackgroundBuild(build)) || project.status === 'failed');
+  // A change plan that failed past its fix is its change card's: which step, why, and Try again from it.
+  const planFailed = change?.status === 'failed' && !active && !waitsForCredits(build);
+  const failed =
+    !active &&
+    !planFailed &&
+    ((build?.status === 'failed' && !isBackgroundBuild(build)) || project.status === 'failed');
   const changing = project.status === 'changing' || (active && Boolean(project.live_url));
   // An accepted change is shown while its build runs, or while it waits for the build running now;
-  // one whose build failed is the failure card's.
-  const showChange = change && (change.status === 'proposed' || (change.status === 'accepted' && active));
+  // one whose build failed is the failure card's, but a plan stopped at a step, which is its own.
+  const showChange = change && (change.status === 'proposed' || (change.status === 'accepted' && active) || planFailed);
   const waitsFor = change?.status === 'accepted' && active && build.change_id !== change.id ? build : null;
   const steps = spec?.status === 'accepted' ? stepsProgress(spec, data.builds, active ? build : null) : null;
   const nothingYet = !spec && !build && !project.live_url;
-  // After a Free build: what a paid plan would build next, until one is bought.
+  // After a Free build: what a paid plan adds, until one is bought.
   const goPro = !upgraded && showsGoProNext({ plan: account?.plan, project, spec, build, change });
+  // The change plan a build makes: the newest change, or one of the history's (a plan being
+  // built while an amendment of it is proposed).
+  const plan = changeOfBuild(build, change, history?.list);
+  const amended = change?.amends ? changeOfBuild({ change_id: change.amends }, history?.list) : null;
+  const plans = plansShown(history?.list, change, showChange ? change.id : null);
+  const changeCard = showChange ? (
+    <ChangeCard
+      ref={changeRef}
+      projectId={project.id}
+      change={change}
+      buildActive={active && !background}
+      waitsFor={waitsFor}
+      amended={amended}
+      onBuildStarted={onBuildStarted}
+      onWaiting={onChangeWaiting}
+      onResumed={onChangeWaiting}
+    />
+  ) : null;
 
   return (
     <div className="state-stack">
@@ -82,31 +108,32 @@ function ProjectState({
         />
       ) : null}
       {failed ? <FailureCard project={project} build={build} /> : null}
-      {build && !background && (active || failed) ? (
+      {/* A plan stopped at a step says which and why, with Try again, before how far it got. */}
+      {planFailed ? changeCard : null}
+      {build && !background && (active || failed || planFailed) ? (
         <BuildProgress
           key={build.id}
           projectId={project.id}
           build={build}
           spec={spec}
+          change={plan}
           onFinished={onBuildFinished}
           onProgress={onBuildProgress}
-          title={failed ? 'How far it got' : undefined}
+          title={!active ? 'How far it got' : undefined}
         />
       ) : null}
-      {showChange ? (
-        <ChangeCard
-          ref={changeRef}
-          projectId={project.id}
-          change={change}
-          buildActive={active && !background}
-          waitsFor={waitsFor}
-          onBuildStarted={onBuildStarted}
-          onWaiting={onChangeWaiting}
-        />
-      ) : null}
+      {showChange && !planFailed ? changeCard : null}
       {upgraded ? <GoProThanks product={upgraded} /> : null}
-      {goPro ? <GoProNext project={project} spec={spec} account={account} onPaid={onPaid} /> : null}
+      {goPro ? <GoProNext project={project} steps={steps} build={build} account={account} onPaid={onPaid} /> : null}
       {spec ? <SpecCard ref={specRef} spec={spec} build={build} preparing={background} seen={seen} onShow={onShow} /> : null}
+      {history ? (
+        <ChangePlans
+          plans={plans}
+          all={history.list ?? []}
+          error={history.error}
+          onRetry={history.reload}
+        />
+      ) : null}
       {nothingYet ? (
         <div className="card state-empty">
           <span className="empty-icon">
@@ -123,6 +150,15 @@ function ProjectState({
       ) : null}
     </div>
   );
+}
+
+/** What the change plans' history is read again for: the change, its steps' states, and the builds. */
+function historyKey(data) {
+  if (!data?.project) return '';
+  const c = data.change;
+  const states = Array.isArray(c?.progress) ? c.progress.map((p) => p?.state ?? '').join(',') : '';
+  const b = currentBuild(data);
+  return [c?.id, c?.status, states, b?.id, b?.status, data.builds?.length ?? 0].join('|');
 }
 
 /** Whether the app is being built now: on a phone, its build comes first then. */
@@ -348,6 +384,12 @@ export default function ProjectPage() {
     [refresh],
   );
 
+  // The change plans built since the app went live: read again as the change, its steps or a build move on.
+  const history = useChangePlans(data?.project?.id, {
+    enabled: Boolean(data?.project?.live_url || data?.change),
+    key: historyKey(data),
+  });
+
   // Which of the planner's cards the chat shows: the plan card points to them.
   const [seen, setSeen] = useState({ palettes: false, designs: false });
   const onCards = useCallback((next) => {
@@ -469,6 +511,7 @@ export default function ProjectPage() {
             account={account}
             upgraded={upgraded}
             onPaid={onPaid}
+            history={history}
           />
           {account?.plan && account.plan.phone_codes === false ? (
             <TestNumbers projectId={project.id} planName={account.plan.name} />

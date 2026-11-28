@@ -103,8 +103,11 @@ function transcript(saved, notices) {
   };
 }
 
-/** A build that runs, and ends with its notice as its events are first read. */
-function buildThatEnds(theNotice, { steps = STEPS } = {}) {
+/**
+ * A build that runs, and ends with its notice as its events are first read
+ * once `ends()` says so (at once by default).
+ */
+function buildThatEnds(theNotice, { steps = STEPS, ends = () => true } = {}) {
   const running = build({ status: 'running', stage: 'smoke' });
   const done = build({ status: 'succeeded', stage: 'done' });
   let ended = false;
@@ -117,6 +120,7 @@ function buildThatEnds(theNotice, { steps = STEPS } = {}) {
         : json({ project: project({ status: 'building' }), spec: spec({ status: 'accepted', steps }), build: running, builds: [running] }),
     'GET /api/projects/p1/messages': transcript(HELLO, () => kept),
     'GET /api/projects/p1/builds/b1/events': () => {
+      if (!ends()) return json({ build: running, events: [] });
       ended = true;
       kept = [theNotice];
       return json({ build: done, events: [] });
@@ -146,11 +150,14 @@ describe('moments on the project page', () => {
   it('the app done while the tab is hidden: the tab says so, the browser pings, and the toast waits for their return', async () => {
     const { shown } = fakeNotifications();
     localStorage.setItem(CHOICE_KEY, 'yes');
-    mockFetch(buildThatEnds(ALL_LIVE, { steps: [STEPS[0]] }));
+    // The build ends only once the customer has left: on a slow machine it could end, and be told, before.
+    let left = false;
+    mockFetch(buildThatEnds(ALL_LIVE, { steps: [STEPS[0]], ends: () => left }));
     renderApp('/projects/p1');
     await screen.findByRole('log');
     await waitFor(() => expect(document.title).toBe("Rosie's Bakery · RAK"));
     await leavePage();
+    left = true;
 
     await waitFor(() => expect(document.title).toBe('✨ Your app is live — RAK'));
     expect(shown).toHaveLength(1);

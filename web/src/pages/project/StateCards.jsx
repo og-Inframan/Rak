@@ -1,18 +1,21 @@
 import { forwardRef, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { usePlan } from '../../account/AccountContext.jsx';
-import { acceptChange } from '../../api/rak.js';
+import { acceptChange, resumeChange } from '../../api/rak.js';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Badge, Button, ButtonLink, Card, ErrorNote } from '../../components/ui.jsx';
+import { changeName, estimateWords, failedStep, liveCount, planProgress, planStepNow } from '../../lib/changes.js';
 import { displayURL, safeHref } from '../../lib/format.js';
 import { buildsChange, stepOfBuild } from '../../lib/words.js';
 import { GALLERY_PATH } from '../gallery/GalleryNotice.jsx';
+import { PlanSteps } from './ChangePlans.jsx';
 
 const STEP_STATE = {
   live: { words: 'Live', icon: 'check' },
   building: { words: 'Building', icon: null },
   failed: { words: 'Didn’t make it', icon: 'x' },
+  waiting: { words: 'Waits for credits', icon: 'pause' },
   later: { words: 'Later', icon: null },
 };
 
@@ -20,14 +23,18 @@ const STEP_STATE = {
 function LiveSteps({ steps }) {
   const live = steps.filter((s) => s.state === 'live').length;
   const building = steps.find((s) => s.state === 'building');
+  const waiting = steps.find((s) => s.state === 'waiting');
   let summary = `${live} of ${steps.length} steps are live.`;
   if (live === steps.length) summary = `All ${steps.length} steps are live.`;
   else if (live === 1) summary = `Step 1 of ${steps.length} is live.`;
+  let next = '';
+  if (building) next = ` Building step ${building.n}: ${building.title}.`;
+  else if (waiting) next = ` Step ${waiting.n} builds once credits come.`;
   return (
     <div className="live-steps">
       <p className="live-steps-summary">
         {summary}
-        {building ? ` Building step ${building.n}: ${building.title}.` : ''}
+        {next}
       </p>
       <ol className="live-steps-list" aria-label="Your app's steps">
         {steps.map((s) => {
@@ -133,22 +140,50 @@ export function LiveCard({ project, changing, steps = null, preview = null, inGa
 export function changeWaitsFor(build) {
   const n = stepOfBuild(build);
   if (n > 0 && !buildsChange(build)) return `It starts once step ${n} is done.`;
+  if (buildsChange(build)) return 'It starts once the change being built now is done.';
   return 'It starts once the build running now is done.';
 }
 
+/** Which of an amended plan's steps an amendment replaces, in words: "steps 3 to 4". */
+function replacedWords(amended) {
+  if (!amended) return '';
+  const left = planProgress(amended).filter((s) => s.state === 'pending' || s.state === 'waiting_credits' || s.state === 'failed');
+  if (!left.length) return '';
+  const first = left[0].n;
+  const last = left[left.length - 1].n;
+  return first === last ? `step ${first}` : `steps ${first} to ${last}`;
+}
+
 /**
- * A change the planner proposed to a live app, with Accept change. Accepted
- * while a step (or another change) is being built, it waits and runs next:
- * `waitsFor` is the build it waits for.
+ * A change the planner proposed to a live app: a plan of steps, each built,
+ * tested and put live in turn (docs/plans/change-plans.md). It shows the
+ * plan's title, its overview, its numbered steps (each opening what it
+ * does), what it is likely to cost, and one button that builds it all. A
+ * change kept before plans is one step, shown as its description.
+ *
+ * Accepted while a step (or another change) is being built, it waits and
+ * runs next: `waitsFor` is the build it waits for. While it is built, its
+ * steps say where each is. A plan that failed past its fix says which step
+ * and why, with Try again from that step (`onBuildStarted` with the build
+ * that resumes it). An amendment (`amends`: the plan it changes, `amended`
+ * where the page has it) replaces the steps of that plan not built yet.
  */
 export const ChangeCard = forwardRef(function ChangeCard(
-  { projectId, change, buildActive, waitsFor = null, onBuildStarted, onWaiting },
+  { projectId, change, buildActive, waitsFor = null, amended = null, onBuildStarted, onWaiting, onResumed },
   headingRef,
 ) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const proposed = change.status === 'proposed';
-  const waiting = !proposed && Boolean(waitsFor);
+  const failed = change.status === 'failed';
+  const waiting = !proposed && !failed && Boolean(waitsFor);
+  const steps = planProgress(change);
+  const plan = steps.length > 1;
+  const title = String(change.title ?? '').trim();
+  const stuck = failed ? failedStep(change, steps) : null;
+  const estimate = proposed ? estimateWords(change.estimate) : '';
+  const amends = Boolean(change.amends);
+  const now = planStepNow(change, steps);
 
   const accept = async () => {
     setBusy(true);
@@ -164,32 +199,129 @@ export const ChangeCard = forwardRef(function ChangeCard(
     }
   };
 
-  let badge = { tone: 'progress', words: 'Being built' };
+  const resume = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await resumeChange(projectId, change.id);
+      if (answer.build) onBuildStarted?.(answer.build);
+      else onResumed?.(answer.change ?? { ...change, status: 'accepted' });
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  let badge = { tone: 'progress', words: plan && now ? `Step ${now} of ${steps.length}` : 'Being built' };
   if (proposed) badge = { tone: 'accent', words: 'Waiting for you' };
+  else if (failed) badge = { tone: 'err', words: plan && stuck ? `Stopped at step ${stuck.n}` : 'Stopped' };
   else if (waiting) badge = { tone: 'neutral', words: 'Next in line' };
 
+  let heading = 'Your change is being built';
+  if (proposed) heading = amends ? 'The planner proposes new steps' : 'The planner proposes a change';
+  else if (failed) heading = 'Your change stopped';
+  else if (waiting) heading = 'Your change is next';
+
+  let button = 'Accept change';
+  if (amends) button = 'Use these steps';
+  else if (plan) button = `Build all ${steps.length} steps`;
+
+  const replaced = replacedWords(amended);
+
   return (
-    <Card className={`change-card${proposed ? ' is-proposed' : ''}`} id="change-card" aria-labelledby="change-title">
+    <Card
+      className={`change-card${proposed ? ' is-proposed' : ''}${failed ? ' is-failed' : ''}`}
+      id="change-card"
+      aria-labelledby="change-title"
+    >
       <div className="card-head">
         <span className="card-kicker">
           <Icon name="spark" size={14} />
-          Change request
+          {amends ? 'New steps for your change' : 'Change request'}
         </span>
         <Badge tone={badge.tone}>{badge.words}</Badge>
       </div>
       <h2 id="change-title" className="card-title" ref={headingRef} tabIndex={-1}>
-        {proposed ? 'The planner proposes a change' : waiting ? 'Your change is next' : 'Your change is being built'}
+        {title || heading}
       </h2>
-      <Markdown className="change-text">{change.description}</Markdown>
+      {amends && proposed ? (
+        <p className="note note-info change-amends">
+          <Icon name="spark" size={16} className="note-icon" />
+          <span className="note-body">
+            <span>
+              {amended ? (
+                <>
+                  These steps take the place of {replaced ? `${replaced} of ` : 'the steps not built yet of '}
+                  <strong>{changeName(amended)}</strong>
+                  {replaced ? ', which aren’t built yet' : ''}.
+                </>
+              ) : (
+                'These steps take the place of the steps of the change in progress that aren’t built yet.'
+              )}{' '}
+              What is live, and the step being built now, stay.
+            </span>
+          </span>
+        </p>
+      ) : null}
+      {change.description ? <Markdown className="change-text">{change.description}</Markdown> : null}
+
+      {plan ? (
+        <div className="change-steps">
+          <h3 className="spec-steps-title">
+            {proposed ? `In ${steps.length} steps, each live as soon as it’s made` : `${liveCount(steps)} of ${steps.length} steps live`}
+          </h3>
+          <PlanSteps
+            steps={steps}
+            showState={!proposed}
+            showErrors={!failed}
+            label={proposed ? 'The change’s steps' : 'Where each step is'}
+          />
+        </div>
+      ) : null}
+
+      {failed ? (
+        <div className="change-failed">
+          <div className="note note-err" role="status">
+            <Icon name="alert" size={16} className="note-icon" />
+            <div className="note-body">
+              <strong className="note-title">
+                {plan && stuck ? `Step ${stuck.n}${stuck.title ? `, ${stuck.title},` : ''} didn’t go live` : 'Your change didn’t go live'}
+              </strong>
+              <span>{stuck?.error || 'It stopped without saying why.'}</span>
+            </div>
+          </div>
+          <div className="spec-actions">
+            <Button variant="primary" icon="play" onClick={resume} busy={busy}>
+              {plan && stuck ? `Try again from step ${stuck.n}` : 'Try again'}
+            </Button>
+            <p className="muted small">
+              {plan && stuck && stuck.n < steps.length ? 'The steps after it wait. ' : ''}Your app stays live as it is. Or tell the
+              planner what to change in the steps left.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       {proposed ? (
         <div className="spec-actions">
+          {estimate ? (
+            <p className="change-estimate">
+              <span className="muted small">{plan ? `All ${steps.length} steps are likely to cost about` : 'It is likely to cost about'}</span>
+              <span className="plan-credits">{estimate.replace(/^about /, '')}</span>
+            </p>
+          ) : null}
           <Button variant="primary" icon="check" onClick={accept} busy={busy}>
-            Accept change
+            {button}
           </Button>
           <p className="muted small">
             {buildActive
-              ? 'Something is being built right now. Accept, and your change runs as soon as it’s done.'
-              : 'Accepting starts a build. Your app stays live meanwhile.'}
+              ? amends
+                ? 'The step being built now finishes first. Your app stays live meanwhile.'
+                : 'Something is being built right now. Accept, and your change runs as soon as it’s done.'
+              : plan
+                ? 'Each step is built, tested and put live in turn, as far as your credits go. Your app stays live meanwhile.'
+                : 'Accepting starts a build. Your app stays live meanwhile.'}
           </p>
         </div>
       ) : waiting ? (
@@ -240,7 +372,9 @@ export function FailureCard({ project, build }) {
       ) : null}
       <p className="muted small">
         {credits
-          ? 'Nothing more is built for now. Once you have credits again, tell the planner, and it can start the build again.'
+          ? live
+            ? 'Your app stays live as it is. What’s left is built once credits come: your next month’s, or a plan with more.'
+            : 'Nothing is built for now. It starts once credits come: your next month’s, or a plan with more.'
           : live
           ? 'Your app is still live as it was before. Tell the planner what happened, and it can propose another change.'
           : 'Tell the planner what you’d like to do next. It can write a new plan, and you can build again.'}
