@@ -606,6 +606,9 @@ func (v *validator) roleDef(r *Role) {
 		if len(r.Match) > 0 {
 			v.add(join(path, "match"), "match is for a role from a collection; a %s role takes none.", r.From)
 		}
+		if r.Where != "" {
+			v.add(join(path, "where"), "where is for a role from a collection (a condition on its member row); a %s role takes none.", r.From)
+		}
 		if len(r.Scope) > 0 {
 			v.add(join(path, "scope"), "scope is for a role from a collection; a %s role takes none.", r.From)
 		}
@@ -631,16 +634,26 @@ func (v *validator) roleDef(r *Role) {
 		}
 		mp := join(path, "match")
 		if len(r.Match) == 0 {
-			v.add(mp, "Say which fields of %s hold a member's phone or email: match: [phone, email].", c.Name)
+			v.add(mp, "Say which fields of %s hold a member's phone or email: match: [phone, email] (or the RAK Kit user who made the row: match: [user], a field of type: user).", c.Name)
 		}
 		for _, m := range r.Match {
-			if f := v.fieldOf(mp, c, m, "a field to match"); f != nil && f.Type != TypePhone && f.Type != TypeEmail {
-				v.add(mp, "%s.%s is %s; a person is matched by a phone or an email field.", c.Name, m, article(f.Type))
+			if f := v.fieldOf(mp, c, m, "a field to match"); f != nil && f.Type != TypePhone && f.Type != TypeEmail && f.Type != TypeUser {
+				v.add(mp, "%s.%s is %s; a person is matched by a phone or an email field. A user field (type: user) matches the RAK Kit user who made the row, whatever their phone.", c.Name, m, article(f.Type))
 			}
 		}
+		v.dups(mp, r.Match, "fields to match called")
+		v.expr(join(path, "where"), r.Where)
 		for _, k := range sortedKeys(r.Scope) {
 			sp := join(path, "scope."+k)
 			v.ident(sp, k, "scope")
+			if r.Scope[k] == "id" {
+				// The member row's id: what a ref to it holds, unless it is
+				// named by a key of its own.
+				if len(c.Key) == 1 && c.Key[0] != "id" {
+					v.add(sp, "A ref to %s holds its key %s, not its id: scope to the key (scope: { %s: %s }), so me.scope.%s compares with a ref to it.", c.Name, c.Key[0], k, c.Key[0], k)
+				}
+				continue
+			}
 			v.fieldOf(sp, c, r.Scope[k], "a field for me.scope."+k)
 		}
 	}
@@ -674,7 +687,7 @@ func (v *validator) profiles() {
 
 var fieldTypes = []string{
 	TypeText, TypeSlug, TypePhone, TypeEmail, TypeUPIID, TypeTimeOfDay, TypeEnum, TypeInt,
-	TypeMoney, TypeBool, TypeTimestamp, TypePhoto, TypeRef, TypeSequence, TypeRandomDigits,
+	TypeMoney, TypeBool, TypeTimestamp, TypePhoto, TypeRef, TypeSequence, TypeRandomDigits, TypeUser,
 }
 
 // typeSynonyms are the words for a type other formats use.
@@ -688,6 +701,7 @@ var typeSynonyms = map[string]string{
 	"reference": TypeRef, "relation": TypeRef, "foreign_key": TypeRef, "link": TypeRef,
 	"choice": TypeEnum, "select": TypeEnum, "options": TypeEnum,
 	"mobile": TypePhone, "phone_number": TypePhone, "upi": TypeUPIID,
+	"user_id": TypeUser, "uid": TypeUser, "account": TypeUser,
 }
 
 func isType(t string) bool {
@@ -763,15 +777,25 @@ func (v *validator) collection(c *Collection) {
 	}
 	if c.Owner != nil {
 		op := join(path, "owner")
-		if f := v.fieldOf(join(op, "field"), c, c.Owner.Field, "the owner's field"); f != nil {
-			if f.Type != TypeRef {
-				v.add(join(op, "field"), "The owner's field %s is %s; it is a ref to the person's profile (type: ref, to: <profile collection>).", f.Name, article(f.Type))
+		f := v.fieldOf(join(op, "field"), c, c.Owner.Field, "the owner's field")
+		switch c.Owner.Is {
+		case "me.profile":
+			if f == nil {
+				break
+			}
+			if f.Type == TypeUser {
+				v.add(join(op, "is"), "owner.is is me.profile for a ref to the person's profile; %s is a user field (the RAK Kit user who made the row), so write is: me.id.", f.Name)
+			} else if f.Type != TypeRef {
+				v.add(join(op, "field"), "The owner's field %s is %s; it is a ref to the person's profile (type: ref, to: <profile collection>), or a user field (type: user) with is: me.id.", f.Name, article(f.Type))
 			} else if t := v.colls[f.To]; t != nil && t.ProfileOf == "" {
 				v.add(join(op, "field"), "The owner's field %s points to %s, which is no profile; point it to the profile collection (the one with profile_of: users).", f.Name, t.Name)
 			}
-		}
-		if c.Owner.Is != "me.profile" {
-			v.add(join(op, "is"), "owner.is is me.profile (the person's profile row), not %s.", quote(c.Owner.Is))
+		case "me.id":
+			if f != nil && f.Type != TypeUser {
+				v.add(join(op, "is"), "owner.is is me.profile for a ref to the person's profile, as %s is %s; me.id is for a user field (type: user), the RAK Kit user who made the row.", f.Name, article(f.Type))
+			}
+		default:
+			v.add(join(op, "is"), "owner.is is me.profile (the person's profile row) or me.id (the RAK Kit user, for a field of type: user), not %s.", quote(c.Owner.Is))
 		}
 	}
 	if c.Singleton {
@@ -886,6 +910,10 @@ func (v *validator) collection(c *Collection) {
 				continue
 			}
 			if f.Type == TypeRef || f.Type == TypeSequence || f.Type == TypeRandomDigits {
+				continue
+			}
+			if f.Type == TypeUser {
+				v.add(join(rp, k), "%s is the person who made the row, filled by the engine (empty for a seed); leave it out of the seed, and move a live app's users in with its import.sql.", k)
 				continue
 			}
 			if msg := literalProblem(f, row[k]); msg != "" {
@@ -1092,6 +1120,14 @@ func (v *validator) field(path string, c *Collection, f *Field, input bool) {
 	if t == TypeRandomDigits && (f.Length < 0 || f.Length > 18) {
 		v.add(join(path, "length"), "random_digits makes 1 to 18 digits; give length: 4, say.")
 	}
+	if t == TypeUser {
+		switch {
+		case input:
+			v.add(tp, "A user field is the person who made the row, filled by the engine; an input takes none (a ref, or me.id in an expression, says who).")
+		case c.ProfileOf != "":
+			v.add(tp, "A profile is a person's own row, and its hidden user is them; it needs no user field.")
+		}
+	}
 	if f.Required && f.Optional {
 		v.add(path, "The field is both required and optional; it is one or the other.")
 	}
@@ -1109,6 +1145,8 @@ func (v *validator) field(path string, c *Collection, f *Field, input bool) {
 		switch {
 		case t == TypeSequence || t == TypeRandomDigits:
 			v.add(dp, "%s is made by the engine; it takes no default.", capital(article(t)))
+		case t == TypeUser:
+			v.add(dp, "A user field is the person who made the row, filled by the engine; it takes no default.")
 		case f.Default.IsExpr():
 			v.expr(dp, f.Default.Expr)
 		default:
@@ -1216,6 +1254,10 @@ func (v *validator) assigns(path string, c *Collection, set []*Assign) {
 		}
 		if f.Type == TypeSequence || f.Type == TypeRandomDigits {
 			v.add(ap, "%s is made by the engine; nothing sets it.", f.Name)
+			continue
+		}
+		if f.Type == TypeUser {
+			v.add(ap, "%s is the person who made the row, filled by the engine; nothing sets it (a ref, or a text set to \"=me.id\", keeps who did a step).", f.Name)
 			continue
 		}
 		if as.Value.IsExpr() {
@@ -1330,16 +1372,136 @@ func (v *validator) access(path string, c *Collection) {
 func (v *validator) action(path string, c *Collection, a *Action) {
 	v.ident(path, a.Name, "action")
 	v.by(join(path, "by"), a.By, true, "take the action")
+	v.expr(join(path, "when"), a.When)
+	if a.Refused != "" && a.When == "" {
+		v.add(join(path, "refused"), "refused is the sentence when the action's when does not hold, but it has no when; give it one (when: <a condition on the row>), or leave refused out.")
+	}
+	v.message(join(path, "refused"), a.Refused)
 	v.inputs(join(path, "input"), c, a.Input)
 	v.checks(join(path, "checks"), a.Checks)
 	if a.Empty && len(a.Input) == 0 {
 		v.add(join(path, "empty_message"), "empty_message refuses a request that sends none of the action's input, but the action takes no input; leave it out (or give it an input).")
 	}
 	v.message(join(path, "empty_message"), a.EmptyMessage)
-	if len(a.Set) == 0 {
+	if len(a.Set) == 0 && len(a.Creates) == 0 {
 		v.add(join(path, "set"), "The action sets nothing: say what it changes with set: {field: value}.")
 	}
+	v.creates(join(path, "create"), c, a.Creates)
 	v.assigns(join(path, "set"), c, a.Set)
+	v.createdRefs(path, c, a.Creates, a.Set)
+}
+
+// creates checks a step's `create`: each row it makes in another
+// collection.
+func (v *validator) creates(path string, c *Collection, cs []*Create) {
+	if len(cs) > 0 && readable(c)["created"] {
+		v.add(path, "created names the rows this step makes, in its set, and %s has a field created too; call the field something else.", c.Name)
+	}
+	var names []string
+	for i, x := range cs {
+		if x == nil {
+			continue
+		}
+		cp := join(path, x.Name)
+		names = append(names, x.Name)
+		v.ident(cp, x.Name, "create")
+		v.expr(join(cp, "when"), x.When)
+		v.createdRefsOf(cp, cs[:i], "when", x.When)
+		for _, as := range x.Set {
+			if as != nil && as.Value.IsExpr() {
+				v.createdRefsOf(join(cp, "set."+as.Field), cs[:i], "set", as.Value.Expr)
+			}
+		}
+		ip := join(cp, "into")
+		if x.Into == "" {
+			v.add(ip, "Name the collection the row is made in: into: <collection>.")
+			continue
+		}
+		into := v.coll(ip, x.Into, "the collection the row is made in")
+		if into == nil {
+			continue
+		}
+		if into.ProfileOf != "" {
+			v.add(ip, "%s is a profile, made at a person's first sign-in; a step makes none.", into.Name)
+			continue
+		}
+		sp := join(cp, "set")
+		given := map[string]bool{}
+		for _, as := range x.Set {
+			if as == nil {
+				continue
+			}
+			given[as.Field] = true
+			f := into.Field(as.Field)
+			switch {
+			case f == nil:
+			case into.Owner != nil && into.Owner.Field == f.Name:
+				v.add(join(sp, f.Name), "%s is %s's owner, filled by the engine with the person taking the step; leave it out of set.", f.Name, into.Name)
+			case f.Snapshot != "":
+				v.add(join(sp, f.Name), "%s is copied at %s's checkout; a create sets it not.", f.Name, into.Name)
+			}
+		}
+		v.assigns(sp, into, x.Set)
+		for _, f := range into.Fields {
+			if f == nil || given[f.Name] || f.Default != nil || (f.Type == TypeSlug && f.From != "") ||
+				f.Type == TypeSequence || f.Type == TypeRandomDigits || f.Type == TypeUser || f.Snapshot != "" ||
+				(into.Owner != nil && into.Owner.Field == f.Name) || into.Flow(f.Name) != nil {
+				continue
+			}
+			switch {
+			case f.Required:
+				v.add(sp, "%s.%s is required, and this create gives it no value: set it (set: { %s: … }).", into.Name, f.Name, f.Name)
+			case f.Type == TypeEnum && len(f.Values) > 0 && !hasValue(f.Values, ""):
+				v.add(sp, "%s.%s is an enum with no empty value and no default, and this create gives it none: set it (set: { %s: %s }).", into.Name, f.Name, f.Name, f.Values[0])
+			}
+		}
+	}
+	v.dups(path, names, "creates called")
+}
+
+var createdRE = regexp.MustCompile(`\bcreated\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)`)
+
+// createdRefs checks a step's set reads only rows the step makes
+// (created.<name>): where the step makes none and the row has a field
+// created, created.<x> is that field's, as it always was.
+func (v *validator) createdRefs(path string, c *Collection, cs []*Create, set []*Assign) {
+	if len(cs) == 0 && readable(c)["created"] {
+		return
+	}
+	for _, as := range set {
+		if as != nil && as.Value.IsExpr() {
+			v.createdRefsOf(join(path, "set."+as.Field), cs, "set", as.Value.Expr)
+		}
+	}
+}
+
+// createdRefsOf checks each created.<name> src reads is one of before.
+func (v *validator) createdRefsOf(path string, before []*Create, where, src string) {
+	for _, m := range createdRE.FindAllStringSubmatch(src, -1) {
+		found := false
+		var names []string
+		for _, x := range before {
+			if x != nil {
+				names = append(names, x.Name)
+				if x.Name == m[1] {
+					found = true
+				}
+			}
+		}
+		if found {
+			continue
+		}
+		if len(names) == 0 {
+			v.add(path, "created.%s is a row this step makes, but it makes none before this %s: say it in create: (create: { %s: { into: <collection>, set: {…} } }).", m[1], where, m[1])
+			continue
+		}
+		msg := fmt.Sprintf("created.%s is no row this step makes before this %s.", m[1], where)
+		if sg := suggest(m[1], names); sg != "" {
+			msg += fmt.Sprintf(" Did you mean %s?", sg)
+		}
+		msg += fmt.Sprintf(" It makes %s.", listWords(names))
+		v.add(path, "%s", msg)
+	}
 }
 
 // systemOnly says roles are the system alone.
@@ -1361,6 +1523,8 @@ func sameAssigns(a, b []*Assign) bool { return len(a) > 0 && len(a) == len(b) &&
 func sameWords(a, b []string) bool { return len(a) > 0 && len(a) == len(b) && &a[0] == &b[0] }
 
 func sameRules(a, b []*Rule) bool { return len(a) > 0 && len(a) == len(b) && &a[0] == &b[0] }
+
+func sameCreates(a, b []*Create) bool { return len(a) > 0 && len(a) == len(b) && &a[0] == &b[0] }
 
 // reached are the states a flow's rows can be in: where it starts, where
 // its transitions go, and where another flow's on_enter moves it.
@@ -1503,7 +1667,7 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 		}
 		// The transition's own terms: all of them where by is a list, and
 		// what each role's terms take from it where by is a map.
-		v.terms(tp, c, f, t, &Terms{From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, Checks: t.Checks}, state)
+		v.terms(tp, c, f, t, &Terms{From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, Checks: t.Checks, Creates: t.Creates}, state)
 		if len(t.Terms) == 0 && hasRole(t.By, "system") && len(t.Checks) > 0 {
 			v.add(join(tp, "checks"), "The system takes this step sending nothing, and checks check what a person sends; give the system terms of its own with no checks (a condition on the row is when).")
 		}
@@ -1548,6 +1712,9 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			}
 			if sameRules(terms.Checks, t.Checks) {
 				own.Checks = nil
+			}
+			if sameCreates(terms.Creates, t.Creates) {
+				own.Creates = nil
 			}
 			if hasRole(terms.Roles, "system") && len(terms.Checks) > 0 {
 				v.add(join(bp, "checks"), "The system takes this step sending nothing, and checks check what a person sends; give the system's terms no checks (checks: [], or a when for a condition on the row).")
@@ -1635,7 +1802,22 @@ func (v *validator) terms(path string, c *Collection, f *Flow, t *Transition, te
 			v.add(join(path, "set."+as.Field), "The transition moves %s to %s itself; leave it out of set.", f.Name, t.To)
 		}
 	}
+	v.creates(join(path, "create"), c, terms.Creates)
 	v.assigns(join(path, "set"), c, terms.Set)
+	creates := terms.Creates
+	if creates == nil {
+		creates = t.Creates // what the terms take from the transition
+	}
+	v.createdRefs(path, c, creates, terms.Set)
+}
+
+func hasValue(vs []string, v string) bool {
+	for _, x := range vs {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *validator) duration(path, s string) {

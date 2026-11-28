@@ -162,7 +162,11 @@ func TestTheClientTypeChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, app := range map[string]*spec.App{"sidhpura": sidhpura(t), "small": small} {
+	partners, err := spec.Load("../testdata/partners.app.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, app := range map[string]*spec.App{"sidhpura": sidhpura(t), "small": small, "partners": partners} {
 		src, err := Generate(app)
 		if err != nil {
 			t.Fatal(err)
@@ -202,6 +206,50 @@ func TestTheClientSaysWhatNothingSentIs(t *testing.T) {
 	} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("the client has no %q", want)
+		}
+	}
+}
+
+// TestThePartnersClient: a user field is the engine's to fill (no create
+// or update sends it), and a step that makes rows is a step like another.
+func TestThePartnersClient(t *testing.T) {
+	app, err := spec.Load("../testdata/partners.app.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Generate(app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden := filepath.Join("testdata", "partners.ts")
+	if *update {
+		if err := os.WriteFile(golden, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want, err := os.ReadFile(golden); err != nil {
+		t.Fatalf("%v (go test ./client -update makes it)", err)
+	} else if !bytes.Equal(got, want) {
+		t.Fatalf("the client differs from %s: go test ./client -update, and read the diff", golden)
+	}
+	src := string(got)
+	for _, want := range []string{
+		"export interface PartnerAccount {\n  id: string;\n  created_at: Timestamp;\n  updated_at: Timestamp;\n  user: string;",
+		"export type Role = 'owner' | 'shopkeeper' | 'delivery' | 'member' | 'anyone';",
+		"approve: (id: string, input?: PartnerAccountStatusApproveInput): Promise<PartnerAccount>",
+		"take: (id: string): Promise<Order>",
+		"set_online: (id: string, input: PartnerAccountSetOnlineInput): Promise<PartnerAccount>",
+		"partner_me: (",
+		"delivery_board: (",
+		"state: 'owner' | 'shopkeeper' | 'delivery' | 'new' | PartnerAccountStatus;", // who am I, as one type
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the client has no %q", want)
+		}
+	}
+	for _, iface := range []string{"export interface PartnerAccountCreate {", "export interface PartnerAccountUpdate {"} {
+		if body := between(src, iface, "}"); body == "" || strings.Contains(body, "user") {
+			t.Errorf("%s sends the user, which the engine fills:\n%s", iface, body)
 		}
 	}
 }

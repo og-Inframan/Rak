@@ -507,7 +507,7 @@ func TestParseRefuses(t *testing.T) {
 		{"seed row", "app: x\ncollections:\n  t:\n    seed: [ 5 ]\n", "collections.t.seed[0]", "a map of fields"},
 		{"effect word", "app: x\ncollections:\n  t:\n    flows:\n      f:\n        on_enter: { a: [release_stok] }\n", "collections.t.flows.f.on_enter.a[0]", "Did you mean release_stock?"},
 		{"effect empty", "app: x\ncollections:\n  t:\n    flows:\n      f:\n        on_enter: { a: [{}] }\n", "collections.t.flows.f.on_enter.a[0]", "does neither"},
-		{"terms key", "app: x\ncollections:\n  t:\n    flows:\n      f:\n        transitions:\n          go: { to: b, by: { owner: { to: c } } }\n", "collections.t.flows.f.transitions.go.by.owner.to", "It takes from, when, refused, input, checks, set and after."},
+		{"terms key", "app: x\ncollections:\n  t:\n    flows:\n      f:\n        transitions:\n          go: { to: b, by: { owner: { to: c } } }\n", "collections.t.flows.f.transitions.go.by.owner.to", "It takes from, when, refused, input, checks, create, set and after."},
 		{"value a list", "app: x\ncollections:\n  t:\n    fields:\n      s: { type: text, default: [a] }\n", "collections.t.fields.s.default", "not a list"},
 		{"empty expression", "app: x\ncollections:\n  t:\n    fields:\n      s: { type: text, default: \"=\" }\n", "collections.t.fields.s.default", "no expression after it"},
 		{"fields a list", "app: x\ncollections:\n  t:\n    fields: [a, b]\n", "collections.t.fields", "a map of names"},

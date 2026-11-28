@@ -2,10 +2,13 @@ package core
 
 import (
 	"context"
+	"errors"
 	"hash/fnv"
+	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/og-inframan/rak/engine/expr"
 	"github.com/og-inframan/rak/engine/filter"
 	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
@@ -98,7 +101,8 @@ func (e *Engine) isStaff(u User) bool {
 }
 
 // memberRow is the first row of a collection role's collection whose Match
-// fields hold the person's phone or email.
+// fields hold the person's phone, email or (a user field) RAK Kit user,
+// and for which the role's Where holds.
 func (e *Engine) memberRow(ctx context.Context, tx store.Tx, u User, r *spec.Role) (store.Row, error) {
 	c := e.App.Collection(r.From)
 	if c == nil {
@@ -109,6 +113,8 @@ func (e *Engine) memberRow(ctx context.Context, tx store.Tx, u User, r *spec.Rol
 		f := c.Field(name)
 		var v string
 		switch {
+		case f != nil && f.Type == spec.TypeUser:
+			v = u.ID
 		case f != nil && f.Type == spec.TypePhone, name == "phone":
 			v = u.Phone
 		case f != nil && f.Type == spec.TypeEmail, name == "email":
@@ -121,12 +127,45 @@ func (e *Engine) memberRow(ctx context.Context, tx store.Tx, u User, r *spec.Rol
 	if len(any) == 0 {
 		return nil, nil
 	}
-	rows, err := tx.Find(ctx, c.Name, store.Query{Where: filter.OrOf(any...),
-		Order: []store.Order{{Field: "created_at"}, {Field: "id"}}, Limit: 1})
-	if err != nil || len(rows) == 0 {
+	order := []store.Order{{Field: "created_at"}, {Field: "id"}}
+	if r.Where == "" {
+		rows, err := tx.Find(ctx, c.Name, store.Query{Where: filter.OrOf(any...), Order: order, Limit: 1})
+		if err != nil || len(rows) == 0 {
+			return nil, err
+		}
+		return rows[0], nil
+	}
+	// The where reads the row, now, lookups and the person's sign-in (their
+	// roles are what is being worked out).
+	who := Me{User: u, Scope: map[string]string{}}
+	where, err := e.Expr.Filter(c, r.Where, e.constScope(who, nil))
+	switch {
+	case err == nil:
+		rows, err := tx.Find(ctx, c.Name, store.Query{Where: filter.AndOf(filter.OrOf(any...), where), Order: order, Limit: 1})
+		if err != nil || len(rows) == 0 {
+			return nil, err
+		}
+		return rows[0], nil
+	case !errors.Is(err, expr.ErrNotSQL):
 		return nil, err
 	}
-	return rows[0], nil
+	// A where the store cannot read (a ref's field): the person's own rows
+	// are few, so each is read here.
+	rows, err := tx.Find(ctx, c.Name, store.Query{Where: filter.OrOf(any...), Order: order, Limit: maxLimit})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		ok, err := e.Expr.Bool(r.Where, e.newScope(ctx, tx, who, c, row, nil, refDepth))
+		if err != nil {
+			e.logf(slog.LevelWarn, "a role's where failed to run", "role", r.Name, "where", r.Where, "error", err)
+			continue
+		}
+		if ok {
+			return row, nil
+		}
+	}
+	return nil, nil
 }
 
 // profileOf is the person's profile row in coll, made where there is none.

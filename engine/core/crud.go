@@ -79,6 +79,33 @@ func (e *Engine) roleHasProfile(role string) bool {
 	return r != nil && r.From == "signed_in" && r.Profile != ""
 }
 
+// ownedThrough says whether c's rows are, through role, the person's own
+// alone: c is owned, and role is a signed-in role with a profile (owner
+// is: me.profile) or any signed-in role (owner is: me.id, the RAK Kit
+// user who made the row).
+func (e *Engine) ownedThrough(role string, c *spec.Collection) bool {
+	if c.Owner == nil {
+		return false
+	}
+	if c.Owner.Is == ownerIsUser {
+		r := e.App.Role(role)
+		return r != nil && r.From == "signed_in"
+	}
+	return e.roleHasProfile(role)
+}
+
+// ownerIsUser is an owner's `is` that names the RAK Kit user.
+const ownerIsUser = "me.id"
+
+// ownerOf is what c's owner field holds for me's own rows: me.profile, or
+// me's RAK Kit user where the owner is me.id; "" for no one.
+func ownerOf(me Me, c *spec.Collection) string {
+	if c != nil && c.Owner != nil && c.Owner.Is == ownerIsUser {
+		return me.User.ID
+	}
+	return me.Profile
+}
+
 // term is one role's grant, as a row filter.
 type term struct {
 	role   string
@@ -139,7 +166,7 @@ func (e *Engine) accessPlan(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 		if g == nil {
 			continue
 		}
-		t := term{role: role, grant: g, owner: c.Owner != nil && e.roleHasProfile(role)}
+		t := term{role: role, grant: g, owner: e.ownedThrough(role, c)}
 		var parts []*filter.Filter
 		if g.Where != "" {
 			f, err := e.Expr.Filter(c, g.Where, consts)
@@ -153,7 +180,7 @@ func (e *Engine) accessPlan(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 			}
 		}
 		if t.owner {
-			parts = append(parts, filter.EqOf(c.Owner.Field, me.Profile))
+			parts = append(parts, filter.EqOf(c.Owner.Field, ownerOf(me, c)))
 		}
 		if !p.post || g.Where == "" {
 			t.filter = filter.AndOf(parts...)
@@ -230,7 +257,7 @@ func (e *Engine) holds(ctx context.Context, tx store.Tx, me Me, p *plan, row sto
 
 // termHolds says whether a grant holds for row (read in memory).
 func (e *Engine) termHolds(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, g *spec.Grant, owner bool, row store.Row) (bool, error) {
-	if owner && (me.Profile == "" || fmt.Sprint(row[c.Owner.Field]) != me.Profile) {
+	if owner && (ownerOf(me, c) == "" || fmt.Sprint(row[c.Owner.Field]) != ownerOf(me, c)) {
 		return false, nil
 	}
 	if g.Where == "" {
@@ -256,7 +283,7 @@ func (e *Engine) roleHolds(ctx context.Context, tx store.Tx, me Me, c *spec.Coll
 	if g == nil {
 		return nil, false, nil
 	}
-	ok, err := e.termHolds(ctx, tx, me, c, g, c.Owner != nil && e.roleHasProfile(role), row)
+	ok, err := e.termHolds(ctx, tx, me, c, g, e.ownedThrough(role, c), row)
 	return g, ok, err
 }
 
@@ -352,7 +379,8 @@ func (e *Engine) locate(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 // field more (a wishlist's customer and product), named by that field:
 // the wishlist row of a product is named by the product.
 func (e *Engine) ownKeyed(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, v string) (store.Row, error) {
-	if len(c.Key) != 2 || c.Owner == nil || me.Profile == "" || v == "" {
+	own := ownerOf(me, c)
+	if len(c.Key) != 2 || c.Owner == nil || own == "" || v == "" {
 		return nil, nil
 	}
 	other := c.Key[0]
@@ -377,7 +405,7 @@ func (e *Engine) ownKeyed(ctx context.Context, tx store.Tx, me Me, c *spec.Colle
 		}
 		val = storedKey(to, row)
 	}
-	rows, err := tx.Find(ctx, c.Name, store.Query{Where: filter.AndOf(filter.EqOf(c.Owner.Field, me.Profile), filter.EqOf(other, val)), Limit: 1})
+	rows, err := tx.Find(ctx, c.Name, store.Query{Where: filter.AndOf(filter.EqOf(c.Owner.Field, own), filter.EqOf(other, val)), Limit: 1})
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -660,7 +688,7 @@ func (e *Engine) eqFilter(ctx context.Context, tx store.Tx, me Me, c *spec.Colle
 func searchHolds(c *spec.Collection, r store.Row, words []string) bool {
 	var text []string
 	for _, f := range c.Fields {
-		if !textual(f.Type) || f.Type == spec.TypeRandomDigits || f.Type == spec.TypePhoto {
+		if !textual(f.Type) || f.Type == spec.TypeRandomDigits || f.Type == spec.TypePhoto || f.Type == spec.TypeUser {
 			continue
 		}
 		if s, ok := r[f.Name].(string); ok && s != "" {
@@ -815,7 +843,7 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 		for _, role := range me.Roles {
 			if g := gs[role]; g != nil {
 				grants = append(grants, g)
-				terms = append(terms, term{role: role, grant: g, owner: c.Owner != nil && e.roleHasProfile(role)})
+				terms = append(terms, term{role: role, grant: g, owner: e.ownedThrough(role, c)})
 			}
 		}
 		if len(grants) == 0 {
@@ -831,12 +859,20 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 			return nil, Refuse(409, CodeConflict, "There is one "+lower(c.Name)+" already: change it instead.")
 		}
 	}
-	if c.Owner != nil && me.Profile != "" {
+	if c.Owner != nil && c.Owner.Is != ownerIsUser && me.Profile != "" {
 		// One request at a time per person: limits and the flag count rows.
 		if to := e.App.Collection(c.Field(c.Owner.Field).To); to != nil {
 			if err := tx.Lock(ctx, to.Name, []string{me.Profile}); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if c.Owner != nil && c.Owner.Is == ownerIsUser && me.User.ID != "" &&
+		(c.Limits != nil && c.Limits.PerOwner != nil || len(flagFields(c)) > 0) {
+		// The same, for rows owned by the RAK Kit user: no row to lock, so
+		// a lock of the person's own for the transaction.
+		if err := waitLock(ctx, tx, userLockKey(c.Name, me.User.ID)); err != nil {
+			return nil, err
 		}
 	}
 	row, err := e.checkInput(ctx, tx, me, c, c.Fields, in, true)
@@ -897,7 +933,7 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 			if seeding || me.Has("system") {
 				return same[0], nil
 			}
-			if c.Owner != nil && me.Profile != "" && same[0][c.Owner.Field] == me.Profile {
+			if own := ownerOf(me, c); c.Owner != nil && own != "" && same[0][c.Owner.Field] == own {
 				return same[0], nil // their own
 			}
 			if _, ok, err := e.seeAs(ctx, tx, me, c, same[0], nil); err != nil {
@@ -1267,6 +1303,15 @@ func (e *Engine) ownersOwn(me Me, c *spec.Collection, row store.Row) bool {
 		}
 		profiled = true
 		if me.Profile != "" && fmt.Sprint(row[f.Name]) == me.Profile {
+			return true
+		}
+	}
+	for _, f := range c.Fields {
+		if f.Type != spec.TypeUser {
+			continue
+		}
+		profiled = true // the person who made it
+		if me.User.ID != "" && fmt.Sprint(row[f.Name]) == me.User.ID {
 			return true
 		}
 	}

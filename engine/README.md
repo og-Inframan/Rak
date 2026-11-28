@@ -24,8 +24,8 @@ Contracts (marked shared) change only additively, and the commit says so.
 | `store/pg/` | Postgres: tables from the spec, filters as SQL, locks, sequences | pg agent |
 | `store/storetest/` | one suite every store passes | pg agent |
 | `core/core.go`, `core/schema.go`, `core/helpers.go` (signatures) | contracts | shared |
-| `core/engine.go`, `me.go`, `crud.go`, `prepare.go`, `scope.go`, `helpers.go` (bodies) | New, Boot, Me, CRUD, checks, the shared helpers | crud agent |
-| `core/flows.go`, `actions.go`, `checkout.go`, `timers.go` | flows, actions, checkout, timers | flows agent |
+| `core/engine.go`, `me.go`, `crud.go`, `prepare.go`, `scope.go`, `helpers.go` (bodies), `users.go` | New, Boot, Me, CRUD, checks, the shared helpers, rows of the RAK Kit user | crud agent |
+| `core/flows.go`, `actions.go`, `checkout.go`, `timers.go`, `creates.go` | flows, actions, checkout, timers, the rows a step makes | flows agent |
 | `core/views.go`, `reports.go`, `exports.go`, `schemadoc.go`, `schematypes.go` | views, reports, exports, the schema doc and its value types | reads agent |
 | `core/can.go` | a row's `_can` (what the person may do to it now) | crud and flows agents |
 | `api/`, `cmd/rak-engine/`, `kit/` | HTTP, the binary, RAK Kit's sign-in and uploads | api agent |
@@ -84,7 +84,8 @@ decide each when asked (`core/can.go`).
 `transitions` are the `"<flow>.<step>"` they would be let take, given
 nothing (the terms picked as a step picks them: the first of its roles
 through which they see the row; its `from` holding and its `when` holding
-with no input); `actions` the actions they may take on it. A step that asks
+with no input); `actions` the actions they may take on it, whose `when`
+holds. A step that asks
 for input is offered, and still checks it. `_can` is left out for someone
 not signed in, and on a collection with no write, step or action for the
 person. It reads nothing a row at a time: a list answers in the same reads
@@ -103,7 +104,12 @@ ahead, one read a ref field.
 - A collection's `own`: its rows are the person's own (owned, or the
   profile collection of one of their roles); `computed_types`: each
   computed value's type.
-- An action's `sets`: the row's fields it sets.
+- An action's `sets`: the row's fields it sets; an action's and a
+  transition's `creates`: the collections it makes a row in (`create`).
+- A field of type `user` (the RAK Kit user who made the row, filled by the
+  engine) is `readonly`, and never in a create's or an update's input. A
+  collection owned by it (`owner: { field: user, is: me.id }`) is `own`
+  for a person with a `from: signed_in` role.
 - Value types, each `{"name", "type", "to"}`: a view include's `types`, a
   report's `value_types` and each list's `list_docs` (`from`, the
   collection its items are rows of, `key`, the item field naming that row,

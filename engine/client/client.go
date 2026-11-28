@@ -353,7 +353,7 @@ func (g *gen) row(c string) string { return g.rows[c] }
 
 // engineMade is a field the engine fills itself: a request never sends it.
 func (g *gen) engineMade(c *spec.Collection, f *spec.Field) bool {
-	if f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits || f.Snapshot != "" {
+	if f.Type == spec.TypeSequence || f.Type == spec.TypeRandomDigits || f.Type == spec.TypeUser || f.Snapshot != "" {
 		return true
 	}
 	if c.Owner != nil && c.Owner.Field == f.Name {

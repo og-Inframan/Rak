@@ -20,7 +20,7 @@ import (
 
 // Kinds of column, and the Go value each holds.
 const (
-	KindText  = "text"  // string (text, slug, phone, email, upi_id, time_of_day, enum, photo, sequence, random_digits, a ref to an id or a text key)
+	KindText  = "text"  // string (text, slug, phone, email, upi_id, time_of_day, enum, photo, sequence, random_digits, user, a ref to an id or a text key)
 	KindInt   = "int"   // int64
 	KindMoney = "money" // float64 rupees, rounded to paise on write
 	KindBool  = "bool"  // bool
@@ -279,7 +279,7 @@ func fieldColumn(app *spec.App, c *spec.Collection, f *spec.Field) (*Column, err
 	col := &Column{Name: f.Name, Field: f, NotNull: f.Required}
 	switch f.Type {
 	case spec.TypeText, spec.TypeSlug, spec.TypePhone, spec.TypeEmail, spec.TypeUPIID, spec.TypeTimeOfDay,
-		spec.TypePhoto, spec.TypeSequence, spec.TypeRandomDigits:
+		spec.TypePhoto, spec.TypeSequence, spec.TypeRandomDigits, spec.TypeUser:
 		col.Kind, col.Default = KindText, ""
 	case spec.TypeEnum:
 		col.Kind, col.Default = KindText, ""

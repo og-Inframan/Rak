@@ -22,7 +22,8 @@ import (
 //     nothing: the terms are picked as Transition picks them (the first of
 //     the step's roles through which they see the row), its `from` holds
 //     the row's state and its `when` holds with no input (stepHolds);
-//   - actions: each action they may take on it (actsOn, as Action decides).
+//   - actions: each action they may take on it (actsOn, as Action decides)
+//     whose `when` holds of the row now.
 //
 // A step and an action are taken on a row found as Get finds it (seen
 // through one of the person's roles: Find), so a row they may list and
@@ -111,6 +112,9 @@ func (e *Engine) canPlanOf(me Me, c *spec.Collection) *canPlan {
 	for _, a := range c.Actions {
 		if len(actionRoles(a, me)) > 0 {
 			p.actions = append(p.actions, a)
+			if a.When != "" {
+				srcs = append(srcs, a.When)
+			}
 		}
 	}
 	if !p.update && !p.delete && len(p.steps) == 0 && len(p.actions) == 0 {
@@ -270,6 +274,12 @@ func (e *Engine) rowCan(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 		ok, err := e.actsOn(ctx, tx, me, c, row, actionRoles(a, me))
 		if err != nil {
 			return can, err
+		}
+		if ok {
+			// and its when holds of the row now, as Action decides
+			if ok, err = e.actionHolds(ctx, tx, me, c, a, row); err != nil {
+				return can, err
+			}
 		}
 		if ok {
 			can.Actions = append(can.Actions, a.Name)

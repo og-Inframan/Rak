@@ -503,9 +503,10 @@ func (p *parser) app(doc *yaml.Node) *App {
 
 func (p *parser) role(path, name string, n *yaml.Node) *Role {
 	r := &Role{Name: name}
-	o := p.object(path, n, "a role", "from", "match", "scope", "profile")
+	o := p.object(path, n, "a role", "from", "match", "where", "scope", "profile")
 	r.From = p.str(join(path, "from"), o["from"])
 	r.Match = p.words(join(path, "match"), o["match"])
+	r.Where = p.str(join(path, "where"), o["where"])
 	if sn := o["scope"]; sn != nil {
 		r.Scope = p.stringMap(join(path, "scope"), sn, "A role's scope")
 	}
@@ -926,15 +927,35 @@ func (p *parser) grant(path string, n *yaml.Node) *Grant {
 
 func (p *parser) action(path, name string, n *yaml.Node, c *Collection) *Action {
 	a := &Action{Name: name}
-	o := p.object(path, n, "an action", "by", "input", "checks", "empty_message", "set")
+	o := p.object(path, n, "an action", "by", "when", "refused", "input", "checks", "empty_message", "create", "set")
 	a.By = p.roles(join(path, "by"), o["by"])
+	a.When = p.str(join(path, "when"), o["when"])
+	a.Refused = p.str(join(path, "refused"), o["refused"])
 	a.Input = p.inputs(join(path, "input"), o["input"], c)
 	a.Checks = p.rules(join(path, "checks"), o["checks"])
 	if v, ok := o["empty_message"]; ok {
 		a.Empty, a.EmptyMessage = p.flagOrSentence(join(path, "empty_message"), v)
 	}
+	a.Creates = p.creates(join(path, "create"), o["create"])
 	a.Set = p.assigns(join(path, "set"), o["set"])
 	return a
+}
+
+// creates is a step's `create`: a map of names to the rows it makes, each
+// {into, when, set}, in file order.
+func (p *parser) creates(path string, n *yaml.Node) []*Create {
+	var out []*Create
+	for _, kv := range p.pairs(path, n, "A create") {
+		cp := join(path, kv.key)
+		o := p.object(cp, kv.v, "a row a step makes", "into", "when", "set")
+		out = append(out, &Create{
+			Name: kv.key,
+			Into: p.str(join(cp, "into"), o["into"]),
+			When: p.str(join(cp, "when"), o["when"]),
+			Set:  p.assigns(join(cp, "set"), o["set"]),
+		})
+	}
+	return out
 }
 
 func (p *parser) flow(path, name string, n *yaml.Node, c *Collection) *Flow {
@@ -961,8 +982,8 @@ func (p *parser) flow(path, name string, n *yaml.Node, c *Collection) *Flow {
 	return f
 }
 
-var transitionKeys = []string{"to", "by", "from", "when", "refused", "input", "checks", "set", "after"}
-var termsKeys = []string{"from", "when", "refused", "input", "checks", "set", "after"}
+var transitionKeys = []string{"to", "by", "from", "when", "refused", "input", "checks", "create", "set", "after"}
+var termsKeys = []string{"from", "when", "refused", "input", "checks", "create", "set", "after"}
 
 func (p *parser) transition(path, name string, n *yaml.Node, c *Collection) *Transition {
 	t := &Transition{Name: name}
@@ -973,6 +994,7 @@ func (p *parser) transition(path, name string, n *yaml.Node, c *Collection) *Tra
 	t.Refused = p.str(join(path, "refused"), o["refused"])
 	t.Input = p.inputs(join(path, "input"), o["input"], c)
 	t.Checks = p.rules(join(path, "checks"), o["checks"])
+	t.Creates = p.creates(join(path, "create"), o["create"])
 	t.Set = p.assigns(join(path, "set"), o["set"])
 	t.After = p.str(join(path, "after"), o["after"])
 	if bn := resolve(o["by"]); bn != nil && bn.Kind == yaml.MappingNode {
@@ -980,7 +1002,7 @@ func (p *parser) transition(path, name string, n *yaml.Node, c *Collection) *Tra
 		for _, kv := range p.pairs(bp, bn, "A transition's by") {
 			tp := join(bp, kv.key)
 			to := p.object(tp, kv.v, "a role's terms for a transition", termsKeys...)
-			terms := &Terms{Roles: splitRoles(kv.key), From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After, Checks: t.Checks}
+			terms := &Terms{Roles: splitRoles(kv.key), From: t.From, When: t.When, Refused: t.Refused, Input: t.Input, Set: t.Set, After: t.After, Checks: t.Checks, Creates: t.Creates}
 			if v, ok := to["from"]; ok {
 				terms.From = p.words(join(tp, "from"), v)
 			}
@@ -996,6 +1018,10 @@ func (p *parser) transition(path, name string, n *yaml.Node, c *Collection) *Tra
 			if v, ok := to["checks"]; ok {
 				// checks: [] is none, never the transition's
 				terms.Checks = append([]*Rule{}, p.rules(join(tp, "checks"), v)...)
+			}
+			if v, ok := to["create"]; ok {
+				// create: {} is none, never the transition's
+				terms.Creates = append([]*Create{}, p.creates(join(tp, "create"), v)...)
 			}
 			if v, ok := to["set"]; ok {
 				terms.Set = p.assigns(join(tp, "set"), v)

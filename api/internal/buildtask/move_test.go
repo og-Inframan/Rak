@@ -36,7 +36,11 @@ func TestTheMoveBriefNamesEachStepAndTheStopRule(t *testing.T) {
 	}
 	rule := brief[stop:strings.Index(brief, MoveStep2)]
 	for _, want := range []string{"stop", "Change nothing", "commit nothing and open no pull request",
-		`{"published": {"none": "` + StopPrefix, "end the run with your report", "the file and line of backend/"} {
+		`{"published": {"none": "` + StopPrefix, "end the run with your report", "the file and line of backend/",
+		// Before it stops it reads every route and job, so one try names
+		// every gap, not only the first.
+		"do not stop at the first", "every route and job of backend/ to the last", "everything the engine cannot say, not only the first",
+		"every thing the engine cannot say", "600 characters at most in all", "which routes and jobs you went through"} {
 		if !strings.Contains(rule, want) {
 			t.Fatalf("the stop rule does not say %q:\n%s", want, rule)
 		}
