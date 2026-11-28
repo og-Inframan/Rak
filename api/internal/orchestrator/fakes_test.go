@@ -961,7 +961,16 @@ type env struct {
 	stepsInOneRun bool
 	// freeDB is Config.FreeDBInstall.
 	freeDB string
+	// engineImage is what Config.EngineImage answers (testEngineImage
+	// where ""), and engineErr its error where set.
+	engineImage string
+	engineErr   error
+	engineReads atomic.Int32
 }
+
+// testEngineImage is RAK's engine's image as its engine service serves it.
+const testEngineImage = "asia-south1-docker.pkg.dev/og-inframan/prod-f498af8b-registry/engine:019c91af658d45cc@sha256:" +
+	"b4f7fb808552e88f4ab04a421f3858fdb8a0fa43657966d3343900511caa242d"
 
 const specMarkdown = "# Ana's Bakery\n\nCustomers order cakes online; Ana sees the orders.\n"
 
@@ -1045,6 +1054,16 @@ func (e *env) config(worker string) Config {
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",
 		KitURL: testKitURL, KitKeySecret: []byte(testKitSecret),
+		EngineImage: func(context.Context) (string, error) {
+			e.engineReads.Add(1)
+			if e.engineErr != nil {
+				return "", e.engineErr
+			}
+			if e.engineImage != "" {
+				return e.engineImage, nil
+			}
+			return testEngineImage, nil
+		},
 		Now: e.clock.Now, Sleep: e.clock.Sleep,
 		HTTP: e.smoke.Client(),
 		SmokeURL: func(host, path string) string {

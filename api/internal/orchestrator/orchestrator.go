@@ -115,6 +115,11 @@ type Config struct {
 	KnativeReady  bool
 	PlanSyncEvery time.Duration
 	PlanSyncBatch int
+	// EngineImage is the image an engine app's image is made FROM: RAK's
+	// engine service's, pinned by its digest (engine.Images.Image;
+	// docs/plans/engine-switch.md). An error that is engine.ErrNotReleased
+	// says the service serves none yet. Nil, an app is given no engine.
+	EngineImage func(ctx context.Context) (string, error)
 	// FreeDBInstall is the Postgres install every Free app's server shares,
 	// each with a database of its own (RAK_FREE_DB_INSTALL): a Free app given
 	// a server connects to it. Empty, a Free app is given no server, and a

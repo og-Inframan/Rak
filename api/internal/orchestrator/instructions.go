@@ -26,6 +26,7 @@ import (
 var (
 	applyInstructions = template.ApplyInstructions
 	builderFiles      = template.BuilderFiles
+	engineFiles       = template.EngineFiles
 )
 
 // instructionsMessage is the commit's message; skipCI is added where
@@ -66,6 +67,20 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 	if err != nil {
 		log.Warn("orchestrator: the builders' tools", "err", err)
 		want = nil
+	}
+	if w.p.Backend == store.BackendEngine {
+		// An engine app's builders read the app.yaml format as the engine
+		// has it now.
+		format, err := engineFiles()
+		if err != nil {
+			log.Warn("orchestrator: the engine's format", "err", err)
+		}
+		for name, raw := range format {
+			if want == nil {
+				want = map[string][]byte{}
+			}
+			want[name] = raw
+		}
 	}
 	names := make([]string, 0, len(want))
 	for name := range want {
