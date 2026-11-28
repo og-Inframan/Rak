@@ -696,8 +696,12 @@ func TestAMessageMustBeOneTheWebAPITakes(t *testing.T) {
 	if status, code := c.refused("POST", "/api/projects/"+pr.ID+"/messages", map[string]string{"text": "  "}); status != 400 || code != "empty_message" {
 		t.Fatalf("empty: %d %s", status, code)
 	}
-	if status, code := c.refused("POST", "/api/projects/"+pr.ID+"/messages", map[string]string{"text": strings.Repeat("é", MaxMessage+1)}); status != 400 || code != "message_too_long" {
-		t.Fatalf("long: %d %s", status, code)
+	resp0 := c.request("POST", "/api/projects/"+pr.ID+"/messages", map[string]string{"text": strings.Repeat("é", MaxMessage+1)}, true)
+	var long apiError
+	_ = json.NewDecoder(resp0.Body).Decode(&long)
+	resp0.Body.Close()
+	if resp0.StatusCode != 400 || long.Code != "message_too_long" || !strings.Contains(long.Error, "20,000 characters at most") {
+		t.Fatalf("long: %d %+v", resp0.StatusCode, long)
 	}
 	c.chat(pr.ID, strings.Repeat("é", MaxMessage)) // characters, not bytes
 	c.chat(c.project("other").ID, "two")           // the limit is the customer's, across projects

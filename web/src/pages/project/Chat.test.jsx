@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { USER, event, json, mockFetch, project, renderApp, spec, sse } from '../../test/helpers.jsx';
 
@@ -151,6 +151,32 @@ describe('the chat', () => {
     expect(await screen.findByText(/You've sent 60 messages this hour\. Try again in 5 minutes\./)).toBeInTheDocument();
     expect(box).toHaveValue('One more thing');
     expect(within(screen.getByRole('log')).queryByText('One more thing')).not.toBeInTheDocument();
+  });
+
+  // A whole spec pasted in fits: the count shows near the limit, and past it
+  // the message is held back with what to do.
+  it('takes a long message, and says what to do with one too long', async () => {
+    const { calls } = mockFetch(routes());
+    renderApp('/projects/p1');
+    const box = await screen.findByLabelText('Message the planner');
+    await screen.findByText('Hello');
+    const send = screen.getByRole('button', { name: 'Send' });
+
+    fireEvent.change(box, { target: { value: 'a'.repeat(4500) } });
+    expect(screen.getByText('Enter sends · Shift+Enter for a new line')).toBeInTheDocument();
+    expect(send).toBeEnabled();
+
+    fireEvent.change(box, { target: { value: 'a'.repeat(18500) } });
+    expect(screen.getByText('18,500 of 20,000 characters')).toBeInTheDocument();
+    expect(send).toBeEnabled();
+
+    fireEvent.change(box, { target: { value: 'a'.repeat(20001) } });
+    expect(
+      screen.getByText('Too long to send: 20,001 of 20,000 characters. Cut it down, or send it in two parts.'),
+    ).toHaveClass('is-error');
+    expect(send).toBeDisabled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
   });
 
   it('sends a 401 to sign in, keeping the page', async () => {

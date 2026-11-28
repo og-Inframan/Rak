@@ -241,8 +241,8 @@ services:
         per_visitor: "100000/1h"
         concurrency: 16
         # A conversation the planner lost is started again with the last
-        # messages before the customer's text (6000 + 4000 characters).
-        message_chars: 12000
+        # messages before the customer's text (6000 + 20000 characters).
+        message_chars: 28000
         messages: 200
     # One replica: a conversation lives in one pod, and the routing that
     # keeps a conversation's messages on its pod is the caller's sidecar's
@@ -289,7 +289,7 @@ services:
       limits:
         per_visitor: "100000/1h"
         concurrency: 16
-        message_chars: 12000
+        message_chars: 28000
         messages: 200
     # One replica, as the planner's.
     scaling: {type: "off", min_replicas: 1}
@@ -325,7 +325,7 @@ services:
       limits:
         per_visitor: "100000/1h"
         concurrency: 16
-        message_chars: 12000
+        message_chars: 28000
         messages: 200
     # One replica, as the planner's.
     scaling: {type: "off", min_replicas: 1}
