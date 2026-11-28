@@ -601,8 +601,10 @@ func (t *tx) NextSequence(_ context.Context, name string, start int64) (int64, e
 func (t *tx) TryLock(context.Context, int64) (bool, error) { return true, nil }
 
 // Holds says whether a row meets a filter, as the store reads it (store.go):
-// two-valued, as CEL would read it. A comparison with nil is false, eq nil
-// is "is null", ne is not eq, and not inverts.
+// a comparison of a nil field is false (ne too: nil is never "not v"), eq
+// nil is "is null" and ne nil "is not null", in holds for nil where its
+// values hold nil, and not inverts what it is given (two-valued: never
+// SQL's unknown).
 func Holds(f *filter.Filter, r store.Row) (bool, error) {
 	if f == nil {
 		return true, nil
@@ -649,7 +651,7 @@ func Holds(f *filter.Filter, r store.Row) (bool, error) {
 	case filter.Eq:
 		return equal(r[f.Field], f.Value), nil
 	case filter.Ne:
-		return !equal(r[f.Field], f.Value), nil
+		return r[f.Field] != nil && !equal(r[f.Field], f.Value), nil
 	case filter.Lt, filter.Le, filter.Gt, filter.Ge:
 		if r[f.Field] == nil || f.Value == nil {
 			return false, nil
