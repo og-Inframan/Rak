@@ -31,6 +31,7 @@ describe('the pricing band on the home page', () => {
     expect(free.getByText('8 credits a month')).toBeInTheDocument();
     expect(lines(free)).toEqual([
       'A first working version, made with lighter AI',
+      'Every step of your plan built, as far as your credits go',
       'One app',
       'Sleeps when nobody visits, and wakes on the next visit',
       'Google sign-in for your customers',
@@ -50,12 +51,9 @@ describe('the pricing band on the home page', () => {
     const pro = card(plans, 'Pro');
     expect(pro.getByText((_, el) => el?.className === 'plan-price' && el.textContent === '₹1,760 + GST a month')).toBeInTheDocument();
     expect(pro.getByText('100 credits a month')).toBeInTheDocument();
-    expect(lines(pro)).toEqual([
-      'The best AI, to plan and build it',
-      'Three designs to pick from',
-      'An app built step by step, in up to six steps',
-      'Up to three apps',
-    ]);
+    expect(lines(pro)).toEqual(['The best AI, to plan and build it', 'Three designs to pick from', 'Up to three apps']);
+    // No plan builds more steps than another: credits alone limit what is built.
+    expect(plans.queryByText(/step by step|one step/i)).not.toBeInTheDocument();
 
     const done = card(plans, 'Done for you');
     expect(done.getByText((_, el) => el?.className === 'plan-price' && el.textContent === '₹4,999 + GST, once')).toBeInTheDocument();
@@ -103,11 +101,14 @@ describe('the pricing page', () => {
     const faq = within(screen.getByRole('region', { name: 'Questions' }));
     expect(faq.getAllByText(/\?$/).map((q) => q.textContent)).toEqual([
       'What is a credit?',
+      'How much of my app gets built?',
       'Do unused credits carry over?',
       'What does it mean that a Free app sleeps?',
       'What are test phone numbers?',
       'Will other people see my app?',
     ]);
+    await user.click(faq.getByText('How much of my app gets built?'));
+    expect(faq.getByText(/All of it, on every plan\. .* as far as your credits go\. A step that needs more credits than are left waits/)).toBeVisible();
     await user.click(faq.getByText('Will other people see my app?'));
     expect(faq.getByText(/Every live Free app appears in RAK’s gallery/)).toBeVisible();
     await user.click(faq.getByText('Do unused credits carry over?'));

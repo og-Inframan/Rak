@@ -6644,6 +6644,284 @@ span.project-card-live {
   font-size: 15px;
 }
 
+/* --- A change plan: its steps, what it costs, and the plans built since ------ */
+
+.change-card.is-failed {
+  border-color: var(--err-line);
+}
+
+.change-amends .note-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--info);
+}
+
+.change-amends strong {
+  font-weight: 700;
+}
+
+.change-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.change-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.change-estimate .plan-credits {
+  margin-top: 0;
+}
+
+.change-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* A plan's steps on the build's wire: lit once live, a ring while built. */
+.plan-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.plan-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: 13px;
+  padding-bottom: 10px;
+}
+
+.plan-step:last-child {
+  padding-bottom: 0;
+}
+
+.plan-step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 11.5px;
+  top: 34px;
+  bottom: 0;
+  width: 1px;
+  background: var(--wire);
+}
+
+.plan-step.is-live:not(:last-child)::before {
+  background: var(--accent);
+}
+
+.plan-step-dot {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-step.is-live .plan-step-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.plan-step.is-building .plan-step-dot {
+  border: 2px solid var(--accent);
+  color: var(--accent-ink);
+  animation: ring 1.8s ease-out infinite;
+}
+
+.plan-step.is-building .plan-step-dot .spinner {
+  display: none;
+}
+
+.plan-step.is-waiting_credits .plan-step-dot {
+  border-style: dashed;
+  color: var(--text-3);
+}
+
+.plan-step.is-failed .plan-step-dot {
+  border-color: var(--err);
+  background: var(--err);
+  color: var(--bg);
+}
+
+.plan-step-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The step's title is the button that opens what it does: a 44px target. */
+.plan-step-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-step-toggle .icon {
+  flex: none;
+  color: var(--accent-ink);
+  transition: transform var(--t-2) var(--ease);
+}
+
+.plan-step-toggle:hover .plan-step-title {
+  color: var(--accent-soft-text);
+}
+
+.plan-step-title {
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+/* A title with nothing to open sits where the button's would. */
+.plan-step-text > .plan-step-title {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.plan-step.is-pending.shows-state .plan-step-title {
+  color: var(--text-2);
+}
+
+.plan-step-meta {
+  margin-top: -8px;
+  padding-bottom: 2px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.plan-step-state {
+  font-weight: 650;
+}
+
+.plan-step.is-live .plan-step-state {
+  color: var(--accent-ink);
+}
+
+.plan-step.is-building .plan-step-state {
+  color: var(--accent-soft-text);
+}
+
+.plan-step.is-waiting_credits .plan-step-state {
+  color: var(--text-2);
+}
+
+.plan-step.is-failed .plan-step-state,
+.plan-step-error {
+  color: var(--err);
+}
+
+.plan-step-error {
+  margin-top: 4px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.plan-step-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-ink);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.plan-step-desc {
+  padding: 2px 0 8px;
+  color: var(--text-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.plan-step-desc p + p {
+  margin-top: 6px;
+}
+
+/* The plans built since the app went live, newest first, each a line that opens. */
+.change-plans {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.change-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+
+.change-plan:first-child {
+  padding-top: 4px;
+  border-top: 0;
+}
+
+.change-plan:last-child {
+  padding-bottom: 0;
+}
+
+.change-plan-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.change-plan-title {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-family: var(--font);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.change-plan-meta,
+.change-plan-amends {
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.change-plan-toggle {
+  font-size: 14px;
+}
+
+.change-plan .plan-steps {
+  padding-top: 2px;
+}
+
 .spec-steps-wrap {
   display: flex;
   flex-direction: column;
@@ -7324,6 +7602,20 @@ span.project-card-live {
 
 .live-step.is-failed .live-step-state {
   color: var(--err);
+}
+
+/* A step waiting for credits: its bulb off, said plainly. */
+.live-step.is-waiting .live-step-dot {
+  border-style: dashed;
+}
+
+.live-step.is-waiting .live-step-state {
+  color: var(--text-2);
+  font-weight: 650;
+}
+
+.spec-steps-note {
+  margin-top: -2px;
 }
 
 /* --- Plans and credits ------------------------------------------------------- */

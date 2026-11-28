@@ -65,10 +65,10 @@ export function planFeatures(plan) {
       ? { key: 'ai-full', text: 'The best AI, to plan and build it' }
       : { key: 'ai-lite', text: 'A first working version, made with lighter AI' },
   );
+  // Every plan builds the whole plan, and every change, step by step: only the credits limit it.
+  out.push({ key: 'every-step', text: 'Every step of your plan built, as far as your credits go' });
   const designs = Number(plan.designs) || 1;
   if (designs > 1) out.push({ key: `designs-${designs}`, text: `${capital(numberWord(designs))} designs to pick from` });
-  const steps = Number(plan.max_steps) || 1;
-  if (steps > 1) out.push({ key: `steps-${steps}`, text: `An app built step by step, in up to ${numberWord(steps)} steps` });
   const apps = Number(plan.max_projects) || 1;
   out.push({ key: `apps-${apps}`, text: apps === 1 ? 'One app' : `Up to ${numberWord(apps)} apps` });
   out.push(
@@ -105,6 +105,26 @@ export function dayWords(value, now = new Date()) {
   const year = (x) => new Intl.DateTimeFormat('en-IN', { year: 'numeric', timeZone: 'Asia/Kolkata' }).format(x);
   if (year(d) !== year(now)) opts.year = 'numeric';
   return new Intl.DateTimeFormat('en-IN', opts).format(d);
+}
+
+/**
+ * When the account's next credits come, for a sentence: "your next 8 credits
+ * on 20 December". The plan the account is on as the next month starts gives
+ * them, so a paid plan that ends before then gives Free's. "" where the
+ * month's end isn't known.
+ */
+export function nextCreditsPhrase(account, plans = []) {
+  const period = account?.period;
+  if (!period?.ends_at) return '';
+  const when = dayWords(period.ends_at);
+  if (!when) return '';
+  const ends = account.plan_until ? new Date(account.plan_until).getTime() : null;
+  const startsNext = new Date(period.ends_at).getTime();
+  let n = Number(account.plan?.monthly_credits) || 0;
+  if (account.plan?.id !== 'free' && ends != null && ends <= startsNext) {
+    n = Number(plans.find((p) => p.id === 'free')?.monthly_credits) || 0;
+  }
+  return n ? `your next ${n} credits on ${when}` : `new credits on ${when}`;
 }
 
 /** A number of credits as one decimal, rounded down, as RAK shows a balance: "6.4". */
@@ -166,13 +186,22 @@ export function projectLimit(account) {
 
 /**
  * What a plan gives that a plan below it doesn't, one line each, from the two
- * plans' numbers alone: what "What Go Pro builds next" says Pro (or Go Live)
- * makes better than Free. Empty while either isn't known.
+ * plans' numbers alone: what "What Pro adds" says Pro (or Go Live) makes
+ * better than Free. No plan builds more steps than another: every plan builds
+ * every step, as far as its credits go. Empty while either isn't known.
  * @returns {Array<{ key: string, text: string }>}
  */
 export function planGains(from, to) {
   if (!from || !to) return [];
   const out = [];
+  const credits = Number(to.monthly_credits) || 0;
+  const had = Number(from.monthly_credits) || 0;
+  if (credits > had) {
+    out.push({
+      key: 'credits',
+      text: `${credits} credits a month${had ? `, where ${from.name || 'yours'} gives ${had}` : ''}: more of your app built, and more changes`,
+    });
+  }
   if (to.agents === 'full' && from.agents !== 'full') {
     out.push({ key: 'builders', text: 'The best builders, for a fuller, more finished app' });
   }
@@ -180,15 +209,15 @@ export function planGains(from, to) {
   if (designs > (Number(from.designs) || 1)) {
     out.push({ key: 'designs', text: `${capital(numberWord(designs))} designs to choose from` });
   }
-  const steps = Number(to.max_steps) || 1;
-  if (steps > (Number(from.max_steps) || 1)) {
-    out.push({ key: 'steps', text: `Every step of your plan built, up to ${numberWord(steps)}, each live as it’s made` });
-  }
   if (to.hosting === 'always_on' && from.hosting !== 'always_on') {
     out.push({ key: 'always-on', text: 'Always on: your app opens at once, and never sleeps' });
   }
   if (to.phone_codes && !from.phone_codes) {
     out.push({ key: 'sms', text: 'Real phone sign-in codes by SMS' });
+  }
+  const apps = Number(to.max_projects) || 1;
+  if (apps > (Number(from.max_projects) || 1)) {
+    out.push({ key: 'apps', text: `Up to ${numberWord(apps)} apps` });
   }
   return out;
 }

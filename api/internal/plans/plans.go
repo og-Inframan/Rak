@@ -26,8 +26,8 @@ const (
 	// GoLive is Free's agents with the app always on, real phone codes and
 	// 30 credits a month.
 	GoLive ID = "go_live"
-	// Pro is the best agents, three designs, an app built in up to six
-	// steps, always on, 100 credits a month and up to three projects.
+	// Pro is the best agents, three designs, always on, 100 credits a month
+	// and up to three projects.
 	Pro ID = "pro"
 )
 
@@ -71,9 +71,9 @@ type Plan struct {
 	// Designs is how many designs the planner may make for one palette
 	// choice.
 	Designs int `json:"designs"`
-	// MaxSteps is how many of a spec's steps are built: a spec plans the
-	// whole app on every plan, up to six steps, and the steps past MaxSteps
-	// wait for a plan that builds them (docs/plans/live-build.md).
+	// MaxSteps is how many steps a spec may plan the app in: six on every
+	// plan, each built in turn as far as the account's credits pay
+	// (docs/plans/change-plans.md). No plan limits how many are built.
 	MaxSteps int `json:"max_steps"`
 	// PhoneCodes is whether RAK Kit sends real sign-in codes by SMS for the
 	// plan's apps. Without it, phone sign-in works for the owner's test
@@ -91,12 +91,12 @@ var plans = map[ID]Plan{
 	Free: {
 		ID: Free, Name: "Free", MonthlyCredits: 8, MaxProjects: 1,
 		Agents: AgentsLite, Hosting: HostingScaleToZero,
-		Designs: 1, MaxSteps: 1, PhoneCodes: false, TestNumbers: 10, Gallery: true,
+		Designs: 1, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
 	},
 	GoLive: {
 		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxProjects: 1,
 		Agents: AgentsLite, Hosting: HostingAlwaysOn,
-		Designs: 1, MaxSteps: 1, PhoneCodes: true, TestNumbers: 10,
+		Designs: 1, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10,
 	},
 	Pro: {
 		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxProjects: 3,
@@ -302,6 +302,18 @@ func (p Plan) MinToBuild() int64 {
 		return MinToBuildFull
 	}
 	return MinToBuildLite
+}
+
+// StepCredits is about what one step's build costs on agents, in whole
+// credits, low to high: one run of the builder, and now and then its fix.
+// A light run usually costs about twice MinToBuildLite, and a full one about
+// two and a half times MinToBuildFull. It is an estimate the customer reads
+// as "about": what is charged is what each run really cost.
+func StepCredits(a Agents) (low, high int64) {
+	if a == AgentsFull {
+		return 10, 30
+	}
+	return 2, 6
 }
 
 // Rupees is paise as the pricing page writes them: "₹499", "₹1,760".

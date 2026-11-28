@@ -1,9 +1,11 @@
 package orchestrator
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/plans"
@@ -140,7 +142,7 @@ func TestTheServerIsDeclaredOnceWhateverIsTriedAgain(t *testing.T) {
 			break
 		}
 	}
-	if got := e.kinds(); got != "initial:1:succeeded" {
+	if got := e.kinds(); got != "initial:1:succeeded step:2:succeeded" {
 		t.Fatalf("the builds ran as %s", got)
 	}
 	if n := e.serverCommits(); n != 1 {
@@ -154,13 +156,13 @@ func TestTheServerIsDeclaredOnceWhateverIsTriedAgain(t *testing.T) {
 
 // On Free, a plan's step 1 that must save is given a server connected to
 // the Postgres every Free app shares: a database of its own there, and no
-// appstore entry. Free builds step 1, and says what waits.
+// appstore entry. Its credits spent, step 2 waits for more.
 func TestAFreeAppThatMustSaveUsesTheSharedDatabase(t *testing.T) {
 	e := stepsEnv(t, mustSave, false, true)
 	e.onPlan(plans.Free, 8*plans.MilliPerCredit)
 	e.freeDB = "rak-free-apps"
 	e.runAll(e.engine("w1"))
-	if got := e.kinds(); got != "initial:1:succeeded" {
+	if got := e.kinds(); got != "initial:1:succeeded step:2:queued" {
 		t.Fatalf("the builds ran as %s", got)
 	}
 	has, yaml := e.checkout(0)
@@ -181,7 +183,7 @@ func TestAFreeAppWithNoSharedDatabaseIsItsPagesAlone(t *testing.T) {
 	e := stepsEnv(t, mustSave, false, true)
 	e.onPlan(plans.Free, 8*plans.MilliPerCredit)
 	e.runAll(e.engine("w1"))
-	if got := e.kinds(); got != "initial:1:succeeded" {
+	if got := e.kinds(); got != "initial:1:succeeded step:2:queued" {
 		t.Fatalf("the builds ran as %s", got)
 	}
 	if has, yaml := e.checkout(0); has || strings.Contains(yaml, "DATABASE_URL: postgres") {
@@ -214,25 +216,75 @@ func TestAFreeAppOfPagesIsItsPagesAlone(t *testing.T) {
 	}
 }
 
-// A Free project builds step 1 of the whole plan and stops there: no step 2
-// is queued, and its notice says the rest waits for Pro, promising nothing.
-func TestAFreeProjectBuildsStepOneAndStops(t *testing.T) {
+// A Free project builds every step of its plan, as Pro does, as far as its
+// credits pay: a step that cannot start for them waits, says so plainly,
+// and goes on once they come.
+func TestAFreeProjectBuildsEveryStepAsFarAsItsCreditsPay(t *testing.T) {
 	steps := append(append([]store.Step{}, pagesThenServer...), store.Step{Title: "Gallery", Description: "Photos of the cakes Ana made.", Backend: true})
-	e := stepsEnv(t, steps, false, true)
-	e.onPlan(plans.Free, 8*plans.MilliPerCredit)
+	for _, plan := range []plans.ID{plans.Free, plans.GoLive} {
+		t.Run(string(plan), func(t *testing.T) {
+			e := stepsEnv(t, steps, false, true)
+			e.onPlan(plan, 8*plans.MilliPerCredit)
+			e.runAll(e.engine("w1"))
+			if got := e.kinds(); got != "initial:1:succeeded step:2:queued" {
+				t.Fatalf("the builds ran as %s", got)
+			}
+			step2 := e.builds()[1]
+			if !strings.HasPrefix(step2.Error, store.OutOfCreditsPrefix) || step2.RunID != "" || step2.NotBefore == nil {
+				t.Fatalf("step 2 is %+v", step2)
+			}
+			p := e.project1()
+			if p.Status != store.ProjectLive || !strings.HasPrefix(p.Error, "Waiting for credits: ") {
+				t.Fatalf("the project is %+v", p)
+			}
+			ns := e.noticeTexts()
+			if len(ns) != 2 || ns[0] != "Step 1 of 4, Browse cakes, is live: https://web-bakery.prod-1234abcd.inframan.live. Now building step 2 of 4: Order a cake." ||
+				!strings.HasPrefix(ns[1], "Step 2 of 4, Order a cake, waits for credits, so RAK has not started building it. The builder needs 2 credits to start") ||
+				!strings.Contains(ns[1], "It starts by itself once you have them. Your app stays live with the steps before it: https://web-bakery") {
+				t.Fatalf("the notices:\n%s", strings.Join(ns, "\n"))
+			}
+			// Looked at again while short, it waits on, told once.
+			e.clock.Add(10 * time.Minute)
+			e.runAll(e.engine("w1"))
+			if got := e.kinds(); got != "initial:1:succeeded step:2:queued" || len(e.noticeTexts()) != 2 {
+				t.Fatalf("the builds ran as %s, the notices %q", got, e.noticeTexts())
+			}
+			// Credits come: the step goes on, and the steps after it.
+			e.giveCredits(500)
+			e.clock.Add(10 * time.Minute)
+			e.runAll(e.engine("w1"))
+			if got := e.kinds(); got != "initial:1:succeeded step:2:succeeded step:3:succeeded step:4:succeeded" {
+				t.Fatalf("with credits the builds ran as %s", got)
+			}
+			if p := e.project1(); p.Status != store.ProjectLive || p.Error != "" {
+				t.Fatalf("the project is %+v", p)
+			}
+			if !hasLine(e.messages(step2.ID), "The credits came: the builder starts.") {
+				t.Fatalf("step 2's events:\n%s", strings.Join(e.messages(step2.ID), "\n"))
+			}
+		})
+	}
+}
+
+// A spec accepted before change plans keeps building what its owner's plan
+// built then (Spec.BuiltStepsCap): its waiting steps do not start by
+// themselves, not even as a change build ends.
+func TestASpecFromBeforeBuildsOnlyWhatItDid(t *testing.T) {
+	e := stepsEnv(t, bakerySteps, false, true)
+	e.st.SetSpecBuiltStepsCap(e.spec.ID, 1)
 	e.runAll(e.engine("w1"))
 	if got := e.kinds(); got != "initial:1:succeeded" {
 		t.Fatalf("the builds ran as %s", got)
 	}
-	if p := e.project1(); p.Status != store.ProjectLive {
-		t.Fatalf("the project is %+v", p)
+	e.wantNotices("Step 1 of 3, Browse cakes, is live: https://web-bakery.prod-1234abcd.inframan.live. Steps 2 to 3 are not built yet: ask the planner when you want them.")
+	ctx := context.Background()
+	ch, _ := e.st.ProposeChange(ctx, e.project.ID, "Show prices in rupees.")
+	if _, _, err := e.st.QueueChangeBuild(ctx, ch.ID); err != nil {
+		t.Fatal(err)
 	}
-	e.wantNotices("Step 1 of 4, Browse cakes, is live: https://web-bakery.prod-1234abcd.inframan.live. Your Free plan builds step 1: steps 2 to 4 wait for Pro.")
-	// On Pro the same plan builds every step.
-	pro := stepsEnv(t, steps, false, true)
-	pro.runAll(pro.engine("w1"))
-	if got := pro.kinds(); got != "initial:1:succeeded step:2:succeeded step:3:succeeded step:4:succeeded" {
-		t.Fatalf("on Pro the builds ran as %s", got)
+	e.runAll(e.engine("w1"))
+	if got := e.kinds(); got != "initial:1:succeeded change:0:succeeded" {
+		t.Fatalf("after the change the builds ran as %s", got)
 	}
 }
 

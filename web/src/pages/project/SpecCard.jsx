@@ -1,5 +1,4 @@
 import { forwardRef, useId, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { usePlan } from '../../account/AccountContext.jsx';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
@@ -70,9 +69,8 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
   const steps = specSteps(spec);
   const plan = usePlan();
   const next = nextStep(spec, build, seen, plan);
-  // A plan of one step names it; where the customer's plan builds one step, it says so there.
+  // A plan of one step names it.
   const only = !steps.length && Array.isArray(spec.steps) && spec.steps.length === 1 ? spec.steps[0] : null;
-  const oneStepPlan = plan && Number(plan.max_steps) === 1;
   const building = isActiveBuild(build) && !isBackgroundBuild(build) ? stepOfBuild(build) : 0;
 
   return (
@@ -112,29 +110,22 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
               </li>
             ))}
           </ol>
+          <p className="muted small spec-steps-note">Every step is built and put live in turn, as far as your credits go.</p>
         </div>
       ) : null}
 
-      {!steps.length && (only || oneStepPlan) ? (
+      {!steps.length && only ? (
         <div className="spec-steps-wrap spec-one-step">
           <h3 className="spec-steps-title">Built in one step</h3>
-          {only ? (
-            <div className="spec-step is-only">
-              <span className="spec-step-n" aria-hidden="true">
-                1
-              </span>
-              <div className="spec-step-text">
-                <span className="spec-step-title">{only.title}</span>
-                {only.description ? <span className="spec-step-desc">{only.description}</span> : null}
-              </div>
+          <div className="spec-step is-only">
+            <span className="spec-step-n" aria-hidden="true">
+              1
+            </span>
+            <div className="spec-step-text">
+              <span className="spec-step-title">{only.title}</span>
+              {only.description ? <span className="spec-step-desc">{only.description}</span> : null}
             </div>
-          ) : null}
-          {oneStepPlan ? (
-            <p className="locked-note">
-              {plan.name} builds the smallest app that solves your problem, in one step.{' '}
-              <Link to="/pricing">Go Pro to have it built step by step.</Link>
-            </p>
-          ) : null}
+          </div>
         </div>
       ) : null}
 

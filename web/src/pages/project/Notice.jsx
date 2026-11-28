@@ -11,6 +11,33 @@ const TONES = {
   failed: { tone: 'err', icon: 'alert', label: 'Didn’t go live' },
 };
 
+/**
+ * A change plan's step, as a notice of it says (docs/plans/change-plans.md):
+ * the step of the plan and how many it has. A change of one step, and a
+ * notice from before plans, name none.
+ */
+export function noticeChangeStep(data = {}) {
+  const step = Number(data.change_step ?? (data.build_kind === 'change' ? data.step : 0)) || 0;
+  const steps = Number(data.change_steps ?? (data.build_kind === 'change' ? data.steps : 0)) || 0;
+  return { step, steps };
+}
+
+/**
+ * How a notice reads: a change plan's step live reads as a step of the first
+ * build does, the plan's end as its end; a change of one step as before.
+ */
+export function noticeLook(data = {}) {
+  const event = data.event;
+  if (event === 'change_live' || event === 'change_step_live' || event === 'change_done' || event === 'plan_live') {
+    const { step, steps } = noticeChangeStep(data);
+    if (steps > 1 && step > 0 && step < steps && event !== 'change_done' && event !== 'plan_live') {
+      return { tone: 'ok', icon: 'check', label: `Step ${step} of ${steps} live` };
+    }
+    if (steps > 1 || event === 'change_done' || event === 'plan_live') return { tone: 'ok', icon: 'rocket', label: 'Change live' };
+  }
+  return TONES[event] ?? { tone: 'info', icon: 'spark', label: 'Update' };
+}
+
 /** The sentence, its address as a link where it says it. */
 function Sentence({ text, url }) {
   const href = safeHref(url);
@@ -34,7 +61,7 @@ function Sentence({ text, url }) {
  */
 export default function Notice({ item }) {
   const data = item.data ?? {};
-  const look = TONES[data.event] ?? { tone: 'info', icon: 'spark', label: 'Update' };
+  const look = noticeLook(data);
   const text = item.text || data.sentence || '';
   const href = safeHref(data.url);
   const at = clock(item.at);

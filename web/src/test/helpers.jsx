@@ -235,7 +235,8 @@ export const FREE = {
   agents: 'lite',
   hosting: 'scale_to_zero',
   designs: 1,
-  max_steps: 1,
+  // Every plan builds every step, as far as its credits go: the api says 6 on each.
+  max_steps: 6,
   phone_codes: false,
   test_numbers: 10,
   gallery: true,

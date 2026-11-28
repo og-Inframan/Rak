@@ -225,6 +225,10 @@ func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answe
 		if change == nil {
 			return Answer{Task: KindChange, WhatToDo: "Make the change the run's input asks for. " + NoneLine}
 		}
+		if b.Kind == store.BuildChange {
+			// A step of its plan (the change itself, for one of one step).
+			return ChangeStep(*change, store.StepOfChange(b))
+		}
 		return Change(*change)
 	case store.TaskFix:
 		desc := ""

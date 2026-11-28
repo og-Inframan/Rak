@@ -73,9 +73,21 @@ type nowStepView struct {
 	Live  bool   `json:"live"`
 }
 
+// nowChangeView is a change made, being made or proposed: its words, and,
+// for a plan of steps, each step's title and state (pending, building,
+// waiting_credits, live or failed).
 type nowChangeView struct {
+	Title       string `json:"title,omitempty"`
 	Description string `json:"description"`
 	Status      string `json:"status"`
+	// Amends says a change proposed is an amendment of a plan's steps left.
+	Amends bool                `json:"amends,omitempty"`
+	Steps  []nowChangeStepView `json:"steps,omitempty"`
+}
+
+type nowChangeStepView struct {
+	Title string `json:"title,omitempty"`
+	State string `json:"state"`
 }
 
 type nowCodeView struct {
@@ -218,7 +230,9 @@ func (s *server) changesOf(ctx context.Context, projectID string) ([]nowChangeVi
 	seen := map[string]bool{}
 	var changes []store.ChangeRequest
 	add := func(c store.ChangeRequest) {
-		if !seen[c.ID] && c.Status != store.ChangeSuperseded {
+		// An amendment accepted is its plan's steps now: the plan says it.
+		done := c.Amends != "" && c.Status == store.ChangeDone
+		if !seen[c.ID] && c.Status != store.ChangeSuperseded && !done {
 			seen[c.ID] = true
 			changes = append(changes, c)
 		}
@@ -254,7 +268,18 @@ func (s *server) changesOf(ctx context.Context, projectID string) ([]nowChangeVi
 	}
 	out := make([]nowChangeView, 0, len(changes))
 	for _, c := range changes {
-		out = append(out, nowChangeView{Description: clipText(c.Description, maxNowChange), Status: string(c.Status)})
+		v := nowChangeView{Title: c.Title, Description: clipText(c.Description, maxNowChange), Status: string(c.Status),
+			Amends: c.Amends != ""}
+		if !c.Unplanned() {
+			for i, st := range c.Steps {
+				state := string(store.StepPending)
+				if i < len(c.Progress) {
+					state = string(c.Progress[i].State)
+				}
+				v.Steps = append(v.Steps, nowChangeStepView{Title: st.Title, State: state})
+			}
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -274,9 +299,12 @@ func referenceNote(status store.ProjectStatus, plan plans.Plan, repo string) str
 			"made since, and the routes and code map of its code). In a short numbered list in your words, say which " +
 			"journeys the attached app has that this one does not, each in a line for this business, the most useful " +
 			"first, and which you would add; leave out what this app has already. " + cant + " Then propose them with " +
-			"rak_propose_change, in the same turn: one change, each journey written for the builder (its pages, what " +
-			"each shows and does, what is kept, how the admin page changes). The change card is the customer's " +
-			"confirmation. If they don't fit in one change, propose the most useful and say the rest come next. " + own
+			"rak_propose_change, in the same turn: one plan of up to six steps, the most useful first, each journey a " +
+			"step released on its own and written for the builder (its pages, what each shows and does, what is kept, " +
+			"how the admin page changes). The change card is the customer's confirmation, and RAK builds the steps one " +
+			"after another once they accept it. Past six steps, propose the first six and say the rest come as the next " +
+			"plan once this one is done. While a plan is being made (project_now's changes), wait for it, or amend its " +
+			"steps left. " + own
 	case store.ProjectBuilding:
 		return "The app's first version is being built now, so no change can be proposed yet. Compare " + repo +
 			"'s journeys with this app's plan (project_now), and say in a short numbered list which you would add; tell " +
@@ -290,7 +318,8 @@ func referenceNote(status store.ProjectStatus, plan plans.Plan, repo string) str
 	}
 	rounds := "Ask what you still need with rak_ask_questions (the business, its name and town, who comes, what to " +
 		"leave out), in as few rounds as you can, then propose the plan with rak_propose_spec as always"
-	if plan.MaxSteps == 1 {
+	if plan.Agents == plans.AgentsLite {
+		// The light planner asks one round of questions.
 		rounds = "Ask what you still need in your one round of rak_ask_questions (the business, its name and town, " +
 			"who comes), then propose the plan with rak_propose_spec: step 1 the one journey that matters most to them, " +
 			"the others later steps"
