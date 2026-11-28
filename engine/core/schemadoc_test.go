@@ -120,3 +120,45 @@ func TestHumanize(t *testing.T) {
 		}
 	}
 }
+
+// The staff are the roles from staff and those that manage data that is
+// not their own: a role whose writes are all of its own rows is not.
+func TestStaffRoles(t *testing.T) {
+	app := readsApp(t)
+	got := staffRoles(app)
+	if !got["owner"] || !got["shopkeeper"] || got["customer"] || got["anyone"] {
+		t.Errorf("Sidhpura's staff: %v; want the owner (from staff) and the shopkeeper (shops, products)", got)
+	}
+	for who, c := range map[string]struct {
+		me   Me
+		want bool
+	}{
+		"the owner":       {asOwner, true},
+		"a shopkeeper":    {asKeeper, true},
+		"a customer":      {asCustomer, false},
+		"no one":          {asAnyone, false},
+		"the PIN's staff": {Me{Roles: []string{"owner", "anyone"}}, true},
+	} {
+		if StaffOf(app, c.me) != c.want {
+			t.Errorf("StaffOf(%s) = %v", who, !c.want)
+		}
+	}
+}
+
+// A report list's key is the item field that names its row.
+func TestReportListKey(t *testing.T) {
+	app := readsApp(t)
+	keys := map[string]string{}
+	for _, l := range app.Reports[0].Lists {
+		keys[l.Name] = listKey(app, l)
+	}
+	if keys["low_stock"] != "id" || keys["shops"] != "shop_id" {
+		t.Errorf("keys %v; want low_stock's id and shops' shop_id", keys)
+	}
+	if k := listKey(app, &spec.ReportList{From: "categories", Fields: []*spec.Projection{{Name: "cat", Expr: "slug"}, {Name: "name", Expr: "name"}}}); k != "cat" {
+		t.Errorf("a list of categories names each by its slug: %q", k)
+	}
+	if k := listKey(app, &spec.ReportList{From: "products", Fields: []*spec.Projection{{Name: "name", Expr: "name"}}}); k != "" {
+		t.Errorf("a list that projects no id has no key: %q", k)
+	}
+}

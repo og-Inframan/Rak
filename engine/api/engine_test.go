@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -109,11 +110,11 @@ func TestSidhpuraOverTheEngine(t *testing.T) {
 
 	// Who is who.
 	me := do(t, app, "GET", "/api/me", nil, TestUserHeader, owner).json(t)
-	if roles := me["roles"].([]any); len(roles) == 0 || roles[0] != "owner" {
+	if roles := me["roles"].([]any); len(roles) == 0 || roles[0] != "owner" || me["staff"] != true {
 		t.Fatalf("the owner's roles %v", me)
 	}
 	me = do(t, app, "GET", "/api/me", nil, TestUserHeader, asha).json(t)
-	if roles := me["roles"].([]any); roles[0] != "customer" || me["profile"] == "" {
+	if roles := me["roles"].([]any); roles[0] != "customer" || me["profile"] == "" || me["staff"] != false {
 		t.Fatalf("a customer's me %v", me)
 	}
 
@@ -122,7 +123,7 @@ func TestSidhpuraOverTheEngine(t *testing.T) {
 		TestUserHeader, owner)
 	want(t, a, 201)
 	me = do(t, app, "GET", "/api/me", nil, TestUserHeader, keeper).json(t)
-	if roles := me["roles"].([]any); roles[0] != "shopkeeper" || me["scope"].(map[string]any)["shop"] == nil {
+	if roles := me["roles"].([]any); roles[0] != "shopkeeper" || me["scope"].(map[string]any)["shop"] == nil || me["staff"] != true {
 		t.Fatalf("the shopkeeper's me %v", me)
 	}
 	// A customer may not, in the app.yaml's words.
@@ -161,6 +162,20 @@ func TestSidhpuraOverTheEngine(t *testing.T) {
 	want(t, a, 200)
 	if got := a.json(t); got["status"] != "confirmed" {
 		t.Fatalf("confirmed: %v", got)
+	}
+	// Each row says what the person may do to it now: a confirmed pickup
+	// order is packed or cancelled by its shop, and its customer may do
+	// nothing more; anyone's rows say nothing.
+	can, _ := json.Marshal(do(t, app, "GET", "/api/c/orders/AD-1001", nil, TestUserHeader, keeper).json(t)["_can"])
+	if string(can) != `{"actions":["bill_sent"],"delete":false,"transitions":["status.pack","status.cancel"],"update":false}` {
+		t.Fatalf("the shop's _can of a confirmed order: %s", can)
+	}
+	can, _ = json.Marshal(do(t, app, "GET", "/api/c/orders/AD-1001", nil, TestUserHeader, asha).json(t)["_can"])
+	if string(can) != `{"actions":[],"delete":false,"transitions":[],"update":false}` {
+		t.Fatalf("the customer's _can of their confirmed cash order: %s", can)
+	}
+	if _, ok := do(t, app, "GET", "/api/c/products/"+thumsUp, nil).json(t)["_can"]; ok {
+		t.Fatal("anyone's product carries a _can")
 	}
 	// Her order is hers by its code; a stranger's is not there.
 	want(t, do(t, app, "GET", "/api/c/orders/AD-1001", nil, TestUserHeader, asha), 200)

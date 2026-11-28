@@ -15,6 +15,21 @@ type SchemaDoc struct {
 	Exports     []ExportDoc       `json:"exports"`
 	Uploads     bool              `json:"uploads"`         // may upload photos
 	Brand       map[string]string `json:"brand,omitempty"` // colour and font tokens from the app's DESIGN (later)
+
+	// Auth is how a person signs in to the app (added, additive).
+	Auth AuthDoc `json:"auth"`
+}
+
+// AuthDoc is how a person signs in (added, additive).
+type AuthDoc struct {
+	// SignIn is the ways the app's auth.sign_in turns on, in its order:
+	// phone_otp, google (both where the app names none, as RAK Kit serves
+	// both).
+	SignIn []string `json:"sign_in"`
+	// PIN says the app has an admin PIN set (the variable auth.admin_pin
+	// names holds one): the admin may be opened with it. Never the PIN.
+	// The api fills it (core does not hold the PIN).
+	PIN bool `json:"pin"`
 }
 
 // MeDoc is the person asking.
@@ -24,6 +39,10 @@ type MeDoc struct {
 	Roles    []string          `json:"roles"`
 	Scope    map[string]string `json:"scope"`
 	Profile  string            `json:"profile,omitempty"`
+
+	// Staff says the person keeps the app (added, additive): one of their
+	// roles is a staff role (StaffOf).
+	Staff bool `json:"staff"`
 }
 
 // CollectionDoc is a collection as the person may use it.
@@ -56,6 +75,25 @@ type CollectionDoc struct {
 	Via string `json:"via,omitempty"`
 	// CheckoutInput is what a checkout is sent, where Checkout is true.
 	CheckoutInput *CheckoutDoc `json:"checkout_input,omitempty"`
+
+	// Own says the rows are the person's own (added, additive): the
+	// collection is owned (`owner`: each row the person's who made it), or
+	// it is the profile collection of one of their roles.
+	Own bool `json:"own"`
+	// ComputedTypes are the computed values, in Computed's order, each
+	// with the type it evaluates to (added, additive).
+	ComputedTypes []ValueDoc `json:"computed_types,omitempty"`
+}
+
+// ValueDoc is a named value of an answer and its type (added, additive):
+// money, int, count (how many), text, timestamp, bool or ref (with To,
+// the collection whose row it names); "" where it cannot be told. It is
+// what the expression evaluates to over the schema's field types
+// (expr.TypeOf).
+type ValueDoc struct {
+	Name string `json:"name"`
+	Type string `json:"type,omitempty"`
+	To   string `json:"to,omitempty"`
 }
 
 // CheckoutDoc is what a collection's checkout takes and answers (added by
@@ -109,6 +147,9 @@ type ActionDoc struct {
 	Name  string     `json:"name"`
 	Label string     `json:"label"`
 	Input []FieldDoc `json:"input,omitempty"`
+	// Sets are the row's fields the action sets, in its order (added,
+	// additive): adjust_stock sets stock_count.
+	Sets []string `json:"sets,omitempty"`
 }
 
 // FlowDoc is a flow and the transitions the person may take, by state:
@@ -142,6 +183,9 @@ type NamedDoc struct {
 type IncludeDoc struct {
 	Collection string   `json:"collection"`
 	Fields     []string `json:"fields"`
+	// Types are Fields, in their order, each with its type (added,
+	// additive).
+	Types []ValueDoc `json:"types,omitempty"`
 }
 
 // ReportDoc is a report: its values' and lists' names.
@@ -153,6 +197,26 @@ type ReportDoc struct {
 	// Added by the reads agent (additive).
 	Input      []string            `json:"input,omitempty"`       // the query values it reads (?shop=)
 	ListFields map[string][]string `json:"list_fields,omitempty"` // each list's item keys
+
+	// ValueTypes are Values, in their order, each with its type (added,
+	// additive).
+	ValueTypes []ValueDoc `json:"value_types,omitempty"`
+	// ListDocs are Lists, in their order: where each one's items come from
+	// and their fields' types (added, additive).
+	ListDocs []ReportListDoc `json:"list_docs,omitempty"`
+}
+
+// ReportListDoc is a report's list (added, additive).
+type ReportListDoc struct {
+	Name string `json:"name"`
+	// From is the collection each item is a row of.
+	From string `json:"from"`
+	// Key is the item's field that names its row of From (its id, or
+	// From's single-field key: GET /api/c/<from>/<value>); "" where the
+	// items carry none.
+	Key string `json:"key,omitempty"`
+	// Fields are the item's keys, in ListFields' order, each with its type.
+	Fields []ValueDoc `json:"fields"`
 }
 
 // ExportDoc is an export.

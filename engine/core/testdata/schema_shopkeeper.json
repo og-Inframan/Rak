@@ -13,7 +13,8 @@
     "scope": {
       "shop": "shop-tanya"
     },
-    "profile": "p-keeper"
+    "profile": "p-keeper",
+    "staff": true
   },
   "collections": [
     {
@@ -79,7 +80,8 @@
       },
       "order": [
         "position"
-      ]
+      ],
+      "own": false
     },
     {
       "name": "shops",
@@ -209,7 +211,14 @@
           "pickup_available",
           "delivery_available"
         ]
-      }
+      },
+      "own": false,
+      "computed_types": [
+        {
+          "name": "open_now",
+          "type": "bool"
+        }
+      ]
     },
     {
       "name": "products",
@@ -326,7 +335,17 @@
               "min": -100000,
               "max": 100000
             }
+          ],
+          "sets": [
+            "stock_count"
           ]
+        }
+      ],
+      "own": false,
+      "computed_types": [
+        {
+          "name": "pack",
+          "type": "text"
         }
       ]
     },
@@ -381,7 +400,8 @@
       "order": [
         "position",
         "id"
-      ]
+      ],
+      "own": false
     },
     {
       "name": "business",
@@ -431,7 +451,8 @@
         "create": false,
         "update": false,
         "delete": false
-      }
+      },
+      "own": false
     },
     {
       "name": "customers",
@@ -492,7 +513,8 @@
           "phone",
           "language"
         ]
-      }
+      },
+      "own": true
     },
     {
       "name": "addresses",
@@ -583,7 +605,8 @@
         "create": true,
         "update": true,
         "delete": true
-      }
+      },
+      "own": true
     },
     {
       "name": "wishlist",
@@ -626,7 +649,8 @@
         "create": true,
         "update": false,
         "delete": true
-      }
+      },
+      "own": true
     },
     {
       "name": "orders",
@@ -855,7 +879,10 @@
       "actions": [
         {
           "name": "bill_sent",
-          "label": "Bill sent"
+          "label": "Bill sent",
+          "sets": [
+            "whatsapp_bill_sent_at"
+          ]
         }
       ],
       "flows": [
@@ -1109,7 +1136,8 @@
             "max": 99
           }
         ]
-      }
+      },
+      "own": false
     },
     {
       "name": "order_items",
@@ -1168,7 +1196,8 @@
         "update": false,
         "delete": false
       },
-      "via": "order"
+      "via": "order",
+      "own": false
     },
     {
       "name": "order_events",
@@ -1210,7 +1239,8 @@
         "update": false,
         "delete": false
       },
-      "via": "order"
+      "via": "order",
+      "own": false
     }
   ],
   "views": [
@@ -1228,6 +1258,41 @@
             "short_hindi",
             "position",
             "created_at"
+          ],
+          "types": [
+            {
+              "name": "id",
+              "type": "ref",
+              "to": "categories"
+            },
+            {
+              "name": "slug",
+              "type": "text"
+            },
+            {
+              "name": "name",
+              "type": "text"
+            },
+            {
+              "name": "short",
+              "type": "text"
+            },
+            {
+              "name": "name_hindi",
+              "type": "text"
+            },
+            {
+              "name": "short_hindi",
+              "type": "text"
+            },
+            {
+              "name": "position",
+              "type": "int"
+            },
+            {
+              "name": "created_at",
+              "type": "timestamp"
+            }
           ]
         },
         {
@@ -1250,6 +1315,77 @@
             "delivery_available",
             "created_at",
             "open_now"
+          ],
+          "types": [
+            {
+              "name": "id",
+              "type": "ref",
+              "to": "shops"
+            },
+            {
+              "name": "slug",
+              "type": "text"
+            },
+            {
+              "name": "name",
+              "type": "text"
+            },
+            {
+              "name": "photo",
+              "type": "text"
+            },
+            {
+              "name": "description",
+              "type": "text"
+            },
+            {
+              "name": "address",
+              "type": "text"
+            },
+            {
+              "name": "area",
+              "type": "text"
+            },
+            {
+              "name": "phone",
+              "type": "text"
+            },
+            {
+              "name": "whatsapp",
+              "type": "text"
+            },
+            {
+              "name": "upi_id",
+              "type": "text"
+            },
+            {
+              "name": "opens_at",
+              "type": "text"
+            },
+            {
+              "name": "closes_at",
+              "type": "text"
+            },
+            {
+              "name": "is_open",
+              "type": "bool"
+            },
+            {
+              "name": "pickup_available",
+              "type": "bool"
+            },
+            {
+              "name": "delivery_available",
+              "type": "bool"
+            },
+            {
+              "name": "created_at",
+              "type": "timestamp"
+            },
+            {
+              "name": "open_now",
+              "type": "bool"
+            }
           ]
         },
         {
@@ -1268,6 +1404,62 @@
             "photo",
             "pack",
             "featured"
+          ],
+          "types": [
+            {
+              "name": "id",
+              "type": "ref",
+              "to": "products"
+            },
+            {
+              "name": "shop",
+              "type": "text"
+            },
+            {
+              "name": "name",
+              "type": "text"
+            },
+            {
+              "name": "name_hindi",
+              "type": "text"
+            },
+            {
+              "name": "category",
+              "type": "ref",
+              "to": "categories"
+            },
+            {
+              "name": "unit",
+              "type": "text"
+            },
+            {
+              "name": "price",
+              "type": "money"
+            },
+            {
+              "name": "mrp",
+              "type": "money"
+            },
+            {
+              "name": "stock_count",
+              "type": "int"
+            },
+            {
+              "name": "is_active",
+              "type": "bool"
+            },
+            {
+              "name": "photo",
+              "type": "text"
+            },
+            {
+              "name": "pack",
+              "type": "text"
+            },
+            {
+              "name": "featured",
+              "type": "bool"
+            }
           ]
         }
       ]
@@ -1297,7 +1489,59 @@
           "shop",
           "stock_count"
         ]
-      }
+      },
+      "value_types": [
+        {
+          "name": "today_orders",
+          "type": "count"
+        },
+        {
+          "name": "today_sales",
+          "type": "money"
+        },
+        {
+          "name": "cod_to_collect",
+          "type": "money"
+        },
+        {
+          "name": "upi_received",
+          "type": "money"
+        },
+        {
+          "name": "new_orders",
+          "type": "count"
+        }
+      ],
+      "list_docs": [
+        {
+          "name": "low_stock",
+          "from": "products",
+          "key": "id",
+          "fields": [
+            {
+              "name": "id",
+              "type": "ref",
+              "to": "products"
+            },
+            {
+              "name": "name",
+              "type": "text"
+            },
+            {
+              "name": "unit",
+              "type": "text"
+            },
+            {
+              "name": "shop",
+              "type": "text"
+            },
+            {
+              "name": "stock_count",
+              "type": "int"
+            }
+          ]
+        }
+      ]
     }
   ],
   "exports": [
@@ -1333,5 +1577,12 @@
       "max_days": 366
     }
   ],
-  "uploads": true
+  "uploads": true,
+  "auth": {
+    "sign_in": [
+      "phone_otp",
+      "google"
+    ],
+    "pin": false
+  }
 }

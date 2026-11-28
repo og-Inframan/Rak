@@ -447,6 +447,16 @@ func TestTheAdminPINOpensAsTheStaff(t *testing.T) {
 	if roles, _ := json.Marshal(got["roles"]); string(roles) != `["owner","anyone"]` || got["pin"] != true {
 		t.Fatalf("me with the PIN: %v", got)
 	}
+	// The schema says a PIN is set, never which, to anyone.
+	raw := do(t, app, "GET", "/api/_schema", nil)
+	sch := raw.json(t)
+	if auth, _ := json.Marshal(sch["auth"]); !strings.Contains(string(auth), `"pin":true`) || strings.Contains(string(raw.body), "4321") {
+		t.Fatalf("the schema's auth with a PIN set: %s", auth)
+	}
+	sch = do(t, newTest(t, f, Options{}), "GET", "/api/_schema", nil).json(t)
+	if auth, _ := json.Marshal(sch["auth"]); !strings.Contains(string(auth), `"pin":false`) {
+		t.Fatalf("the schema's auth with no PIN: %s", auth)
+	}
 	// A signed-in customer with the PIN is the owner too, the owner first.
 	app2 := newTest(t, f, Options{TestAuth: true, PIN: kit.NewPIN("4321", nil)})
 	got = do(t, app2, "GET", "/api/me", nil, kit.PINHeader, "4321", TestUserHeader, `{"phone": "9876543210"}`).json(t)

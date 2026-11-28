@@ -21,9 +21,15 @@ func param(c fiber.Ctx, name string) string {
 	return v
 }
 
-// GET /api/_schema: the app as this person may use it.
+// GET /api/_schema: the app as this person may use it, and whether the
+// app has an admin PIN set (never the PIN).
 func (s *server) schema(c fiber.Ctx, _ context.Context, e backend, me core.Me) error {
-	return s.json(c, fiber.StatusOK, e.Schema(me))
+	doc := e.Schema(me)
+	doc.Auth.PIN = s.opt.PIN.Set()
+	if doc.Auth.SignIn == nil {
+		doc.Auth.SignIn = []string{}
+	}
+	return s.json(c, fiber.StatusOK, doc)
 }
 
 // meAnswer is GET /api/me: the person as the app sees them.
@@ -36,6 +42,9 @@ type meAnswer struct {
 	Profile  string            `json:"profile,omitempty"`
 	// PIN says the admin PIN opened the request (it is the staff's).
 	PIN bool `json:"pin,omitempty"`
+	// Staff says the person keeps the app: one of their roles is a staff
+	// role (core.StaffOf).
+	Staff bool `json:"staff"`
 }
 
 type userAnswer struct {
@@ -46,7 +55,7 @@ type userAnswer struct {
 }
 
 // GET /api/me: roles, scope, profile.
-func (s *server) me(c fiber.Ctx, _ context.Context, _ backend, me core.Me) error {
+func (s *server) me(c fiber.Ctx, _ context.Context, e backend, me core.Me) error {
 	a := meAnswer{
 		SignedIn: me.User.ID != "",
 		Name:     me.User.Name,
@@ -54,6 +63,7 @@ func (s *server) me(c fiber.Ctx, _ context.Context, _ backend, me core.Me) error
 		Scope:    me.Scope,
 		Profile:  me.Profile,
 		PIN:      c.Get("X-Admin-PIN") != "",
+		Staff:    e.Spec() != nil && core.StaffOf(e.Spec(), me),
 	}
 	if a.Roles == nil {
 		a.Roles = []string{}

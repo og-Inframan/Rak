@@ -3,6 +3,7 @@ package core
 import (
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/og-inframan/rak/engine/spec"
 )
@@ -23,7 +24,10 @@ func (e *Engine) Schema(me Me) SchemaDoc {
 		Reports:     []ReportDoc{},
 		Exports:     []ExportDoc{},
 		Uploads:     meHoldsAny(me, app.Uploads.By),
+		Auth:        AuthDoc{SignIn: signInOf(app)},
 	}
+	doc.Me.Staff = StaffOf(app, me)
+	ty := e.schemaTypes()
 	for _, c := range app.Collections {
 		if cd, ok := e.collectionDoc(me, c); ok {
 			doc.Collections = append(doc.Collections, cd)
@@ -34,8 +38,8 @@ func (e *Engine) Schema(me Me) SchemaDoc {
 			continue
 		}
 		nd := NamedDoc{Name: v.Name}
-		for _, inc := range v.Include {
-			id := IncludeDoc{Collection: inc.Collection, Fields: []string{}}
+		for i, inc := range v.Include {
+			id := IncludeDoc{Collection: inc.Collection, Fields: []string{}, Types: ty.views[v.Name][i]}
 			if len(inc.Fields) > 0 {
 				for _, p := range inc.Fields {
 					id.Fields = append(id.Fields, p.Name)
@@ -51,7 +55,7 @@ func (e *Engine) Schema(me Me) SchemaDoc {
 		if !meHoldsAny(me, r.By) {
 			continue
 		}
-		rd := ReportDoc{Name: r.Name, Values: []string{}, Lists: []string{}, Input: reportInputs(r)}
+		rd := ReportDoc{Name: r.Name, Values: []string{}, Lists: []string{}, Input: reportInputs(r), ValueTypes: ty.values[r.Name]}
 		for _, v := range r.Values {
 			rd.Values = append(rd.Values, v.Name)
 		}
@@ -72,6 +76,7 @@ func (e *Engine) Schema(me Me) SchemaDoc {
 				rd.ListFields = map[string][]string{}
 			}
 			rd.ListFields[l.Name] = keys
+			rd.ListDocs = append(rd.ListDocs, ReportListDoc{Name: l.Name, From: l.From, Key: listKey(app, l), Fields: ty.lists[r.Name][l.Name]})
 		}
 		doc.Reports = append(doc.Reports, rd)
 	}
@@ -92,6 +97,107 @@ func (e *Engine) Schema(me Me) SchemaDoc {
 		doc.Exports = append(doc.Exports, xd)
 	}
 	return doc
+}
+
+// signInOf is how a person signs in to app: auth.sign_in, or both of RAK
+// Kit's ways where it names none.
+func signInOf(app *spec.App) []string {
+	if len(app.Auth.SignIn) == 0 {
+		return []string{"phone_otp", "google"}
+	}
+	return append([]string{}, app.Auth.SignIn...)
+}
+
+// StaffOf says whether me keeps app: one of me's roles is a staff role.
+//
+// A staff role is one whose `from` is staff (ADMIN_STAFF: the owner), and
+// any other role of the file with a create, update or delete grant on a
+// collection that is not a profile (profile_of) and whose rows are not
+// owned (owner): a role that manages data that is not its own (a
+// shopkeeper's shop and products). A role whose writes are all of its own
+// rows (a customer's profile, addresses and wishlist) is not, nor are the
+// steps and actions a role takes on rows it sees (a customer cancelling
+// their order). anyone and the engine are never staff.
+func StaffOf(app *spec.App, me Me) bool {
+	staff := staffRoles(app)
+	for _, r := range me.Roles {
+		if staff[r] {
+			return true
+		}
+	}
+	return false
+}
+
+// staffRoles are app's staff roles (StaffOf), by name.
+func staffRoles(app *spec.App) map[string]bool {
+	if v, ok := staffCache.Load(app); ok {
+		return v.(map[string]bool)
+	}
+	out := map[string]bool{}
+	for _, r := range app.Roles {
+		if r.From == "staff" {
+			out[r.Name] = true
+		}
+	}
+	for _, c := range app.Collections {
+		if c.ProfileOf != "" || c.Owner != nil || c.Access.Via != "" {
+			continue
+		}
+		for _, gs := range []spec.Grants{c.Access.Create, c.Access.Update, c.Access.Delete} {
+			for role, g := range gs {
+				if g != nil && app.Role(role) != nil {
+					out[role] = true
+				}
+			}
+		}
+	}
+	v, _ := staffCache.LoadOrStore(app, out)
+	return v.(map[string]bool)
+}
+
+var staffCache sync.Map // *spec.App -> map[string]bool
+
+// ownedBy says whether c's rows are me's own: c is owned (each row the
+// person's who made it, through their profile), or the profile collection
+// of a role of me's.
+func ownedBy(app *spec.App, me Me, c *spec.Collection) bool {
+	for _, role := range me.Roles {
+		r := app.Role(role)
+		if r == nil || r.Profile == "" {
+			continue
+		}
+		if c.ProfileOf != "" && r.Profile == c.Name {
+			return true
+		}
+		if c.Owner != nil {
+			if f := c.Field(c.Owner.Field); f != nil && f.To == r.Profile {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// listKey is the item field of a report's list that names its row of
+// From: the whole row's id, or the projection of the row's id (or of
+// From's single-field key); "" where none is projected.
+func listKey(app *spec.App, l *spec.ReportList) string {
+	if len(l.Fields) == 0 {
+		return "id"
+	}
+	for _, p := range l.Fields {
+		if src := strings.TrimSpace(p.Expr); src == "id" || src == "record.id" {
+			return p.Name
+		}
+	}
+	if c := app.Collection(l.From); c != nil && len(c.Key) == 1 && c.Key[0] != "id" {
+		for _, p := range l.Fields {
+			if src := strings.TrimSpace(p.Expr); src == c.Key[0] || src == "record."+c.Key[0] {
+				return p.Name
+			}
+		}
+	}
+	return ""
 }
 
 func meDoc(me Me) MeDoc {
@@ -174,7 +280,13 @@ func (e *Engine) collectionDoc(me Me, c *spec.Collection) (CollectionDoc, bool) 
 	}
 	for _, a := range c.Actions {
 		if meHoldsAny(me, a.By) {
-			cd.Actions = append(cd.Actions, ActionDoc{Name: a.Name, Label: Humanize(a.Name), Input: e.fieldDocsOf(c, a.Input, nil)})
+			ad := ActionDoc{Name: a.Name, Label: Humanize(a.Name), Input: e.fieldDocsOf(c, a.Input, nil)}
+			for _, as := range a.Set {
+				if !strIn(ad.Sets, as.Field) {
+					ad.Sets = append(ad.Sets, as.Field)
+				}
+			}
+			cd.Actions = append(cd.Actions, ad)
 		}
 	}
 	for _, fl := range c.Flows {
@@ -204,6 +316,8 @@ func (e *Engine) collectionDoc(me Me, c *spec.Collection) (CollectionDoc, bool) 
 		return CollectionDoc{}, false
 	}
 	cd.Fields = e.rowFieldDocs(c)
+	cd.Own = ownedBy(app, me, c)
+	cd.ComputedTypes = e.schemaTypes().computed[c.Name]
 	return cd, true
 }
 
