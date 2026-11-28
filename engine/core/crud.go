@@ -981,22 +981,12 @@ func (e *Engine) writable(ctx context.Context, tx store.Tx, me Me, c *spec.Colle
 	if me.Has("system") {
 		return []*spec.Grant{{}}, []string{"system"}, nil
 	}
-	if c.Access.Via == "" {
-		var gs []*spec.Grant
-		var roles []string
-		for _, role := range me.Roles {
-			g, ok, err := e.roleHolds(ctx, tx, me, c, op, role, row)
-			if err != nil {
-				return nil, nil, err
-			}
-			if ok {
-				gs = append(gs, g)
-				roles = append(roles, role)
-			}
-		}
-		if len(gs) > 0 {
-			return gs, roles, nil
-		}
+	gs, roles, err := e.writeGrants(ctx, tx, me, c, op, row)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(gs) > 0 {
+		return gs, roles, nil
 	}
 	if _, ok, err := e.seeAs(ctx, tx, me, c, row, nil); err != nil {
 		return nil, nil, err
@@ -1004,6 +994,29 @@ func (e *Engine) writable(ctx context.Context, tx store.Tx, me Me, c *spec.Colle
 		return nil, nil, errForbidden()
 	}
 	return nil, nil, errNotFound()
+}
+
+// writeGrants are the update or delete grants of me's roles that hold for
+// row, in me's order, and their roles: none for a via collection's row,
+// which only the engine writes. writable refuses where there are none; a
+// row's _can says whether there are any.
+func (e *Engine) writeGrants(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, op string, row store.Row) ([]*spec.Grant, []string, error) {
+	if c.Access.Via != "" {
+		return nil, nil, nil
+	}
+	var gs []*spec.Grant
+	var roles []string
+	for _, role := range me.Roles {
+		g, ok, err := e.roleHolds(ctx, tx, me, c, op, role, row)
+		if err != nil {
+			return nil, nil, err
+		}
+		if ok {
+			gs = append(gs, g)
+			roles = append(roles, role)
+		}
+	}
+	return gs, roles, nil
 }
 
 func (e *Engine) update(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, id string, in Record) (store.Row, error) {
@@ -1163,8 +1176,9 @@ func (e *Engine) answer(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 }
 
 // answerRows is rows as the person is answered them: hidden fields left
-// out, computed values added, and (with expand) what the collection
-// expands, read for all the rows at once, each under its own access.
+// out, computed values added, each row's _can (can.go), and (with expand)
+// what the collection expands, read for all the rows at once, each under
+// its own access.
 func (e *Engine) answerRows(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, rows []store.Row, expand bool) ([]Record, error) {
 	out := make([]Record, len(rows))
 	for i, r := range rows {
@@ -1193,6 +1207,9 @@ func (e *Engine) answerRows(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 			}
 		}
 		out[i] = rec
+	}
+	if err := e.putCan(ctx, tx, me, c, rows, out); err != nil {
+		return nil, err
 	}
 	if !expand || len(rows) == 0 {
 		return out, nil

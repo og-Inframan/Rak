@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/og-inframan/rak/engine/filter"
+	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
 	"github.com/og-inframan/rak/engine/store/mem"
 )
@@ -110,6 +111,13 @@ func readsSkip(t *testing.T, what string, err error) {
 
 func newReadsWorld(t *testing.T) *readsWorld {
 	t.Helper()
+	return newReadsWorldOf(t, readsApp(t))
+}
+
+// newReadsWorldOf is the reads world over app (Sidhpura's, changed by a
+// test).
+func newReadsWorldOf(t *testing.T, app *spec.App) *readsWorld {
+	t.Helper()
 	ctx := context.Background()
 	var mu sync.Mutex
 	at := readsNow.UTC()
@@ -117,7 +125,7 @@ func newReadsWorld(t *testing.T) *readsWorld {
 	m := mem.New()
 	m.Clock = clock
 	n := &readsCounts{}
-	e, err := New(readsApp(t), readsDB{m, n}, Options{Clock: clock, Staff: []string{"owner@test.in"}})
+	e, err := New(app, readsDB{m, n}, Options{Clock: clock, Staff: []string{"owner@test.in"}})
 	readsSkip(t, "core.New", err)
 	if err != nil {
 		t.Fatalf("New: %v", err)

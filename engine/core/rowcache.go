@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 
+	"github.com/og-inframan/rak/engine/filter"
+	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
 )
 
@@ -104,4 +106,60 @@ func refRow(ctx context.Context, tx store.Tx, coll, field, value string, keyFiel
 		}
 	}
 	return r, nil
+}
+
+// readRefsIntoCache reads, for each ref field of fields, the rows rows
+// point to that the transaction's cache does not hold yet, in one read a
+// field, and keeps them in the cache (a value that names no row as none):
+// a ref read after it reads its row from there. Nothing is read where tx
+// keeps no cache.
+func (e *Engine) readRefsIntoCache(ctx context.Context, tx store.Tx, rows []store.Row, fields []*spec.Field) error {
+	ct, ok := tx.(*cachedTx)
+	if !ok {
+		return nil
+	}
+	for _, f := range fields {
+		to := e.App.Collection(f.To)
+		if to == nil {
+			continue
+		}
+		by := "id"
+		if len(to.Key) == 1 && to.Key[0] != "id" {
+			by = to.Key[0]
+		}
+		seen := map[string]bool{}
+		var want []any
+		for _, r := range rows {
+			v, _ := toString(r[f.Name])
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			if _, cached := ct.rows[rowKey{to.Name, by, v}]; !cached {
+				want = append(want, r[f.Name])
+			}
+		}
+		for i := 0; i < len(want); i += 1000 {
+			part := want[i:min(i+1000, len(want))]
+			got, err := tx.Find(ctx, to.Name, store.Query{Where: &filter.Filter{Op: filter.In, Field: by, Values: part}})
+			if err != nil {
+				return err
+			}
+			if ct.rows == nil {
+				ct.rows = map[rowKey]store.Row{}
+			}
+			for _, v := range part {
+				k, _ := toString(v)
+				ct.rows[rowKey{to.Name, by, k}] = nil
+			}
+			for _, r := range got {
+				k, _ := toString(r[by])
+				ct.rows[rowKey{to.Name, by, k}] = r
+				if id, ok := r["id"].(string); ok && by != "id" {
+					ct.rows[rowKey{to.Name, "id", id}] = r
+				}
+			}
+		}
+	}
+	return nil
 }

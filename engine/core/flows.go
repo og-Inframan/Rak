@@ -94,6 +94,14 @@ func stepTermsFor(ts []*stepTerms, role string) *stepTerms {
 // transition's roles me has, in file order, through which me sees row.
 // None that sees it is the 404 of a row not theirs.
 func (e *Engine) pickStepTerms(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, row store.Row, ts []*stepTerms) (*stepTerms, string, error) {
+	return e.pickStepTermsSeen(me, ts, func(roles []string) (string, bool, error) {
+		return e.SeeAs(ctx, tx, me, c, row, roles)
+	})
+}
+
+// pickStepTermsSeen is pickStepTerms with how the row is seen given: see
+// answers SeeAs for roles (a row's _can asks it once a set of roles).
+func (e *Engine) pickStepTermsSeen(me Me, ts []*stepTerms, see func(roles []string) (string, bool, error)) (*stepTerms, string, error) {
 	if me.Has("system") {
 		if tm := stepTermsFor(ts, "system"); tm != nil {
 			return tm, "system", nil
@@ -104,7 +112,7 @@ func (e *Engine) pickStepTerms(ctx context.Context, tx store.Tx, me Me, c *spec.
 	if len(roles) == 0 {
 		return nil, "", flForbidden(flMsgNotAllowed)
 	}
-	role, ok, err := e.SeeAs(ctx, tx, me, c, row, roles)
+	role, ok, err := see(roles)
 	if err != nil {
 		return nil, "", err
 	}
@@ -216,19 +224,29 @@ func (e *Engine) stepScope(ctx context.Context, tx store.Tx, s stepOf, row store
 
 // takeStep takes s on row (locked, as it is now), given in, inside tx, and
 // answers the row as stored after the state's effects.
+// stepHolds says whether s may be taken on row now, given in: the row's
+// state is one of its terms' `from` (any, where they name none) and their
+// `when` holds. A step it does not hold for is refused, in the app's
+// sentence (409); a row's _can offers only the steps it holds for, given
+// nothing.
+func (e *Engine) stepHolds(ctx context.Context, tx store.Tx, s stepOf, row store.Row, in Record) (bool, error) {
+	if len(s.tm.From) > 0 && !flHas(s.tm.From, flString(row[s.fl.Name])) {
+		return false, nil
+	}
+	if s.tm.When == "" {
+		return true, nil
+	}
+	return e.Expr.Bool(s.tm.When, e.stepScope(ctx, tx, s, row, in))
+}
+
 func (e *Engine) takeStep(ctx context.Context, tx store.Tx, s stepOf, row store.Row, in Record) (store.Row, error) {
 	state := flString(row[s.fl.Name])
-	if len(s.tm.From) > 0 && !flHas(s.tm.From, state) {
-		return nil, flConflict(s.refused())
+	ok, err := e.stepHolds(ctx, tx, s, row, in)
+	if err != nil {
+		return nil, err
 	}
-	if s.tm.When != "" {
-		ok, err := e.Expr.Bool(s.tm.When, e.stepScope(ctx, tx, s, row, in))
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, flConflict(s.refused())
-		}
+	if !ok {
+		return nil, flConflict(s.refused())
 	}
 	input := Record{}
 	if len(s.tm.Input) > 0 {
@@ -314,7 +332,6 @@ func (e *Engine) effectStep(ctx context.Context, tx store.Tx, s stepOf, row stor
 			return row, err
 		}
 	}
-	cur := flString(row[tf.Name])
 	for _, t := range tf.Transitions {
 		if t.To != x.To {
 			continue
@@ -323,18 +340,13 @@ func (e *Engine) effectStep(ctx context.Context, tx store.Tx, s stepOf, row stor
 			if !flHas(tm.Roles, "system") || tm.After != "" {
 				continue // a timer's terms are the timer's
 			}
-			if len(tm.From) > 0 && !flHas(tm.From, cur) {
-				continue
-			}
 			sys.t, sys.tm = t, tm
-			if tm.When != "" {
-				ok, err := e.Expr.Bool(tm.When, e.stepScope(ctx, tx, sys, row, Record{}))
-				if err != nil {
-					return nil, err
-				}
-				if !ok {
-					continue
-				}
+			ok, err := e.stepHolds(ctx, tx, sys, row, Record{})
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
 			}
 			return e.takeStep(ctx, tx, sys, row, Record{})
 		}

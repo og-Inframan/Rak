@@ -115,7 +115,8 @@ func (e *Engine) Save(ctx context.Context, tx store.Tx, me Me, coll *spec.Collec
 }
 
 // Answer is row as the person is answered it: hidden fields left out,
-// computed values added, Access.Expand read in (each under its own access).
+// computed values added, Access.Expand read in (each under its own access),
+// and what the person may do to it now as its CanKey (RowCan, can.go).
 //
 // Hidden: a profile's `user`, and a random_digits field (a delivery code)
 // to anyone but the person the row's profile ref names. An expanded ref

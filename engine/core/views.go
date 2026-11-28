@@ -50,14 +50,18 @@ func (e *Engine) View(ctx context.Context, me Me, name string) (map[string][]Rec
 					return err
 				}
 			}
+			if len(inc.Fields) == 0 {
+				// whole rows, as an answer carries them: all at once
+				items, err := e.answerRows(ctx, tx, me, c, rows, true)
+				if err != nil {
+					return fmt.Errorf("view %s, %s: %w", v.Name, c.Name, err)
+				}
+				out[inc.Collection] = items
+				continue
+			}
 			items := make([]Record, 0, len(rows))
 			for _, r := range rows {
-				var rec Record
-				if len(inc.Fields) == 0 {
-					rec, err = e.Answer(ctx, tx, me, c, r)
-				} else {
-					rec, err = e.projectRow(inc.Fields, projScope{coll: c, row: r, fields: e.Scope(ctx, tx, me, c, r, nil), refs: refs})
-				}
+				rec, err := e.projectRow(inc.Fields, projScope{coll: c, row: r, fields: e.Scope(ctx, tx, me, c, r, nil), refs: refs})
 				if err != nil {
 					return fmt.Errorf("view %s, %s: %w", v.Name, c.Name, err)
 				}

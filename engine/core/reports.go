@@ -122,16 +122,17 @@ func (e *Engine) Report(ctx context.Context, me Me, name string, in Record) (Rec
 			if err != nil {
 				return err
 			}
+			if len(l.Fields) == 0 {
+				// whole rows, as an answer carries them: all at once
+				items, err := e.answerRows(ctx, tx, me, c, rows, true)
+				if err != nil {
+					return err
+				}
+				out[l.Name] = items
+				continue
+			}
 			items := make([]Record, 0, len(rows))
 			for _, r := range rows {
-				if len(l.Fields) == 0 {
-					rec, err := e.Answer(ctx, tx, me, c, r)
-					if err != nil {
-						return err
-					}
-					items = append(items, rec)
-					continue
-				}
 				sc := projScope{
 					coll:   c,
 					row:    r,

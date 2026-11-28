@@ -37,12 +37,7 @@ func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string
 	if a == nil {
 		return nil, flNoSuch(action)
 	}
-	var roles []string
-	for _, r := range a.By {
-		if r != "system" && me.Has(r) && !flHas(roles, r) {
-			roles = append(roles, r)
-		}
-	}
+	roles := actionRoles(a, me)
 	if len(roles) == 0 && !me.Has("system") {
 		return nil, flForbidden(flMsgNotAllowed)
 	}
@@ -96,6 +91,18 @@ func (e *Engine) Action(ctx context.Context, me Me, coll, idOrKey, action string
 		return nil, e.Refused(err)
 	}
 	return out, nil
+}
+
+// actionRoles are a's roles me has, in the action's order, once each. The
+// system is never a person's role.
+func actionRoles(a *spec.Action, me Me) []string {
+	var roles []string
+	for _, r := range a.By {
+		if r != "system" && me.Has(r) && !flHas(roles, r) {
+			roles = append(roles, r)
+		}
+	}
+	return roles
 }
 
 // actsOn says whether me may act on row through one of roles (in the
