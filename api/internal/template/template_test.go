@@ -361,6 +361,11 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		if n := len(ag.Prompt); n > 7000 {
 			t.Errorf("%s's prompt is %d bytes, over 7,000: move what only some tasks need to .rak/guide.md", a.name, n)
 		}
+		// It compacts later than Inframan's 64,000 tokens, which a builder
+		// paid for in files read again.
+		if ag.Limits.CompactAt != 96000 {
+			t.Errorf("%s compacts at %d tokens", a.name, ag.Limits.CompactAt)
+		}
 	}
 
 	shared := []string{

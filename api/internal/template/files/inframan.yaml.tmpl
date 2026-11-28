@@ -70,6 +70,11 @@ applications:
             month: "$40"
           timeout_minutes: 60
           max_turns: 200
+          # How large the run's context grows, in tokens, before Inframan
+          # compacts it (64,000 unset; 40,000 to 200,000): a builder rereads
+          # what a compaction took, so it compacts later.
+          limits:
+            compact_at: 96000
           prompt: |
             You are RAK's first builder. You build step 1 of an app, a full-stack web
             app or a landing page, in the repository checked out in /workspace, as one
@@ -247,6 +252,11 @@ applications:
           # is followed by another, from the next step not live.
           timeout_minutes: 60
           max_turns: 400
+          # How large the run's context grows, in tokens, before Inframan
+          # compacts it (64,000 unset; 40,000 to 200,000): a builder rereads
+          # what a compaction took, so it compacts later.
+          limits:
+            compact_at: 96000
           prompt: |
             You are RAK's steps builder. Step 1 of the app is live; you build the rest
             in the repository checked out in /workspace, task by task, each its own pull
