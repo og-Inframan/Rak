@@ -397,11 +397,19 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		KnativeReady:     cfg.KnativeReady,
 		PlanSyncEvery:    cfg.PlanSyncEvery,
 		FreeDBInstall:    cfg.FreeDBInstall,
+		// A move onto rak-engine is made with the engine's image and tools
+		// (api/internal/engine, part T of docs/plans/engine-switch.md),
+		// given here once they are; until then a move an admin asks for
+		// fails at once, saying RAK cannot move apps yet, and changes
+		// nothing.
+		MoveEngine: nil,
 	}, st, inframan.NewSDK(client), gh)
 
 	// The plan sync keeps every project's repository in its owner's plan's
-	// shape, beside the builds.
+	// shape, beside the builds; the moves onto rak-engine an admin asked
+	// for are started one at a time.
 	go runPlanSync(ctx, engine, log)
+	go runEngineMigrations(ctx, engine, log)
 
 	wait := time.Minute
 	for {
@@ -434,6 +442,26 @@ func runPlanSync(ctx context.Context, engine *orchestrator.Engine, log *slog.Log
 				}
 			}()
 			_ = engine.RunPlanSync(ctx)
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// runEngineMigrations starts the moves onto rak-engine an admin asked for,
+// one at a time, until ctx ends, started again a minute after it stops.
+func runEngineMigrations(ctx context.Context, engine *orchestrator.Engine, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("the moves onto the engine stopped; starting them again", "error", fmt.Sprint(v))
+				}
+			}()
+			_ = engine.RunEngineMigrations(ctx)
 		}()
 		select {
 		case <-ctx.Done():
