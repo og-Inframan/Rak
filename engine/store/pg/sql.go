@@ -158,8 +158,9 @@ func (a *args) add(col *store.Column, v any) string {
 
 // where renders a checked filter (Table.CheckFilter) as a condition. Not is
 // pushed down to the comparisons (negation normal form), and each is
-// rendered so that NULL reads as CEL reads it, never as SQL's unknown: a
-// comparison with a NULL column is false, and its negation true.
+// rendered so that a NULL is never SQL's unknown: a comparison of a NULL
+// column (ne included) is false, and its negation true, as mem.Holds reads
+// it. `not (status in (…))` holds for a NULL status.
 func where(t *store.Table, f *filter.Filter, neg bool, a *args) (string, error) {
 	if f == nil {
 		return boolSQL(!neg), nil
@@ -208,18 +209,22 @@ func where(t *store.Table, f *filter.Filter, neg bool, a *args) (string, error) 
 		}
 		return c + " IS NULL", nil
 	case filter.Eq, filter.Ne:
-		eq := (f.Op == filter.Eq) != neg
 		if f.Value == nil {
-			if eq {
+			if (f.Op == filter.Eq) != neg {
 				return c + " IS NULL", nil
 			}
 			return c + " IS NOT NULL", nil
 		}
 		p := a.add(col, f.Value)
-		if eq {
+		switch {
+		case f.Op == filter.Eq && !neg:
 			return c + " = " + p, nil
+		case f.Op == filter.Eq:
+			return c + " IS DISTINCT FROM " + p, nil
+		case !neg:
+			return c + " <> " + p, nil
 		}
-		return c + " IS DISTINCT FROM " + p, nil
+		return "(" + c + " IS NULL OR " + c + " = " + p + ")", nil
 	case filter.Lt, filter.Le, filter.Gt, filter.Ge:
 		if f.Value == nil {
 			return boolSQL(neg), nil

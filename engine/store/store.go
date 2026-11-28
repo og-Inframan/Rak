@@ -35,9 +35,12 @@
 //   - Text orders and compares by bytes (Postgres's "C" collation); nil
 //     orders first ascending and last descending; Find orders by Query.Order,
 //     then created_at, then id.
-//   - A filter reads as CEL would, never as SQL's three-valued logic: a
-//     comparison with nil is false (eq nil is "is null", ne nil "is not
-//     null"), ne is not eq, and not inverts what it is given.
+//   - A filter is two-valued, never SQL's unknown: a comparison of a nil
+//     field is false, ne included (nil is never "not v": expr writes
+//     `x != v` on a column that may be empty as isnull or ne); eq nil is
+//     "is null" and ne nil "is not null"; in holds for nil where its values
+//     hold nil; and not inverts what it is given, so `not (status in [...])`
+//     holds for a nil status.
 //   - A failed write (ErrUnique, ErrRefused) leaves the transaction as it
 //     was before it: the transaction may go on.
 //   - fn may run more than once: DB.Tx runs it again when Postgres finds two
