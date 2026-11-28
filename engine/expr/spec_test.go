@@ -45,6 +45,28 @@ func TestValidateWithCheck(t *testing.T) {
 	if !found {
 		t.Errorf("Validate with Check does not find shop.open_nw")
 	}
+
+	// A bad {piece} of a message is found: Validate hands it to Check on
+	// its own, and Check compiles it as it is.
+	bad, _ = spec.Load("../testdata/sidhpura.app.yaml")
+	fl := bad.Collection("orders").Flow("status")
+	for _, tr := range fl.Transitions {
+		if tr.Name == "cancel" {
+			for _, terms := range tr.Terms {
+				terms.Refused = "{shop.nam} is closed"
+			}
+		}
+	}
+	bad.Collection("orders").Checkout.Require[1].Message = "{shop.name} is closed. Orders open again at {shop.opens_att}."
+	e3, _ := New(bad)
+	var nam, att bool
+	for _, p := range spec.Validate(bad, e3.Check) {
+		nam = nam || strings.Contains(p.Message, "shop.nam") && strings.Contains(p.Path, "refused")
+		att = att || strings.Contains(p.Message, "opens_att")
+	}
+	if !nam || !att {
+		t.Errorf("Validate with Check: a bad piece in refused found %v, in a require message %v", nam, att)
+	}
 }
 
 // keyword_match reads the file's lookups in the file's order (LookupKeys).
