@@ -444,7 +444,7 @@ func negate(f *filter.Filter) *filter.Filter {
 
 func isNull(c *column) *filter.Filter { return &filter.Filter{Op: filter.IsNull, Field: c.name} }
 
-// emptyTest is "the column is empty": NULL, or ” for a text column.
+// emptyTest is "the column is empty": NULL, or the empty string for a text column.
 func emptyTest(c *column) *filter.Filter {
 	if c.text {
 		return filter.OrOf(isNull(c), filter.EqOf(c.name, ""))
