@@ -384,10 +384,13 @@ var tools = []tool{
 		Name: "get_project",
 		Description: "Reads the project this conversation is about: its name and status (chatting, spec_proposed, " +
 			"building, live, changing or failed), its live address and any error, the customer's plan (its name, " +
-			"how many designs it shows a palette and how many of a spec's steps it builds), the newest spec you proposed " +
+			"how many designs it shows a palette and how many steps a spec has at most), the newest spec you proposed " +
 			"(version, kind: landing_page or web_app, title, summary, status, its steps and which need the server, the palette the customer chose and the design they built " +
-			"with), the newest build (status, stage, the step it builds as step 2 of 4, pull request, error) and the " +
-			"newest change request. Call it first in a conversation, and whenever the customer asks how things stand.",
+			"with), the newest build (status, stage, the step it builds as step 2 of 4, pull request, error), the " +
+			"newest change (change: its id, title, overview, status, its steps each with its state, pending, building, " +
+			"waiting_credits, live or failed, and step_now, the step being built) and the change plans accepted, newest " +
+			"first (changes: each its steps' titles and states), so you can say what is built and what is left. Call it " +
+			"first in a conversation, and whenever the customer asks how things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -458,21 +461,38 @@ var tools = []tool{
 			"none), the stage it is at, the step it builds (step 2 of 4: List your shop), its last ten progress " +
 			"lines, the app's live address and any error, in words the customer can read. Where one run builds " +
 			"the steps after the first, each going live as it goes, step says the one it is at and how many are " +
-			"live, and live_steps counts them.",
+			"live, and live_steps counts them. A build of a change plan's step says it (step 2 of 4 of the change " +
+			"Seller portal: Add the products page), and change is that plan, each step with its state.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
 		Name: "propose_change",
-		Description: "Proposes a change to the live app: what to change, in plain words the builder can act on. It " +
-			"replaces the change you proposed before. It changes nothing: the customer reads it and accepts it to " +
-			"start the change. Only for a live app, which includes one whose later steps are being built: a change " +
-			"accepted then waits, and runs before the steps left. It refuses a change that only asks for a step of the " +
-			"plan that is live already (get_project's live_steps), and says why.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
-			`"description":{"type":"string","minLength":1,"maxLength":4000,"description":"What to change and why, as the builder should read it."}},` +
-			`"required":["description"],"additionalProperties":false}`),
+		Description: "Proposes a change to the live app as a plan of one to six steps: a title, an overview " +
+			"(description) and its numbered steps, each a slice of the app released on its own, written for the builder " +
+			"(the pages it adds or changes by name and path, what each shows and does, what is kept, how the admin page " +
+			"changes). A small ask is one step; an attached app's or a zip's missing journeys are one plan, the most useful " +
+			"first, and past six steps the rest are the next plan once this one is done. The old shape, a description " +
+			"alone, is a change of one step. It replaces the change you proposed before, and changes nothing: the customer " +
+			"reads it and accepts it once, and RAK builds the steps one after another, each released and live before the " +
+			"next, as far as their credits pay, telling them as each goes live. One plan is made at a time: while one is " +
+			"(get_project's change, step_now), a new change is refused, so wait for it, or send amends (its id) with the " +
+			"steps that replace those not started yet; the steps built and the one being built stay. A plan stopped at a " +
+			"step that failed can be amended too. Only for a live app, which includes one whose later steps are being " +
+			"built: a change accepted then waits, and runs before the steps left. It refuses a change that only asks for a " +
+			"step of the spec that is live already (get_project's live_steps), and says why.",
+		InputSchema: json.RawMessage(proposeChangeSchema),
 	},
 }
+
+const proposeChangeSchema = `{"type":"object","properties":{
+"title":{"type":"string","minLength":1,"maxLength":80,"description":"The change in a few words, as the customer sees it: Seller portal. Required with steps; an amendment keeps its plan's where it has none."},
+"description":{"type":"string","minLength":1,"maxLength":4000,"description":"What the change does and why, as the builder should read it: with steps, the overview of the whole plan; alone, the whole change, one step."},
+"steps":{"type":"array","minItems":1,"maxItems":6,"description":"The plan's steps in the order they are built, the most useful first, each a slice the customer can see and released on its own: step 1 goes live first, and each step after it is built in turn.","items":{"type":"object","properties":{
+"title":{"type":"string","minLength":1,"maxLength":80,"description":"The step in a few words, as the customer sees it: Add the products page."},
+"description":{"type":"string","minLength":1,"maxLength":2000,"description":"What the step adds or changes, as the builder should read it: the pages by name and path, what each shows and does, the data it keeps, how the admin page changes."}},
+"required":["title","description"],"additionalProperties":false}},
+"amends":{"type":"string","description":"The id of the plan being made (get_project's change.id), or stopped at a step that failed, whose steps not started yet these steps replace once the customer accepts them. Leave it out for a new change."}},
+"required":["description"],"additionalProperties":false}`
 
 const askQuestionsSchema = `{"type":"object","properties":{
 "intro":{"type":"string","maxLength":300,"description":"A line shown above the questions, if any."},
@@ -819,11 +839,6 @@ func (s *server) projectLive(ctx context.Context, projectID string, b *store.Bui
 	return min(store.LiveSteps(builds, specID), len(spec.Steps)), &spec, nil
 }
 
-type changeView struct {
-	Description string `json:"description"`
-	Status      string `json:"status"`
-}
-
 // newestBuild is the project's build running or queued, else its newest.
 func (s *server) newestBuild(ctx context.Context, projectID string) (store.Build, bool, error) {
 	b, err := s.store.ActiveBuild(ctx, projectID)
@@ -895,12 +910,27 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 		out["build"] = buildView{Kind: string(b.Kind), Status: string(b.Status), Stage: string(b.Stage), Step: step,
 			LiveSteps: max(live, liveSteps(b)), PRURL: b.PRURL, Error: b.Error}
 	}
-	ch, err := s.store.LatestChange(ctx, p.ID)
+	ch, err := s.shownChange(ctx, p.ID)
 	switch {
 	case err == nil:
-		out["change"] = changeView{Description: ch.Description, Status: string(ch.Status)}
+		out["change"] = changePlanOf(ch, true, MaxDescription)
 	case !errors.Is(err, store.ErrNotFound):
 		return refusal(unreadable)
+	}
+	plans, err := s.store.ChangesOf(ctx, p.ID)
+	if err != nil {
+		return refusal(unreadable)
+	}
+	if len(plans) > 0 {
+		// The plans accepted, newest first: their steps' titles and states.
+		if len(plans) > maxListedChanges {
+			plans = plans[:maxListedChanges]
+		}
+		views := make([]changePlanView, 0, len(plans))
+		for _, c := range plans {
+			views = append(views, changePlanOf(c, false, maxListedChange))
+		}
+		out["changes"] = views
 	}
 	ref, err := s.referenceOf(ctx, p.ID)
 	if err != nil {
@@ -913,11 +943,23 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 }
 
 // stepWords is what a build builds, as the customer reads it: "step 2 of 4:
-// List your shop", the background build's getting ready, or "" for a change.
+// List your shop", the background build's getting ready, a change plan's
+// step ("step 2 of 4 of the change Seller portal: Add the products page"),
+// or "" for a change of one step with no title.
 func (s *server) stepWords(ctx context.Context, b store.Build) (string, error) {
 	switch {
 	case b.Kind == store.BuildInitial && b.SpecID == "":
 		return "getting the app's home ready (its repository and its builder) while the customer chooses a design", nil
+	case b.Step <= 0 && (b.Kind == store.BuildChange || b.Kind == store.BuildFix) && b.ChangeID != "":
+		c, err := s.buildPlanOf(ctx, b)
+		if err != nil || c == nil {
+			return "", err
+		}
+		words := changeStepWords(*c, store.StepOfChange(b))
+		if words != "" && b.Kind == store.BuildFix {
+			words = "fixing the release of " + words
+		}
+		return words, nil
 	case b.Step <= 0:
 		return "", nil
 	case b.SpecID == "":
@@ -1021,6 +1063,14 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 	}
 	if b.Error != "" {
 		out["error"] = b.Error
+	}
+	c, err := s.buildPlanOf(ctx, b)
+	if err != nil {
+		return refusal(unreadable)
+	}
+	if c != nil {
+		// The change plan the build builds a step of: each step's state.
+		out["change"] = changePlanOf(*c, false, maxListedChange)
 	}
 	return result(out)
 }
@@ -1275,61 +1325,4 @@ func liveStepWords(n int, spec store.Spec, live int) string {
 	return fmt.Sprintf("Step %d (%s) is live already: %s built and live, so there is nothing to build. Nothing was "+
 		"proposed. Tell the customer it is there to use, and propose a change only for what they want different in it.",
 		n, strings.TrimRight(strings.TrimSpace(spec.Steps[n-1].Title), "."), lives)
-}
-
-func (s *server) proposeChange(ctx context.Context, p store.Project, args map[string]any) map[string]any {
-	if why := unexpected(args, "description"); why != "" {
-		return refusal(why)
-	}
-	description, why := text(args, "description", MaxDescription)
-	if why != "" {
-		return refusal(why)
-	}
-	if p.Status != store.ProjectLive && p.Status != store.ProjectChanging {
-		return refusal("A change is proposed only for a live app, and this one is " + string(p.Status) + ".")
-	}
-	if why := s.mentionsReference(ctx, p.ID, description); why != "" {
-		return refusal(why)
-	}
-	live, spec, err := s.projectLive(ctx, p.ID, nil)
-	if err != nil {
-		return refusal(unreadable)
-	}
-	if n := askedStep(description, spec); n > 0 && n <= live {
-		return refusal(liveStepWords(n, *spec, live))
-	}
-	// While a later step of the app is built, a change waits for it; while a
-	// change is made, the next one is proposed once it is done.
-	var waitsFor string
-	b, err := s.store.ActiveBuild(ctx, p.ID)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		if p.Status == store.ProjectChanging {
-			return refusal("A change to the app is being made now. Propose the next one once it is done: get_build_status follows it.")
-		}
-	case err != nil:
-		return refusal(unreadable)
-	case b.Step > 0:
-		if waitsFor, err = s.stepWords(ctx, b); err != nil {
-			return refusal(unreadable)
-		}
-	default:
-		return refusal("A change to the app is being made now. Propose the next one once it is done: get_build_status follows it.")
-	}
-	ch, err := s.store.ProposeChange(ctx, p.ID, description)
-	if errors.Is(err, store.ErrConflict) {
-		return refusal("The change could not be proposed while the project is " + string(p.Status) + ".")
-	}
-	if err != nil {
-		s.log.Error("mcp: propose_change", "err", err)
-		return refusal("RAK could not keep the change just now. Try again in a moment.")
-	}
-	note := "The change is shown to the customer to accept. Nothing changes until they accept it: tell them " +
-		"to read it and accept it, or say what to change."
-	if waitsFor != "" {
-		note = "The change is shown to the customer to accept. The app is being built now (" + waitsFor + "), so a " +
-			"change they accept waits for that build and runs next, before the steps left: tell them so, and to read it " +
-			"and accept it."
-	}
-	return result(map[string]any{"change_id": ch.ID, "note": note})
 }

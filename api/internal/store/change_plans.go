@@ -257,10 +257,10 @@ func (c ChangeRequest) NextStep() int {
 	return 0
 }
 
-// keptSteps is how many of a plan's steps an amendment keeps: those live,
+// KeptSteps is how many of a plan's steps an amendment keeps: those live,
 // building or waiting for credits, from the first; the rest (a step that
 // failed, and every one not started) it replaces.
-func keptSteps(progress []ChangeStepState) int {
+func KeptSteps(progress []ChangeStepState) int {
 	m := 0
 	for _, st := range progress {
 		if st.State != StepLive && st.State != StepBuilding && st.State != StepWaitingCredits {
@@ -277,11 +277,11 @@ func keptSteps(progress []ChangeStepState) int {
 var ErrPlanTooLong = fmt.Errorf("%w: the amended plan would be more than %d steps", ErrConflict, MaxChangeSteps)
 
 // AmendedSteps is plan's steps once amendment is applied (progress the
-// plan's): those kept (keptSteps), then the amendment's, and the step its
+// plan's): those kept (KeptSteps), then the amendment's, and the step its
 // steps replace from. A plan of more than MaxChangeSteps so is refused, with
 // why.
 func AmendedSteps(plan ChangeRequest, progress []ChangeStepState, amendment ChangeRequest) (steps []ChangeStep, from int, problem string) {
-	m := keptSteps(progress)
+	m := KeptSteps(progress)
 	kept := append([]ChangeStep(nil), plan.Steps[:min(m, len(plan.Steps))]...)
 	for i := range kept {
 		if kept[i].Title == "" {
@@ -334,4 +334,18 @@ func Resumable(c ChangeRequest) bool {
 		return st == StepPending || st == StepFailed
 	}
 	return false
+}
+
+// InProgress says plan c is being made: accepted, with a step left to build
+// that has not failed (being built, waiting for credits, or not started).
+// One whose step failed waits for a resume or an amendment, and is not.
+func (c ChangeRequest) InProgress() bool {
+	if c.Status != ChangeAccepted {
+		return false
+	}
+	k := c.NextStep()
+	if k < 1 {
+		return false
+	}
+	return k > len(c.Progress) || c.Progress[k-1].State != StepFailed
 }
