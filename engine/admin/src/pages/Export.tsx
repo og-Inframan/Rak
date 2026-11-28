@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import { ApiError, download } from '../api';
+import { useApp } from '../ctx';
 import { Field, fromForm, type FormValue } from '../fields';
+import { inputFields } from '../model';
 import { humanize, today } from '../format';
 import type { ExportDoc } from '../schema';
 import { Banner, Icon, Spinner, useToast } from '../ui';
@@ -16,6 +18,8 @@ const PRESETS: { label: string; from: () => string; to: () => string }[] = [
 
 export function ExportPage({ exp }: { exp: ExportDoc }) {
   const toast = useToast();
+  const { schema } = useApp();
+  const extraFields = inputFields(schema, exp.input);
   const [from, setFrom] = useState(() => today(-29));
   const [to, setTo] = useState(() => today());
   const [extra, setExtra] = useState<Record<string, FormValue>>({});
@@ -32,7 +36,7 @@ export function ExportPage({ exp }: { exp: ExportDoc }) {
       input.from = from;
       input.to = to;
     }
-    for (const f of exp.input || []) {
+    for (const f of extraFields) {
       const v = fromForm(f, extra[f.name] ?? '');
       if (v !== null && v !== '') input[f.name] = String(v);
     }
@@ -47,7 +51,7 @@ export function ExportPage({ exp }: { exp: ExportDoc }) {
   }
 
   const at = (f: string) => (error && error.field === f ? error.message : undefined);
-  const general = error && !(error.field && ['from', 'to', ...(exp.input || []).map((f) => f.name)].includes(error.field)) ? error.message : '';
+  const general = error && !(error.field && ['from', 'to', ...extraFields.map((f) => f.name)].includes(error.field)) ? error.message : '';
 
   return (
     <section aria-labelledby="export-title">
@@ -83,10 +87,18 @@ export function ExportPage({ exp }: { exp: ExportDoc }) {
               <DateField id="x-from" label="From" value={from} onChange={setFrom} error={at('from')} />
               <DateField id="x-to" label="To" value={to} onChange={setTo} error={at('to')} />
             </div>
+            {exp.max_days ? <p className="field__hint">At most {exp.max_days} days at a time.</p> : null}
           </>
         ) : null}
-        {(exp.input || []).map((f) => (
-          <Field key={f.name} field={{ ...f, required: false }} value={extra[f.name] ?? ''} error={at(f.name)} onChange={(v) => setExtra((s) => ({ ...s, [f.name]: v }))} />
+        {extraFields.map((f) => (
+          <Field
+            key={f.name}
+            field={f}
+            value={extra[f.name] ?? ''}
+            error={at(f.name)}
+            empty={`All ${schema.collections.find((c) => c.name === f.to)?.label.toLowerCase() || ''}`.trim()}
+            onChange={(v) => setExtra((s) => ({ ...s, [f.name]: v }))}
+          />
         ))}
         {general ? <Banner tone="err">{general}</Banner> : null}
         <div>

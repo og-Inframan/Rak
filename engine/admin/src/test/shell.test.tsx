@@ -2,7 +2,7 @@
 
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { renderAdmin } from './render';
 import { MockEngine } from './mockEngine';
 
@@ -51,9 +51,9 @@ describe('on a phone', () => {
 describe('the home screen', () => {
   it('shows the dashboard’s numbers and the way to each part', async () => {
     renderAdmin('/', 'owner');
-    await screen.findByRole('heading', { name: 'Hello, Rakesh' });
-    await screen.findByText('Today orders');
-    expect(screen.getByText('New orders').closest('.tile')).toHaveClass('tile--lit');
+    await screen.findByRole('heading', { name: 'Hello, Owner' });
+    const tile = (await screen.findAllByText('New orders')).find((e) => e.closest('.tile'))!;
+    expect(tile.closest('.tile')).toHaveClass('tile--lit');
     expect(screen.getByRole('heading', { name: 'Low stock' })).toBeInTheDocument();
     const keep = screen.getByRole('heading', { name: 'What you keep' }).parentElement!;
     expect(within(keep).getByRole('link', { name: /Orders.*New first/ })).toHaveAttribute('href', '/admin/c/orders');
@@ -61,8 +61,8 @@ describe('the home screen', () => {
 
   it('a shopkeeper’s says their numbers without the owner’s list of shops', async () => {
     renderAdmin('/', 'shopkeeper');
-    await screen.findByText('Today orders');
     await screen.findByRole('heading', { name: 'Low stock' });
+    expect(screen.getAllByText('Today orders')).toHaveLength(1);
     expect(screen.queryByRole('heading', { name: 'Shops', level: 2 })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Shopkeepers/ })).not.toBeInTheDocument();
   });
@@ -90,7 +90,7 @@ describe('signing in', () => {
 
   it('signs out', async () => {
     renderAdmin('/', 'owner');
-    await screen.findByRole('heading', { name: 'Hello, Rakesh' });
+    await screen.findByRole('heading', { name: 'Hello, Owner' });
     const side = screen.getByRole('complementary', { name: 'Menu' });
     await userEvent.click(within(side).getByRole('button', { name: 'Sign out' }));
     await screen.findByRole('heading', { name: 'Sign in' });
@@ -112,6 +112,7 @@ describe('downloads', () => {
       return 'blob:x';
     };
     URL.revokeObjectURL = () => {};
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const { engine } = renderAdmin('/x/orders', 'owner');
     await screen.findByRole('heading', { name: /Orders/, level: 1 });
     const from = screen.getByLabelText('From') as HTMLInputElement;
@@ -121,6 +122,7 @@ describe('downloads', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
     await screen.findByText(/orders-.*\.csv is downloaded\./);
     expect(created).toHaveLength(1);
+    expect(click).toHaveBeenCalledTimes(1);
     expect(engine.calls.at(-1)!.path).toBe(`/api/exports/orders?from=${from.value}&to=${to.value}`);
 
     // A from after the to: the engine's sentence, at the From field.

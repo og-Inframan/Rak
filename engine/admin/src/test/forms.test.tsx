@@ -6,11 +6,11 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { callsOf, renderAdmin } from './render';
 
-const SHOPKEEPER_FIELDS = ['Phone', 'WhatsApp', 'UPI ID', 'Opens at', 'Closes at', 'Is open', 'Pickup available', 'Delivery available'];
+const SHOPKEEPER_FIELDS = ['Phone', 'WhatsApp', 'UPI ID', 'Opens at', 'Closes at', 'Open', 'Pickup available', 'Delivery available'];
 
 describe('a shopkeeper', () => {
   it('sees only their shop’s fields in its form, and saves only what changed', async () => {
-    const { engine } = renderAdmin('/c/shops/1/edit', 'shopkeeper');
+    const { engine } = renderAdmin('/c/shops/shop-tanya/edit', 'shopkeeper');
     const form = await screen.findByRole('form', { name: 'Edit Tanya Agency' });
     for (const label of SHOPKEEPER_FIELDS) expect(within(form).getByLabelText(label)).toBeInTheDocument();
     expect(within(form).getByText('Photo')).toBeInTheDocument();
@@ -18,22 +18,24 @@ describe('a shopkeeper', () => {
       expect(within(form).queryByLabelText(label)).not.toBeInTheDocument();
     }
     expect(within(form).getByLabelText('Opens at')).toHaveValue('07:00');
-    expect(within(form).getByLabelText('Is open')).toBeChecked();
+    expect(within(form).getByLabelText('Open')).toBeChecked();
 
-    await userEvent.click(within(form).getByLabelText('Is open'));
+    await userEvent.click(within(form).getByLabelText('Open'));
     await userEvent.click(within(form).getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved.');
     const patch = engine.calls.find((c) => c.method === 'PATCH');
-    expect(patch).toEqual({ method: 'PATCH', path: '/api/c/shops/1', body: { is_open: false } });
-    expect(engine.db.shops[0].is_open).toBe(false);
+    expect(patch).toEqual({ method: 'PATCH', path: '/api/c/shops/shop-tanya', body: { is_open: false } });
+    expect(engine.db.shops.find((s) => s.id === 'shop-tanya')!.is_open).toBe(false);
   });
 
   it('changes only their own shop from the list', async () => {
     renderAdmin('/c/shops', 'shopkeeper');
     await screen.findByRole('link', { name: 'Gupta Kirana Store' });
     const list = screen.getByRole('list', { name: 'Shops' });
-    const [mine, theirs] = within(list).getAllByRole('listitem');
-    expect(within(mine).getByRole('switch', { name: 'Is open: Tanya Agency' })).toBeInTheDocument();
+    const card = (name: string) => within(list).getAllByRole('listitem').find((li) => li.textContent?.includes(name))!;
+    const mine = card('Tanya Agency');
+    const theirs = card('Gupta Kirana Store');
+    expect(within(mine).getByRole('switch', { name: 'Open: Tanya Agency' })).toBeInTheDocument();
     expect(within(theirs).queryByRole('switch')).not.toBeInTheDocument();
     // No one adds a shop but the owner.
     expect(screen.queryByRole('link', { name: /Add shop/ })).not.toBeInTheDocument();
@@ -50,7 +52,7 @@ describe('a shopkeeper', () => {
     await userEvent.click(within(form).getByRole('button', { name: 'Add product' }));
     await screen.findByText('Kinley Soda is added.');
     const post = engine.calls.find((c) => c.method === 'POST');
-    expect(post?.body).toMatchObject({ shop: '1', name: 'Kinley Soda', unit: '750 ml', price: 20, stock_count: 0, is_active: true });
+    expect(post?.body).toMatchObject({ shop: 'shop-tanya', name: 'Kinley Soda', unit: '750 ml', price: 20, stock_count: 0, is_active: true });
     // Its page, after.
     await screen.findByRole('heading', { name: 'Kinley Soda', level: 1 });
   });
@@ -58,7 +60,7 @@ describe('a shopkeeper', () => {
   it('lists the products of their own shop', async () => {
     const { engine } = renderAdmin('/c/products', 'shopkeeper');
     await screen.findByRole('link', { name: 'Thums Up' });
-    expect(callsOf(engine)).toContain('GET /api/c/products?limit=30&shop=1');
+    expect(callsOf(engine)).toContain('GET /api/c/products?limit=30&shop=shop-tanya');
     expect(screen.queryByRole('link', { name: 'Parle-G' })).not.toBeInTheDocument();
   });
 });

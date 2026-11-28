@@ -4,9 +4,9 @@
 // order, cursor paging, expand, refusals at their field, flows, actions, the
 // dashboard and the CSV. It is not the engine.
 
-import { PEOPLE, schemaFor, type Who } from './fixtures.ts';
+import { KEEPERS_SHOP, PEOPLE, schemaFor, type Who } from './fixtures.ts';
 
-type Row = Record<string, unknown> & { id: number };
+type Row = Record<string, unknown> & { id: string };
 type DB = Record<string, Row[]>;
 
 export interface Answer {
@@ -16,6 +16,8 @@ export interface Answer {
 }
 
 const MIN = 60_000;
+const TANYA = KEEPERS_SHOP; // 'shop-tanya'
+const GUPTA = 'shop-gupta';
 
 function seed(now: number): DB {
   const at = (minsAgo: number) => new Date(now - minsAgo * MIN).toISOString();
@@ -52,8 +54,8 @@ function seed(now: number): DB {
   let pid = 0;
   const products: Row[] = [
     ...drinks.map(([name, hindi, unit, price, mrp, stock, featured]) => ({
-      id: ++pid,
-      shop: 1,
+      id: String(++pid),
+      shop: TANYA,
       name,
       name_hindi: hindi,
       category: 'beverages',
@@ -62,14 +64,15 @@ function seed(now: number): DB {
       mrp,
       stock_count: stock,
       is_active: pid !== 11,
+      updated_at: at(60 * 24),
       photo: '',
       featured,
       pack: 'bottle',
       created_at: at(60 * 24 * 30 - pid),
     })),
     ...grocery.map(([name, category, unit, price, stock]) => ({
-      id: ++pid,
-      shop: 2,
+      id: String(++pid),
+      shop: GUPTA,
       name,
       name_hindi: '',
       category,
@@ -85,7 +88,7 @@ function seed(now: number): DB {
     })),
   ];
 
-  const shopRow = (id: number, slug: string, name: string, area: string, phone: string, upi: string, desc: string) => ({
+  const shopRow = (id: string, slug: string, name: string, area: string, phone: string, upi: string, desc: string) => ({
     id,
     slug,
     name,
@@ -111,16 +114,16 @@ function seed(now: number): DB {
   const mk = (
     n: number,
     minsAgo: number,
-    who: [string, string, number],
-    shop: number,
+    who: [string, string, string],
+    shop: string,
     fulfilment: string,
     pay: string,
     status: string,
     payStatus: string,
-    lines: [number, number][],
+    lines: [string, number][],
     extra: Record<string, unknown> = {},
   ) => {
-    const id = n;
+    const id = String(n);
     const prods = lines.map(([p, q]) => ({ p: products.find((x) => x.id === p)!, q }));
     const itemsTotal = prods.reduce((s, { p, q }) => s + (p.price as number) * q, 0);
     const fee = fulfilment === 'pickup' || itemsTotal >= 100 ? 0 : 20;
@@ -132,7 +135,7 @@ function seed(now: number): DB {
       customer_name: who[0],
       customer_phone: who[1],
       fulfilment,
-      address: fulfilment === 'delivery' ? 1 : null,
+      address: fulfilment === 'delivery' ? 'a1' : null,
       address_text: fulfilment === 'delivery' ? 'House 12, Gali No. 3, near Hanuman Mandir, Sidhpura — Main Bazaar, 207246' : '',
       note: '',
       payment_method: pay,
@@ -144,7 +147,9 @@ function seed(now: number): DB {
       delivery_otp: String(1000 + ((n * 7919) % 9000)),
       whatsapp_bill_sent_at: null,
       status,
+      status_since: at(Math.max(0, minsAgo - 3)),
       payment_status: payStatus,
+      payment_status_since: at(minsAgo),
       items_total: itemsTotal,
       delivery_fee: fee,
       grand_total: itemsTotal + fee,
@@ -153,54 +158,54 @@ function seed(now: number): DB {
       ...extra,
     });
     prods.forEach(({ p, q }) =>
-      items.push({ id: items.length + 1, order: id, product: p.id, name: p.name, unit: p.unit, price: p.price, quantity: q }),
+      items.push({ id: String(items.length + 1), order: id, product: p.id, name: p.name, unit: p.unit, price: p.price, quantity: q }),
     );
     const path = ['pending', 'confirmed', 'packed', fulfilment === 'pickup' ? 'ready_for_pickup' : 'out_for_delivery', 'delivered'];
     const upto = status === 'cancelled' ? 1 : path.indexOf(status) + 1;
-    path.slice(0, upto).forEach((s, i) => events.push({ id: events.length + 1, order: id, status: s, at: at(minsAgo - i * 4) }));
-    if (status === 'cancelled') events.push({ id: events.length + 1, order: id, status: 'cancelled', at: at(minsAgo - 6) });
+    path.slice(0, upto).forEach((s, i) => events.push({ id: String(events.length + 1), order: id, status: s, at: at(minsAgo - i * 4) }));
+    if (status === 'cancelled') events.push({ id: String(events.length + 1), order: id, status: 'cancelled', at: at(minsAgo - 6) });
   };
-  const asha: [string, string, number] = ['Asha Verma', '+919812345678', 1];
-  const ravi: [string, string, number] = ['Ravi Kumar', '+919898012345', 4];
-  const meena: [string, string, number] = ['Meena Devi', '+917599012345', 5];
-  mk(1, 60 * 26, ravi, 1, 'delivery', 'cod', 'delivered', 'cod_due', [[1, 2], [9, 1]]);
-  mk(2, 60 * 5, meena, 1, 'pickup', 'upi', 'delivered', 'paid', [[6, 3]]);
-  mk(3, 95, asha, 2, 'delivery', 'cod', 'cancelled', 'cod_due', [[13, 1]], { cancelled_by: 'shop', cancel_reason: 'Atta is out of stock today.' });
-  mk(4, 48, ravi, 1, 'delivery', 'upi', 'packed', 'paid', [[5, 1], [8, 1]]);
-  mk(5, 31, meena, 1, 'pickup', 'cod', 'confirmed', 'cod_due', [[3, 2], [10, 2]]);
-  mk(6, 12, asha, 1, 'delivery', 'upi', 'pending', 'upi_claimed', [[1, 2], [6, 1], [9, 2]], { upi_reference: 'AXIS4382910' });
-  mk(7, 4, ravi, 1, 'delivery', 'cod', 'pending', 'cod_due', [[2, 1], [10, 3]], { note: 'Please ring the bell twice.' });
-  mk(8, 1, meena, 2, 'pickup', 'cod', 'pending', 'cod_due', [[14, 2], [16, 1]]);
+  const asha: [string, string, string] = [PEOPLE.customer.name, PEOPLE.customer.phone, PEOPLE.customer.profile];
+  const ravi: [string, string, string] = ['Ravi Kumar', '+919898012345', 'c-ravi'];
+  const meena: [string, string, string] = ['Meena Devi', '+917599012345', 'c-meena'];
+  mk(1, 60 * 26, ravi, TANYA, 'delivery', 'cod', 'delivered', 'cod_due', [['1', 2], ['9', 1]]);
+  mk(2, 60 * 5, meena, TANYA, 'pickup', 'upi', 'delivered', 'paid', [['6', 3]]);
+  mk(3, 95, asha, GUPTA, 'delivery', 'cod', 'cancelled', 'cod_due', [['13', 1]], { cancelled_by: 'shop', cancel_reason: 'Atta is out of stock today.' });
+  mk(4, 48, ravi, TANYA, 'delivery', 'upi', 'packed', 'paid', [['5', 1], ['8', 1]]);
+  mk(5, 31, meena, TANYA, 'pickup', 'cod', 'confirmed', 'cod_due', [['3', 2], ['10', 2]]);
+  mk(6, 12, asha, TANYA, 'delivery', 'upi', 'pending', 'upi_claimed', [['1', 2], ['6', 1], ['9', 2]], { upi_reference: 'AXIS4382910' });
+  mk(7, 4, ravi, TANYA, 'delivery', 'cod', 'pending', 'cod_due', [['2', 1], ['10', 3]], { note: 'Please ring the bell twice.' });
+  mk(8, 1, meena, GUPTA, 'pickup', 'cod', 'pending', 'cod_due', [['14', 2], ['16', 1]]);
 
   return {
-    categories: cats.map(([slug, name, position], i) => ({ id: i + 1, slug, name, short: name.split(' ')[0], name_hindi: '', short_hindi: '', position })),
+    categories: cats.map(([slug, name, position], i) => ({ id: `cat-${i + 1}`, slug, name, short: name.split(' ')[0], name_hindi: '', short_hindi: '', position })),
     shops: [
-      shopRow(1, 'tanya-agency', 'Tanya Agency', 'Sidhpura — Main Bazaar', '+918171516616', 'tanya@okaxis', 'Cold drinks, juice, paani aur energy drinks — hamesha thande.'),
-      shopRow(2, 'gupta-kirana', 'Gupta Kirana Store', 'Sidhpura — Station Road', '+919412345678', '', 'Atta, dal, chawal aur roz ka saaman.'),
+      shopRow(TANYA, 'tanya-agency', 'Tanya Agency', 'Sidhpura — Main Bazaar', '+918171516616', 'tanya@okaxis', 'Cold drinks, juice, paani aur energy drinks — hamesha thande.'),
+      shopRow(GUPTA, 'gupta-kirana', 'Gupta Kirana Store', 'Sidhpura — Station Road', '+919412345678', '', 'Atta, dal, chawal aur roz ka saaman.'),
     ],
     shopkeepers: [
-      { id: 1, shop: 1, name: 'Tanya Gupta', phone: '+919876543210', email: '' },
-      { id: 2, shop: 2, name: 'Mahesh Gupta', phone: '+919412345678', email: 'mahesh.gupta@gmail.com' },
+      { id: 'k1', shop: TANYA, name: PEOPLE.shopkeeper.name, phone: PEOPLE.shopkeeper.phone, email: '' },
+      { id: 'k2', shop: GUPTA, name: 'Mahesh Gupta', phone: '+919412345678', email: 'mahesh.gupta@gmail.com' },
     ],
     products,
     delivery_areas: [
-      { id: 1, name: 'Sidhpura (town)', kind: 'town', position: 1 },
-      { id: 2, name: 'Sidhpura — Main Bazaar', kind: 'town', position: 2 },
-      { id: 3, name: 'Sidhpura — Station Road', kind: 'town', position: 3 },
-      { id: 4, name: 'Nearby village (type name)', kind: 'village', position: 4 },
+      { id: 'da1', name: 'Sidhpura (town)', kind: 'town', position: 1 },
+      { id: 'da2', name: 'Sidhpura — Main Bazaar', kind: 'town', position: 2 },
+      { id: 'da3', name: 'Sidhpura — Station Road', kind: 'town', position: 3 },
+      { id: 'da4', name: 'Nearby village (type name)', kind: 'village', position: 4 },
     ],
-    business: [{ id: 1, phone: '+918171516616', whatsapp: '+918171516616', email: '', address: '' }],
+    business: [{ id: 'biz', phone: '+918171516616', whatsapp: '+918171516616', email: '', address: '' }],
     customers: [
-      { id: 1, name: 'Asha Verma', phone: '+919812345678', email: 'asha@example.com', language: 'hinglish' },
-      { id: 2, name: 'Rakesh Sharma', phone: '+919811100000', email: 'rakesh@example.com', language: 'hinglish' },
-      { id: 3, name: 'Tanya Gupta', phone: '+919876543210', email: '', language: 'hindi' },
-      { id: 4, name: 'Ravi Kumar', phone: '+919898012345', email: '', language: 'hinglish' },
-      { id: 5, name: 'Meena Devi', phone: '+917599012345', email: '', language: 'hindi' },
+      { id: PEOPLE.customer.profile, name: PEOPLE.customer.name, phone: PEOPLE.customer.phone, email: PEOPLE.customer.email, language: 'hinglish' },
+      { id: PEOPLE.owner.profile, name: PEOPLE.owner.name, phone: PEOPLE.owner.phone, email: PEOPLE.owner.email, language: 'hinglish' },
+      { id: PEOPLE.shopkeeper.profile, name: PEOPLE.shopkeeper.name, phone: PEOPLE.shopkeeper.phone, email: '', language: 'hindi' },
+      { id: 'c-ravi', name: 'Ravi Kumar', phone: '+919898012345', email: '', language: 'hinglish' },
+      { id: 'c-meena', name: 'Meena Devi', phone: '+917599012345', email: '', language: 'hindi' },
     ],
     addresses: [
-      { id: 1, customer: 1, label: 'Home', custom_label: '', house_street: 'House 12, Gali No. 3', area: 2, village: '', landmark: 'near Hanuman Mandir', pincode: '207246', is_default: true },
+      { id: 'a1', customer: PEOPLE.customer.profile, label: 'Home', custom_label: '', house_street: 'House 12, Gali No. 3', area: 'da2', village: '', landmark: 'near Hanuman Mandir', pincode: '207246', is_default: true },
     ],
-    wishlist: [{ id: 1, customer: 1, product: 6 }],
+    wishlist: [{ id: 'w1', customer: PEOPLE.customer.profile, product: '6' }],
     orders,
     order_items: items,
     order_events: events,
@@ -271,21 +276,21 @@ export class MockEngine {
     const who = this.who;
     if (coll === 'orders') {
       if (who === 'owner') return rows;
-      if (who === 'shopkeeper') return rows.filter((r) => r.shop === 1);
-      if (who === 'customer') return rows.filter((r) => r.customer === 1);
+      if (who === 'shopkeeper') return rows.filter((r) => r.shop === TANYA);
+      if (who === 'customer') return rows.filter((r) => r.customer === PEOPLE.customer.profile);
       return [];
     }
     if (coll === 'products') {
       if (who === 'owner') return rows;
-      if (who === 'shopkeeper') return rows.filter((r) => r.shop === 1 || r.is_active);
+      if (who === 'shopkeeper') return rows.filter((r) => r.shop === TANYA || r.is_active);
       return rows.filter((r) => r.is_active);
     }
     if (coll === 'addresses' || coll === 'wishlist') {
-      const profile = who ? Number(schemaFor(who).me.profile) : -1;
+      const profile = who ? PEOPLE[who].profile : '';
       return rows.filter((r) => r.customer === profile);
     }
     if (coll === 'customers') {
-      const profile = who ? Number(schemaFor(who).me.profile) : -1;
+      const profile = who ? PEOPLE[who].profile : '';
       return rows.filter((r) => r.id === profile);
     }
     if (coll === 'shopkeepers') return who === 'owner' ? rows : [];
@@ -305,7 +310,7 @@ export class MockEngine {
   private find(coll: string, idOrKey: string): Row | undefined {
     const rows = this.visible(coll, this.db[coll] || []);
     return rows.find(
-      (r) => String(r.id) === idOrKey || (coll === 'categories' && r.slug === idOrKey) || (coll === 'orders' && r.order_code === idOrKey),
+      (r) => String(r.id) === idOrKey || (coll === 'categories' && r.slug === idOrKey) || (coll === 'orders' && r.order_code === idOrKey) || coll === 'business',
     );
   }
 
@@ -370,7 +375,7 @@ export class MockEngine {
         if (['filter', 'q', 'order', 'limit', 'after'].includes(k)) continue;
         rows = rows.filter((r) => String(r[k]) === v);
       }
-      const order = q.get('order') || (doc.order || ['id']).join(',');
+      const order = q.get('order') || (doc.order || [coll === 'orders' ? '-id' : 'id']).join(',');
       const keys = order.split(',').filter(Boolean);
       rows = [...rows].sort((a, b) => {
         for (const k of keys) {
@@ -379,7 +384,12 @@ export class MockEngine {
           const x = a[name] as never;
           const y = b[name] as never;
           if (x === y) continue;
-          const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''));
+          const nx = Number(x);
+          const ny = Number(y);
+          const c =
+            x !== null && y !== null && x !== '' && y !== '' && !Number.isNaN(nx) && !Number.isNaN(ny)
+              ? nx - ny
+              : String(x ?? '').localeCompare(String(y ?? ''));
           return desc ? -c : c;
         }
         return 0;
@@ -394,13 +404,13 @@ export class MockEngine {
     if (seg.length === 3 && method === 'POST') {
       if (!doc.can.create) return refuse(403, 'forbidden', "You can't add these.");
       const b = { ...((body || {}) as Record<string, unknown>) };
-      if (this.who === 'shopkeeper' && 'shop' in Object.fromEntries(doc.fields.map((f) => [f.name, 1]))) b.shop = 1;
+      if (this.who === 'shopkeeper' && doc.fields.some((f) => f.name === 'shop')) b.shop = TANYA;
       const err = this.check(coll, b, true);
       if (err) return err;
       for (const f of doc.fields) if (!(f.name in b) && f.default !== undefined) b[f.name] = f.default;
       if (coll === 'products' && !b.category) b.category = /cola|juice|water|drink/i.test(String(b.name)) ? 'beverages' : 'other';
       if (coll === 'shops') b.slug = String(b.name).toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      const row: Row = { ...b, id: Math.max(0, ...table.map((r) => r.id)) + 1, created_at: new Date(this.now()).toISOString() };
+      const row: Row = { ...b, id: String(Math.max(0, ...table.map((r) => Number(r.id) || 0)) + 1), created_at: new Date(this.now()).toISOString() };
       table.push(row);
       return { status: 201, body: this.expand(coll, row) };
     }
@@ -414,7 +424,7 @@ export class MockEngine {
     }
     if (seg.length === 4 && method === 'PATCH') {
       if (!row || !doc.can.update) return refuse(404, 'not_found', 'That is not here.');
-      if (coll === 'shops' && this.who === 'shopkeeper' && row.id !== 1) return refuse(404, 'not_found', 'That is not here.');
+      if (coll === 'shops' && this.who === 'shopkeeper' && row.id !== TANYA) return refuse(404, 'not_found', 'That is not here.');
       const b = { ...((body || {}) as Record<string, unknown>) };
       if (doc.can.fields) for (const k of Object.keys(b)) if (!doc.can.fields.includes(k)) delete b[k];
       const err = this.check(coll, { ...row, ...b }, false, b);
@@ -479,6 +489,10 @@ export class MockEngine {
     const fl = doc.flows?.find((f) => f.name === flow);
     const tr = fl?.transitions.find((t) => t.name === name);
     if (!fl || !tr) return refuse(403, 'forbidden', "You can't do that here.");
+    // A step only a customer takes is theirs only on their own orders.
+    if (tr.as && tr.as.every((r) => r === 'customer') && row.customer !== PEOPLE[this.who!].profile) {
+      return refuse(404, 'not_found', 'That is not here.');
+    }
     const state = String(row[flow]);
     const refused =
       flow === 'payment_status'
@@ -491,7 +505,7 @@ export class MockEngine {
     if (name === 'ready' && row.fulfilment !== 'pickup') return refuse(409, 'conflict', refused);
     if (name === 'mark_paid' && (row.payment_method !== 'upi' || row.status === 'cancelled')) return refuse(409, 'conflict', refused);
     if (name === 'cancel') {
-      if (this.who !== 'customer') {
+      if (tr.input?.length) {
         const reason = String(body.reason ?? '').trim();
         if (!reason) return refuse(400, 'invalid', 'Write a reason for cancelling.', 'reason');
         row.cancelled_by = 'shop';
@@ -504,7 +518,8 @@ export class MockEngine {
     }
     row[flow] = tr.to;
     row.updated_at = new Date(this.now()).toISOString();
-    if (flow === 'status') this.db.order_events.push({ id: this.db.order_events.length + 1, order: row.id, status: tr.to, at: row.updated_at });
+    row[`${flow}_since`] = row.updated_at;
+    if (flow === 'status') this.db.order_events.push({ id: String(this.db.order_events.length + 1), order: row.id, status: tr.to, at: row.updated_at });
     return { status: 200, body: this.expand(coll, row) };
   }
 
@@ -512,7 +527,7 @@ export class MockEngine {
     if (this.who !== 'owner' && this.who !== 'shopkeeper') return refuse(403, 'forbidden', "You can't see this.");
     const day = new Date(this.now());
     day.setHours(0, 0, 0, 0);
-    const shopIn = this.who === 'shopkeeper' ? 1 : q.get('shop') ? Number(q.get('shop')) : null;
+    const shopIn = this.who === 'shopkeeper' ? TANYA : q.get('shop') || null;
     const os = this.db.orders.filter((o) => shopIn === null || o.shop === shopIn);
     const today = os.filter((o) => new Date(String(o.created_at)).getTime() >= day.getTime());
     const sum = (xs: Row[]) => xs.reduce((s, o) => s + Number(o.grand_total), 0);
