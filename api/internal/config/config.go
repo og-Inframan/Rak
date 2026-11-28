@@ -136,11 +136,45 @@ type Config struct {
 	SMTP           SMTP
 	NotifyProblems []string
 
+	// WhatsApp is RAK on WhatsApp (docs/plans/whatsapp.md), through
+	// Fast2SMS's WhatsApp API. It is off where its key or its webhook's
+	// secret is not set, and where a setting is wrong, which WhatsAppProblems
+	// says (logged at start; the web API serves all the same).
+	WhatsApp         WhatsApp
+	WhatsAppProblems []string
+
 	Inframan Inframan
 	GitHub   GitHub
 	// EngineProblems says why the orchestrator cannot run, a sentence a
 	// variable; none means it can.
 	EngineProblems []string
+}
+
+// WhatsApp is RAK's WhatsApp number on Fast2SMS.
+type WhatsApp struct {
+	// APIKey is the Fast2SMS account's key (FAST2SMS_API_KEY: the
+	// infrastructure secret THELAWALA_FAST2SMS_API_KEY, RAK Kit's).
+	APIKey string
+	// WebhookSecret proves a webhook Fast2SMS's (RAK_WHATSAPP_WEBHOOK_SECRET,
+	// an infrastructure secret: openssl rand -hex 32).
+	WebhookSecret string
+	// PhoneNumberID is the number RAK sends from, as Fast2SMS and Meta name
+	// it (RAK_WHATSAPP_PHONE_NUMBER_ID); empty, the bot reads it from the
+	// account as it starts.
+	PhoneNumberID string
+	// Number is that number's digits, its country's code first
+	// (RAK_WHATSAPP_NUMBER), for the links that open a chat with RAK; read
+	// from the account where empty.
+	Number string
+	// TemplateLanguage is the language RAK's templates were approved in
+	// (RAK_WHATSAPP_TEMPLATE_LANGUAGE, "en").
+	TemplateLanguage string
+}
+
+// WhatsAppReady says RAK can be on WhatsApp: its key and its webhook's
+// secret are set and read.
+func (c Config) WhatsAppReady() bool {
+	return c.WhatsApp.APIKey != "" && c.WhatsApp.WebhookSecret != ""
 }
 
 // Inframan is where RAK asks Inframan for what it builds.
@@ -308,6 +342,7 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		r.fail("RAK_SESSION_SECRET is not set: sign-in with Google signs its state cookie with it (openssl rand -base64 48)")
 	}
 	c.VAPIDPrivateKey, c.VAPIDSubject, c.SMTP, c.NotifyProblems = notifications(getenv, c.PublicURL, c.SessionSecret)
+	c.WhatsApp, c.WhatsAppProblems = whatsapp(getenv)
 	c.Inframan, c.GitHub, c.EngineProblems = engine(getenv)
 	if len(c.SessionSecret) == 0 {
 		// Each app's RAK Kit key is made from it: an app built without it
@@ -338,6 +373,63 @@ func LoadMCP(getenv Getenv) (Config, error) {
 		return Config{}, r.problems
 	}
 	return c, nil
+}
+
+// whatsappSecret is what a webhook's secret may be written in: it may be the
+// last part of the webhook's address.
+var (
+	whatsappSecret   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	whatsappNumber   = regexp.MustCompile(`^[1-9][0-9]{7,14}$`)
+	whatsappNumberID = regexp.MustCompile(`^[0-9]{5,30}$`)
+	templateLanguage = regexp.MustCompile(`^[a-z]{2,3}(_[A-Z]{2})?$`)
+)
+
+// whatsapp reads RAK on WhatsApp's settings. What is wrong turns it off, and
+// is said: WhatsApp never stops RAK.
+func whatsapp(getenv Getenv) (WhatsApp, []string) {
+	w := WhatsApp{
+		APIKey:           strings.TrimSpace(getenv("FAST2SMS_API_KEY")),
+		WebhookSecret:    strings.TrimSpace(getenv("RAK_WHATSAPP_WEBHOOK_SECRET")),
+		PhoneNumberID:    strings.TrimSpace(getenv("RAK_WHATSAPP_PHONE_NUMBER_ID")),
+		TemplateLanguage: strings.TrimSpace(getenv("RAK_WHATSAPP_TEMPLATE_LANGUAGE")),
+	}
+	var problems []string
+	off := func(problem string) {
+		problems = append(problems, problem+": RAK is not on WhatsApp")
+		w.APIKey, w.WebhookSecret = "", ""
+	}
+	if raw := strings.TrimSpace(getenv("RAK_WHATSAPP_NUMBER")); raw != "" {
+		digits := strings.Map(func(r rune) rune {
+			if r == '+' || r == ' ' || r == '-' {
+				return -1
+			}
+			return r
+		}, raw)
+		if !whatsappNumber.MatchString(digits) {
+			off(fmt.Sprintf("RAK_WHATSAPP_NUMBER is %q: it must be the number's digits, its country's code first (919876543210)", raw))
+		}
+		w.Number = digits
+	}
+	if w.PhoneNumberID != "" && !whatsappNumberID.MatchString(w.PhoneNumberID) {
+		off(fmt.Sprintf("RAK_WHATSAPP_PHONE_NUMBER_ID is %q: it is the number's ID, digits alone", w.PhoneNumberID))
+	}
+	if w.TemplateLanguage == "" {
+		w.TemplateLanguage = "en"
+	} else if !templateLanguage.MatchString(w.TemplateLanguage) {
+		off(fmt.Sprintf("RAK_WHATSAPP_TEMPLATE_LANGUAGE is %q: it is a template's language code, such as en or en_US", w.TemplateLanguage))
+	}
+	switch secret := w.WebhookSecret; {
+	case secret == "" && w.APIKey != "":
+		problems = append(problems, "RAK_WHATSAPP_WEBHOOK_SECRET is not set: RAK is not on WhatsApp (openssl rand -hex 32, kept as an infrastructure secret)")
+	case secret == "":
+	case len(secret) < MinSecretLen:
+		off(fmt.Sprintf("RAK_WHATSAPP_WEBHOOK_SECRET is %d characters; it must be %d at least (openssl rand -hex 32)", len(secret), MinSecretLen))
+	case !whatsappSecret.MatchString(secret):
+		off("RAK_WHATSAPP_WEBHOOK_SECRET has characters other than letters, digits, - and _ (openssl rand -hex 32)")
+	case w.APIKey == "":
+		problems = append(problems, "FAST2SMS_API_KEY is not set, and RAK_WHATSAPP_WEBHOOK_SECRET is: RAK is not on WhatsApp")
+	}
+	return w, problems
 }
 
 // notifications reads the push and email settings. What is wrong turns

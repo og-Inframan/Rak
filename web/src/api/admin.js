@@ -1,0 +1,92 @@
+// RAK's admin console, as its pages call it (api/internal/web/admin.go). Every
+// route answers 404 to anyone but an admin. Lists are pages:
+// {<rows>, page, limit, has_more, total?}.
+
+import { request } from './client.js';
+
+const p = (id) => encodeURIComponent(id);
+
+/** A query string of the values that are set, "" for none. */
+export function queryOf(params = {}) {
+  const q = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') q.set(key, String(value));
+  }
+  const s = q.toString();
+  return s ? `?${s}` : '';
+}
+
+/** RAK's business in numbers for a period: today, 7d, 30d or all. */
+export function getOverview(period, { signal } = {}) {
+  return request(`/api/admin/overview${queryOf({ period })}`, { signal });
+}
+
+/** A page of accounts: {q, plan, since, sort, period, page, limit}. */
+export function listAccounts(params = {}, { signal } = {}) {
+  return request(`/api/admin/accounts${queryOf(params)}`, { signal });
+}
+
+/** One customer: their account, credits, ledger, payments, projects and audit. */
+export function getPerson(userId, { signal } = {}) {
+  return request(`/api/admin/accounts/${p(userId)}`, { signal });
+}
+
+/** A page of a customer's credit entries, newest first. */
+export function getLedger(userId, page, { signal } = {}) {
+  return request(`/api/admin/accounts/${p(userId)}/ledger${queryOf({ page })}`, { signal });
+}
+
+/** Gives a plan for `days` days (0 for Free), with why. */
+export function givePlan(userId, plan, days, reason) {
+  const body = { plan, days };
+  if (reason) body.reason = reason;
+  return request(`/api/admin/accounts/${p(userId)}/plan`, { method: 'POST', body });
+}
+
+/** Gives (positive) or takes (negative) credits: a note the customer reads, a reason they don't. */
+export function giveCredits(userId, credits, note, reason) {
+  const body = { credits, note };
+  if (reason) body.reason = reason;
+  return request(`/api/admin/accounts/${p(userId)}/credits`, { method: 'POST', body });
+}
+
+/** A page of projects: {q, state, plan, sort, period, page, limit}. */
+export function listProjects(params = {}, { signal } = {}) {
+  return request(`/api/admin/projects${queryOf(params)}`, { signal });
+}
+
+/** One project: its spec, builds, gallery and how much its conversation holds. */
+export function getAdminProject(projectId, { signal } = {}) {
+  return request(`/api/admin/projects/${p(projectId)}`, { signal });
+}
+
+/** A page of a project's builds, newest first. */
+export function getProjectBuilds(projectId, page, { signal } = {}) {
+  return request(`/api/admin/projects/${p(projectId)}/builds${queryOf({ page })}`, { signal });
+}
+
+/** A build's stages, as the orchestrator wrote them. */
+export async function getBuildEvents(projectId, buildId) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/builds/${p(buildId)}/events`);
+  return Array.isArray(body?.events) ? body.events : [];
+}
+
+/** A project's conversation, for a reason that is kept in the audit log first. */
+export function readConversation(projectId, reason) {
+  return request(`/api/admin/projects/${p(projectId)}/conversation`, { method: 'POST', body: { reason } });
+}
+
+/** The builds running and queued, and a page of failures: {since: 1d|7d|30d, page}. */
+export function listBuilds(params = {}, { signal } = {}) {
+  return request(`/api/admin/builds${queryOf(params)}`, { signal });
+}
+
+/** A page of payments: {status, period, q, page}. */
+export function listPayments(params = {}, { signal } = {}) {
+  return request(`/api/admin/payments${queryOf(params)}`, { signal });
+}
+
+/** A page of the audit log: {action, user, project, page}. */
+export function listAudit(params = {}, { signal } = {}) {
+  return request(`/api/admin/audit${queryOf(params)}`, { signal });
+}
