@@ -6,7 +6,8 @@ file.
 
 ## The backend
 
-Read it before you first change backend/, or call it from the frontend.
+Read it before you first change a Go backend (backend/*.go), or call it from
+the frontend. An app with backend/app.yaml has no Go: read The engine.
 
 - Every call to the backend is a relative path under /api, through
   frontend/src/lib/api.js: `api('/orders', {method: 'POST', body, admin})`,
@@ -32,8 +33,10 @@ Read it before you first change backend/, or call it from the frontend.
 ## Admin
 
 Read it before a step builds /admin, or a change touches it. Admin needs the
-server, and is none where SPEC.md's Admin section says None. Its `Access:`
-line says how /admin is entered:
+server, and is none where SPEC.md's Admin section says None. With
+backend/app.yaml, /admin is the engine's: build none (The engine says what to
+do), though its PIN and staff go in env as below. Its `Access:` line says how
+/admin is entered:
 
 - PIN (or a `PIN:` line alone): the PIN goes in inframan.yaml as web's
   ADMIN_PIN setting, never into the code or the frontend's build. Wrap every
@@ -44,6 +47,38 @@ line says how /admin is entered:
 - Sign-in: the people its Staff names go in web's ADMIN_STAFF setting
   instead, behind the same Require and AdminGate (RequireOwner for what only
   an owner may do): internal/admin's package doc says how.
+
+## The engine
+
+Read it before a task of an app with backend/app.yaml: its server is
+rak-engine, which runs that file, and nothing else is the backend.
+
+- app.yaml says the app's data (collections and their fields), who may do
+  what (roles, access), status flows, checkout, rules with the sentence a
+  person reads, views, reports, exports, and seed rows from Sample content.
+  Write no server code: what the file cannot say, say in the pull request.
+- .rak/engine.md is the file's whole format, with two whole apps: read only
+  the parts a task needs (`grep -n '^#' .rak/engine.md`, then by range).
+- Check it with rak_check_app_yaml before every commit, the whole file as
+  app_yaml: fix each problem (a path and a sentence), and check again until
+  it answers none. The image's build runs the same check and stops on one.
+- frontend/src/rak/engine.ts is the typed client made from app.yaml: once a
+  collection, field, flow, action, view, report or export is added, renamed
+  or taken out, call rak_engine_client with the file and write its client
+  there as it is, never by hand. The image's build makes it again.
+- The UI calls the server only through it (`import { api, EngineError } from
+  './rak/engine'`): never fetch /api yourself, nor use src/lib/ or
+  src/components/AdminGate.jsx, the Go starter's (delete them once nothing
+  imports them). Show an EngineError's
+  message: the app's own sentence. src/rak/'s sign-in, uploads and useUser
+  work as they are.
+- /admin is the engine's, made from app.yaml, its roles saying who gets in
+  (an owner `from: staff` is web's ADMIN_STAFF; auth.admin_pin names
+  ADMIN_PIN). Never build admin pages or an /admin route: link to it with a
+  plain `<a href="/admin">`, never the router's Link. Build only what
+  SPEC.md's Admin asks beyond it, as pages of the frontend's.
+- Its tests are the frontend's (`npm test`, `npm run build`): there is no Go,
+  and `sh .rak/tc.sh setup` downloads Node alone.
 
 ## inframan.yaml
 

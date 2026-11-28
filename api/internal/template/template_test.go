@@ -345,13 +345,14 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 				t.Errorf("%s cannot reach %s", a.name, host)
 			}
 		}
-		// RAK's MCP server, rak_next_task alone, as RAK's planner calls it:
-		// its token the gateway's to send.
+		// RAK's MCP server, as RAK's planner calls it, its token the
+		// gateway's to send: rak_next_task, and the engine's check and
+		// client, which RAK lists only to an engine app's builders.
 		if len(ag.MCP) != 1 {
 			t.Fatalf("%s names %d MCP servers", a.name, len(ag.MCP))
 		}
 		mcp := ag.MCP[0]
-		if mcp.Name != "rak" || mcp.Target != "service/rak/mcp" || !slices.Equal(mcp.Tools, []string{"next_task"}) ||
+		if mcp.Name != "rak" || mcp.Target != "service/rak/mcp" || !slices.Equal(mcp.Tools, []string{"next_task", "check_app_yaml", "engine_client"}) ||
 			mcp.Secret != "rak-mcp-token" || mcp.TimeoutSeconds < 300 || mcp.TimeoutSeconds > 1800 {
 			t.Errorf("%s's MCP server is %+v", a.name, mcp)
 		}
@@ -405,6 +406,13 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		"RAK makes web the app's one server", "The Dockerfile at the root builds the app as one server",
 		"never change web's `path`, `build` or `connections`", "use it and nothing else",
 		"never make, drop or change a database or a role", "web watches only what it builds from (`watch_paths`)",
+		// An app whose server is rak-engine: app.yaml is the whole backend,
+		// checked before every commit, the UI calling only the client made
+		// from it, and the admin the engine's.
+		"With backend/app.yaml, rak-engine runs that file as the whole backend",
+		"read .rak/guide.md's The engine first", "rak_check_app_yaml before every commit",
+		"call the server only through src/rak/engine.ts", "build no admin (/admin is the engine's)",
+		"Else build the step's data in the Go backend",
 		// A step of the frontend alone never builds or tests the backend.
 		"`sh .rak/tc.sh setup frontend`, which leaves Go out",
 		"A step of the frontend alone never builds or tests backend/ (no `go vet`, `go build` or `go test`)",

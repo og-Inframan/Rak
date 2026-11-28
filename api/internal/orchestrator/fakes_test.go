@@ -115,7 +115,11 @@ func (g *fakeGitHub) CreateRepo(_ context.Context, name, description string) (gi
 	return githubapp.Repo{FullName: full, DefaultBranch: "main", HTMLURL: "https://github.com/" + full}, nil
 }
 
-func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+func (g *fakeGitHub) PutFiles(ctx context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+	return g.CommitFiles(ctx, repo, branch, files, nil, message)
+}
+
+func (g *fakeGitHub) CommitFiles(_ context.Context, repo, branch string, files map[string][]byte, remove []string, message string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r, ok := g.repos[repo]
@@ -129,6 +133,16 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 			changed = true
 		}
 	}
+	var gone []string
+	for _, p := range remove {
+		if _, put := files[p]; put {
+			continue
+		}
+		if _, there := r.files[p]; there {
+			gone = append(gone, p)
+			changed = true
+		}
+	}
 	if !changed {
 		return r.head, nil
 	}
@@ -136,6 +150,10 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 	for p, c := range files {
 		r.files[p] = c
 		paths = append(paths, p)
+	}
+	for _, p := range gone {
+		delete(r.files, p)
+		paths = append(paths, "-"+p)
 	}
 	sort.Strings(paths)
 	g.messages = append(g.messages, message)
