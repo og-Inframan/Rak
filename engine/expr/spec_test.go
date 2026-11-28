@@ -65,5 +65,10 @@ func TestLookupsInFileOrder(t *testing.T) {
 		if v != want {
 			t.Errorf("keyword_match(%q) = %v, want %v", name, v, want)
 		}
+		// A scope that passes the app's lookups itself reads them in order too.
+		v = value(t, e, "keyword_match(name, lookups.category_keywords, 'other')", Map{"name": name, "lookups": app.Lookups})
+		if v != want {
+			t.Errorf("keyword_match(%q) with the scope's lookups = %v, want %v", name, v, want)
+		}
 	}
 }

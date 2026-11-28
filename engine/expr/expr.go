@@ -67,6 +67,7 @@ package expr
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -403,6 +404,10 @@ func orderLookups(path string, v any, keys map[string][]string) any {
 	return v
 }
 
+func sameMap(a, b map[string]any) bool {
+	return a != nil && b != nil && reflect.ValueOf(a).UnsafePointer() == reflect.ValueOf(b).UnsafePointer()
+}
+
 // orderedLookup is a lookups map in the file's order.
 type orderedLookup struct {
 	keys []string
@@ -426,6 +431,11 @@ func (a *activation) ResolveName(name string) (any, bool) {
 				return a.e.nowOf(v), true
 			case "input":
 				return loose(a.e.adapter.NativeToValue(v)), true
+			case "lookups":
+				// The app's own, as a scope may pass it: in the file's order.
+				if m, ok := v.(map[string]any); ok && sameMap(m, a.e.App.Lookups) {
+					return a.e.lookups, true
+				}
 			}
 			return v, true
 		}
