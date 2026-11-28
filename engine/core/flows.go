@@ -259,7 +259,7 @@ func (e *Engine) takeStep(ctx context.Context, tx store.Tx, s stepOf, row store.
 		return nil, err
 	}
 	if s.fl.History != "" {
-		if err := e.writeHistory(ctx, tx, s.c, saved, s.fl, s.t.To, s.me, s.role, s.at); err != nil {
+		if err := e.writeHistory(ctx, tx, s.c, saved, s.fl, s.t.To, s.me, s.role, s.at, s.depth); err != nil {
 			return nil, err
 		}
 	}
@@ -355,8 +355,9 @@ func flHistoryRef(h, c *spec.Collection) string {
 // writeHistory is a history row of a step of fl into state: a ref to row,
 // `status`, `at`, and who, where the collection has the fields (`flow` the
 // flow's name, `by` the role acted through, `by_user` and `by_name` the
-// person).
-func (e *Engine) writeHistory(ctx context.Context, tx store.Tx, c *spec.Collection, row store.Row, fl *spec.Flow, state string, me Me, role string, at time.Time) error {
+// person). nth is how deep in a step's effects it is written, so a step's
+// row and its effect's keep their order.
+func (e *Engine) writeHistory(ctx context.Context, tx store.Tx, c *spec.Collection, row store.Row, fl *spec.Flow, state string, me Me, role string, at time.Time, nth int) error {
 	h := e.App.Collection(fl.History)
 	if h == nil {
 		return fmt.Errorf("core: the history of %s.%s, %q, is not a collection", c.Name, fl.Name, fl.History)
@@ -365,7 +366,7 @@ func (e *Engine) writeHistory(ctx context.Context, tx store.Tx, c *spec.Collecti
 	if ref == "" {
 		return fmt.Errorf("core: the history %s has no ref to %s", h.Name, c.Name)
 	}
-	r := store.Row{ref: flRefValue(c, row)}
+	r := store.Row{ref: flRefValue(c, row), "created_at": flStamp(tx, nth)}
 	put := func(field string, v any) {
 		if h.Field(field) != nil {
 			r[field] = v

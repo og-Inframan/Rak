@@ -300,10 +300,12 @@ func TestACheckoutIsRefusedInTheGoCodesWords(t *testing.T) {
 	_, err := s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod",
 		"items": cart(s.product("Red Bull"), 200, s.product("Amul Kool Kesar"), 1)})
 	var r *Refusal
-	if !errors.As(err, &r) || r.Status != 409 || (r.Message != "Sorry, only 8 of Red Bull left; Amul Kool Kesar is out of stock. Please update your cart." &&
-		r.Message != "Sorry, Amul Kool Kesar is out of stock; only 8 of Red Bull left. Please update your cart.") {
-		t.Errorf("short stock is named, the quantity capped at 99: %v", err)
+	if !errors.As(err, &r) || r.Status != 409 || r.Message != "Sorry, only 8 of Red Bull left; Amul Kool Kesar is out of stock. Please update your cart." {
+		t.Errorf("short stock is named in the cart's order, the quantity capped at 99: %v", err)
 	}
+	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod",
+		"items": cart(s.product("Amul Kool Kesar"), 1, s.product("Red Bull"), 9)})
+	flRefused(t, "the other way round", err, 409, "Sorry, Amul Kool Kesar is out of stock; only 8 of Red Bull left. Please update your cart.")
 	if s.stock("Red Bull") != 8 {
 		t.Errorf("a refused checkout takes no stock: %d", s.stock("Red Bull"))
 	}
@@ -596,5 +598,39 @@ func TestTimersRunOnceAcrossReplicas(t *testing.T) {
 	}
 	if n, err := s.e.RunTimers(s.ctx, s.now().Add(time.Hour)); err != nil || n != 1 {
 		t.Errorf("the replica that holds it takes it: %d %v", n, err)
+	}
+}
+
+func TestAnOrdersItemsComeBackInTheCartsOrder(t *testing.T) {
+	s := newOrderWorld(t)
+	names := []string{"Thums Up", "Coca-Cola", "Sprite", "Limca", "Frooti", "Maaza Mango"}
+	var items []any
+	for _, n := range names {
+		id := s.product(n)
+		items = append(items, cart(id, 1)...)
+	}
+	items = append(items, cart(s.product("Coca-Cola"), 2)...) // merged into its first place
+	code := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": items})
+	got, err := s.e.Get(s.ctx, s.cust, "orders", code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, _ := got["order_items"].([]Record)
+	if lines == nil {
+		if xs, ok := got["order_items"].([]any); ok {
+			for _, x := range xs {
+				if r, ok := x.(Record); ok {
+					lines = append(lines, r)
+				}
+			}
+		}
+	}
+	if len(lines) != len(names) {
+		t.Fatalf("%d lines, want %d: %v", len(lines), len(names), got["order_items"])
+	}
+	for i, l := range lines {
+		if l["name"] != names[i] {
+			t.Errorf("line %d is %v, want %s: an order's items come back in the cart's order", i, l["name"], names[i])
+		}
 	}
 }
