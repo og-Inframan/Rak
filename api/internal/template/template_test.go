@@ -93,7 +93,7 @@ func TestEveryFileRenders(t *testing.T) {
 		".rak/skills/impeccable/scripts/VERSION", ".rak/skills/impeccable/scripts/engine-checksums.txt",
 		".rak/skills/landing-page-design/SKILL.md", ".rak/skills/landing-page-design/LICENSE",
 		".rak/skills/landing-page-design/NOTICE.md",
-		".rak/tc.sh",
+		".rak/tc.sh", ".rak/map.sh",
 	} {
 		if _, ok := out[want]; !ok {
 			t.Errorf("the template has no %s", want)
