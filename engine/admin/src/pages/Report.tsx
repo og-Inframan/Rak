@@ -1,0 +1,194 @@
+// A report: its values as tiles, its lists as short cards.
+
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '../api';
+import { Field, fromForm, type FormValue } from '../fields';
+import { guessType, humanize, plain } from '../format';
+import type { ReportDoc, Row } from '../schema';
+import { Badge, Empty, ErrorBox, Sk } from '../ui';
+
+function typeOf(r: ReportDoc, name: string, v: unknown): string {
+  return r.types?.[name] || guessType(name, v);
+}
+
+export interface ReportState {
+  data: Record<string, unknown> | null;
+  error: unknown;
+  reload: () => void;
+  input: Record<string, FormValue>;
+  setInput: (name: string, v: FormValue) => void;
+}
+
+/** Reads a report, again each minute while it is in view. */
+export function useReport(report: ReportDoc): ReportState {
+  const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [input, setInputs] = useState<Record<string, FormValue>>({});
+
+  const query = Object.fromEntries(
+    (report.input || [])
+      .map((f) => [f.name, fromForm(f, input[f.name] ?? '')])
+      .filter(([, v]) => v !== null && v !== '')
+      .map(([k, v]) => [k, String(v)]),
+  ) as Record<string, string>;
+  const qkey = JSON.stringify(query);
+
+  const load = useCallback(async () => {
+    try {
+      setError(null);
+      setData(await api.report(report.name, JSON.parse(qkey)));
+    } catch (e) {
+      setError(e);
+    }
+  }, [report.name, qkey]);
+
+  useEffect(() => {
+    setData(null);
+    load();
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), 60_000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  return { data, error, reload: load, input, setInput: (n, v) => setInputs((s) => ({ ...s, [n]: v })) };
+}
+
+export function ReportPage({ report }: { report: ReportDoc }) {
+  const state = useReport(report);
+  return (
+    <section aria-labelledby="report-title">
+      <div className="head">
+        <h1 id="report-title">{humanize(report.name)}</h1>
+      </div>
+      <ReportInputs report={report} state={state} />
+      <ReportValues report={report} state={state} />
+      <ReportLists report={report} state={state} />
+    </section>
+  );
+}
+
+export function ReportInputs({ report, state }: { report: ReportDoc; state: ReportState }) {
+  if (!report.input?.length) return null;
+  return (
+    <div className="tools" style={{ maxWidth: 420 }}>
+      {report.input.map((f) => (
+        <div key={f.name} style={{ flex: 1 }}>
+          <Field field={{ ...f, required: false }} value={state.input[f.name] ?? ''} onChange={(v) => state.setInput(f.name, v)} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ReportValues({ report, state }: { report: ReportDoc; state: ReportState }) {
+  const { data, error, reload } = state;
+  if (error) return <ErrorBox error={error} onRetry={reload} title={`${humanize(report.name)} didn't load.`} />;
+  if (!report.values.length) return null;
+  if (!data) {
+    return (
+      <div role="status" aria-busy="true" aria-live="polite">
+        <span className="visually-hidden">Loading {humanize(report.name)}…</span>
+        <div className="tiles" aria-hidden="true">
+          {report.values.map((v) => (
+            <div key={v} className="card tile">
+              <Sk w="70%" h={14} />
+              <Sk w="50%" h={28} />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="tiles">
+      {report.values.map((v) => (
+        <div key={v} className={`card tile${lit(v, data[v]) ? ' tile--lit' : ''}`}>
+          <span className="tile__label">{humanize(v)}</span>
+          <span className="tile__value">{plain({ type: typeOf(report, v, data[v]) }, data[v] ?? 0)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// A value that asks for attention: new work waiting.
+function lit(name: string, v: unknown): boolean {
+  return /(^|_)(new|pending|waiting|due)(_|$)/.test(name) && Number(v) > 0;
+}
+
+export function ReportLists({ report, state }: { report: ReportDoc; state: ReportState }) {
+  if (!state.data) return null;
+  return (
+    <>
+      {report.lists.map((l) => (
+        <ReportList key={l} name={l} rows={Array.isArray(state.data![l]) ? (state.data![l] as Row[]) : null} report={report} />
+      ))}
+    </>
+  );
+}
+
+function ReportList({ name, rows, report }: { name: string; rows: Row[] | null; report: ReportDoc }) {
+  if (rows === null) return null; // not given to this person
+  const label = humanize(name);
+  const keys = rows.length ? Object.keys(rows[0]).filter((k) => k !== 'id' && !/(^|_)id$/.test(k)) : [];
+  const isNum = (k: string) => {
+    const t = typeOf(report, k, rows[0][k]);
+    return t === 'int' || t === 'money';
+  };
+  const titleKey = keys.find((k) => !isNum(k)) || keys[0];
+  const words = keys.filter((k) => k !== titleKey && !isNum(k));
+  const nums = keys.filter((k) => k !== titleKey && isNum(k));
+  // One number: it stands at the row's right. Several: named, in a grid.
+  const lone = nums.length === 1 ? nums[0] : undefined;
+  return (
+    <section className="block" aria-labelledby={`rl-${name}`}>
+      <h2 id={`rl-${name}`}>{label}</h2>
+      {!rows.length ? (
+        <div className="card">
+          <Empty title={`Nothing in ${label.toLowerCase()}.`} icon="check" />
+        </div>
+      ) : (
+        <ul className="rows rows--grid">
+          {rows.map((r, i) => (
+            <li key={String(r.id ?? i)} className="rowcard">
+              <div className="rowcard__top">
+                <div className="rowcard__main">
+                  <strong className="report-title">{String(r[titleKey] ?? '')}</strong>
+                  {words.length ? (
+                    <p className="rowcard__meta">
+                      {words
+                        .map((k) => plain({ type: typeOf(report, k, r[k]) }, r[k]))
+                        .filter((x) => x && x !== '—')
+                        .join(' · ')}
+                    </p>
+                  ) : null}
+                </div>
+                {lone ? (
+                  <span className="lone">
+                    <span className="lone__label">{humanize(lone)}</span>
+                    {Number(r[lone]) === 0 && typeOf(report, lone, r[lone]) === 'int' ? (
+                      <Badge tone="err" plain>
+                        0
+                      </Badge>
+                    ) : (
+                      <span className="lone__value">{plain({ type: typeOf(report, lone, r[lone]) }, r[lone])}</span>
+                    )}
+                  </span>
+                ) : null}
+              </div>
+              {nums.length > 1 ? (
+                <dl className="minis">
+                  {nums.map((k) => (
+                    <div key={k}>
+                      <dt>{humanize(k)}</dt>
+                      <dd>{plain({ type: typeOf(report, k, r[k]) }, r[k])}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
