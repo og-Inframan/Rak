@@ -126,6 +126,10 @@ npm run build       # typecheck, then dist/
 npm run mock        # dist/ on a stand-in engine: http://localhost:8090/admin/?as=owner
 ```
 
+`admin/scripts/phone-check.mjs` holds the built admin to a phone's width (no
+sideways scroll, 44px targets, axe), and `admin/scripts/real-check.mjs`
+drives it against a running engine with `ENGINE_TEST_AUTH=1`.
+
 Each agent works on `claude/rak-engine-<part>` from the skeleton, merges the
 other parts' branches (`git merge claude/rak-engine-<other>`) as it needs
 them, keeps `go build ./... && go vet ./... && go test ./...` passing, and

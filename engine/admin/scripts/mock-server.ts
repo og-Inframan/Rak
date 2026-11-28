@@ -14,6 +14,18 @@ import { MockEngine } from '../src/test/mockEngine.ts';
 import type { Who } from '../src/test/fixtures.ts';
 
 const port = Number(process.env.PORT || 8090);
+// Apni Dukaan's DESIGN.md: the palette its owner chose, Mandi Green & Haldi.
+const SIDHPURA_BRAND = {
+  background: '#fbf8f1',
+  surface: '#f3eedf',
+  text: '#1d1a14',
+  muted: '#615a4b',
+  primary: '#136c3a',
+  accent: '#e8a317',
+  'on-primary': '#ffffff',
+  'font-heading': '"Baloo 2", system-ui, sans-serif',
+  'font-body': '"Hind", system-ui, sans-serif',
+};
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const engines = new Map<string, MockEngine>();
 const TYPES: Record<string, string> = {
@@ -42,6 +54,9 @@ createServer(async (req, res) => {
   }
   const engine = engines.get(session)!;
   if (as) engine.who = as === 'out' ? null : (as as Who);
+  // ?brand=sidhpura: the schema carries Sidhpura's DESIGN colours and fonts; ?brand=rak: none.
+  const brand = url.searchParams.get('brand');
+  if (brand) engine.brand = brand === 'sidhpura' ? SIDHPURA_BRAND : undefined;
   if (set.length) res.setHeader('Set-Cookie', set);
 
   if (url.pathname.startsWith('/api/uploads/put/') && req.method === 'POST') {

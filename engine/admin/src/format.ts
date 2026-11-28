@@ -127,7 +127,7 @@ export function timeOfDay(v: unknown): string {
 export function phone(v: unknown): string {
   const s = String(v ?? '');
   const m = /^\+91(\d{5})(\d{5})$/.exec(s);
-  if (m) return `+91 ${m[1]} ${m[2]}`;
+  if (m) return `+91\u00a0${m[1]}\u00a0${m[2]}`; // kept on one line
   return s || '—';
 }
 
