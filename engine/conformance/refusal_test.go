@@ -66,6 +66,11 @@ func TestRefusalShape(t *testing.T) {
 			c.shape(r, 400, "")
 			c.want(r.msg() == "The MRP cannot be less than the price.", "%s", r)
 		})
+		ck("400 an address with no area (the Go code: validate.go, clean)", func(c *C) {
+			r := c.post(cust, pColl("addresses"), J{"label": "Home", "house_street": "H 1"})
+			c.shape(r, 400, "area")
+			c.want(r.msg() == "Choose an area from the list.", "%s", r)
+		})
 		ck("400 a transition's input names its field", func(c *C) {
 			r := c.post(keeper, pFlow("orders", str(w.custOrder, "id"), "status", "cancel"), J{"reason": " "})
 			c.shape(r, 400, "reason")
