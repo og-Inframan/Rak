@@ -106,33 +106,21 @@ func exprFilters(t *testing.T, db store.DB) {
 			t.Errorf("%s: Find: %v", src, err)
 			continue
 		}
-		// The rows expr can evaluate the condition on: expr's Eval refuses
-		// an order comparison (<, >) of an empty value, where its Filter
-		// (and the store) holds the comparison false and its negation true.
-		var held, undecided []string
-		decided := map[string]bool{}
+		// expr evaluates the condition on every row: an order comparison
+		// with an empty side is false, !empty true, and && and || read
+		// empty as false, as the filter (and the store) reads them.
+		var held []string
 		for _, r := range stored {
 			ok, err := env.Bool(src, expr.Layered{expr.Map(r), consts})
 			code := r["code"].(string)
 			if err != nil {
-				undecided = append(undecided, code)
+				t.Errorf("%s: expr does not evaluate it on %s: %v", src, code, err)
 				continue
 			}
-			decided[code] = true
 			if ok {
 				held = append(held, code)
 			}
 		}
-		if len(undecided) > 0 {
-			t.Logf("%s: expr does not evaluate it on %v", src, undecided)
-		}
-		kept := found[:0]
-		for _, c := range found {
-			if decided[c] {
-				kept = append(kept, c)
-			}
-		}
-		found = kept
 		sort.Strings(found)
 		if a, b := strings.Join(found, " "), strings.Join(held, " "); a != b {
 			t.Errorf("%s: the store finds [%s], expr holds it on [%s] (filter %s)", src, a, b, describe(f))

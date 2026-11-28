@@ -137,6 +137,7 @@ func New(app *spec.App) (*Env, error) {
 		ext.Lists(),
 	}
 	opts = append(opts, e.functions()...)
+	opts = append(opts, truthFunction())
 	ce, err := cel.NewEnv(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("expr: %w", err)
@@ -208,6 +209,7 @@ func (e *Env) Compile(src string) (*Program, error) {
 	if err := e.checkFunctions(parsed.NativeRep().Expr()); err != nil {
 		return nil, compileError(src, err)
 	}
+	truthful(parsed.NativeRep().Expr())
 	prg, err := e.cel.Program(parsed, cel.CustomDecoratorV2(e.decorate))
 	if err != nil {
 		return nil, compileError(src, err)

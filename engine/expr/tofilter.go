@@ -38,7 +38,8 @@ import (
 //     which no NULL holds);
 //   - col != v for a value v is Ne, or IsNull or Ne where the column may be
 //     NULL (a NULL is not v);
-//   - col < v with v empty holds for no row;
+//   - col < v with v nil holds for no row (and a NULL column is not < v,
+//     as an expression's ordering with an empty side is false);
 //   - a Ref constant is its key (what a ref column holds), now a
 //     timestamp, a number an int64 or a float64.
 
@@ -160,6 +161,7 @@ type planner struct {
 	info   *ast.SourceInfo
 	cols   map[string]*column
 	rowish map[string]bool // computed values and lists of rows: a row's, never a column
+	rw     *rewriter
 }
 
 func (e *Env) planFilter(coll *spec.Collection, src string) (*fnode, error) {
@@ -170,7 +172,8 @@ func (e *Env) planFilter(coll *spec.Collection, src string) (*fnode, error) {
 	if err := e.checkFunctions(parsed.NativeRep().Expr()); err != nil {
 		return nil, compileError(src, err)
 	}
-	p := &planner{e: e, src: src, info: parsed.NativeRep().SourceInfo(), cols: map[string]*column{}, rowish: map[string]bool{}}
+	p := &planner{e: e, src: src, info: parsed.NativeRep().SourceInfo(), cols: map[string]*column{}, rowish: map[string]bool{},
+		rw: newRewriter(parsed.NativeRep().Expr())}
 	for _, c := range columnsOf(coll) {
 		p.cols[c.name] = c
 	}
@@ -350,6 +353,7 @@ func (p *planner) constant(x ast.Expr) (*fnode, error) {
 }
 
 func (p *planner) program(x ast.Expr) (*Program, error) {
+	p.rw.rewrite(x)
 	prg, err := p.e.cel.PlanProgram(ast.NewAST(x, p.info), cel.CustomDecoratorV2(p.e.decorate))
 	if err != nil {
 		return nil, compileError(p.src, err)
@@ -442,14 +446,14 @@ func negate(f *filter.Filter) *filter.Filter {
 	return &filter.Filter{Op: filter.Not, Args: []*filter.Filter{f}}
 }
 
-func isNull(c *column) *filter.Filter { return &filter.Filter{Op: filter.IsNull, Field: c.name} }
+func nullTest(c *column) *filter.Filter { return &filter.Filter{Op: filter.IsNull, Field: c.name} }
 
 // emptyTest is "the column is empty": NULL, or the empty string for a text column.
 func emptyTest(c *column) *filter.Filter {
 	if c.text {
-		return filter.OrOf(isNull(c), filter.EqOf(c.name, ""))
+		return filter.OrOf(nullTest(c), filter.EqOf(c.name, ""))
 	}
-	return isNull(c)
+	return nullTest(c)
 }
 
 func compareFilter(c *column, op string, v ref.Val) (*filter.Filter, error) {
@@ -464,9 +468,12 @@ func compareFilter(c *column, op string, v ref.Val) (*filter.Filter, error) {
 			if c.text {
 				return &filter.Filter{Op: filter.Ne, Field: c.name, Value: ""}, nil
 			}
-			return negate(isNull(c)), nil
+			return negate(nullTest(c)), nil
 		}
-		return filter.None(), nil
+		if isNull(v) {
+			return filter.None(), nil // an ordering with nothing
+		}
+		// col < '': the empty string orders, as in an expression.
 	}
 	gv, err := storeValue(v)
 	if err != nil {
@@ -474,7 +481,7 @@ func compareFilter(c *column, op string, v ref.Val) (*filter.Filter, error) {
 	}
 	f := &filter.Filter{Op: op, Field: c.name, Value: gv}
 	if op == filter.Ne && c.nullable {
-		return filter.OrOf(isNull(c), f), nil
+		return filter.OrOf(nullTest(c), f), nil
 	}
 	return f, nil
 }

@@ -27,7 +27,9 @@ import (
 //   - string(x) prints numbers as people write them (40, 40.5), a ref as
 //     its key, empty as '';
 //   - size() of empty is 0, and join() of a list of anything joins each as
-//     string() prints it.
+//     string() prints it;
+//   - an ordering (<, <=, >, >=) with an empty side is false, and !x of an
+//     empty x is true (truth.go: as a row filter and a store read them).
 
 // decorate replaces the calls the engine reads its own way.
 func (e *Env) decorate(i interpreter.InterpretableV2) (interpreter.InterpretableV2, error) {
@@ -45,7 +47,7 @@ func (e *Env) decorate(i interpreter.InterpretableV2) (interpreter.Interpretable
 		if len(args) == 2 {
 			return &opCall{InterpretableCall: call, fn: fn, args: args, env: e}, nil
 		}
-	case "string", "size":
+	case "string", "size", operators.LogicalNot:
 		if len(args) == 1 {
 			return &opCall{InterpretableCall: call, fn: fn, args: args, env: e}, nil
 		}
@@ -97,6 +99,15 @@ func (e *Env) unary(fn string, v ref.Val) ref.Val {
 		return sizeOf(v)
 	case "join":
 		return e.join(v, types.String(""))
+	case operators.LogicalNot:
+		// !x of an empty x is true (truth.go).
+		if b, ok := v.(types.Bool); ok {
+			return !b
+		}
+		if isEmpty(v) {
+			return types.True
+		}
+		return types.MaybeNoSuchOverloadErr(v)
 	}
 	return types.NewErr("no such function %s", fn)
 }
@@ -154,6 +165,10 @@ func binary(fn string, l, r ref.Val) ref.Val {
 	l, r = operand(l), operand(r)
 	switch fn {
 	case operators.Less, operators.LessEquals, operators.Greater, operators.GreaterEquals:
+		// An ordering with an empty side is false, as a row filter reads it.
+		if isNull(l) || isNull(r) {
+			return types.False
+		}
 		cmp, ok := l.(traits.Comparer)
 		if !ok {
 			return types.MaybeNoSuchOverloadErr(l)
