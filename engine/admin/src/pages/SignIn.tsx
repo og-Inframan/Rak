@@ -3,7 +3,7 @@
 // frontend's (PhoneSignIn, GoogleButton).
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { kitPost, OFFLINE, sentenceOf } from '../api';
+import { api, ApiError, kitPost, OFFLINE, sentenceOf, setPIN } from '../api';
 import { href } from '../router';
 import { Spinner } from '../ui';
 
@@ -55,6 +55,7 @@ export function SignIn({ name, onSignedIn, note }: { name: string; onSignedIn: (
         ) : null}
         <p className="or">or with your mobile number</p>
         <PhoneSignIn onSignedIn={onSignedIn} />
+        <PINSignIn onIn={onSignedIn} />
       </section>
     </div>
   );
@@ -252,6 +253,70 @@ export function PhoneSignIn({ onSignedIn }: { onSignedIn: () => void }) {
         </p>
       ) : null}
     </div>
+  );
+}
+
+// The admin PIN (the app's auth.admin_pin), where the app has one: it opens
+// the admin as its staff, kept for this browser tab.
+function PINSignIn({ onIn }: { onIn: () => void }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!open) {
+    return (
+      <button type="button" className="btn btn--quiet" onClick={() => setOpen(true)}>
+        Use the admin PIN instead
+      </button>
+    );
+  }
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pin.trim()) return setError('Enter the PIN.');
+    setBusy(true);
+    setError('');
+    setPIN(pin.trim());
+    try {
+      const me = await api.me();
+      if (!me.pin && !me.roles?.some((r) => r !== 'anyone')) throw new ApiError(401, 'That PIN did not open the admin.');
+      onIn();
+    } catch (err) {
+      setPIN('');
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="form" onSubmit={onSubmit} noValidate style={{ gap: 12 }}>
+      <div className="field">
+        <label className="field__label" htmlFor={`${id}-pin`}>
+          Admin PIN
+        </label>
+        <input
+          id={`${id}-pin`}
+          className="input"
+          type="password"
+          inputMode="numeric"
+          autoComplete="current-password"
+          value={pin}
+          onChange={(e) => setPin(e.target.value)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-e` : undefined}
+          disabled={busy}
+          autoFocus
+        />
+        {error ? (
+          <p id={`${id}-e`} className="field__error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
+      <button className="btn btn--big btn--block" type="submit" disabled={busy}>
+        {busy ? <Spinner /> : null}
+        {busy ? 'Checking…' : 'Open with the PIN'}
+      </button>
+    </form>
   );
 }
 

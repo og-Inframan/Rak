@@ -136,3 +136,26 @@ describe('downloads', () => {
     URL.createObjectURL = orig;
   });
 });
+
+describe('the admin PIN', () => {
+  it('opens the admin as its staff, and a wrong one is said at the PIN', async () => {
+    const engine = new MockEngine(null);
+    renderAdmin('/', null, engine);
+    await userEvent.click(await screen.findByRole('button', { name: 'Use the admin PIN instead' }));
+    const pin = screen.getByLabelText('Admin PIN');
+    await userEvent.type(pin, '1111');
+    await userEvent.click(screen.getByRole('button', { name: 'Open with the PIN' }));
+    const err = await screen.findByText('That PIN is not right.');
+    expect(pin).toHaveAttribute('aria-describedby', err.id);
+    expect(sessionStorage.getItem('rak-admin-pin')).toBeNull();
+
+    await userEvent.clear(pin);
+    await userEvent.type(pin, '4321');
+    await userEvent.click(screen.getByRole('button', { name: 'Open with the PIN' }));
+    await screen.findByRole('heading', { name: 'Dashboard' });
+    expect(sessionStorage.getItem('rak-admin-pin')).toBe('4321');
+    // Every call carries it.
+    expect(engine.calls.at(-1)!.path).toMatch(/^\/api\/reports\/dashboard/);
+    sessionStorage.clear();
+  });
+});
