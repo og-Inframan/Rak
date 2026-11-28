@@ -1,0 +1,3 @@
+node_modules/
+# dist/ is committed: the Go build embeds it (embed.go) and needs no Node.
+!dist/
