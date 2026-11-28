@@ -18,6 +18,9 @@ import (
 // New is an engine for app on db. It compiles every expression once
 // (refusing an app whose expressions do not compile, each named) and
 // refuses an app spec.Validate finds wrong.
+//
+// e.DB is db wrapped: each of its transactions caches the rows refs read
+// (rowcache.go). Unwrap() store.DB gives db back.
 func New(app *spec.App, db store.DB, opt Options) (*Engine, error) {
 	if app == nil {
 		return nil, errors.New("core: no app")
@@ -26,7 +29,7 @@ func New(app *spec.App, db store.DB, opt Options) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("core: %w", err)
 	}
-	e := &Engine{App: app, DB: db, Expr: env, Clock: opt.Clock, Log: opt.Log}
+	e := &Engine{App: app, DB: cachedDB{db}, Expr: env, Clock: opt.Clock, Log: opt.Log}
 	if e.Clock == nil {
 		e.Clock = func() time.Time { return time.Now().UTC() }
 	}
@@ -64,7 +67,10 @@ func New(app *spec.App, db store.DB, opt Options) (*Engine, error) {
 			}
 		}
 	}
-	for _, p := range spec.Validate(app, compile) {
+	// Validate hands every expression to expr's contextual check: a name
+	// its context does not have, or a field a row does not (shop.open_nw),
+	// is refused here, not when a request runs it.
+	for _, p := range spec.Validate(app, env.Checker()) {
 		problems = append(problems, p.Path+": "+p.Message)
 	}
 	for _, c := range app.Collections {

@@ -253,6 +253,11 @@ func loadSidhpura() (*spec.App, []expression, error) {
 	}
 	eachPair(get(root, "reports"), func(rn string, r *yaml.Node) {
 		w := "reports." + rn
+		rep := &spec.Report{Name: rn}
+		eachPair(get(r, "lists"), func(ln string, l *yaml.Node) {
+			rep.Lists = append(rep.Lists, &spec.ReportList{Name: ln, From: scalar(get(l, "from"))})
+		})
+		app.Reports = append(app.Reports, rep)
 		eachPair(get(r, "scope"), func(role string, v *yaml.Node) {
 			add(w+".scope."+role, v.Value, exprCtx{coll: "orders", names: []string{"me", "now", "input", "lookups"}})
 		})
@@ -285,6 +290,7 @@ func loadSidhpura() (*spec.App, []expression, error) {
 	eachPair(get(root, "exports"), func(xn string, x *yaml.Node) {
 		w := "exports." + xn
 		from := scalar(get(x, "from"))
+		app.Exports = append(app.Exports, &spec.Export{Name: xn, From: from})
 		eachPair(get(x, "scope"), func(role string, v *yaml.Node) { add(w+".scope."+role, v.Value, rowCtx(from)) })
 		addMsg(w+".file", scalar(get(x, "file")), exprCtx{names: []string{"from", "to"}})
 		eachPair(get(x, "columns"), func(n string, v *yaml.Node) { add(w+".columns."+n, v.Value, rowCtx(from)) })

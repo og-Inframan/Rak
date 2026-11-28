@@ -7,15 +7,25 @@ import (
 	"github.com/og-inframan/rak/engine/spec"
 )
 
-// row is a Ref for tests: a row of fields with its key and id.
+// row is a Ref for tests: a row of fields with its key and id. Key is the
+// key, or the id where it has none, as the contract says. It counts the
+// calls of ID and Field, which a real ref may pay a row read for.
 type row struct {
 	key, id string
 	fields  map[string]any
+	ids     int
+	reads   int
 }
 
-func (r *row) Key() string { return r.key }
-func (r *row) ID() string  { return r.id }
+func (r *row) Key() string {
+	if r.key == "" {
+		return r.id
+	}
+	return r.key
+}
+func (r *row) ID() string { r.ids++; return r.id }
 func (r *row) Field(name string) (any, bool) {
+	r.reads++
 	if name == "id" {
 		return r.id, true
 	}

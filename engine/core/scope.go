@@ -229,8 +229,10 @@ var _ expr.Ref = (*refValue)(nil)
 
 func (r *refValue) Key() string { return r.key }
 
+// ID is the target's id: the ref's own value where the target is not
+// keyed, else read (once a transaction) from the row it names.
 func (r *refValue) ID() string {
-	if len(r.to.Key) != 1 {
+	if len(r.to.Key) != 1 || r.to.Key[0] == "id" {
 		return r.key
 	}
 	if s := r.load(); s != nil {
@@ -268,23 +270,14 @@ func (r *refValue) Field(name string) (any, bool) {
 func (r *refValue) String() string { return r.key }
 
 // rowByStored is the row a ref's stored value names: by the target's
-// single-field key, else by id.
+// single-field key, else by id. It is read through the transaction's
+// cache (rowcache.go): a row many refs point to is read once a
+// transaction.
 func (e *Engine) rowByStored(ctx context.Context, tx store.Tx, to *spec.Collection, v string) (store.Row, error) {
 	if len(to.Key) == 1 && to.Key[0] != "id" {
-		row, err := tx.GetBy(ctx, to.Name, to.Key[0], v)
-		if err == nil {
-			return row, nil
-		}
-		if err != store.ErrNotFound {
-			return nil, err
-		}
-		return nil, nil
+		return refRow(ctx, tx, to.Name, to.Key[0], v, to.Key[0])
 	}
-	row, err := tx.Get(ctx, to.Name, v)
-	if err == store.ErrNotFound {
-		return nil, nil
-	}
-	return row, err
+	return refRow(ctx, tx, to.Name, "id", v, "")
 }
 
 // storedKey is what a ref to row holds: its single-field key, else its id.
