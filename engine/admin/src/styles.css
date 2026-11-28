@@ -1685,3 +1685,9 @@ select.input {
 .nav__more[open] summary::after {
   content: '−';
 }
+
+@media (min-width: 900px) {
+  .facts > div {
+    grid-template-columns: minmax(140px, 220px) 1fr;
+  }
+}
