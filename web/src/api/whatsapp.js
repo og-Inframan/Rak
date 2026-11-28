@@ -10,6 +10,15 @@ function linkedOf(body) {
   return { number: String(l.number ?? ''), updates: Boolean(l.updates), linkedAt: l.linked_at ?? null };
 }
 
+/** The message a "build on WhatsApp" link types in for the person. */
+export const START_TEXT = 'Hi RAK! I would like an app for my business.';
+
+/** A wa.me chat link with text typed in, or '' where there is no chat. */
+export function chatLink(chatURL, text = START_TEXT) {
+  if (!chatURL) return '';
+  return text ? `${chatURL}?text=${encodeURIComponent(text)}` : chatURL;
+}
+
 /** Whether RAK is on WhatsApp, for anyone: {available, number, chatURL}. */
 export async function getWhatsAppConfig() {
   const body = await request('/api/whatsapp/config');
