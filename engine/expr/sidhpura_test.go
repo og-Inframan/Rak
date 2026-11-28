@@ -11,9 +11,10 @@ import (
 	"github.com/og-inframan/rak/engine/spec"
 )
 
-// The tests read testdata/sidhpura.app.yaml with a loader of their own:
-// the collections' shapes (what Filter and CompileFor read) and every
-// expression with where it is, so they do not wait on spec.Load.
+// The tests read testdata/sidhpura.app.yaml twice: spec.Load for the app,
+// and a reader of their own for every expression with the context it is
+// in, written out here (Check, by contrast, reads the context from the path
+// spec.Validate gives).
 
 type expression struct {
 	where string // a path, as spec.Validate names one
@@ -34,7 +35,11 @@ var sidhpuraExprs []expression
 func sidhpura(t *testing.T) *spec.App {
 	t.Helper()
 	if sidhpuraApp == nil {
-		app, exprs, err := loadSidhpura()
+		_, exprs, err := loadSidhpura()
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, err := spec.Load("../testdata/sidhpura.app.yaml")
 		if err != nil {
 			t.Fatal(err)
 		}
