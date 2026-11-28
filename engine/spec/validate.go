@@ -41,6 +41,22 @@ func Validate(a *App, compile func(where, expr string) error) []Problem {
 	return v.probs
 }
 
+// CheckFile is everything wrong with the app.yaml at path, as the
+// planner's check tool answers it: the file's shape (Parse's problems,
+// each with its line) and, where it has the right shape, Validate's. An
+// empty answer is a valid app.
+func CheckFile(path string, compile func(where, expr string) error) []Problem {
+	a, err := Load(path)
+	var pe *ParseError
+	switch {
+	case errors.As(err, &pe):
+		return pe.Problems
+	case err != nil:
+		return []Problem{{Message: "The app.yaml cannot be read: " + sentence(err) + "."}}
+	}
+	return Validate(a, compile)
+}
+
 // RowFilter says whether the expression at a path Validate checks is a row
 // filter a store must read rows by (an access `where` of list, get, update
 // or delete, a named filter), and of which collection: such an expression
@@ -64,22 +80,23 @@ func RowFilter(where string) (collection string, ok bool) {
 }
 
 // ParseDuration is a timer's `after`: a Go duration ("30m", "1h30m") that
-// may start with days ("2d", "1d12h"), above zero.
+// may start with days ("2d", "1.5d", "1d12h"), above zero.
 func ParseDuration(s string) (time.Duration, error) {
 	s = strings.TrimSpace(s)
+	orig := s
 	var total time.Duration
-	if i := strings.Index(s, "d"); i > 0 {
-		days, err := strconv.Atoi(s[:i])
-		if err != nil {
-			return 0, fmt.Errorf("%q is not a duration such as 30m, 2h or 1d", s)
+	if i := strings.IndexByte(s, 'd'); i >= 0 {
+		days, err := strconv.ParseFloat(s[:i], 64)
+		if err != nil || days < 0 {
+			return 0, fmt.Errorf("%q is not a duration such as 30m, 2h or 1d", orig)
 		}
-		total = time.Duration(days) * 24 * time.Hour
+		total = time.Duration(days * float64(24*time.Hour))
 		s = s[i+1:]
 	}
 	if s != "" {
 		d, err := time.ParseDuration(s)
 		if err != nil {
-			return 0, fmt.Errorf("%q is not a duration such as 30m, 2h or 1d", s)
+			return 0, fmt.Errorf("%q is not a duration such as 30m, 2h or 1d", orig)
 		}
 		total += d
 	}
@@ -95,31 +112,41 @@ type TemplatePart struct {
 	Expr string // the expression between the braces, where this is one
 }
 
-// SplitTemplate is a message as its text and its {expression} pieces. A
-// brace inside a piece's quotes, or a nested {…} (a map), stays in the
-// piece; a } with no { is text; a { never closed is an error.
+// SplitTemplate is a message as its text and its {expression} pieces, as
+// expr's Template reads it: a piece ends at the brace that closes it, a
+// brace in its quotes or a nested {…} (a map) staying in it; {{ and }}
+// outside a piece are a brace; a lone } is text; a { never closed, and an
+// empty {}, are errors.
 func SplitTemplate(msg string) ([]TemplatePart, error) {
 	var parts []TemplatePart
 	var text strings.Builder
 	for i := 0; i < len(msg); i++ {
-		if msg[i] != '{' {
-			text.WriteByte(msg[i])
-			continue
+		c := msg[i]
+		switch {
+		case c == '{' && i+1 < len(msg) && msg[i+1] == '{':
+			text.WriteByte('{')
+			i++
+		case c == '}' && i+1 < len(msg) && msg[i+1] == '}':
+			text.WriteByte('}')
+			i++
+		case c == '{':
+			end := closingBrace(msg, i)
+			if end < 0 {
+				return nil, fmt.Errorf("the { at %q is never closed with }", clip(msg[i:]))
+			}
+			e := strings.TrimSpace(msg[i+1 : end])
+			if e == "" {
+				return nil, errors.New("it has an empty {}: put an expression in it, or take it out")
+			}
+			if text.Len() > 0 {
+				parts = append(parts, TemplatePart{Text: text.String()})
+				text.Reset()
+			}
+			parts = append(parts, TemplatePart{Expr: e})
+			i = end
+		default:
+			text.WriteByte(c)
 		}
-		end := closingBrace(msg, i)
-		if end < 0 {
-			return nil, fmt.Errorf("the { at %q is never closed with }", clip(msg[i:]))
-		}
-		e := strings.TrimSpace(msg[i+1 : end])
-		if e == "" {
-			return nil, errors.New("it has an empty {}: put an expression in it, or take it out")
-		}
-		if text.Len() > 0 {
-			parts = append(parts, TemplatePart{Text: text.String()})
-			text.Reset()
-		}
-		parts = append(parts, TemplatePart{Expr: e})
-		i = end
 	}
 	if text.Len() > 0 {
 		parts = append(parts, TemplatePart{Text: text.String()})
