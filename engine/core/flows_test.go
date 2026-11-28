@@ -267,7 +267,10 @@ func TestADeliveryOrderIsPlaced(t *testing.T) {
 		t.Errorf("one line of two, its name, unit and price kept: %v", lines)
 	}
 	if ev := s.events(code); len(ev) != 1 || ev[0] != "pending" {
-		t.Errorf("history: %v, want [pending]", ev)
+		t.Errorf("one first history row: %v, want [pending]", ev)
+	}
+	if n := len(s.rows("order_events", "status", "pending")); n != 1 {
+		t.Errorf("a checked-out order has one first history row, not one from crud's create too: %d", n)
 	}
 
 	free := s.placed(s.cust, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "cod",
@@ -316,11 +319,13 @@ func TestACheckoutIsRefusedInTheGoCodesWords(t *testing.T) {
 	_, err = s.place(s.cust, Record{"shop": "gupta-kirana", "fulfilment": "pickup", "payment_method": "upi", "items": cart(s.product("Parle-G"), 1)})
 	flRefused(t, "UPI where the shop has no UPI ID", err, 409, "This shop does not take UPI yet. Choose Cash on Delivery.")
 	_, err = s.place(s.cust, Record{"fulfilment": "delivery", "payment_method": "cod", "items": cart(s.product("Sprite"), 1)})
-	flRefused(t, "delivery with no address", err, 409, "Choose a delivery address.")
+	flRefused(t, "delivery with no address, a wrong request (400, as the Go code)", err, 400, "Choose a delivery address.")
 	_, err = s.place(s.cust2, Record{"fulfilment": "delivery", "address": s.home, "payment_method": "cod", "items": cart(s.product("Sprite"), 1)})
-	flRefused(t, "someone else's address", err, 400, "Choose one of your saved addresses.")
+	flRefused(t, "someone else's address, read from the database (409, as the Go code)", err, 409, "Choose one of your saved addresses.")
 	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod"})
-	flRefused(t, "an empty cart", err, 409, "Your cart is empty.")
+	flRefused(t, "an empty cart, a wrong request", err, 400, "Your cart is empty.")
+	_, err = s.place(s.cust, Record{"shop": "no-such-shop", "fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Sprite"), 1)})
+	flRefused(t, "a shop that is not there (409, as the Go code)", err, 409, "We could not find that shop.")
 	_, err = s.place(s.cust, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Sprite"), 0)})
 	flRefused(t, "a line of none", err, 400, "Your cart has an item that is not valid.")
 	_, err = s.place(s.anon, Record{"fulfilment": "pickup", "payment_method": "cod", "items": cart(s.product("Sprite"), 1)})

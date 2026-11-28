@@ -265,3 +265,31 @@ func TestATimerIsNotDueWhereItGoes(t *testing.T) {
 		}
 	}
 }
+
+func TestARulesRefusalIsAWrongRequestOrNotPossibleNow(t *testing.T) {
+	app := flowsApp(t)
+	c := app.Collection("orders")
+	want := map[string]int{
+		"items.size() > 0": 400,
+		"fulfilment != 'delivery' || address != null": 400,
+		"shop.open_now": 409,
+		"fulfilment != 'pickup' || shop.pickup_available": 409,
+		"payment_method != 'upi' || shop.upi_id != ''":    409,
+		"now.time < '22:00'":                              409,
+		"items.all(i, i.qty_left >= i.qty)":               409,
+		"items.all(i, i.qty <= 10)":                       400,
+		"lines.map(l, l.price * l.qty).sum() >= 50":       400,
+		"((": 409,
+	}
+	for src, status := range want {
+		if got := flRuleStatus(c, src); got != status {
+			t.Errorf("%s: %d, want %d", src, got, status)
+		}
+	}
+	for i, r := range c.Checkout.Require {
+		want := []int{400, 409, 409, 409, 400, 409}[i]
+		if got := flRuleStatus(c, r.Check); got != want {
+			t.Errorf("Sidhpura's rule %d (%s): %d, want the Go code's %d", i+1, r.Message, got, want)
+		}
+	}
+}

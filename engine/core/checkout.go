@@ -29,7 +29,9 @@ import (
 //     order (two checkouts never wait on each other), each one there, seen
 //     by the person and of the order's shop, else the `unavailable`
 //     sentence;
-//  3. `require`, in order, each refusal the app's sentence;
+//  3. `require`, in order, each refusal the app's sentence: a 400 where
+//     the rule reads only what was sent, a 409 where it reads what is
+//     stored (checkout_status.go);
 //  4. the stock: every short line named in the cart's order (`short_item`
 //     into `short`), else taken;
 //  5. `totals` in order, each reading the ones before; `set`; the
@@ -226,7 +228,7 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 			return nil, err
 		}
 		if !ok {
-			return nil, e.refusedBy(r.Message, scope())
+			return nil, e.refusedBy(flRuleStatus(c, r.Check), r.Message, scope())
 		}
 	}
 	if lf.stock != "" {
@@ -335,17 +337,19 @@ func (e *Engine) checkoutIn(ctx context.Context, tx store.Tx, me Me, role string
 	return out, nil
 }
 
-// refusedBy is the 409 of a checkout's `require` rule: its message, its
-// {…} pieces filled.
-func (e *Engine) refusedBy(msg string, scope expr.Scope) error {
-	if msg == "" {
-		return flConflict(flMsgNotPossible)
+// refusedBy is the refusal of a checkout's `require` rule (a 400 or a 409,
+// checkout_status.go): its message, its {…} pieces filled.
+func (e *Engine) refusedBy(status int, msg string, scope expr.Scope) error {
+	if msg != "" {
+		var err error
+		if msg, err = e.Expr.Template(msg, scope); err != nil {
+			return err
+		}
 	}
-	s, err := e.Expr.Template(msg, scope)
-	if err != nil {
-		return err
+	if status == 400 {
+		return Refuse(400, CodeInvalid, flFirst(msg, flMsgNotPossible))
 	}
-	return flConflict(s)
+	return flConflict(flFirst(msg, flMsgNotPossible))
 }
 
 // checkoutSent says which of c's fields a person may send at checkout:
@@ -417,7 +421,7 @@ func (e *Engine) orderValues(ctx context.Context, tx store.Tx, me Me, c *spec.Co
 	}
 	order, err := e.CheckInput(ctx, tx, me, c, fields, sent, true)
 	if err != nil {
-		return nil, err
+		return nil, flRefRefusal(c, sent, err)
 	}
 	if order == nil {
 		order = store.Row{}
