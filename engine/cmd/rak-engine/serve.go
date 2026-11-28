@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -41,10 +42,26 @@ type settings struct {
 	testTimers  bool
 	rakOrigin   string
 	kit         kit.Config
+
+	// The import (ENGINE_IMPORT_SQL): its path, its SQL where the file is
+	// there, and whether it is not (nothing to import).
+	importPath    string
+	importSQL     []byte
+	importMissing bool
 }
+
+// defaultPINVariable is the variable that holds the admin PIN where the
+// app's auth.admin_pin names none: the one RAK's template reads.
+const defaultPINVariable = "ADMIN_PIN"
 
 // readSettings reads serve's settings, refusing what is wrong in a
 // sentence that says which.
+//
+// The environment a RAK app's Go server is given is read under the same
+// names, so the engine runs in its place with nothing changed: DATABASE_URL,
+// PORT, ADMIN_STAFF, ADMIN_PIN (where auth.admin_pin names no other
+// variable), RAK_KIT_URL, RAK_KIT_KEY and APP_PUBLIC_URL (PUBLIC_URL where
+// that is unset).
 func readSettings(appPath string, getenv func(string) string) (settings, error) {
 	s := settings{
 		appPath:     appPath,
@@ -57,7 +74,7 @@ func readSettings(appPath string, getenv func(string) string) (settings, error) 
 		kit: kit.Config{
 			URL:       strings.TrimRight(strings.TrimSpace(getenv("RAK_KIT_URL")), "/"),
 			Key:       strings.TrimSpace(getenv("RAK_KIT_KEY")),
-			PublicURL: kit.OriginOf(getenv("APP_PUBLIC_URL")),
+			PublicURL: kit.OriginOf(firstSet(getenv("APP_PUBLIC_URL"), getenv("PUBLIC_URL"))),
 		},
 	}
 	if s.port == "" {
@@ -82,10 +99,36 @@ func readSettings(appPath string, getenv func(string) string) (settings, error) 
 		}
 		s.staff = list
 	}
-	if name := strings.TrimSpace(app.Auth.AdminPIN); name != "" {
-		s.pin = strings.TrimSpace(getenv(name))
+	name := strings.TrimSpace(app.Auth.AdminPIN)
+	if name == "" {
+		name = defaultPINVariable
+	}
+	s.pin = strings.TrimSpace(getenv(name))
+	if p := strings.TrimSpace(getenv("ENGINE_IMPORT_SQL")); p != "" {
+		s.importPath = p
+		b, err := os.ReadFile(p)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			s.importMissing = true // the image names /app/import.sql, there only while an app moves over
+		case err != nil:
+			return s, fmt.Errorf("ENGINE_IMPORT_SQL is %s, which cannot be read: %w", p, err)
+		case s.databaseURL == "":
+			return s, fmt.Errorf("ENGINE_IMPORT_SQL is %s, but there is no DATABASE_URL: an import moves rows inside the app's Postgres", p)
+		default:
+			s.importSQL = b
+		}
 	}
 	return s, nil
+}
+
+// firstSet is the first of vs that is set.
+func firstSet(vs ...string) string {
+	for _, v := range vs {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // serve is the app's server: it listens at once, boots the engine behind
@@ -152,6 +195,9 @@ func serveUntil(ctx context.Context, s settings, log *slog.Logger) error {
 	}
 	if s.testAuth {
 		log.Warn("rak-engine: ENGINE_TEST_AUTH=1: X-Test-User signs any request in; never in an app people use")
+	}
+	if s.importMissing {
+		log.Info("rak-engine: no import: ENGINE_IMPORT_SQL names a file that is not there", "file", s.importPath)
 	}
 
 	// The engine once it has booted, and its store.
@@ -230,10 +276,13 @@ func serveUntil(ctx context.Context, s settings, log *slog.Logger) error {
 // boot opens the store and boots the engine on it, trying again (1 s, 2 s,
 // … every 30 s) while the database does not answer, and giving up after
 // about ten minutes, so the platform starts the pod again with what it
-// logged. A store that is not built, or an app the engine refuses, is not
-// tried again.
+// logged. A store that is not built, an app the engine refuses, or an
+// import the database refuses, is not tried again.
 func boot(ctx context.Context, s settings, k *kit.Kit, log *slog.Logger) (*core.Engine, store.DB, error) {
 	opts := core.Options{Staff: kit.StaffWho(s.staff), Log: log}
+	if s.importSQL != nil {
+		opts.Import = &store.Import{Name: s.importPath, SQL: s.importSQL}
+	}
 	var memDB store.DB
 	wait := time.Second
 	for try := 1; ; try++ {
@@ -264,6 +313,12 @@ func boot(ctx context.Context, s settings, k *kit.Kit, log *slog.Logger) (*core.
 			}
 			if s.databaseURL != "" {
 				db.Close()
+			}
+			// An import the database refused is the file's to fix: the boot
+			// stops, saying its error, and is not tried again.
+			var ie *store.ImportError
+			if errors.As(err, &ie) {
+				return nil, nil, fmt.Errorf("the import did not run, so the engine did not boot: %w", ie)
 			}
 		}
 		if ctx.Err() != nil {

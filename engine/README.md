@@ -113,15 +113,75 @@ ahead, one read a ref field.
 - `auth`: `sign_in`, the ways the app turns on (`auth.sign_in`; both where
   it names none), and `pin`, whether an admin PIN is set (never the PIN).
 
-`rak-engine serve` reads `ENGINE_APP` (the app.yaml), `DATABASE_URL`,
-`ENGINE_DB_MAX_CONNS` (the engine's pool, Postgres's default where unset),
-`ADMIN_STAFF`, the variable `auth.admin_pin` names, `PORT`,
-`ENGINE_FRONTEND_DIR`, `RAK_KIT_URL`, `RAK_KIT_KEY`, `APP_PUBLIC_URL`,
-`RAK_ORIGIN` (the origin that may frame the pages: RAK's live view), and,
-in tests only, `ENGINE_TEST_AUTH` and `ENGINE_TEST_TIMERS`. `rak-engine
-check app.yaml` prints what is wrong, one line each, and exits 1 (the
-planner's check tool). `rak-engine client app.yaml` prints the typed
-client.
+The app.yaml's whole format, every key with its shapes and defaults, its
+routes and its refusals, is [`FORMAT.md`](FORMAT.md): embedded in the binary
+(`rak-engine format`, the tools' `GET /v1/format`), and held to the engine by
+`format_test.go` (every yaml block in it is an app the check takes).
+
+## The binary
+
+| Command | |
+|---|---|
+| `rak-engine serve [app.yaml]` | the app's server (the image's command) |
+| `rak-engine check [app.yaml]` | what is wrong with the file, one problem a line; exit 1 if any |
+| `rak-engine client [app.yaml] [-o file]` | the typed TypeScript client for the app's frontend |
+| `rak-engine tools` | check, client and the format over HTTP, on `PORT`, for RAK's planner and builder |
+| `rak-engine format` | FORMAT.md |
+
+The file is the argument, else `-app`, else `ENGINE_APP`, else
+`backend/app.yaml`.
+
+`serve` reads the environment a RAK app's Go server (the template's
+`backend/`) was given, under the same names, and its own:
+
+| Variable | Where it goes |
+|---|---|
+| `DATABASE_URL` | the Postgres store (`store/pg`); unset, the data is kept in memory and RAK Kit's users with it |
+| `PORT` | the listener, `8080` unset |
+| `ADMIN_STAFF` | the staff roles' people (`core.Options.Staff`): phones and emails, comma-separated |
+| `ADMIN_PIN` | the admin PIN, unless `auth.admin_pin` names another variable |
+| `RAK_KIT_URL`, `RAK_KIT_KEY` | RAK Kit's sign-in and uploads (`kit/`) |
+| `APP_PUBLIC_URL` | the app's address, which RAK Kit's sign-in returns to (`PUBLIC_URL` where it is unset) |
+| `ENGINE_APP` | the app.yaml (`/app/app.yaml` in the image) |
+| `ENGINE_FRONTEND_DIR` | the built frontend served at `/` (`/app/site` in the image) |
+| `ENGINE_IMPORT_SQL` | SQL run once, below (`/app/import.sql` in the image; a file not there is nothing to import) |
+| `ENGINE_DB_MAX_CONNS` | the engine's pool, Postgres's default unset |
+| `RAK_ORIGIN` | the origin that may frame the pages (RAK's live view). The template baked it into its server; here it is a variable the app's image or inframan.yaml sets |
+| `ENGINE_TEST_AUTH`, `ENGINE_TEST_TIMERS` | tests only: `X-Test-User`, and `POST /api/_timers` |
+
+It listens at once and answers `GET /healthz` (`ok`) and `GET /api/health`
+(`"database": "starting"`) while it waits for Postgres, trying again from
+one second, doubling to thirty, for about ten minutes before it exits for
+the platform to start it again; the rest of the API answers 503 `starting`
+until the engine has booted.
+
+**Import once.** `ENGINE_IMPORT_SQL` names an SQL file that moves an app's
+old rows into the engine's tables (`app.<collection>`, FORMAT.md's "How rows
+are stored"). Boot runs it after the tables are made and before the seeds,
+in one transaction under the migration lock, once per file: its sha256 is
+kept in `engine.migrations.import_sha256`, so the next boot and every other
+replica skip it, and another file runs once again. Then each sequence field
+is advanced past the largest number its imported rows hold (`AD-1042`
+makes the next order `AD-1043`). The file may not hold `BEGIN`, `COMMIT` or
+`ROLLBACK`. A statement that fails rolls back all of it and stops the boot,
+never retried: `import.sql, line 11: relation "public.orderz" does not exist`.
+
+**The image** (`Dockerfile`): distroless, non-root, `/rak-engine` with
+`serve` as its command. An app's image is the engine's with its files:
+
+```dockerfile
+FROM <registry>/rak-engine:<tag>
+COPY backend/app.yaml /app/app.yaml
+COPY --from=web /web/dist /app/site
+# while it moves from the template's server:
+COPY backend/import.sql /app/import.sql
+```
+
+**`rak-engine tools`** answers `POST /v1/check` and `POST /v1/client` with
+`{"app_yaml": "<the file>"}` (1 MiB at most): `{"problems": [{"path",
+"message"}]}`, the same as `rak-engine check`, empty for a good file; and
+`{"client": "<TypeScript>"}`, or 422 with the problems. `GET /v1/format`
+is `{"markdown": "<FORMAT.md>"}`, `GET /healthz` `ok`.
 
 ## Rules every part keeps
 
@@ -145,7 +205,7 @@ client.
 ```sh
 go build ./... && go vet ./... && go test ./...
 # Postgres tests: a throwaway server
-PGBIN=/usr/lib/postgresql/16/bin ENGINE_TEST_PG=1 go test ./store/... ./conformance/
+PGBIN=/usr/lib/postgresql/16/bin ENGINE_TEST_PG=1 go test ./store/... ./conformance/ ./cmd/... ./core/
 ```
 
 The Postgres tests are skipped unless `ENGINE_TEST_PG=1`. A test asks

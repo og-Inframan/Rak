@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -244,5 +246,73 @@ func TestServeRefusesAnAppTheEngineWouldNot(t *testing.T) {
 	var stderr bytes.Buffer
 	if code := serve([]string{bad}, &stderr); code != 1 {
 		t.Fatalf("serve of a bad app: %d", code)
+	}
+}
+
+// templateServer is RAK's template's Go server, whose environment serve
+// reads in its place.
+const templateServer = "../../../api/internal/template/files/backend"
+
+var getenvRE = regexp.MustCompile(`(?:Getenv|envOr)\("([A-Z][A-Z0-9_]*)"`)
+
+// TestServeReadsTheTemplatesEnvironment holds serve to every variable the
+// template's server reads (outside its tests), under the same name.
+func TestServeReadsTheTemplatesEnvironment(t *testing.T) {
+	var names []string
+	err := filepath.WalkDir(templateServer, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.HasSuffix(p, "_test.go.tmpl") || !strings.HasSuffix(p, ".go.tmpl") {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		for _, m := range getenvRE.FindAllStringSubmatch(string(b), -1) {
+			names = append(names, m[1])
+		}
+		return err
+	})
+	if os.IsNotExist(err) {
+		t.Skip("RAK's template is not beside the engine")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	if want := []string{"ADMIN_PIN", "ADMIN_STAFF", "APP_PUBLIC_URL", "DATABASE_URL", "PORT", "RAK_KIT_KEY", "RAK_KIT_URL"}; !slices.Equal(names, want) {
+		t.Fatalf("the template's server reads %v; this test knows %v: teach serve the new ones", names, want)
+	}
+	// Each is read, and lands where the template's server put it.
+	app := write(t, "app: t\ncollections:\n  notes:\n    fields: { body: text }\n    access: { list: anyone }\n")
+	vals := map[string]string{
+		"ADMIN_PIN": "2468", "ADMIN_STAFF": "asha@example.com (owner), +91 98765 43210", "APP_PUBLIC_URL": "https://shop.example/",
+		"DATABASE_URL": "postgres://u@db/app", "PORT": "9090", "RAK_KIT_KEY": "kit-key", "RAK_KIT_URL": "https://kit.example/",
+	}
+	asked := map[string]bool{}
+	s, err := readSettings(app, func(k string) string { asked[k] = true; return vals[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if !asked[n] {
+			t.Errorf("serve never reads %s", n)
+		}
+	}
+	if s.pin != "2468" || len(s.staff) != 2 || s.kit.PublicURL != "https://shop.example" || s.databaseURL != "postgres://u@db/app" ||
+		s.port != "9090" || s.kit.Key != "kit-key" || s.kit.URL != "https://kit.example" {
+		t.Fatalf("%+v", s)
+	}
+	// An app.yaml that names its own PIN variable is read by it alone.
+	other := write(t, "app: t\nauth: { admin_pin: SHOP_PIN }\ncollections:\n  notes:\n    fields: { body: text }\n")
+	s, _ = readSettings(other, env(map[string]string{"ADMIN_PIN": "2468", "SHOP_PIN": "1357"}))
+	if s.pin != "1357" {
+		t.Fatalf("auth.admin_pin's variable: %q", s.pin)
+	}
+	// PUBLIC_URL stands in for APP_PUBLIC_URL where that is unset.
+	s, _ = readSettings(app, env(map[string]string{"PUBLIC_URL": "https://Other.example/path"}))
+	if s.kit.PublicURL != "https://other.example" {
+		t.Fatalf("PUBLIC_URL: %q", s.kit.PublicURL)
+	}
+	s, _ = readSettings(app, env(map[string]string{"PUBLIC_URL": "https://other.example", "APP_PUBLIC_URL": "https://shop.example"}))
+	if s.kit.PublicURL != "https://shop.example" {
+		t.Fatalf("APP_PUBLIC_URL first: %q", s.kit.PublicURL)
 	}
 }

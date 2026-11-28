@@ -890,7 +890,22 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 			return nil, err
 		}
 		if len(same) > 0 {
-			return same[0], nil // the row with that key is the row asked for
+			// The row with that key is the row asked for (a wishlist's row of
+			// a product), where it is the person's own or they may see it;
+			// anyone else's is a key taken, never answered (a stylist's slot
+			// another booked).
+			if seeding || me.Has("system") {
+				return same[0], nil
+			}
+			if c.Owner != nil && me.Profile != "" && same[0][c.Owner.Field] == me.Profile {
+				return same[0], nil // their own
+			}
+			if _, ok, err := e.seeAs(ctx, tx, me, c, same[0], nil); err != nil {
+				return nil, err
+			} else if ok {
+				return same[0], nil
+			}
+			return nil, uniqueRefusal(c, strings.Join(c.Key, ","))
 		}
 	}
 	if err := e.checkUnique(ctx, tx, c, row, "", nil); err != nil {
