@@ -709,12 +709,16 @@ func (e *Engine) orderOf(c *spec.Collection, keys []string) ([]store.Order, erro
 			return nil, fmt.Errorf("A list of %s cannot be sorted by %s.", lower(c.Name), lower(name))
 		}
 		if name == "id" {
+			// Ids are random: an order by id is creation order, whose
+			// ties (rows written in one transaction) the store breaks by
+			// the order they were inserted in.
 			out = append(out, store.Order{Field: "created_at", Desc: desc})
+			continue
 		}
 		out = append(out, store.Order{Field: name, Desc: desc})
 	}
 	if len(out) == 0 {
-		out = []store.Order{{Field: "created_at"}, {Field: "id"}}
+		out = []store.Order{{Field: "created_at"}}
 	}
 	return out, nil
 }

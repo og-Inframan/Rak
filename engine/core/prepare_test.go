@@ -87,10 +87,12 @@ func TestOrderOf(t *testing.T) {
 	c := &spec.Collection{Name: "orders", Fields: []*spec.Field{{Name: "position", Type: spec.TypeInt}},
 		Flows: []*spec.Flow{{Name: "status"}}}
 	o, err := e.orderOf(c, []string{"-id"})
-	if err != nil || len(o) != 2 || o[0].Field != "created_at" || !o[0].Desc || o[1].Field != "id" || !o[1].Desc {
+	// by id is creation order; the store breaks its ties by insertion
+	// order, never by the random id
+	if err != nil || len(o) != 1 || o[0].Field != "created_at" || !o[0].Desc {
 		t.Fatal(o, err)
 	}
-	if o, _ := e.orderOf(c, nil); len(o) != 2 || o[0].Field != "created_at" {
+	if o, _ := e.orderOf(c, nil); len(o) != 1 || o[0].Field != "created_at" {
 		t.Fatal(o)
 	}
 	if o, err := e.orderOf(c, []string{"position", "-status_since"}); err != nil || len(o) != 2 || !o[1].Desc {
