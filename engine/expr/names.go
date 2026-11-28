@@ -332,54 +332,26 @@ func sortedKeys(m map[string]shape) []string {
 	return out
 }
 
-// Check is a check for spec.Validate (its compile func): where is the
-// path of the expression in the file, as Validate names it
-// ("collections.orders.flows.status.transitions.cancel.by.customer.when",
-// "reports.dashboard.values.today_orders"), and the context is read from
-// it (the doc above). On a message's path (one ending in message, refused,
-// short, short_item or file) src is a {piece}, as Validate passes them; a
-// whole message (one that does not compile as an expression) is checked
-// piece by piece. A path it cannot read is checked as Compile checks.
+// Check is a check for spec.Validate (its compile func), and for core's
+// compile at boot: where is the path of the expression in the file, as
+// Validate names it ("collections.orders.flows.status.transitions.cancel.
+// by.customer.when", "reports.dashboard.values.today_orders"), and src is
+// compiled as one expression in the context the path names (the doc
+// above). On a message's path src is one {piece}, already split by
+// spec.SplitTemplate: Check never splits it again. A path it cannot read
+// is checked as Compile checks.
 func (e *Env) Check(where, src string) error {
 	coll, names, ok := e.contextAt(where)
-	compile := func(x string) error {
-		if !ok {
-			_, err := e.Compile(x)
-			return err
-		}
-		_, err := e.CompileFor(coll, x, names...)
+	if !ok {
+		_, err := e.Compile(src)
 		return err
 	}
-	err := compile(src)
-	if err == nil || !isMessagePath(where) || !strings.Contains(src, "{") {
-		return err
-	}
-	pieces, terr := TemplatePieces(src)
-	if terr != nil {
-		return err
-	}
-	for _, p := range pieces {
-		if perr := compile(p); perr != nil {
-			return perr
-		}
-	}
-	return nil
+	_, err := e.CompileFor(coll, src, names...)
+	return err
 }
 
 // Checker is Check as the func spec.Validate takes.
 func (e *Env) Checker() func(where, expr string) error { return e.Check }
-
-func isMessagePath(where string) bool {
-	segs := pathSegments(where)
-	if len(segs) == 0 {
-		return false
-	}
-	switch segs[len(segs)-1] {
-	case "message", "refused", "short", "short_item", "file", "required", "unique":
-		return true
-	}
-	return false
-}
 
 // pathSegments is a path's names: "rules[0].check" is rules, check.
 func pathSegments(where string) []string {
