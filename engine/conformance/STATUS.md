@@ -11,10 +11,12 @@ Run it: `cd engine && CONFORMANCE_REPORT=/tmp/r.md go test ./conformance/`
 
 ## Last run
 
-2026-11-28, on `claude/rak-engine-conformance`, which merges
-the parts at: spec `e2bebc6`, expr `dd98ecb`, crud `446861c`, flows
-`1c44fd1`, reads `6eed4a1`, api `8baf194`. Not landed: **pg** (no commits;
-`store/pg/pgtest` is not there, so nothing ran on Postgres), admin.
+2026-11-28, on mem and on pg, on `claude/rak-engine-conformance` merging the
+parts at: spec `95268d0`, expr `0b3aaea`, pg `c153594`, crud `ca62900`,
+flows `458ccdd`, reads `598f08f`, api `8baf194`. Not landed: admin.
+
+**Every check passes on both stores but two, 47 and 48, which differ from the
+Go code in their status only** (below). The race checks run on pg alone.
 
 <!-- report -->
 | Test | Store | Pass | Skip | Fail |
@@ -25,14 +27,23 @@ the parts at: spec `e2bebc6`, expr `dd98ecb`, crud `446861c`, flows
 | TestCheckoutRace | mem | 0 | 1 | 0 |
 | TestRefusalShape | mem | 13 | 0 | 0 |
 | TestUnknownIs404 | mem | 21 | 0 | 0 |
+| TestSidhpura | pg | 85 | 0 | 2 |
+| TestShopkeeperIsolation | pg | 17 | 0 | 0 |
+| TestCustomerIsolation | pg | 14 | 0 | 0 |
+| TestCheckoutRace | pg | 4 | 0 | 0 |
+| TestRefusalShape | pg | 13 | 0 | 0 |
+| TestUnknownIs404 | pg | 21 | 0 | 0 |
 | **all** | mem | 150 | 1 | 2 |
+| **all** | pg | 154 | 0 | 2 |
 
-### Failing (2)
+### Failing (4)
 
 | Store | Test | Check | Why |
 |---|---|---|---|
 | mem | TestSidhpura | checkout/47. delivery with no address is refused | the status: want the Go code's 400 (the prototype expected 409): POST /api/c/orders/checkout → 409 {"error":"Choose a delivery address.","code":"conflict"} |
 | mem | TestSidhpura | checkout/48. someone else's address is refused | the status: want the Go code's 409 (the prototype expected 400): POST /api/c/orders/checkout → 400 {"error":"Choose one of your saved addresses.","code":"invalid","field":"address"} |
+| pg | TestSidhpura | checkout/47. delivery with no address is refused | the status: want the Go code's 400 (the prototype expected 409): POST /api/c/orders/checkout → 409 {"error":"Choose a delivery address.","code":"conflict"} |
+| pg | TestSidhpura | checkout/48. someone else's address is refused | the status: want the Go code's 409 (the prototype expected 400): POST /api/c/orders/checkout → 400 {"error":"Choose one of your saved addresses.","code":"invalid","field":"address"} |
 
 ### Skipped (1)
 
@@ -66,22 +77,25 @@ checks go back to them.
 
 ## Failing outside conformance, in the merged tree
 
-`go test ./...` on this branch: these are the parts' own tests, failing only
-once the parts are merged (each passes on its own branch). Not fixed here.
+`go test ./...` on this branch, the parts' own tests (each passes on its own
+branch). Not fixed here.
 
 | Package | Test | Owner | What |
 |---|---|---|---|
-| core | TestSchemaGolden (4) | reads | the goldens predate `by: slug` on products.shop: `-update` rewrites them |
-| core | TestADashboardReadsOnlyTheOrdersItsValuesKeep | reads | read 5 orders, want 6 (Mohan's missing) |
-| core | TestKeyedRefsAndScope, TestSidhpuraOrders | crud | an order's `shop` is now answered expanded (the shop's row), where the tests want its id |
-| core | TestSidhpuraRoles | crud | "one profile each: 3" |
-| spec | TestLoadSidhpuraCustomers | spec | `addresses.area` is now `required: true` in the app.yaml (crud's yaml fix); the exact model wants it not |
-| spec | TestValidateRefuses/owned_without_an_owner | spec | the test's surgery string `shop: { type: ref, to: shops, by: slug,` is now in the file twice |
+| core | TestOrdersExport | reads | flaky (4 runs in 5): an export line's items come out in either order, `"1 x Toffee (1); 1 x Sprite (750 ml)"`; the test wants one order. The Go code writes an order's items in the order it stored them (`ORDER BY id`), which with uuid ids is no order: the lines need an order of their own (created_at, then the cart's) |
+
+Earlier runs also failed crud's TestKeyedRefsAndScope, TestSidhpuraRoles,
+TestSidhpuraOrders, reads' TestSchemaGolden and dashboard test, and spec's
+TestLoadSidhpuraCustomers and TestValidateRefuses; their owners have fixed
+them since.
 
 ## The app.yaml
 
-Conformance's one change, the same as crud's (756a38c, which this branch now
-carries): **`products.shop` gets `by: slug`**. The products' seed names each
+This branch carries `claude/rak-engine-sidhpura-yaml` (756a38c, through
+crud): `addresses.area` is `required: true`, as the Go code refuses an address
+with no area (`validate.go`, `clean`: "Choose an area from the list.", 400),
+which TestRefusalShape now holds; and **`products.shop` gets `by: slug`**,
+the same as conformance's own fix, which it replaced. The products' seed names each
 one's shop by its slug, as the Go code seeds them (`(SELECT id FROM shops
 WHERE slug = 'tanya-agency')`, `internal/db/migrations.go`), and a ref to a
 collection with no key is named by its id, so Boot refused the seed.
