@@ -859,6 +859,7 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 	if _, err := e.keepWhen(ctx, tx, me, c, row); err != nil {
 		return nil, err
 	}
+	role := "system" // the role the row is made through, for its history
 	if len(terms) > 0 {
 		ok := false
 		for _, t := range terms {
@@ -868,6 +869,7 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 			}
 			if held {
 				ok = true
+				role = t.role
 				break
 			}
 		}
@@ -907,7 +909,7 @@ func (e *Engine) create(ctx context.Context, tx store.Tx, me Me, c *spec.Collect
 	if err := e.flagAfter(ctx, tx, c, stored, nil); err != nil {
 		return nil, err
 	}
-	if err := e.historyRows(ctx, tx, c, stored); err != nil {
+	if err := e.historyRows(ctx, tx, me, role, c, stored); err != nil {
 		return nil, err
 	}
 	return stored, nil
@@ -933,25 +935,16 @@ func (e *Engine) initialStates(ctx context.Context, tx store.Tx, me Me, c *spec.
 	return nil
 }
 
-// historyRows writes a flow's first history row for a new row.
-func (e *Engine) historyRows(ctx context.Context, tx store.Tx, c *spec.Collection, row store.Row) error {
+// historyRows writes each flow's first history row for a new row, as a
+// step does (flows' writeHistory): who made it, through which role.
+func (e *Engine) historyRows(ctx context.Context, tx store.Tx, me Me, role string, c *spec.Collection, row store.Row) error {
+	at := e.Clock().UTC()
 	for _, fl := range c.Flows {
-		if fl.History == "" {
+		if fl.History == "" || e.App.Collection(fl.History) == nil {
 			continue
 		}
-		h := e.App.Collection(fl.History)
-		if h == nil {
-			continue
-		}
-		ref := refFieldTo(h, c.Name)
-		if ref == nil {
-			continue
-		}
-		hr := store.Row{ref.Name: storedKey(c, row), "status": row[fl.Name]}
-		if h.Field("at") != nil {
-			hr["at"] = e.Clock().UTC()
-		}
-		if _, err := tx.Insert(ctx, h.Name, hr); err != nil {
+		state, _ := row[fl.Name].(string)
+		if err := e.writeHistory(ctx, tx, c, row, fl, state, me, role, at, 0); err != nil {
 			return err
 		}
 	}
