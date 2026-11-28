@@ -11,9 +11,9 @@ Run it: `cd engine && CONFORMANCE_REPORT=/tmp/r.md go test ./conformance/`
 
 ## Last run
 
-2026-11-28, on mem and on pg, on `claude/rak-engine-conformance` merging the
-parts at: spec `95268d0`, expr `0b3aaea`, pg `c153594`, crud `ca62900`,
-flows `458ccdd`, reads `598f08f`, api `8baf194`. Not landed: admin.
+2026-11-28, on mem and on pg, on `claude/rak-engine-conformance` merging every
+part at: spec `30b1f1b`, expr `b208ee0`, pg `c153594`, crud `7282e7a`, flows
+`458ccdd`, reads `1e9568d`, api `8baf194`, admin `3926b76`.
 
 **Every check passes on both stores but two, 47 and 48, which differ from the
 Go code in their status only** (below). The race checks run on pg alone.
@@ -22,19 +22,19 @@ Go code in their status only** (below). The race checks run on pg alone.
 | Test | Store | Pass | Skip | Fail |
 |---|---|---:|---:|---:|
 | TestSidhpura | mem | 85 | 0 | 2 |
-| TestShopkeeperIsolation | mem | 17 | 0 | 0 |
+| TestShopkeeperIsolation | mem | 18 | 0 | 0 |
 | TestCustomerIsolation | mem | 14 | 0 | 0 |
 | TestCheckoutRace | mem | 0 | 1 | 0 |
 | TestRefusalShape | mem | 13 | 0 | 0 |
 | TestUnknownIs404 | mem | 21 | 0 | 0 |
 | TestSidhpura | pg | 85 | 0 | 2 |
-| TestShopkeeperIsolation | pg | 17 | 0 | 0 |
+| TestShopkeeperIsolation | pg | 18 | 0 | 0 |
 | TestCustomerIsolation | pg | 14 | 0 | 0 |
 | TestCheckoutRace | pg | 4 | 0 | 0 |
 | TestRefusalShape | pg | 13 | 0 | 0 |
 | TestUnknownIs404 | pg | 21 | 0 | 0 |
-| **all** | mem | 150 | 1 | 2 |
-| **all** | pg | 154 | 0 | 2 |
+| **all** | mem | 151 | 1 | 2 |
+| **all** | pg | 155 | 0 | 2 |
 
 ### Failing (4)
 
