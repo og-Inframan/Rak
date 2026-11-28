@@ -22,9 +22,12 @@ COPY --from=engine /rak-engine /usr/local/bin/rak-engine
 RUN rak-engine check /app.yaml && rak-engine client /app.yaml -o src/rak/engine.ts
 RUN npm test && npm run build
 
-# The engine's own image: its user is not root, its command serve, reading
-# /app/app.yaml and serving /app/site.
+# The engine's own image, its user not root: the app's server, reading
+# /app/app.yaml and serving /app/site. Its command is said here, so the app
+# runs serve whatever the engine's image runs by default.
 FROM __ENGINE_IMAGE__
 COPY backend/app.yaml /app/app.yaml
 COPY --from=frontend /src/dist /app/site
 EXPOSE 8080
+ENTRYPOINT ["/rak-engine"]
+CMD ["serve"]

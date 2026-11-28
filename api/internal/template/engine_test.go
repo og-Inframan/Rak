@@ -66,6 +66,8 @@ func TestTheEngineFormIsTheAppsOneServer(t *testing.T) {
 		"RUN rak-engine check /app.yaml && rak-engine client /app.yaml -o src/rak/engine.ts",
 		"RUN npm test && npm run build",
 		"COPY backend/app.yaml /app/app.yaml", "COPY --from=frontend /src/dist /app/site", "EXPOSE 8080",
+		// The app's server, whatever the engine's image runs by default.
+		"ENTRYPOINT [\"/rak-engine\"]\nCMD [\"serve\"]\n",
 	} {
 		if !strings.Contains(docker, want) {
 			t.Errorf("the Dockerfile does not say %q", want)
@@ -75,10 +77,13 @@ func TestTheEngineFormIsTheAppsOneServer(t *testing.T) {
 	if strings.Index(docker, "rak-engine client") > strings.Index(docker, "npm test") {
 		t.Error("the frontend is tested before its client is made")
 	}
-	for _, gone := range []string{"golang", "go build", "CMD", "ENTRYPOINT", "USER 0", "latest"} {
+	for _, gone := range []string{"golang", "go build", "USER", "latest"} {
 		if strings.Contains(docker, gone) {
-			t.Errorf("the Dockerfile says %q: the engine's image is the app's, its user and command its own", gone)
+			t.Errorf("the Dockerfile says %q: the engine's image is the app's, its user its own", gone)
 		}
+	}
+	if strings.Count(docker, "CMD") != 1 || strings.Count(docker, "ENTRYPOINT") != 1 {
+		t.Error("the Dockerfile says its command more than once")
 	}
 
 	// The Go starter's backend is gone, and nothing else of it.

@@ -78,6 +78,12 @@ func NewImages(c Caller, o ImageOptions) *Images {
 	return &Images{c: c, o: o}
 }
 
+// Names are where the engine is looked for: RAK's application and its engine
+// service, as NewImages has them.
+func (i *Images) Names() ImageOptions {
+	return ImageOptions{Application: i.o.Application, Service: i.o.Service}
+}
+
 // digestRe is an image pinned by its digest: a repository, a tag or none,
 // then @sha256: and 64 hex digits.
 var digestRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]*[a-z0-9](:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?@sha256:[0-9a-f]{64}$`)
