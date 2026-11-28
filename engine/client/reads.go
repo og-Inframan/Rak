@@ -291,7 +291,7 @@ func (g *gen) collectionObject(c *spec.Collection) {
 	base := "/api/c/" + c.Name
 	a := c.Access
 	via := a.Via != ""
-	g.p("/** %s's routes. */\nconst %s = {\n", c.Name, objName(c.Name))
+	g.p("/** The routes of %s. */\nconst %s = {\n", c.Name, objName(c.Name))
 	filter := "string"
 	if len(c.Filters) > 0 {
 		var fs []string
