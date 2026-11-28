@@ -183,7 +183,7 @@ func (e *Engine) Checkout(ctx context.Context, me Me, coll string, in Record) (R
 	}
 	lf, err := e.checkoutLinesOf(c, co)
 	if err != nil {
-		return nil, err
+		return nil, e.Refused(err)
 	}
 	cart, err := parseCart(in, lf, co.Lines)
 	if err != nil {
@@ -457,7 +457,7 @@ func (e *Engine) orderValues(ctx context.Context, tx store.Tx, me Me, c *spec.Co
 }
 
 // orderRules are c's own rules on the new row, each refusal its message
-// (400), as a create's are.
+// (400), as a create's are (crud's rules run on a stored row's updates).
 func (e *Engine) orderRules(ctx context.Context, tx store.Tx, me Me, c *spec.Collection, order store.Row, in Record) error {
 	if len(c.Rules) == 0 {
 		return nil
@@ -466,7 +466,12 @@ func (e *Engine) orderRules(ctx context.Context, tx store.Tx, me Me, c *spec.Col
 	for _, r := range c.Rules {
 		ok, err := e.Expr.Bool(r.Check, scope)
 		if err != nil {
-			return err
+			// A check that cannot be shown to hold does not hold, as a
+			// create's rules.
+			if e.Log != nil {
+				e.Log.Warn("rule failed to run", "collection", c.Name, "check", r.Check, "error", err.Error())
+			}
+			ok = false
 		}
 		if !ok {
 			msg, err := e.Expr.Template(flFirst(r.Message, flMsgNotPossible), scope)
