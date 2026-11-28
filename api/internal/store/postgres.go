@@ -632,6 +632,8 @@ func checkMessage(m *Message) error {
 		card, role = &ChoiceCard{}, RoleUser
 	case KindNotice:
 		card, role = &NoticeCard{}, RoleAssistant
+	case KindReference:
+		card, role = &ReferenceCard{}, RoleUser
 	default:
 		return fmt.Errorf("store: %q is no message kind", m.Kind)
 	}

@@ -121,6 +121,8 @@ const (
 	// assistant, written by the orchestrator; notice.go). Text is its
 	// sentence.
 	KindNotice MessageKind = "notice" // Data: NoticeCard
+	// KindReference, the customer's message attaching an existing app's
+	// repository, is references.go's (Data: ReferenceCard).
 )
 
 type Message struct {
@@ -543,6 +545,7 @@ type BuildEvent struct {
 type Store interface {
 	Billing
 	ProPreviews
+	References
 
 	// Users and sessions.
 	UpsertGoogleUser(ctx context.Context, email, name, googleSub string) (User, error)

@@ -57,6 +57,9 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("github: %s %s: %d %s", e.Method, e.Path, e.Status, e.Message)
 }
 
+// HTTPStatus is GitHub's status of the answer.
+func (e *Error) HTTPStatus() int { return e.Status }
+
 // StatusOf is an error's HTTP status from GitHub, or 0.
 func StatusOf(err error) int {
 	var e *Error
@@ -185,6 +188,11 @@ func (a *App) installationToken(ctx context.Context) (string, error) {
 	}
 	return a.token, nil
 }
+
+// Token is the installation's token now, made again five minutes before it
+// ends: what RAK's reader of public repositories asks GitHub's API with
+// (internal/reference), for the installation's rate limit.
+func (a *App) Token(ctx context.Context) (string, error) { return a.installationToken(ctx) }
 
 // call is a request as the installation.
 func (a *App) call(ctx context.Context, method, path string, body, out any) error {

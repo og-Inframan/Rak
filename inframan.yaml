@@ -212,7 +212,10 @@ services:
       effort: medium
       # It reads its knowledge: the design skills every app is built with
       # (Anthropic's frontend-design and Impeccable), the same files RAK
-      # commits to each app's repository.
+      # commits to each app's repository. An existing app a customer attaches
+      # to adapt is read by the api, and given it as a digest by
+      # rak_get_reference (docs/plans/adapt-existing-app.md): it reads no
+      # repository itself.
       tools: [read, grep, glob]
       knowledge:
         - path: api/internal/template/files/.rak/skills
@@ -222,7 +225,7 @@ services:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # Its chat: the questions, the plan and the palettes, and the edits a
       # customer asks of a design in words. Its designs (the palette choice's
@@ -274,7 +277,7 @@ services:
         - name: rak                    # the designer calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # A conversation is a design turn or two: three designs of a home
       # screen are about 10,000 output tokens, with a design guide read
@@ -315,7 +318,7 @@ services:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # A plan of one step and one design are a few thousand output tokens.
       budget: {conversation: "$0.15", day: "$5", month: "$25"}

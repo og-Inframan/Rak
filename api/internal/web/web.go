@@ -19,6 +19,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/planner"
 	"github.com/og-inframan/rak/api/internal/plans"
+	"github.com/og-inframan/rak/api/internal/reference"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -90,6 +91,20 @@ type Config struct {
 	// ProPreviews makes a project's Pro preview when its customer asks for
 	// it (internal/previews.Runner); nil makes none, and offers none.
 	ProPreviews ProPreviews
+
+	// Adapting an existing app (docs/plans/adapt-existing-app.md).
+	//
+	// References reads a public repository a customer attaches
+	// (reference.Reader); nil refuses one, saying RAK cannot read other
+	// apps just now.
+	References ReferenceReader
+	// ProjectFiles reads a project's own repository (RAK's GitHub App), for
+	// its routes and design notes as a reference is attached in the middle
+	// of a project; nil reads none.
+	ProjectFiles reference.FileReader
+	// OwnGitHubOrg is the organization of RAK's own apps' repositories
+	// (RAK_GITHUB_ORG): a repository of it is never attached.
+	OwnGitHubOrg string
 
 	Logger *slog.Logger
 	Now    func() time.Time

@@ -35,6 +35,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/planner"
 	"github.com/og-inframan/rak/api/internal/previews"
 	"github.com/og-inframan/rak/api/internal/push"
+	"github.com/og-inframan/rak/api/internal/reference"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/web"
 )
@@ -95,6 +96,7 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		log.Warn("RAK_PRO_PREVIEW_PROJECTS is 0: no project is made Pro previews")
 	}
 	wc.ProPreviews = pro
+	references(&wc, cfg, log)
 	h := web.New(wc, st, full, au)
 
 	engineCtx, stopEngine := context.WithCancel(ctx)
@@ -167,6 +169,35 @@ func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 		log.Warn("Razorpay is not configured: the site offers no payments, only a way to write to RAK")
 	}
 	return wc
+}
+
+// references is what the web API reads repositories with, as a customer
+// attaches an existing app to adapt (docs/plans/adapt-existing-app.md):
+// public repositories, asked of GitHub's API with RAK's GitHub App's
+// installation token where the App is configured (its rate limit), else
+// anonymously; private ones with the customer's own token alone; and,
+// through the App, a project's own repository.
+func references(wc *web.Config, cfg config.Config, log *slog.Logger) {
+	reader := &reference.Reader{}
+	wc.References, wc.OwnGitHubOrg = reader, cfg.GitHub.Org
+	if cfg.GitHub.AppID == 0 || cfg.GitHub.InstallationID == 0 || len(cfg.GitHub.PrivateKeyPEM) == 0 || cfg.GitHub.Org == "" {
+		log.Warn("RAK's GitHub App is not configured: attached repositories are read anonymously, and a project's own app is not read")
+		return
+	}
+	gh, err := githubapp.NewApp(githubapp.Config{
+		AppID:          cfg.GitHub.AppID,
+		InstallationID: cfg.GitHub.InstallationID,
+		PrivateKeyPEM:  cfg.GitHub.PrivateKeyPEM,
+		Org:            cfg.GitHub.Org,
+	})
+	if err != nil {
+		log.Warn("attached repositories are read anonymously: RAK's GitHub App could not be made", "error", err.Error())
+		return
+	}
+	wc.ProjectFiles = gh
+	if app, ok := gh.(*githubapp.App); ok {
+		reader.Token = app.Token
+	}
 }
 
 // previewPlanner is the planner that makes the Pro previews, which are

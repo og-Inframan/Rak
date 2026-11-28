@@ -191,7 +191,8 @@ function nameOf(event, payload) {
 
 /**
  * Posts to the conversation and reads the planner's answer as it is written.
- * The body is one of {text}, {answers} or {choose} (docs/plans/design-flow.md).
+ * The body is one of {text}, {answers}, {choose} (docs/plans/design-flow.md)
+ * or {reference} (docs/plans/adapt-existing-app.md).
  *
  * Events: message {message} the customer's message, saved; text {delta};
  * tool {tool, summary}; spec {spec}; change {change}; card {message} a card
@@ -317,6 +318,23 @@ export function sendMessage(projectId, text, on, opts) {
  */
 export function sendAnswers(projectId, messageId, answers, on, opts) {
   return streamAnswer(projectId, { answers: { message_id: messageId, answers } }, on, opts);
+}
+
+/**
+ * Attaches an existing app's GitHub repository, for the planner to adapt
+ * its features (docs/plans/adapt-existing-app.md), and streams the answer.
+ * A private one is read with `token`, a read-only token the customer made
+ * for it, which RAK uses for that one read and keeps nowhere. RAK reads the
+ * repository before the planner is asked: one it cannot read is refused
+ * before the stream begins, with its ApiError (invalid_reference,
+ * reference_refused, reference_not_found, reference_token_refused,
+ * reference_token_no_access, reference_empty or reference_unavailable).
+ * @param {{url: string, note?: string, token?: string}} reference
+ */
+export function attachReference(projectId, { url, note = '', token = '' }, on, opts) {
+  const reference = { url, note };
+  if (token) reference.token = token;
+  return streamAnswer(projectId, { reference }, on, opts);
 }
 
 /**

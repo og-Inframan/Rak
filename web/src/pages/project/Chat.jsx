@@ -1,17 +1,26 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAccount } from '../../account/AccountContext.jsx';
-import { buildWithDesign, choosePalette, getMessages, getMessagesAfter, sendAnswers, sendMessage } from '../../api/rak.js';
+import {
+  attachReference,
+  buildWithDesign,
+  choosePalette,
+  getMessages,
+  getMessagesAfter,
+  sendAnswers,
+  sendMessage,
+} from '../../api/rak.js';
 import { isAbort } from '../../api/client.js';
 import Icon from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Button, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { humanize } from '../../lib/words.js';
+import AttachApp, { repoOfURL } from './cards/AttachApp.jsx';
 import { DesignCard, DesignRow, DesignViewer } from './cards/DesignCards.jsx';
 import GalleryNotice from '../gallery/GalleryNotice.jsx';
 import PalettesCard from './cards/PalettesCard.jsx';
 import QuestionsCard from './cards/QuestionsCard.jsx';
-import { AnswersReply, ChoiceReply } from './cards/Replies.jsx';
+import { AnswersReply, ChoiceReply, ReferenceReply } from './cards/Replies.jsx';
 import Notice from './Notice.jsx';
 import { useSettleIn } from './settle.js';
 import { fromSaved, isCard, isNotice, mergeNotices, newestID, nextKey, orderTurns, readCards } from './transcript.js';
@@ -126,11 +135,12 @@ function UserItem({ item, cards }) {
   let bubble;
   if (item.kind === 'answers') bubble = <AnswersReply item={item} card={cards.get(item.data?.message_id)?.data} />;
   else if (item.kind === 'choice') bubble = <ChoiceReply item={item} />;
+  else if (item.kind === 'reference') bubble = <ReferenceReply item={item} />;
   else bubble = <div className="msg-bubble">{item.text}</div>;
   return (
     <article className={`msg msg-user${item.pending ? ' is-pending' : ''}`} aria-label="You">
       {bubble}
-      {item.pending ? <span className="msg-status">Sending…</span> : null}
+      {item.pending ? <span className="msg-status">{item.pendingLabel ?? 'Sending…'}</span> : null}
     </article>
   );
 }
@@ -217,6 +227,8 @@ export default function Chat({
   // The design shown larger, and the ones drawn beside it to move through.
   const [viewing, setViewing] = useState(null); // { item, designs }
   const [sendError, setSendError] = useState(null);
+  // Attach an app: the panel open, what was typed in it, and its refusal.
+  const [attaching, setAttaching] = useState(null); // {initial, error} while open
   const [announce, setAnnounce] = useState('');
   const abortRef = useRef(null);
   const logRef = useRef(null);
@@ -479,6 +491,20 @@ export default function Chat({
     });
   };
 
+  /** Attaches an app to adapt: RAK reads it, then the planner answers, as a message's answer streams. */
+  // A private repository's token goes to the api alone: the message shown
+  // while it is read is the repository's, and the token is back in the
+  // panel (in memory, never stored) only where the read was refused.
+  const attach = ({ url, note, token }) => {
+    if (sendingRef.current) return;
+    setAttaching(null);
+    run({
+      local: { kind: 'reference', data: { repo: repoOfURL(url), url, note }, pendingLabel: 'Reading the app…' },
+      post: (on, opts) => attachReference(projectId, { url, note, token }, on, opts),
+      onRefused: (err) => setAttaching({ initial: { url, note, token }, error: err }),
+    });
+  };
+
   const buildWith = async (item) => {
     if (!spec || building || sendingRef.current) return;
     setBuilding(item.id);
@@ -654,6 +680,13 @@ export default function Chat({
                   </button>
                 ))}
               </div>
+              <p className="suggestions-attach">
+                Like how another app works?{' '}
+                <button type="button" className="link-btn" onClick={() => setAttaching({ initial: null, error: null })}>
+                  Attach its GitHub repository
+                </button>
+                , and the planner adapts its features to your business.
+              </p>
               <div className="suggestions-have">
                 <p className="suggestions-have-head" id={`${inputId}-have`}>
                   Not sure what to build? Say what you have, and the planner suggests apps that would help.
@@ -717,6 +750,20 @@ export default function Chat({
         note={plan?.gallery ? <GalleryNotice plan={plan} /> : null}
       />
 
+      {attaching ? (
+        <AttachApp
+          key={attaching.initial?.url ?? 'new'}
+          initial={attaching.initial}
+          error={attaching.error}
+          disabled={sending || !items}
+          onAttach={attach}
+          onCancel={() => {
+            setAttaching(null);
+            inputRef.current?.focus();
+          }}
+        />
+      ) : null}
+
       <form
         className="composer"
         onSubmit={(e) => {
@@ -726,6 +773,17 @@ export default function Chat({
       >
         {sendError ? <ErrorNote error={sendError} compact /> : null}
         <div className="composer-box">
+          <button
+            type="button"
+            className="composer-attach"
+            aria-label="Attach an app to adapt"
+            aria-expanded={Boolean(attaching)}
+            title="Attach an app to adapt"
+            disabled={!items || sending}
+            onClick={() => setAttaching((open) => (open ? null : { initial: null, error: null }))}
+          >
+            <Icon name="paperclip" size={18} />
+          </button>
           <label htmlFor={inputId} className="visually-hidden">
             Message the planner
           </label>
