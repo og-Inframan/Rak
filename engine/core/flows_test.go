@@ -570,3 +570,31 @@ func TestAHiddenProductIsUnavailable(t *testing.T) {
 	_, err = s.step(s.cust, "AD-1001", "nope", "cancel", nil)
 	flRefused(t, "a flow the collection does not have", err, 404, "There is no nope.")
 }
+
+// heldDB is a store whose timers' advisory lock another replica holds.
+type heldDB struct{ store.DB }
+
+func (d heldDB) Tx(ctx context.Context, fn func(store.Tx) error) error {
+	return d.DB.Tx(ctx, func(tx store.Tx) error { return fn(heldTx{tx}) })
+}
+
+type heldTx struct{ store.Tx }
+
+func (heldTx) TryLock(context.Context, int64) (bool, error) { return false, nil }
+
+func TestTimersRunOnceAcrossReplicas(t *testing.T) {
+	s := newOrderWorld(t)
+	upi := s.placed(s.cust, Record{"fulfilment": "pickup", "payment_method": "upi", "items": cart(s.product("Maaza Mango"), 1)})
+	other := *s.e
+	other.DB = heldDB{s.db}
+	n, err := other.RunTimers(s.ctx, s.now().Add(time.Hour))
+	if err != nil || n != 0 {
+		t.Errorf("a replica whose lock another holds takes nothing: %d %v", n, err)
+	}
+	if o := s.order(upi); o["status"] != "pending" {
+		t.Errorf("the order waits for the replica that holds the lock: %v", o["status"])
+	}
+	if n, err := s.e.RunTimers(s.ctx, s.now().Add(time.Hour)); err != nil || n != 1 {
+		t.Errorf("the replica that holds it takes it: %d %v", n, err)
+	}
+}
