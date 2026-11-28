@@ -116,7 +116,7 @@ services:
       # country code. The language the update templates were submitted in:
       # "en" unless set.
       # RAK_WHATSAPP_PHONE_NUMBER_ID: ""
-      # RAK_WHATSAPP_NUMBER: ""
+      RAK_WHATSAPP_NUMBER: "919548590125"
       # RAK_WHATSAPP_TEMPLATE_LANGUAGE: en
     connections:
       DATABASE_URL: postgres/rak-db
@@ -143,9 +143,9 @@ services:
       # The secret Fast2SMS's webhook carries (make it with
       # `openssl rand -hex 32`, keep it as the infrastructure secret
       # rak-whatsapp-webhook-secret, give the webhook the same value as in
-      # docs/plans/whatsapp.md, then uncomment: a release naming a secret Prod
-      # does not hold fails).
-      # RAK_WHATSAPP_WEBHOOK_SECRET: rak-whatsapp-webhook-secret
+      # docs/plans/whatsapp.md: a release naming a secret Prod does not hold
+      # fails).
+      RAK_WHATSAPP_WEBHOOK_SECRET: rak-whatsapp-webhook-secret
 
   # The MCP server the planners call through their agent gateway (C3), and each
   # project's builders, in this namespace, for their next task
