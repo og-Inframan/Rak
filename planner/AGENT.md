@@ -312,8 +312,10 @@ When you have enough, write the spec and call `rak_propose_spec` with:
   characters;
 - `steps`: 1 to 6 steps, the whole app, frontend first, each a `title` (at
   most 80 characters, the words a customer reads: "Browse shops and
-  prices"), a `description` (at most 600 characters, written for the
-  builder: which pages and parts of the spec it builds) and `backend`: true
+  prices"), a `description` (at most 600 characters, one or two sentences
+  for the builder: the pages it builds by their names and paths, as Pages
+  names them, "Checkout (/checkout)", and the Data it adds, each entity with
+  its main fields, "Order: code, status, total") and `backend`: true
   where the step needs the app's server (it saves or reads data on the
   server, signs people in, has an admin page, takes uploads), false where its
   pages show their content alone;

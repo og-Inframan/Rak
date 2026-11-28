@@ -494,7 +494,7 @@ const proposeSpecSchema = `{"type":"object","properties":{
 "keep_look":{"type":"boolean","description":"true where the change leaves the look and the home screen as they were: the palette the customer chose, and the designs made in it, are kept."},
 "steps":{"type":"array","minItems":1,"maxItems":6,"description":"The whole app in the order it is built, frontend first, one to six steps on every plan; step 1 goes live first. The customer's plan builds get_project's plan.max_steps of them: the rest wait for a paid plan.","items":{"type":"object","properties":{
 "title":{"type":"string","minLength":1,"maxLength":80,"description":"The step in a few words, as the customer sees it: Browse shops."},
-"description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it."},
+"description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it: the pages it builds by name and path (Checkout (/checkout)), and the Data it adds, each entity with its main fields."},
 "backend":{"type":"boolean","description":"true where the step needs the app's server: it saves or reads data there, signs people in, has an admin page or takes uploads. Step 1 is false (the frontend alone, its content in the pages), but on a plan of one step (plan.max_steps 1), where the app's smallest version must save what people send: a booking, an order, a sign-up, a form."}},
 "required":["title","description"],"additionalProperties":false}}},
 "additionalProperties":false}`
