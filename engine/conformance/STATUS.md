@@ -12,8 +12,8 @@ Run it: `cd engine && CONFORMANCE_REPORT=/tmp/r.md go test ./conformance/`
 ## Last run
 
 2026-11-28, on mem and on pg, on `claude/rak-engine-conformance` merging every
-part at: spec `30b1f1b`, expr `b208ee0`, pg `c153594`, crud `7282e7a`, flows
-`458ccdd`, reads `1e9568d`, api `8baf194`, admin `3926b76`.
+part at: spec `30b1f1b`, expr `de1b358`, pg `c0fc84d`, crud `7282e7a`, flows
+`458ccdd`, reads `1e9568d`, api `b1c2981`, admin `ca7aa59`.
 
 **Every check passes on both stores but two, 47 and 48, which differ from the
 Go code in their status only** (below). The race checks run on pg alone.
@@ -82,6 +82,7 @@ branch). Not fixed here.
 
 | Package | Test | Owner | What |
 |---|---|---|---|
+| cmd/rak-engine | (build) | api | `go build ./cmd/rak-engine`: `serve.go:252: undefined: pg.ErrNotBuilt`. pg removed its skeleton's `ErrNotBuilt` in c153594 (store/pg is built); serve.go, written against the skeleton, still names it. The conformance suite does not import the binary, so it still runs |
 | core | TestOrdersExport | reads | flaky (4 runs in 5): an export line's items come out in either order, `"1 x Toffee (1); 1 x Sprite (750 ml)"`; the test wants one order. The Go code writes an order's items in the order it stored them (`ORDER BY id`), which with uuid ids is no order: the lines need an order of their own (created_at, then the cart's) |
 
 Earlier runs also failed crud's TestKeyedRefsAndScope, TestSidhpuraRoles,
