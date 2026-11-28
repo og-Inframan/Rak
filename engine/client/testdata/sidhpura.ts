@@ -46,6 +46,22 @@ export interface ListQuery<F extends string = string, W extends string = string>
   where?: Partial<Record<W, Value>>;
 }
 
+/** What the person asking may do to a row now, as the engine decided each: a row's _can (none for anyone, nor where nothing may be done). */
+export interface RowCan<T extends string = string, A extends string = string> {
+  update: boolean;
+  delete: boolean;
+  /** "<flow>.<step>": the steps they would be let take now, given nothing (one that asks for input still asks). */
+  transitions: T[];
+  actions: A[];
+}
+
+/** A value of an answer and its type: money, int, count, text, timestamp, bool, or a ref to the collection To. */
+export interface ValueDoc {
+  name: string;
+  type?: 'money' | 'int' | 'count' | 'text' | 'timestamp' | 'bool' | 'ref';
+  to?: string;
+}
+
 /** A download: its body and the name the engine gave it. */
 export interface Download {
   blob: Blob;
@@ -138,7 +154,8 @@ export interface SchemaDoc {
   app: string;
   timezone: string;
   currency: string;
-  me: { signed_in: boolean; name: string; roles: string[]; scope: Record<string, string>; profile?: string };
+  /** staff: the person keeps the app (a staff role: from staff, or one that manages data not its own). */
+  me: { signed_in: boolean; name: string; roles: string[]; scope: Record<string, string>; profile?: string; staff: boolean };
   collections: Array<{
     name: string;
     label: string;
@@ -146,19 +163,33 @@ export interface SchemaDoc {
     singleton?: boolean;
     fields: Array<Record<string, unknown> & { name: string; label: string; type: string }>;
     computed?: string[];
+    /** The computed values, each with its type. */
+    computed_types?: ValueDoc[];
     can: { list: boolean; get: boolean; create: boolean; update: boolean; delete: boolean; fields?: string[] };
     filters?: string[];
-    actions?: Array<Record<string, unknown>>;
+    /** sets: the row's fields the action sets. */
+    actions?: Array<Record<string, unknown> & { name: string; label: string; sets?: string[] }>;
     flows?: Array<Record<string, unknown>>;
     checkout?: boolean;
     expand?: string[];
     order?: string[];
+    /** The rows are the person's own: owned by them, or their profile. */
+    own: boolean;
   }>;
-  views: Array<{ name: string }>;
-  reports: Array<{ name: string; values: string[]; lists: string[] }>;
+  views: Array<{ name: string; include?: Array<{ collection: string; fields: string[]; types?: ValueDoc[] }> }>;
+  reports: Array<{
+    name: string;
+    values: string[];
+    lists: string[];
+    value_types?: ValueDoc[];
+    /** Each list: the collection its items are rows of, and the item field that names that row. */
+    list_docs?: Array<{ name: string; from: string; key?: string; fields: ValueDoc[] }>;
+  }>;
   exports: Array<{ name: string; format: string; range: boolean; columns: string[] }>;
   uploads: boolean;
   brand?: Record<string, string>;
+  /** How a person signs in, and whether an admin PIN is set (never the PIN). */
+  auth: { sign_in: Array<'phone_otp' | 'google'>; pin: boolean };
 }
 
 function listParams(query: ListQuery | undefined): Record<string, unknown> | undefined {
@@ -194,6 +225,8 @@ export interface Me {
   profile?: string;
   /** The admin PIN opened the request. */
   pin?: boolean;
+  /** The person keeps the app: one of their roles is a staff role. */
+  staff: boolean;
 }
 
 // ── categories ──
@@ -237,6 +270,8 @@ export interface Shop {
   delivery_available: boolean;
   /** computed: is_open && now.time >= opens_at && now.time < closes_at */
   open_now: boolean;
+  /** What the person asking may do to this row now (none for anyone, nor where nothing may be done). */
+  _can?: RowCan<never, never>;
 }
 
 /** What a create of shops sends. */
@@ -296,6 +331,8 @@ export interface Shopkeeper {
   phone: string;
   /** That Google email does not look right. */
   email: string;
+  /** What the person asking may do to this row now (none for anyone, nor where nothing may be done). */
+  _can?: RowCan<never, never>;
 }
 
 /** What a create of shopkeepers sends. */
@@ -329,6 +366,8 @@ export interface Product {
   featured: boolean;
   /** computed: category == 'beverages' ? 'bottle' : 'carton' */
   pack: 'bottle' | 'carton';
+  /** What the person asking may do to this row now (none for anyone, nor where nothing may be done). */
+  _can?: RowCan<never, 'adjust_stock'>;
 }
 
 /** What a create of products sends. */
@@ -382,6 +421,8 @@ export interface DeliveryArea {
   /** Choose town or village. */
   kind: 'town' | 'village';
   position: number;
+  /** What the person asking may do to this row now (none for anyone, nor where nothing may be done). */
+  _can?: RowCan<never, never>;
 }
 
 /** What a create of delivery_areas sends. */
@@ -405,6 +446,8 @@ export interface Business {
   /** That email does not look right. */
   email: string;
   address: string;
+  /** What the person asking may do to this row now (none for anyone, nor where nothing may be done). */
+  _can?: RowCan<never, never>;
 }
 
 /** What an update of business may send (a role's grant may take fewer: the others keep their values). */
@@ -430,6 +473,8 @@ export interface Customer {
   email: string;
   /** Choose Hinglish or Hindi. */
   language: 'hinglish' | 'hindi';
+  /** What the person asking may do to this row now (none for anyone, nor where nothing may be done). */
+  _can?: RowCan<never, never>;
 }
 
 /** What an update of customers may send (a role's grant may take fewer: the others keep their values). */
@@ -459,6 +504,8 @@ export interface Address {
   /** The pincode must be 6 digits. */
   pincode: string;
   is_default: boolean;
+  /** What the person asking may do to this row now (none for anyone, nor where nothing may be done). */
+  _can?: RowCan<never, never>;
 }
 
 /** What a create of addresses sends. */
@@ -500,6 +547,8 @@ export interface Wishlist {
   customer: string | null;
   /** That product was not found. */
   product: string | null;
+  /** What the person asking may do to this row now (none for anyone, nor where nothing may be done). */
+  _can?: RowCan<never, never>;
 }
 
 /** What a create of wishlist sends. */
@@ -553,6 +602,8 @@ export interface Order {
   grand_total: number;
   order_items?: OrderItem[];
   order_events?: OrderEvent[];
+  /** What the person asking may do to this row now (none for anyone, nor where nothing may be done). */
+  _can?: RowCan<'status.confirm' | 'status.pack' | 'status.dispatch' | 'status.ready' | 'status.deliver' | 'status.cancel' | 'payment_status.claim' | 'payment_status.mark_paid' | 'payment_status.refunded', 'bill_sent'>;
 }
 
 /** A line of the cart a checkout of orders sends: a product and how many (at most 99). */

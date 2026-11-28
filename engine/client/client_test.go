@@ -65,6 +65,11 @@ func TestSidhpurasClient(t *testing.T) {
 		"  shops?: Array<{",
 		"url: (input: OrdersExportInput): string",
 		"export type Role = 'owner' | 'shopkeeper' | 'customer' | 'anyone';",
+		"  _can?: RowCan<'status.confirm' | 'status.pack' | 'status.dispatch' | 'status.ready' | 'status.deliver' | 'status.cancel' | 'payment_status.claim' | 'payment_status.mark_paid' | 'payment_status.refunded', 'bill_sent'>;",
+		"  _can?: RowCan<never, 'adjust_stock'>;",
+		"  staff: boolean;",
+		"  auth: { sign_in: Array<'phone_otp' | 'google'>; pin: boolean };",
+		"list_docs?: Array<{ name: string; from: string; key?: string; fields: ValueDoc[] }>;",
 	} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("the client has no %q", want)
