@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -38,6 +39,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/reference"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/web"
+	"github.com/og-inframan/rak/api/internal/whatsapp"
 )
 
 func main() {
@@ -85,7 +87,8 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		Logger:             log,
 	}, st)
 	wc := webConfig(cfg, log)
-	notifier := newNotifier(cfg, st, log.With("part", "notify"), &wc)
+	bot := newWhatsApp(cfg, st, au, log.With("part", "whatsapp"))
+	notifier := newNotifier(cfg, st, log.With("part", "notify"), &wc, bot)
 	full := planner.NewClient(cfg.PlannerURL)
 	// A Free project's Pro preview is made when its customer asks for it in
 	// "What Go Pro builds next" (internal/previews): two designs, so by the
@@ -98,6 +101,13 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	wc.ProPreviews = pro
 	references(&wc, cfg, log)
 	h := web.New(wc, st, full, au)
+	// RAK on WhatsApp asks the web API as each person who writes; its own
+	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the
+	// web API's.
+	bot.SetWeb(h)
+	root := http.NewServeMux()
+	bot.Routes(root)
+	root.Handle("/", h)
 
 	engineCtx, stopEngine := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -117,8 +127,15 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 			runNotifier(engineCtx, notifier, log.With("part", "notify"))
 		}()
 	}
+	if bot.On() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runWhatsApp(engineCtx, bot, log.With("part", "whatsapp"))
+		}()
+	}
 
-	srv.Ready(h)
+	srv.Ready(root)
 	err = srv.Wait()
 	stopEngine()
 	done := make(chan struct{})
@@ -210,11 +227,58 @@ func previewPlanner(wc web.Config, full planner.Client) planner.Client {
 	return full
 }
 
+// newWhatsApp is RAK on WhatsApp (docs/plans/whatsapp.md), through
+// Fast2SMS's WhatsApp API on the account RAK Kit sends codes with: off
+// (bot.On false, its routes saying so) where its settings are not set.
+func newWhatsApp(cfg config.Config, st *store.Postgres, au *auth.Auth, log *slog.Logger) *whatsapp.Bot {
+	for _, p := range cfg.WhatsAppProblems {
+		log.Warn("whatsapp: " + p)
+	}
+	w := cfg.WhatsApp
+	wcfg := whatsapp.Config{
+		PhoneNumberID:    w.PhoneNumberID,
+		Number:           w.Number,
+		WebhookSecret:    []byte(w.WebhookSecret),
+		PublicURL:        cfg.PublicURL,
+		TemplateLanguage: w.TemplateLanguage,
+		Auth:             au,
+		Logger:           log,
+	}
+	if cfg.WhatsAppReady() {
+		wcfg.Sender = whatsapp.NewClient(w.APIKey)
+	} else if len(cfg.WhatsAppProblems) == 0 {
+		log.Info("whatsapp: off: FAST2SMS_API_KEY and RAK_WHATSAPP_WEBHOOK_SECRET are not set")
+	}
+	return whatsapp.New(wcfg, st)
+}
+
+// runWhatsApp runs the bot until ctx ends, started again a minute after it
+// stops: it is never the end of the web API.
+func runWhatsApp(ctx context.Context, bot *whatsapp.Bot, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("whatsapp: the bot stopped; starting it again", "error", fmt.Sprint(v))
+				}
+			}()
+			if err := bot.Run(ctx); err != nil && ctx.Err() == nil {
+				log.Error("whatsapp: the bot stopped; starting it again", "error", err.Error())
+			}
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
 // newNotifier is the notifier of a customer's moments
-// (docs/plans/live-build/R4.md), with pushes where RAK has its VAPID key and
-// emails where it has its SMTP server, and what the web API offers of them;
-// nil where it has neither.
-func newNotifier(cfg config.Config, st store.Store, log *slog.Logger, wc *web.Config) *notify.Notifier {
+// (docs/plans/live-build/R4.md), with pushes where RAK has its VAPID key,
+// emails where it has its SMTP server and WhatsApp where the bot is on, and
+// what the web API offers of them; nil where it has none.
+func newNotifier(cfg config.Config, st store.Store, log *slog.Logger, wc *web.Config, bot *whatsapp.Bot) *notify.Notifier {
 	for _, p := range cfg.NotifyProblems {
 		log.Warn(p)
 	}
@@ -253,6 +317,9 @@ func newNotifier(cfg config.Config, st store.Store, log *slog.Logger, wc *web.Co
 		}
 	} else {
 		log.Warn("RAK_SMTP_USERNAME and RAK_SMTP_PASSWORD are not both set: RAK sends no emails")
+	}
+	if bot.On() {
+		nc.WhatsApp = bot
 	}
 	n := notify.New(nc, ns)
 	if !n.On() {

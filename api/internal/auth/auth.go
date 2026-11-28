@@ -335,10 +335,30 @@ func (a *Auth) User(r *http.Request) (store.User, bool, error) {
 	return u, true, nil
 }
 
+type asUserKey struct{}
+
+// AsUser is a context for a request RAK makes of its own web API, in its own
+// process, for u: another of RAK's channels (WhatsApp) that signed u in
+// itself. RequireUser takes it in place of a session. No request from outside
+// can carry it: a context is the process's own.
+func AsUser(ctx context.Context, u store.User) context.Context {
+	return context.WithValue(ctx, asUserKey{}, u)
+}
+
+// SignInAs starts a session for u in the browser that asked, as signing in
+// with Google does: for a one-time sign-in link another channel sent u.
+func (a *Auth) SignInAs(w http.ResponseWriter, r *http.Request, u store.User) error {
+	return a.startSession(w, r, u)
+}
+
 // RequireUser answers 401 unauthenticated to a request no session signs in,
 // and puts the customer on the request's context for next.
 func (a *Auth) RequireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, ok := r.Context().Value(asUserKey{}).(store.User); ok && u.ID != "" {
+			next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), u)))
+			return
+		}
 		u, ok, err := a.User(r)
 		if err != nil {
 			a.log.Error("a session could not be read", "error", err.Error())

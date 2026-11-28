@@ -211,6 +211,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.handler.ServeHTTP(w, r)
 }
 
+// ServeAs serves r as u, whom another of RAK's channels (WhatsApp) signed
+// in itself, in place of a session: the web API's own routes, with every
+// check, limit and charge of theirs, and its CSRF check met (the request is
+// RAK's own, made in this process).
+func (s *Server) ServeAs(w http.ResponseWriter, r *http.Request, u store.User) {
+	r.Header.Set(auth.CSRFHeader, "1")
+	s.ServeHTTP(w, r.WithContext(auth.AsUser(r.Context(), u)))
+}
+
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

@@ -11,6 +11,7 @@ import Landing from './pages/Landing.jsx';
 import Pricing from './pages/Pricing.jsx';
 import Projects from './pages/Projects.jsx';
 import SignIn from './pages/SignIn.jsx';
+import WhatsAppSignIn, { WHATSAPP_SIGNIN_PATH } from './pages/WhatsAppSignIn.jsx';
 
 // A project's page brings the Markdown renderer: it loads when first opened. A
 // release replaces the built files, so a page left open across one may ask for
@@ -121,6 +122,7 @@ function Shell() {
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/signin" element={auth.status === 'loading' ? <PageLoading /> : <SignIn />} />
+              <Route path={WHATSAPP_SIGNIN_PATH} element={<WhatsAppSignIn />} />
               <Route path="/pricing" element={<Pricing />} />
               <Route path="/built-with-rak" element={<BuiltWithRAK />} />
               <Route
