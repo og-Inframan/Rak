@@ -128,6 +128,33 @@ func TestSidhpuraShops(t *testing.T) {
 	if got["name"] != "Tanya Agency" || got["upi_id"] != "tanya@okaxis" {
 		t.Fatalf("a shopkeeper changes their shop's UPI ID, and not its name: %v", got)
 	}
+	nine := Record{"photo": "https://x/p.jpg", "phone": "9000000002", "whatsapp": "9000000003", "upi_id": "tanya@ybl",
+		"opens_at": "06:00", "closes_at": "23:00", "is_open": false, "pickup_available": false, "delivery_available": true}
+	others := Record{"slug": "hacked", "name": "Hacked", "description": "x", "address": "x", "area": "x"}
+	all := Record{}
+	for k, v := range nine {
+		all[k] = v
+	}
+	for k, v := range others {
+		all[k] = v
+	}
+	before := h.rowBy("shops", "id", tid)
+	got = h.update(keeper, "shops", tid, all)
+	for k, v := range nine {
+		want := v
+		if k == "phone" || k == "whatsapp" {
+			want = "+91" + v.(string)
+		}
+		if got[k] != want {
+			t.Fatalf("a shopkeeper changes %s: %v", k, got)
+		}
+	}
+	for k := range others {
+		if got[k] != before[k] {
+			t.Fatalf("a shopkeeper's %s keeps its value: %v", k, got)
+		}
+	}
+	h.update(keeper, "shops", tid, Record{"is_open": true, "pickup_available": true, "opens_at": "00:00", "closes_at": "23:59"})
 	_, err = h.e.Update(ctx, keeper2, "shops", tid, Record{"upi_id": "evil@upi"})
 	refused(t, err, 403, "")
 	_, err = h.e.Update(ctx, keeper, "shops", tid, Record{"pickup_available": false, "delivery_available": false})
@@ -282,6 +309,16 @@ func TestSidhpuraProfileAndAddresses(t *testing.T) {
 	}
 	_, err = h.e.Create(ctx, cust, "wishlist", Record{"product": "nope"})
 	refused(t, err, 400, "That product was not found.")
+	if err := h.e.Delete(ctx, cust2, "wishlist", sprite["id"].(string)); err == nil {
+		t.Fatal("another customer's wishlist has no Sprite to delete")
+	}
+	if err := h.e.Delete(ctx, cust, "wishlist", sprite["id"].(string)); err != nil {
+		t.Fatalf("a wishlist row is named by its product, as DELETE /api/wishlist/{product} did: %v", err)
+	}
+	if n := len(h.list(cust, "wishlist", ListQuery{})); n != 0 {
+		t.Fatalf("deleted: %d", n)
+	}
+	h.create(cust, "wishlist", Record{"product": sprite["id"]})
 	if n := len(h.list(cust2, "wishlist", ListQuery{})); n != 0 {
 		t.Fatalf("another's wishlist is empty: %d", n)
 	}
