@@ -12,6 +12,8 @@ import (
 	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
 	"github.com/og-inframan/rak/engine/store/mem"
+	"github.com/og-inframan/rak/engine/store/pg"
+	"github.com/og-inframan/rak/engine/store/pg/pgtest"
 )
 
 // Sidhpura's orders through the engine on the memory store: the same
@@ -19,11 +21,29 @@ import (
 // Apni Dukaan's Go code, as experiments/rak-engine/test_sidhpura.py checks
 // them over HTTP.
 
+// flTestDB is the store the flows tests run on: Postgres with
+// ENGINE_TEST_PG=1 (a database of the test's own on a throwaway server,
+// its time the server's), else the memory store on the test's clock.
+func flTestDB(t *testing.T, clock func() time.Time) store.DB {
+	t.Helper()
+	if !pgtest.Enabled() {
+		db := mem.New()
+		db.Clock = clock
+		return db
+	}
+	db, err := pg.Open(context.Background(), pgtest.URL(t), 4)
+	if err != nil {
+		t.Fatalf("postgres: %v", err)
+	}
+	t.Cleanup(db.Close)
+	return db
+}
+
 type orderWorld struct {
 	t     *testing.T
 	ctx   context.Context
 	e     *Engine
-	db    *mem.DB
+	db    store.DB
 	mu    sync.Mutex
 	clock time.Time
 
@@ -57,15 +77,9 @@ func (s *orderWorld) advance(d time.Duration) {
 func newOrderWorld(t *testing.T) *orderWorld {
 	t.Helper()
 	app := flowsApp(t)
-	// The products' seed names each one's shop by its slug, which the
-	// prototype read as a ref by slug and a ref to a collection with no key
-	// is not: name it so here until the seed or the engine says which.
-	if f := app.Collection("products").Field("shop"); f != nil && f.By == "" {
-		f.By = "slug"
-	}
-	s := &orderWorld{t: t, ctx: context.Background(), db: mem.New(),
+	s := &orderWorld{t: t, ctx: context.Background(),
 		clock: time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)} // 11:30 in Sidhpura
-	s.db.Clock = s.now
+	s.db = flTestDB(t, s.now)
 	e, err := New(app, s.db, Options{Staff: []string{"owner@test.in"}, Clock: s.now})
 	if flNotBuiltYet(err) {
 		t.Skip("the engine's crud or expressions are not built yet: ", err)

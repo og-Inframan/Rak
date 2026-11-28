@@ -8,7 +8,6 @@ import (
 
 	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
-	"github.com/og-inframan/rak/engine/store/mem"
 )
 
 // What Sidhpura's file does not reach: products named by their key, the
@@ -101,10 +100,9 @@ func TestTheGeneralCheckout(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	ctx := context.Background()
-	db := mem.New()
 	clock := time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)
 	tick := func() time.Time { clock = clock.Add(time.Millisecond); return clock }
-	db.Clock = tick
+	db := flTestDB(t, tick)
 	e, err := New(app, db, Options{Staff: []string{"staff@test.in"}, Clock: tick})
 	if flNotBuiltYet(err) {
 		t.Skip("crud or expr is not built yet")
