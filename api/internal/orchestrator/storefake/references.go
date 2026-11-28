@@ -37,6 +37,13 @@ func (s *Store) AttachReference(_ context.Context, r store.Reference, m store.Me
 			return store.Reference{}, store.Message{}, fmt.Errorf("storefake: a reference message's data: %w", err)
 		}
 	}
+	switch r.Source {
+	case "":
+		r.Source = store.ReferenceGitHub
+	case store.ReferenceGitHub, store.ReferenceUpload:
+	default:
+		return store.Reference{}, store.Message{}, fmt.Errorf("storefake: %q is no reference source", r.Source)
+	}
 	if r.AppRoutes == nil {
 		r.AppRoutes = []string{}
 	}

@@ -12,14 +12,14 @@ import (
 // The references (references.go) on Postgres: a row a repository attached,
 // in reference_repos (migration 0016), the project's newest its current one.
 
-const referenceCols = `id, project_id::text, repo, url, branch, commit_sha, license, description, private, files, digest,
+const referenceCols = `id, project_id::text, source, repo, url, branch, commit_sha, license, description, private, files, digest,
 	digest_cut, stage, app_routes, app_notes, app_read_at, created_at`
 
 func scanReference(row pgx.Row) (Reference, error) {
 	var r Reference
 	var stage string
 	var routes []byte
-	err := row.Scan(&r.ID, &r.ProjectID, &r.Repo, &r.URL, &r.Branch, &r.Commit, &r.License, &r.Description, &r.Private, &r.Files,
+	err := row.Scan(&r.ID, &r.ProjectID, &r.Source, &r.Repo, &r.URL, &r.Branch, &r.Commit, &r.License, &r.Description, &r.Private, &r.Files,
 		&r.Digest, &r.DigestCut, &stage, &routes, &r.AppNotes, &r.AppReadAt, &r.CreatedAt)
 	if err != nil {
 		return Reference{}, mapErr(err)
@@ -42,6 +42,13 @@ func checkReference(r *Reference) error {
 	}
 	if r.Stage != ReferenceAtStart && r.Stage != ReferenceMidProject {
 		return fmt.Errorf("store: %q is no reference stage", r.Stage)
+	}
+	switch r.Source {
+	case "":
+		r.Source = ReferenceGitHub
+	case ReferenceGitHub, ReferenceUpload:
+	default:
+		return fmt.Errorf("store: %q is no reference source", r.Source)
 	}
 	if r.AppRoutes == nil {
 		r.AppRoutes = []string{}
@@ -70,10 +77,10 @@ func (p *Postgres) AttachReference(ctx context.Context, r Reference, m Message) 
 	err = p.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
 		kept, err = scanReference(tx.QueryRow(ctx, `INSERT INTO reference_repos (project_id, repo, url, branch, commit_sha,
-			license, description, private, files, digest, digest_cut, stage, app_routes, app_notes, app_read_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15) RETURNING `+referenceCols,
+			license, description, private, files, digest, digest_cut, stage, app_routes, app_notes, app_read_at, source)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16) RETURNING `+referenceCols,
 			r.ProjectID, r.Repo, r.URL, r.Branch, r.Commit, r.License, r.Description, r.Private, r.Files, r.Digest, r.DigestCut,
-			string(r.Stage), string(routes), r.AppNotes, r.AppReadAt))
+			string(r.Stage), string(routes), r.AppNotes, r.AppReadAt, r.Source))
 		if err != nil {
 			return err
 		}

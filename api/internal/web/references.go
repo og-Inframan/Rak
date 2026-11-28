@@ -44,11 +44,25 @@ type referenceBody struct {
 
 // referenceAsked is a reference body checked: the repository it names, the
 // note, trimmed, and the customer's token ("" for none), which goes to the
-// reader alone.
+// reader alone; or, for an upload (references_upload.go), the .zip and its
+// file's name, read in memory and kept nowhere.
 type referenceAsked struct {
 	repo  reference.Repo
 	note  string
 	token string
+
+	upload   []byte
+	fileName string
+}
+
+// checkNote is the customer's note on an app, trimmed, or why it is refused.
+func checkNote(raw string) (string, *refusal) {
+	note := strings.TrimSpace(raw)
+	if !utf8.ValidString(note) || utf8.RuneCountInString(note) > MaxReferenceNote {
+		return "", refused(http.StatusBadRequest, "invalid_reference",
+			"What you like about it can be %d characters at most.", MaxReferenceNote)
+	}
+	return note, nil
 }
 
 // checkReference is the reference body, or why it is refused, before GitHub
@@ -61,10 +75,9 @@ func (s *Server) checkReference(body referenceBody) (referenceAsked, *refusal) {
 		return referenceAsked{}, refused(http.StatusBadRequest, "invalid_reference",
 			"Paste the address of a GitHub repository, such as https://github.com/owner/app.")
 	}
-	note := strings.TrimSpace(body.Note)
-	if !utf8.ValidString(note) || utf8.RuneCountInString(note) > MaxReferenceNote {
-		return referenceAsked{}, refused(http.StatusBadRequest, "invalid_reference",
-			"What you like about it can be %d characters at most.", MaxReferenceNote)
+	note, why := checkNote(body.Note)
+	if why != nil {
+		return referenceAsked{}, why
 	}
 	token := strings.TrimSpace(body.Token)
 	if token != "" && !reference.ValidToken(token) {
@@ -82,49 +95,31 @@ func (s *Server) checkReference(body referenceBody) (referenceAsked, *refusal) {
 	return referenceAsked{repo: repo, note: note, token: token}, nil
 }
 
-// readReference reads the repository and, in the middle of a project, the
-// project's own app, into the reference and the customer's message attaching
-// it, or why it is refused. A wait GitHub asks for is the refusal's
-// retryAfter.
+// readReference reads the repository, or the upload, and, in the middle of a
+// project, the project's own app, into the reference and the customer's
+// message attaching it, or why it is refused. A wait GitHub asks for is the
+// refusal's retryAfter.
 func (s *Server) readReference(ctx context.Context, pr store.Project, asked referenceAsked) (store.Reference, store.Message, *refusal, time.Duration, error) {
-	snap, err := s.cfg.References.Read(ctx, asked.repo, asked.token)
-	var busy *reference.BusyError
-	switch {
-	case errors.As(err, &busy):
-		return store.Reference{}, store.Message{}, refused(http.StatusServiceUnavailable, "reference_unavailable",
-			"GitHub asked RAK to wait before reading more. Try again in %s.", minutesWords(busy.RetryAfter)), busy.RetryAfter, nil
-	case errors.Is(err, reference.ErrNotFound):
-		return store.Reference{}, store.Message{}, refused(http.StatusNotFound, "reference_not_found",
-			"RAK can't see a repository at %s. Check the address. If the repository is private, give RAK a read-only token for it.",
-			asked.repo.Address()), 0, nil
-	case errors.Is(err, reference.ErrTokenRefused):
-		return store.Reference{}, store.Message{}, refused(http.StatusForbidden, "reference_token_refused",
-			"GitHub didn't take that token: it may have expired or been deleted, or only part of it was pasted. Make a new one and paste it."), 0, nil
-	case errors.Is(err, reference.ErrTokenCannotRead):
-		return store.Reference{}, store.Message{}, refused(http.StatusForbidden, "reference_token_no_access",
-			"That token can't read %s. When you make it, choose Only select repositories, pick %s, and give it Contents: Read-only. "+
-				"A repository of an organization may also need the organization to approve the token first.",
-			asked.repo.Address(), cut(asked.repo.Name, 100)), 0, nil
-	case errors.Is(err, reference.ErrNoBranch):
-		return store.Reference{}, store.Message{}, refused(http.StatusConflict, "reference_empty",
-			"%s has no branch %s. Attach its main address instead.", asked.repo.Address(), cut(asked.repo.Branch, 60)), 0, nil
-	case errors.Is(err, reference.ErrEmpty):
-		return store.Reference{}, store.Message{}, refused(http.StatusConflict, "reference_empty",
-			"%s has no files yet, so there is nothing to adapt.", asked.repo.Address()), 0, nil
-	case err != nil:
-		s.log.Warn("a repository could not be read", "project", pr.ID, "repo", asked.repo.FullName(), "error", err.Error())
-		return store.Reference{}, store.Message{}, refused(http.StatusServiceUnavailable, "reference_unavailable",
-			"RAK could not read %s from GitHub just now. Try again in a moment.", asked.repo.Address()), 0, nil
-	}
-	if org := strings.TrimSpace(s.cfg.OwnGitHubOrg); org != "" {
-		// GitHub's own name of it, after a rename or a transfer.
-		if owner, _, _ := strings.Cut(snap.Repo, "/"); strings.EqualFold(owner, org) {
-			return store.Reference{}, store.Message{}, refused(http.StatusForbidden, "reference_refused",
-				"That is one of the apps RAK built, which RAK keeps private. Attach a public repository of another app."), 0, nil
+	var snap reference.Snapshot
+	if asked.upload != nil {
+		sn, why := s.readUploadSnapshot(pr, asked)
+		if why != nil {
+			return store.Reference{}, store.Message{}, why, 0, nil
 		}
+		snap = sn
+	} else {
+		sn, why, wait := s.readRepository(ctx, pr, asked)
+		if why != nil {
+			return store.Reference{}, store.Message{}, why, wait, nil
+		}
+		snap = sn
+	}
+	source, cardSource := store.ReferenceGitHub, ""
+	if snap.Source == reference.SourceUpload {
+		source, cardSource = store.ReferenceUpload, store.ReferenceUpload
 	}
 	ref := store.Reference{
-		ProjectID: pr.ID, Repo: snap.Repo, URL: snap.URL, Branch: snap.Branch, Commit: snap.Commit, License: snap.License,
+		ProjectID: pr.ID, Source: source, Repo: snap.Repo, URL: snap.URL, Branch: snap.Branch, Commit: snap.Commit, License: snap.License,
 		Description: cut(snap.Description, 300), Private: snap.Private, Files: snap.Files, Digest: snap.Digest, DigestCut: snap.DigestCut,
 		Stage: stageOf(pr), AppRoutes: []string{},
 	}
@@ -138,14 +133,56 @@ func (s *Server) readReference(ctx context.Context, pr store.Project, asked refe
 			ref.AppRoutes, ref.AppNotes, ref.AppReadAt = now.Routes, now.Notes, &at
 		}
 	}
-	data, err := json.Marshal(store.ReferenceCard{Repo: snap.Repo, URL: snap.URL, Branch: snap.Branch, Commit: snap.Commit,
-		License: snap.License, Private: snap.Private, Note: asked.note})
+	data, err := json.Marshal(store.ReferenceCard{Source: cardSource, Repo: snap.Repo, FileName: snap.UploadName, URL: snap.URL,
+		Branch: snap.Branch, Commit: snap.Commit, License: snap.License, Private: snap.Private, Note: asked.note})
 	if err != nil {
 		return store.Reference{}, store.Message{}, nil, 0, err
 	}
 	msg := store.Message{ProjectID: pr.ID, Role: store.RoleUser, Kind: store.KindReference,
 		Text: referenceWords(snap, ref.Stage, asked.note), Data: data}
 	return ref, msg, nil, 0, nil
+}
+
+// readRepository reads the repository from GitHub, or says why it is
+// refused, with how long GitHub asked RAK to wait.
+func (s *Server) readRepository(ctx context.Context, pr store.Project, asked referenceAsked) (reference.Snapshot, *refusal, time.Duration) {
+	snap, err := s.cfg.References.Read(ctx, asked.repo, asked.token)
+	var busy *reference.BusyError
+	switch {
+	case errors.As(err, &busy):
+		return snap, refused(http.StatusServiceUnavailable, "reference_unavailable",
+			"GitHub asked RAK to wait before reading more. Try again in %s.", minutesWords(busy.RetryAfter)), busy.RetryAfter
+	case errors.Is(err, reference.ErrNotFound):
+		return snap, refused(http.StatusNotFound, "reference_not_found",
+			"RAK can't see a repository at %s. Check the address. If the repository is private, give RAK a read-only token for it.",
+			asked.repo.Address()), 0
+	case errors.Is(err, reference.ErrTokenRefused):
+		return snap, refused(http.StatusForbidden, "reference_token_refused",
+			"GitHub didn't take that token: it may have expired or been deleted, or only part of it was pasted. Make a new one and paste it."), 0
+	case errors.Is(err, reference.ErrTokenCannotRead):
+		return snap, refused(http.StatusForbidden, "reference_token_no_access",
+			"That token can't read %s. When you make it, choose Only select repositories, pick %s, and give it Contents: Read-only. "+
+				"A repository of an organization may also need the organization to approve the token first.",
+			asked.repo.Address(), cut(asked.repo.Name, 100)), 0
+	case errors.Is(err, reference.ErrNoBranch):
+		return snap, refused(http.StatusConflict, "reference_empty",
+			"%s has no branch %s. Attach its main address instead.", asked.repo.Address(), cut(asked.repo.Branch, 60)), 0
+	case errors.Is(err, reference.ErrEmpty):
+		return snap, refused(http.StatusConflict, "reference_empty",
+			"%s has no files yet, so there is nothing to adapt.", asked.repo.Address()), 0
+	case err != nil:
+		s.log.Warn("a repository could not be read", "project", pr.ID, "repo", asked.repo.FullName(), "error", err.Error())
+		return snap, refused(http.StatusServiceUnavailable, "reference_unavailable",
+			"RAK could not read %s from GitHub just now. Try again in a moment.", asked.repo.Address()), 0
+	}
+	if org := strings.TrimSpace(s.cfg.OwnGitHubOrg); org != "" {
+		// GitHub's own name of it, after a rename or a transfer.
+		if owner, _, _ := strings.Cut(snap.Repo, "/"); strings.EqualFold(owner, org) {
+			return snap, refused(http.StatusForbidden, "reference_refused",
+				"That is one of the apps RAK built, which RAK keeps private. Attach a public repository of another app."), 0
+		}
+	}
+	return snap, nil, 0
 }
 
 // stageOf is where a project is, for a reference: at the start while nothing
@@ -167,7 +204,14 @@ func referenceWords(snap reference.Snapshot, stage store.ReferenceStage, note st
 		ask = "Read it with rak_get_reference, compare its journeys with my app's, and plan the ones my app is missing."
 	}
 	words := fmt.Sprintf("I'd like my app to do what this one does: github.com/%s. %s", snap.Repo, ask)
-	if snap.Private {
+	switch {
+	case snap.Source == reference.SourceUpload:
+		file := snap.UploadName
+		if file == "" {
+			file = "a .zip"
+		}
+		words = fmt.Sprintf("I'd like my app to do what this one does: %s, its code, which I uploaded as %s. %s", snap.Repo, file, ask)
+	case snap.Private:
 		words = fmt.Sprintf("I'd like my app to do what this one does: github.com/%s, a private repository I gave RAK access to. %s",
 			snap.Repo, ask)
 	}

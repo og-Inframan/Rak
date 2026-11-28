@@ -213,3 +213,29 @@ func TestCodeMapOf(t *testing.T) {
 		}
 	}
 }
+
+// An uploaded .zip reads as an upload: its source said, no address or
+// branch, and its licence unknown, for the planner to ask about if it
+// matters.
+func TestGetReferenceOfAnUpload(t *testing.T) {
+	f := newFixture(t)
+	data, _ := json.Marshal(store.ReferenceCard{Source: store.ReferenceUpload, Repo: "milk-run", FileName: "milk-run.zip", Commit: "ab12cd"})
+	if _, _, err := f.st.AttachReference(context.Background(), store.Reference{
+		ProjectID: f.project.ID, Source: store.ReferenceUpload, Repo: "milk-run", Commit: "ab12cd34ef56", Files: 9,
+		Digest: "# milk-run\n\n- Uploaded by the customer as milk-run.zip\n", Stage: store.ReferenceAtStart,
+	}, store.Message{ProjectID: f.project.ID, Role: store.RoleUser, Kind: store.KindReference, Text: "Adapt this", Data: data}); err != nil {
+		t.Fatal(err)
+	}
+	text, isErr, res := toolResult(t, f.post(t, call("get_reference", nil), nil))
+	if isErr {
+		t.Fatal(text)
+	}
+	ref := res["reference"].(map[string]any)
+	if ref["source"] != "upload" || ref["repo"] != "milk-run" || ref["url"] != nil || ref["branch"] != nil ||
+		!strings.Contains(ref["license"].(string), "unknown") {
+		t.Fatalf("reference = %v", ref)
+	}
+	if !strings.Contains(res["note"].(string), "Copy none of its code") {
+		t.Fatalf("note = %v", res["note"])
+	}
+}

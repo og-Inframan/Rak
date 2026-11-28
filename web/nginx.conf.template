@@ -96,6 +96,29 @@ server {
         gzip off;
     }
 
+    # A project's messages: as the api above, but a message may be a .zip of
+    # an app's code to adapt (docs/plans/adapt-existing-app.md, Uploads), up
+    # to 20 MB with its form, which is passed on to the api as it arrives
+    # rather than kept on nginx's disk. A regex location, so it is chosen
+    # over /api/ for these paths alone.
+    location ~ ^/api/projects/[^/]+/messages$ {
+        proxy_pass ${API_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $rak_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 60s;
+        client_max_body_size 21m;
+        client_body_timeout 120s;
+        gzip off;
+    }
+
     # Built files are named for their content: kept a year, never served as
     # the app's page when missing.
     location /assets/ {

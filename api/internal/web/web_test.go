@@ -147,6 +147,8 @@ type rig struct {
 	// planner it asks, where the rig has one (options.previews).
 	previews       *previews.Runner
 	previewPlanner *fakePlanner
+	// server is the web API itself, for a test that reaches inside it.
+	server *Server
 }
 
 type options struct {
@@ -219,7 +221,7 @@ func newRig(t *testing.T, o options) *rig {
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
 	return &rig{t: t, store: st, pg: pg, planner: pl, lite: lite, designer: designer, srv: srv, plan: o.plan,
-		previews: pro, previewPlanner: proPlanner}
+		previews: pro, previewPlanner: proPlanner, server: h}
 }
 
 // customer is a signed-in browser.

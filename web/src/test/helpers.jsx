@@ -61,7 +61,8 @@ export function mockFetch(routes) {
     const url = typeof input === 'string' ? input : input.url;
     const method = (init.method || 'GET').toUpperCase();
     const headers = new Headers(init.headers || {});
-    const body = init.body ? JSON.parse(init.body) : undefined;
+    // A JSON body is read back as its object; a form (an upload) is kept as it was sent.
+    const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body || undefined;
     const call = { url, method, headers, body, init };
     calls.push(call);
     const path = url.split('?')[0];

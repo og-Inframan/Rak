@@ -95,3 +95,42 @@ func TestAReferenceRefusedKeepsNothing(t *testing.T) {
 		t.Fatalf("a refused reference's message was kept: %+v", msgs)
 	}
 }
+
+// An uploaded .zip is kept as a reference with no address or branch, its
+// source saying so; one with no source given is a repository's, and a source
+// that is neither is refused.
+func TestAnUploadIsKeptAsAReference(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	u := newUser(t, st, "ravi@dairy.example")
+	p := newProject(t, st, u, "Dairy")
+
+	card, _ := json.Marshal(ReferenceCard{Source: ReferenceUpload, Repo: "milk-run", FileName: "milk-run.zip", Commit: "ab12cd34"})
+	msg := Message{ProjectID: p.ID, Role: RoleUser, Kind: KindReference, Text: "I'd like my app to do what this one does.", Data: card}
+	ref, kept, err := st.AttachReference(ctx, Reference{ProjectID: p.ID, Source: ReferenceUpload, Repo: "milk-run",
+		Commit: "ab12cd34ef56", Files: 3, Digest: "# milk-run", Stage: ReferenceAtStart}, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ref.Source != ReferenceUpload || ref.URL != "" || ref.Branch != "" || ref.Repo != "milk-run" {
+		t.Fatalf("kept %+v", ref)
+	}
+	var said ReferenceCard
+	if err := json.Unmarshal(kept.Data, &said); err != nil || said.Source != ReferenceUpload || said.FileName != "milk-run.zip" ||
+		said.ReferenceID != ref.ID {
+		t.Fatalf("card %+v, %v", said, err)
+	}
+	if got, err := st.CurrentReference(ctx, p.ID); err != nil || got.Source != ReferenceUpload {
+		t.Fatalf("current %+v, %v", got, err)
+	}
+
+	repo, _, err := st.AttachReference(ctx, Reference{ProjectID: p.ID, Repo: "acme/cafe", URL: "https://github.com/acme/cafe",
+		Branch: "main", Commit: "0123456", Digest: "# acme/cafe", Stage: ReferenceAtStart}, referenceMessage(p.ID, "acme/cafe"))
+	if err != nil || repo.Source != ReferenceGitHub {
+		t.Fatalf("a repository with no source given: %+v, %v", repo, err)
+	}
+	if _, _, err := st.AttachReference(ctx, Reference{ProjectID: p.ID, Source: "ftp", Repo: "x", Digest: "# x",
+		Stage: ReferenceAtStart}, referenceMessage(p.ID, "x/y")); err == nil {
+		t.Fatal("a source that is neither GitHub nor an upload was kept")
+	}
+}

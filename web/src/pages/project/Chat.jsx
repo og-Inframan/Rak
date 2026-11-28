@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAccount } from '../../account/AccountContext.jsx';
 import {
   attachReference,
+  attachUpload,
   buildWithDesign,
   choosePalette,
   getMessages,
@@ -15,7 +16,7 @@ import Icon from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Button, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { humanize } from '../../lib/words.js';
-import AttachApp, { repoOfURL } from './cards/AttachApp.jsx';
+import AttachApp, { repoOfURL, uploadNameOf } from './cards/AttachApp.jsx';
 import { DesignCard, DesignRow, DesignViewer } from './cards/DesignCards.jsx';
 import GalleryNotice from '../gallery/GalleryNotice.jsx';
 import PalettesCard from './cards/PalettesCard.jsx';
@@ -494,10 +495,23 @@ export default function Chat({
   /** Attaches an app to adapt: RAK reads it, then the planner answers, as a message's answer streams. */
   // A private repository's token goes to the api alone: the message shown
   // while it is read is the repository's, and the token is back in the
-  // panel (in memory, never stored) only where the read was refused.
-  const attach = ({ url, note, token }) => {
+  // panel (in memory, never stored) only where the read was refused. An
+  // uploaded .zip is the same: back in the panel only where it was refused.
+  const attach = ({ url, note, token, file }) => {
     if (sendingRef.current) return;
     setAttaching(null);
+    if (file) {
+      run({
+        local: {
+          kind: 'reference',
+          data: { source: 'upload', repo: uploadNameOf(file.name), file_name: file.name, note },
+          pendingLabel: 'Reading the code…',
+        },
+        post: (on, opts) => attachUpload(projectId, { file, note }, on, opts),
+        onRefused: (err) => setAttaching({ initial: { file, note }, error: err }),
+      });
+      return;
+    }
     run({
       local: { kind: 'reference', data: { repo: repoOfURL(url), url, note }, pendingLabel: 'Reading the app…' },
       post: (on, opts) => attachReference(projectId, { url, note, token }, on, opts),
@@ -752,7 +766,7 @@ export default function Chat({
 
       {attaching ? (
         <AttachApp
-          key={attaching.initial?.url ?? 'new'}
+          key={attaching.initial?.url ?? attaching.initial?.file?.name ?? 'new'}
           initial={attaching.initial}
           error={attaching.error}
           disabled={sending || !items}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Icon from '../../../components/Icon.jsx';
 import { Button, ErrorNote } from '../../../components/ui.jsx';
+import { MAX_UPLOAD_BYTES } from '../../../api/rak.js';
 
 /** The longest note on an app the customer attaches, as the api takes it. */
 export const NOTE_MAX = 600;
@@ -51,6 +52,33 @@ export function tokenURL(repo) {
 /** The refusals that mean RAK could not see the repository, or the token could not read it: the private part opens. */
 const PRIVATE_CODES = new Set(['reference_not_found', 'reference_token_refused', 'reference_token_no_access']);
 
+/**
+ * An uploaded .zip's app name, as the api names it from the file: the file's
+ * name without .zip, or '' for none.
+ */
+export function uploadNameOf(fileName) {
+  const base = String(fileName ?? '').split(/[\\/]/).pop() ?? '';
+  return base.replace(/\.zip$/i, '').trim();
+}
+
+/** A file's size in words: "1.2 MB", "300 KB". */
+export function sizeWords(bytes) {
+  const n = Number(bytes) || 0;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(n / 1024))} KB`;
+}
+
+/** What is wrong with a file chosen to upload, or '' for nothing. */
+export function uploadProblem(file) {
+  if (!file) return 'Choose the .zip of the app’s code.';
+  if (!/\.zip$/i.test(file.name ?? '')) return 'Choose a .zip file: zip the app’s folder first, then choose the .zip.';
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return `That .zip is ${sizeWords(file.size)}: RAK reads ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB at most. Zip the app’s code without its node_modules, builds and pictures.`;
+  }
+  if (file.size === 0) return 'That .zip is empty. Zip the app’s folder again.';
+  return '';
+}
+
 /** A GitHub repository's address to link to, or '' for anything else. */
 export function githubLink(url) {
   const s = String(url ?? '').trim();
@@ -59,14 +87,17 @@ export function githubLink(url) {
 
 /**
  * Attach an app (docs/plans/adapt-existing-app.md): the address of a GitHub
- * repository, and what the customer likes about it, sent to the planner to
- * adapt the app's features. A private one needs a read-only token the
- * customer makes for it: RAK uses it for that one read and keeps it nowhere,
- * and this panel keeps it only while it is open. RAK reads the repository
- * before the planner answers; a refusal comes back here, with what was typed
- * kept.
+ * repository, or a .zip of the app's code for a customer who would rather not
+ * connect GitHub, and what the customer likes about it, sent to the planner
+ * to adapt the app's features. A private repository needs a read-only token
+ * the customer makes for it: RAK uses it for that one read and keeps it
+ * nowhere, and this panel keeps it only while it is open. A .zip is read
+ * once, in memory, and kept nowhere. RAK reads the app before the planner
+ * answers; a refusal comes back here, with what was typed or chosen kept.
  */
 export default function AttachApp({ initial = null, error = null, disabled = false, onAttach, onCancel }) {
+  const [from, setFrom] = useState(initial?.file ? 'upload' : 'github');
+  const [file, setFile] = useState(initial?.file ?? null);
   const [url, setURL] = useState(initial?.url ?? '');
   const [note, setNote] = useState(initial?.note ?? '');
   const [token, setToken] = useState(initial?.token ?? '');
@@ -81,16 +112,37 @@ export default function AttachApp({ initial = null, error = null, disabled = fal
   const privateId = useId();
   const tokenId = useId();
   const tokenHintId = useId();
+  const fileId = useId();
+  const fileHintId = useId();
+  const fromName = useId();
+  const fileRef = useRef(null);
+  const upload = from === 'upload';
   const repo = repoOfURL(url);
   const repoName = repo ? repo.split('/')[1] : '';
 
   useEffect(() => {
-    urlRef.current?.focus();
+    (initial?.file ? fileRef : urlRef).current?.focus();
+    // Focus on opening alone: choosing GitHub or a .zip leaves it where it is.
   }, []);
 
   const submit = (e) => {
     e.preventDefault();
     if (disabled) return;
+    if (upload) {
+      const why = uploadProblem(file);
+      if (why) {
+        setProblem(why);
+        fileRef.current?.focus();
+        return;
+      }
+      if (note.length > NOTE_MAX) {
+        setProblem(`What you like about it can be ${NOTE_MAX} characters at most.`);
+        return;
+      }
+      setProblem('');
+      onAttach?.({ file, note: note.trim() });
+      return;
+    }
     if (!repoOfURL(url)) {
       setProblem('Paste the address of a GitHub repository, such as https://github.com/owner/app.');
       urlRef.current?.focus();
@@ -123,44 +175,94 @@ export default function AttachApp({ initial = null, error = null, disabled = fal
         <h3 id={titleId}>Adapt an app you like</h3>
       </div>
       <p className="muted small attach-app-intro">
-        Paste the address of a GitHub repository. The planner reads how that app works, and suggests how its pages and journeys
-        could work for your business. It copies none of its code.
+        {upload ? 'Upload a .zip of the app’s code. ' : 'Paste the address of a GitHub repository. '}
+        The planner reads how that app works, and suggests how its pages and journeys could work for your business. It copies none
+        of its code.
       </p>
+      <fieldset className="attach-app-from">
+        <legend className="visually-hidden">Where the app’s code is</legend>
+        {[
+          ['github', 'On GitHub'],
+          ['upload', 'A .zip on my computer'],
+        ].map(([value, label]) => (
+          <label key={value} className={`attach-app-from-choice${from === value ? ' is-on' : ''}`}>
+            <input
+              type="radio"
+              name={fromName}
+              value={value}
+              checked={from === value}
+              onChange={() => {
+                setFrom(value);
+                setProblem('');
+              }}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </fieldset>
       {error ? <ErrorNote error={error} compact /> : null}
-      <label className="field" htmlFor={urlId}>
-        <span className="field-label">Its GitHub address</span>
-        <input
-          id={urlId}
-          ref={urlRef}
-          className="input"
-          type="text"
-          inputMode="url"
-          placeholder="https://github.com/owner/app"
-          autoComplete="off"
-          spellCheck={false}
-          value={url}
-          onChange={(e) => {
-            setURL(e.target.value);
-            setProblem('');
-          }}
-          aria-describedby={hintId}
-          aria-invalid={problem && !repoOfURL(url) ? true : undefined}
-        />
-      </label>
-      <label className="attach-app-private-toggle" htmlFor={privateId}>
-        <input
-          id={privateId}
-          type="checkbox"
-          checked={isPrivate}
-          onChange={(e) => {
-            setPrivate(e.target.checked);
-            setProblem('');
-            if (!e.target.checked) setToken('');
-          }}
-        />
-        <span>It’s a private repository</span>
-      </label>
-      {isPrivate ? (
+      {upload ? (
+        <div className="field">
+          <label className="field-label" htmlFor={fileId}>
+            The app’s code, as a .zip
+          </label>
+          <input
+            id={fileId}
+            ref={fileRef}
+            className="attach-app-file"
+            type="file"
+            accept=".zip,application/zip,application/x-zip-compressed"
+            onChange={(e) => {
+              setFile(e.target.files?.[0] ?? null);
+              setProblem('');
+            }}
+            aria-describedby={fileHintId}
+            aria-invalid={problem && uploadProblem(file) ? true : undefined}
+          />
+          <p id={fileHintId} className="field-hint">
+            {file
+              ? `${file.name} · ${sizeWords(file.size)}`
+              : 'On a Mac, right-click the app’s folder and choose Compress. On Windows, choose Send to, Compressed folder.'}
+          </p>
+        </div>
+      ) : (
+        <>
+          <label className="field" htmlFor={urlId}>
+            <span className="field-label">Its GitHub address</span>
+            <input
+              id={urlId}
+              ref={urlRef}
+              className="input"
+              type="text"
+              inputMode="url"
+              placeholder="https://github.com/owner/app"
+              autoComplete="off"
+              spellCheck={false}
+              value={url}
+              onChange={(e) => {
+                setURL(e.target.value);
+                setProblem('');
+              }}
+              aria-describedby={hintId}
+              aria-invalid={problem && !repoOfURL(url) ? true : undefined}
+            />
+          </label>
+          <label className="attach-app-private-toggle" htmlFor={privateId}>
+            <input
+              id={privateId}
+              type="checkbox"
+              checked={isPrivate}
+              onChange={(e) => {
+                setPrivate(e.target.checked);
+                setProblem('');
+                if (!e.target.checked) setToken('');
+              }}
+            />
+            <span>It’s a private repository</span>
+          </label>
+        </>
+      )}
+      {isPrivate && !upload ? (
         <div className="attach-app-private">
           <p className="small">
             RAK needs a read-only token for it. RAK uses it once, to read the app, and keeps it nowhere. You can delete it on GitHub
@@ -218,14 +320,19 @@ export default function AttachApp({ initial = null, error = null, disabled = fal
         />
       </label>
       <p id={hintId} className={`field-hint${problem ? ' is-error' : ''}`} role={problem ? 'alert' : undefined}>
-        {problem || (note.length > NOTE_MAX - 100 ? `${note.length} of ${NOTE_MAX} characters` : 'Public repositories, or private ones with a token.')}
+        {problem ||
+          (note.length > NOTE_MAX - 100
+            ? `${note.length} of ${NOTE_MAX} characters`
+            : upload
+              ? `${MAX_UPLOAD_BYTES / (1024 * 1024)} MB at most. RAK reads the code once and keeps the .zip nowhere.`
+              : 'Public repositories, or private ones with a token.')}
       </p>
       <div className="attach-app-actions">
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="primary" disabled={disabled || !url.trim()}>
-          Attach and ask the planner
+        <Button type="submit" variant="primary" disabled={disabled || (upload ? !file : !url.trim())}>
+          {upload ? 'Upload and ask the planner' : 'Attach and ask the planner'}
         </Button>
       </div>
     </form>

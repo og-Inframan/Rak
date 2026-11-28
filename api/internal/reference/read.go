@@ -61,11 +61,19 @@ type Reader struct {
 	Limits Limits
 }
 
-// Snapshot is a repository as it was read.
+// Snapshot is a repository as it was read, or an uploaded .zip of an app's
+// code (ReadZip).
 type Snapshot struct {
-	// Repo is owner/name as GitHub writes it, and URL its address.
+	// Source is where the code came from: SourceGitHub, or SourceUpload.
+	Source string
+	// Repo is owner/name as GitHub writes it, and URL its address; an
+	// upload's Repo is the app's name, and it has no URL.
 	Repo, URL string
-	// Branch is the branch read, and Commit the commit it was at.
+	// UploadName is an upload's own file name, as the customer's computer
+	// named it; "" for a repository.
+	UploadName string
+	// Branch is the branch read, and Commit the commit it was at; an upload
+	// has no branch, and its Commit is the SHA-256 of the zip.
 	Branch, Commit string
 	// License is GitHub's SPDX identifier of its licence, "" for none GitHub
 	// knows (GitHub's NOASSERTION, a licence it cannot name, is "").
@@ -214,7 +222,7 @@ func (r *Reader) Read(ctx context.Context, repo Repo, token string) (Snapshot, e
 		license = strings.TrimSpace(info.License.SPDXID)
 	}
 	snap := Snapshot{
-		Repo: full, URL: "https://github.com/" + full, Branch: branch, Commit: commit,
+		Source: SourceGitHub, Repo: full, URL: "https://github.com/" + full, Branch: branch, Commit: commit,
 		License: license, Description: strings.TrimSpace(info.Description), Private: private, Files: len(blobs), TreeCut: tree.Truncated,
 	}
 	plan := choose(blobs, lim)

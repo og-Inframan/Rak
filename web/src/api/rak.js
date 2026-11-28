@@ -192,7 +192,8 @@ function nameOf(event, payload) {
 /**
  * Posts to the conversation and reads the planner's answer as it is written.
  * The body is one of {text}, {answers}, {choose} (docs/plans/design-flow.md)
- * or {reference} (docs/plans/adapt-existing-app.md).
+ * or {reference} (docs/plans/adapt-existing-app.md), or a FormData of an
+ * upload (attachUpload).
  *
  * Events: message {message} the customer's message, saved; text {delta};
  * tool {tool, summary}; spec {spec}; change {change}; card {message} a card
@@ -335,6 +336,25 @@ export function attachReference(projectId, { url, note = '', token = '' }, on, o
   const reference = { url, note };
   if (token) reference.token = token;
   return streamAnswer(projectId, { reference }, on, opts);
+}
+
+/** The largest .zip RAK reads, as the api takes it (reference.MaxUploadBytes). */
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+
+/**
+ * Uploads a .zip of an existing app's code, for the planner to adapt its
+ * features, for a customer who would rather not connect GitHub, and streams
+ * the answer. RAK reads it in memory and keeps it nowhere; one it cannot read
+ * is refused before the stream begins, with its ApiError (invalid_reference,
+ * reference_too_large, reference_empty, reference_busy or
+ * reference_unavailable).
+ * @param {{file: File, note?: string}} upload
+ */
+export function attachUpload(projectId, { file, note = '' }, on, opts) {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  if (note) form.append('note', note);
+  return streamAnswer(projectId, form, on, opts);
 }
 
 /**

@@ -20,11 +20,17 @@ const KindReference MessageKind = "reference"
 // ReferenceCard is what a reference message shows: the repository, where it
 // was read, and the customer's note on it.
 type ReferenceCard struct {
-	ReferenceID int64  `json:"reference_id"`
-	Repo        string `json:"repo"` // owner/name, as GitHub writes it
-	URL         string `json:"url"`
-	Branch      string `json:"branch"`
-	Commit      string `json:"commit"`
+	ReferenceID int64 `json:"reference_id"`
+	// Source is ReferenceUpload for a .zip the customer uploaded, "" for a
+	// GitHub repository.
+	Source string `json:"source,omitempty"`
+	// Repo is owner/name, as GitHub writes it; an upload's is the app's
+	// name, and FileName the zip's own name.
+	Repo     string `json:"repo"`
+	FileName string `json:"file_name,omitempty"`
+	URL      string `json:"url"`
+	Branch   string `json:"branch"`
+	Commit   string `json:"commit"`
 	// License is GitHub's SPDX identifier of the repository's licence, ""
 	// for none GitHub knows.
 	License string `json:"license,omitempty"`
@@ -47,10 +53,24 @@ const (
 	ReferenceMidProject ReferenceStage = "middle"
 )
 
-// Reference is a repository attached to a project, as RAK read it.
+// Where a reference's code came from.
+const (
+	// ReferenceGitHub is a GitHub repository, public or private.
+	ReferenceGitHub = "github"
+	// ReferenceUpload is a .zip of the code the customer uploaded: its Repo
+	// is the app's name, it has no URL or Branch, and its Commit is the
+	// SHA-256 of the zip, which is kept nowhere.
+	ReferenceUpload = "upload"
+)
+
+// Reference is a repository attached to a project, as RAK read it, or a
+// .zip of an app's code the customer uploaded.
 type Reference struct {
-	ID          int64  `json:"id"`
-	ProjectID   string `json:"project_id"`
+	ID        int64  `json:"id"`
+	ProjectID string `json:"project_id"`
+	// Source is ReferenceGitHub or ReferenceUpload ("" reads as
+	// ReferenceGitHub).
+	Source      string `json:"source"`
 	Repo        string `json:"repo"`
 	URL         string `json:"url"`
 	Branch      string `json:"branch"`

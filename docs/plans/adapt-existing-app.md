@@ -219,6 +219,37 @@ before keeps the prompt it has, which the tools' refusal covers. A builder
 that reads the reference, with the customer's review of what it may take,
 is later work.
 
+### Uploads: a .zip of the code
+
+A customer who would rather not connect GitHub, or whose code is on no host
+RAK reads, uploads a .zip of it instead: in the panel, **A .zip on my
+computer** in place of **On GitHub**. RAK reads it once, in memory, into the
+same digest a repository's read makes, and keeps the .zip nowhere: not in the
+store, a message, a log or an answer.
+
+- **The same read.** The zip's own listing stands for the tree: folders,
+  links, encrypted files, a path that would reach outside the zip (absolute,
+  or with `..`) and macOS's `__MACOSX` copies are left out; where every file
+  is in one top folder (GitHub's Download ZIP, a zipped folder) it is
+  stripped. The same choice of files is read (`choose`), the same limits
+  hold, and `node_modules`, builds, dot-folders and tests are skipped as in a
+  tree.
+- **No zip bomb.** Only the chosen files are decompressed, each through a
+  reader cut at what a file read may be (64 KiB), thirty files at most: a
+  zip that would expand to gigabytes costs RAK what its listing costs.
+- **What it is.** Its `repo` is the app's name, from the file's name (or its
+  one top folder); it has no address or branch, no licence RAK can read
+  (the digest says so, and the planner may ask whose code it is), and its
+  commit is the zip's SHA-256, so the same upload reads alike.
+- **Size and load.** 20 MB at most (`reference.MaxUploadBytes`), checked in
+  the browser, by nginx (21 MiB on the messages route alone, passed to the
+  api as it arrives) and by the api. The api reads two uploads at a time
+  (`UploadsAtOnce`: each is held in memory while it is read, under a 256 MiB
+  limit) and answers a third 503 `reference_busy` with `Retry-After`.
+- **Its message.** "I'd like my app to do what this one does: <name>, its
+  code, which I uploaded as <file>." The card shows the name and "Uploaded as
+  <file>", linked to nothing.
+
 ### Licensing
 
 RAK takes the other app's ideas, never its expression: what its pages are,
@@ -263,6 +294,10 @@ anyone's to own; its code, text, names, logo, pictures and brand are. So:
   licence, description, how many files its tree has, the digest and
   `digest_cut`, the stage it was attached at (`start` or `middle`), the
   project's own routes and design notes as read then, and when.
+- `reference_repos.source` (migration `0017_reference_uploads.sql`):
+  `github`, or `upload` for a .zip, whose `repo` is the app's name, `url`
+  and `branch` empty, and `commit_sha` the zip's SHA-256. The card carries
+  `source` and `file_name` for an upload.
 - `AttachReference(ctx, Reference, Message)` keeps both in one transaction
   (the message's card given the row's id); `CurrentReference(ctx, project)`
   is the newest. Postgres, storefake and the evals' memstore implement them.
@@ -271,7 +306,7 @@ anyone's to own; its code, text, names, logo, pictures and brand are. So:
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `get_reference` | — | `reference`: repo, url, branch, commit, licence, description, when it was attached, `digest`, `digest_cut`; `project_now` (above) where the project has a plan; and `note`, what to do now, by the project's status. A project with none is refused: "No app is attached to this project…". A Pro preview's conversation is refused, as every other tool but its own. |
+| `get_reference` | — | `reference`: source (`github` or `upload`), repo, url and branch (none for an upload), commit, licence, description, when it was attached, `digest`, `digest_cut`; `project_now` (above) where the project has a plan; and `note`, what to do now, by the project's status. A project with none is refused: "No app is attached to this project…". A Pro preview's conversation is refused, as every other tool but its own. |
 
 The note, by status:
 
@@ -314,13 +349,31 @@ refused 400 `invalid_reference` where it is not a GitHub token, 403
 `reference_token_refused` where GitHub does not take it, and 403
 `reference_token_no_access` where it cannot read the repository.
 A server with no reader answers 503
-`reference_unavailable` too. Then the answer streams as for any message:
+`reference_unavailable` too.
+
+An upload is the same route's `multipart/form-data`, of a `file` part (the
+.zip) and an optional `note` part, and nothing else:
+
+| Status | Code | Why |
+|---|---|---|
+| 400 | `invalid_reference` | no file, two, another part, a form that does not read, a file that is not a .zip, or a note over 600 characters |
+| 409 | `reference_empty` | a .zip with no file RAK may read |
+| 413 | `reference_too_large` | a .zip over 20 MB |
+| 503 | `reference_busy` | two uploads being read already (with `Retry-After`) |
+
+GitHub is asked nothing for an upload, and a server with no reader still
+takes one. Then the answer streams as for any message:
 `message` is the kept `reference` message. `GET …/messages?kind=` takes
 `reference`.
 
 ## Web
 
-- `api/rak.js`: `attachReference(projectId, {url, note}, on, opts)`.
+- `api/rak.js`: `attachReference(projectId, {url, note}, on, opts)`, and
+  `attachUpload(projectId, {file, note}, on, opts)`, which posts a form.
+- The panel's **On GitHub** and **A .zip on my computer**: the .zip's
+  name and size once chosen, refused in the browser where it is not a .zip,
+  empty, or over 20 MB; "Reading the code…" while it is read; a refusal
+  brings the panel back with the .zip still chosen.
 - `Chat.jsx`: the paperclip, the panel (its own form: the address, the
   note, Attach and ask the planner, Cancel), its refusal shown in it with the
   address kept; the pending message says "Reading the app…"; the reply
@@ -332,7 +385,7 @@ A server with no reader answers 503
 
 - Private repositories through a read-only GitHub App the customer
   installs, in place of a token.
-- Other hosts: GitLab, Bitbucket, a zip.
+- Other hosts: GitLab, Bitbucket (a .zip of their code reads today).
 - The builder reading the reference, with the customer's review of what it
   may take.
 - Adapting from another of the customer's own RAK projects (its repository is
