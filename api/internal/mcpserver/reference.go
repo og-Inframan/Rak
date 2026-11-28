@@ -290,11 +290,6 @@ func referenceNote(status store.ProjectStatus, plan plans.Plan, repo string) str
 	}
 	rounds := "Ask what you still need with rak_ask_questions (the business, its name and town, who comes, what to " +
 		"leave out), in as few rounds as you can, then propose the plan with rak_propose_spec as always"
-	if plan.MaxSteps == 1 {
-		rounds = "Ask what you still need in your one round of rak_ask_questions (the business, its name and town, " +
-			"who comes), then propose the plan with rak_propose_spec: step 1 the one journey that matters most to them, " +
-			"the others later steps"
-	}
 	return "Nothing is built yet. Tell the customer in a few short lines what " + repo + " does: its pages, and the " +
 		"journeys people take through them (find, choose, book, order, pay, track). Then say how each would work for " +
 		"their business. " + cant + " " + rounds + ": its Pages, Data and steps follow the journeys you keep, and the plan " +

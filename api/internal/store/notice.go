@@ -6,8 +6,8 @@ package store
 // notice is a message of KindNotice, role assistant, its Text the sentence;
 // the customer did not write it, and neither did the planner.
 
-// NoticeEvent is what a notice tells. A change plan's step live is
-// NoticeChangeLive, its card naming the step (ChangeStep of ChangeSteps).
+// NoticeEvent is what a notice tells. A notice of a change names its plan's
+// step in its card (ChangeStep of ChangeSteps).
 type NoticeEvent string
 
 const (
@@ -16,8 +16,12 @@ const (
 	// NoticeAllLive is the whole app live: its last step, or an app built
 	// in one.
 	NoticeAllLive NoticeEvent = "all_live"
-	// NoticeChangeLive is a change to the app live.
+	// NoticeChangeLive is a change to the app live: a change of one step,
+	// or a plan's last step, the plan done.
 	NoticeChangeLive NoticeEvent = "change_live"
+	// NoticeChangeStepLive is a step of a change plan live, with steps of
+	// it still to build.
+	NoticeChangeStepLive NoticeEvent = "change_step_live"
 	// NoticeFailed is a build that failed for good: the app serves as it
 	// did before it (nothing, where nothing was live).
 	NoticeFailed NoticeEvent = "failed"
@@ -37,10 +41,10 @@ type NoticeCard struct {
 	Step  int    `json:"step,omitempty"`
 	Steps int    `json:"steps,omitempty"`
 	Title string `json:"title,omitempty"`
-	// ChangeID, ChangeStep, ChangeSteps and ChangeTitle are a change plan's
-	// step the build built: the change, the step from 1, how many the plan
-	// has, and the plan's title; none for a change of one step, and every
-	// other build.
+	// ChangeID, ChangeStep, ChangeSteps and ChangeTitle are the change plan's
+	// step the build built (or failed, or waits for credits to build): the
+	// change, the step from 1, how many the plan has (1 for a change of one
+	// step), and the plan's title; none for a build of no change.
 	ChangeID    string `json:"change_id,omitempty"`
 	ChangeStep  int    `json:"change_step,omitempty"`
 	ChangeSteps int    `json:"change_steps,omitempty"`

@@ -409,10 +409,9 @@ var tools = []tool{
 			"steps on every plan. Step 1 is the fastest working version, the main page or two with their sample " +
 			"content in the pages themselves (backend false); each later step a slice the customer can see (a form, " +
 			"the admin page), backend true where it needs the app's server: it saves or reads data there, signs " +
-			"people in, has an admin page or takes uploads. The customer's plan builds plan.max_steps of them " +
-			"(get_project): on a plan of one, step 1 alone is built, backend true only where the app's smallest " +
-			"version must save what people send (a booking, an order, a sign-up, a form), and the later steps wait " +
-			"for a paid plan. It replaces the spec you proposed before, and builds nothing. To change the " +
+			"people in, has an admin page or takes uploads. Every step is built, one after another, on every plan, as " +
+			"far as the customer's credits pay: a step that waits for credits starts once they come. It replaces the " +
+			"spec you proposed before, and builds nothing. To change the " +
 			"spec proposed now, send edits in place of markdown (each a piece of it, found once, and what replaces " +
 			"it), and only the kind, title, summary or steps that change: what you leave out stays as it was. With " +
 			"keep_look, a change that leaves the look and the home screen as they were keeps the palette the customer " +
@@ -499,10 +498,10 @@ const proposeSpecSchema = `{"type":"object","properties":{
 "replace":{"type":"string","description":"What it becomes; empty to remove it."}},
 "required":["find","replace"],"additionalProperties":false}},
 "keep_look":{"type":"boolean","description":"true where the change leaves the look and the home screen as they were: the palette the customer chose, and the designs made in it, are kept."},
-"steps":{"type":"array","minItems":1,"maxItems":6,"description":"The whole app in the order it is built, frontend first, one to six steps on every plan; step 1 goes live first. The customer's plan builds get_project's plan.max_steps of them: the rest wait for a paid plan.","items":{"type":"object","properties":{
+"steps":{"type":"array","minItems":1,"maxItems":6,"description":"The whole app in the order it is built, frontend first, one to six steps on every plan; step 1 goes live first, and each step after it is built in turn, as far as the customer's credits pay.","items":{"type":"object","properties":{
 "title":{"type":"string","minLength":1,"maxLength":80,"description":"The step in a few words, as the customer sees it: Browse shops."},
 "description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it: the pages it builds by name and path (Checkout (/checkout)), and the Data it adds, each entity with its main fields."},
-"backend":{"type":"boolean","description":"true where the step needs the app's server: it saves or reads data there, signs people in, has an admin page or takes uploads. Step 1 is false (the frontend alone, its content in the pages), but on a plan of one step (plan.max_steps 1), where the app's smallest version must save what people send: a booking, an order, a sign-up, a form."}},
+"backend":{"type":"boolean","description":"true where the step needs the app's server: it saves or reads data there, signs people in, has an admin page or takes uploads. Step 1 is false on every plan (the frontend alone, its content in the pages): what saves what people send (a booking, an order, a sign-up, a form) is step 2."}},
 "required":["title","description"],"additionalProperties":false}}},
 "additionalProperties":false}`
 

@@ -252,14 +252,15 @@ func (w *work) creditsNotice(ctx context.Context, sentence string, first bool) (
 			"tell the planner, and it can help you try again.", sentence)
 	case w.changes():
 		d.card.URL = live
-		c, err := w.changeOf(ctx)
+		c, k, err := w.noticeChange(ctx)
 		if err != nil {
 			return nil, err
 		}
+		if c != nil {
+			w.planCard(&d.card, *c, k)
+		}
 		what := "Your change waits for credits, so RAK has not started making it."
 		if many(c) {
-			k := store.StepOfChange(w.b)
-			w.planCard(&d.card, *c, k)
 			what = fmt.Sprintf("%s, waits for credits, so RAK has not started it.", planStepName(*c, k))
 		}
 		d.said = fmt.Sprintf("%s %s %s Your app stays live as it was: %s.", what, sentence, itself, live)

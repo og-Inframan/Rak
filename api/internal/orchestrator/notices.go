@@ -98,11 +98,14 @@ func (d *noticeDraft) next(made store.Build, change *store.ChangeRequest) (*stor
 		if change != nil {
 			n.Change = changeWords(change.Description)
 		}
+		if change != nil {
+			n.ChangeStep, n.ChangeSteps = store.StepOfChange(made), change.StepCount()
+			n.ChangeTitle = strings.Join(strings.Fields(change.Title), " ")
+		}
 		if change != nil && change.StepCount() > 1 {
 			// A step of a plan: the next of the plan this build built a step
 			// of, or the first of another.
 			k := store.StepOfChange(made)
-			n.ChangeStep, n.ChangeSteps, n.ChangeTitle = k, change.StepCount(), strings.Join(strings.Fields(change.Title), " ")
 			step := fmt.Sprintf("step %d of %d", k, change.StepCount())
 			if t := stepTitleOf(*change, k); t != "" {
 				step += ": " + t
@@ -268,15 +271,20 @@ func (w *work) liveNotice(ctx context.Context, live string, next *store.Build) (
 	case w.changes():
 		d.card.Event = store.NoticeChangeLive
 		d.said = fmt.Sprintf("Your change is live: %s.", live)
-		c, err := w.changeOf(ctx)
+		c, k, err := w.noticeChange(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if many(c) {
-			k := store.StepOfChange(w.b)
+		if c != nil {
 			w.planCard(&d.card, *c, k)
+		}
+		if many(c) {
+			// A step of the plan before its last is a step live; the last
+			// is the change live.
+			d.card.Event = store.NoticeChangeStepLive
 			d.said = fmt.Sprintf("%s, is live: %s.", planStepName(*c, k), live)
 			if k >= c.StepCount() {
+				d.card.Event = store.NoticeChangeLive
 				d.said = fmt.Sprintf("%s is done: all %d steps are live: %s.", upperFirst(buildtask.ChangeTitle(*c)), c.StepCount(), live)
 			}
 		}
@@ -329,14 +337,15 @@ func (w *work) failedNotice(ctx context.Context, sentence string, first bool, ne
 	case w.changes():
 		d.card.URL = live
 		d.said = fmt.Sprintf("Your change did not go live: %s. Your app stays live as it was: %s.", why, live)
-		c, err := w.changeOf(ctx)
+		c, k, err := w.noticeChange(ctx)
 		var f failure
 		if err != nil && !errors.As(err, &f) {
 			return nil, err
 		}
-		if many(c) {
-			k := store.StepOfChange(w.b)
+		if c != nil {
 			w.planCard(&d.card, *c, k)
+		}
+		if many(c) {
 			again := fmt.Sprintf("The steps after it wait: you can try again from step %d, or ask the planner to change the steps left.", k)
 			if k >= c.StepCount() {
 				again = fmt.Sprintf("You can try again from step %d, or ask the planner to change it.", k)
@@ -399,6 +408,30 @@ func stepsLeftWords(step, steps int) string {
 		return fmt.Sprintf("Step %d is not built yet: ask the planner when you want it.", steps)
 	}
 	return fmt.Sprintf("Steps %d to %d are not built yet: ask the planner when you want them.", step+1, steps)
+}
+
+// noticeChange is the change a build's notice names, and its step: a change
+// build's, or its fix's, or a steps build's change task's (a change of one
+// step); nil for a build of no change.
+func (w *work) noticeChange(ctx context.Context) (*store.ChangeRequest, int, error) {
+	if w.b.Kind == store.BuildSteps {
+		if w.b.TaskChangeID == "" {
+			return nil, 0, nil
+		}
+		c, err := w.e.store.Change(ctx, w.b.TaskChangeID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, 0, nil
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		return &c, 1, nil
+	}
+	c, err := w.changeOf(ctx)
+	if err != nil || c == nil {
+		return nil, 0, err
+	}
+	return c, store.StepOfChange(w.b), nil
 }
 
 // planCard is the notice's card naming step k of change plan c.
