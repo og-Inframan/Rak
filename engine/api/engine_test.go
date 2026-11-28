@@ -21,12 +21,6 @@ func sidhpura(t *testing.T) (*core.Engine, *fakeClock) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	// The products' seed names each one's shop by its slug, which a ref to a
-	// collection with no key is not: as core's own tests do, until the seed
-	// or the engine says which.
-	if f := app.Collection("products").Field("shop"); f != nil && f.By == "" {
-		f.By = "slug"
-	}
 	clock := &fakeClock{t: time.Date(2026, 11, 28, 4, 30, 0, 0, time.UTC)}
 	db := mem.New()
 	db.Clock = clock.now

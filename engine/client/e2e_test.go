@@ -72,11 +72,6 @@ func TestTheClientAgainstTheServer(t *testing.T) {
 		t.Skip("node is not on the PATH")
 	}
 	app := sidhpura(t)
-	// The products' seed names each one's shop by its slug (as core's own
-	// tests take it, until the seed or the engine says which).
-	if f := app.Collection("products").Field("shop"); f != nil && f.By == "" {
-		f.By = "slug"
-	}
 	clock := time.Date(2026, 11, 28, 4, 30, 0, 0, time.UTC) // 10:00 in Kasganj
 	now := func() time.Time { clock = clock.Add(time.Millisecond); return clock }
 	db := mem.New()
