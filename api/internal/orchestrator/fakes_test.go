@@ -79,6 +79,9 @@ type ghRepo struct {
 	files map[string][]byte
 	head  string
 	prs   map[int]*ghPR
+	// instructions are the commits of RAK's builder instructions that
+	// change inframan.yaml, which release the builder's application.
+	instructions []string
 }
 
 type ghPR struct {
@@ -139,6 +142,9 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 	g.committed = append(g.committed, paths)
 	g.commits++
 	r.head = g.newSHA()
+	if message == instructionsMessage {
+		r.instructions = append(r.instructions, r.head)
+	}
 	return r.head, nil
 }
 
@@ -207,6 +213,17 @@ func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte,
 }
 
 // mergedSHAs is the repository's merges, in order.
+// instructionSHAs are the commits of the builders' instructions that release
+// the builder's application.
+func (g *fakeGitHub) instructionSHAs(repo string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if r, ok := g.repos[repo]; ok {
+		return append([]string(nil), r.instructions...)
+	}
+	return nil
+}
+
 func (g *fakeGitHub) mergedSHAs(repo string) []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -379,6 +396,9 @@ type fakePlatform struct {
 	onTask func(n int, a buildtask.Answer)
 	// stopped is every run stopped, in order.
 	stopped []string
+	// builderRelease is how a release of the builder's instructions goes:
+	// succeeded unless set, failed, or pending.
+	builderRelease string
 }
 
 type fakeApp struct {
@@ -823,8 +843,18 @@ func (f *fakePlatform) Releases(_ context.Context, appID string) ([]inframan.Rel
 		return nil, &sdk.Error{Status: 404, Message: "application not found"}
 	}
 	if a.builderOnly {
-		// Its first release; no merge changes its section, so none releases it.
-		return []inframan.Release{{Revision: 1, Status: "succeeded"}}, nil
+		// Its first release; no merge changes its section, so none releases
+		// it. RAK's commits of the builders' instructions do, each as
+		// builderRelease says (succeeded unless set).
+		out := []inframan.Release{{Revision: 1, Status: "succeeded"}}
+		for i, sha := range f.gh.instructionSHAs(a.repo) {
+			status := "succeeded"
+			if f.builderRelease != "" {
+				status = f.builderRelease
+			}
+			out = append([]inframan.Release{{Revision: i + 2, Commit: sha[:7], Status: status}}, out...)
+		}
+		return out, nil
 	}
 	out := []inframan.Release{}
 	shas := f.gh.mergedSHAs(a.repo)

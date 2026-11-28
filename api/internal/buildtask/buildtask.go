@@ -111,6 +111,7 @@ func Step(sp store.Spec, n int) Answer {
 	} else {
 		b.WriteString(" It is the last step: once it is live, the app is everything SPEC.md describes.")
 	}
+	b.WriteString(" " + StepStart(sp, n))
 	fmt.Fprintf(&b, ` Open its pull request titled "Step %d: …", then call rak_next_task with it.`, n)
 	b.WriteString(" " + NoneLine)
 	a.WhatToDo = b.String()
@@ -126,7 +127,7 @@ const NoneLine = `If the app on main does all of it already (a pull request befo
 func Change(c store.ChangeRequest) Answer {
 	desc := strings.TrimSpace(c.Description)
 	return Answer{Task: KindChange, Change: desc, WhatToDo: "Make this change the owner asked for, and nothing else: " +
-		sentence(clean(desc)) + " Where it and SPEC.md disagree, it wins. Add tests for what you change. " +
+		sentence(clean(desc)) + " Where it and SPEC.md disagree, it wins. Add tests for what you change. " + ChangeStart + " " +
 		`Open its pull request titled "Change: …", then call rak_next_task with it. ` + NoneLine}
 }
 
@@ -144,7 +145,7 @@ func Fix(sp *store.Spec, n int, change, failure string) Answer {
 		what = fmt.Sprintf("step %d of %d, %s,", n, len(sp.Steps), a.Title)
 	}
 	a.WhatToDo = fmt.Sprintf("The release of %s failed: find what made it fail, make the smallest fix, and run the same build or test "+
-		"until it passes. Change nothing else.", what)
+		"until it passes. Change nothing else. %s", what, FixStart)
 	if a.Step > 0 {
 		a.WhatToDo += fmt.Sprintf(` Open its pull request titled "Fix step %d: …", then call rak_next_task with it.`, a.Step)
 	} else {

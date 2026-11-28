@@ -275,6 +275,8 @@ func TestTheLightPlannersInstructions(t *testing.T) {
 		"`rak_propose_design` refuses a second", "`rak_get_project`'s `plan`",
 		"exactly one", "Something else", "`other: false`", "`keep_look: true`", "`edits`", "Build with this design",
 		"Never ask about technology", "Write in the customer's language",
+		// Step 1's description names its pages and data, for the builder.
+		"its pages by name and path", "the Data it adds, each entity with its fields",
 	} {
 		if !strings.Contains(words, want) {
 			t.Errorf("AGENT-lite.md does not say %q", want)
@@ -285,7 +287,10 @@ func TestTheLightPlannersInstructions(t *testing.T) {
 	fullWords := strings.Join(strings.Fields(full), " ")
 	for _, want := range []string{"`steps`: 1 to 6 steps, the whole app, frontend first", "and it is the frontend alone** (`backend: false`)",
 		"`rak_propose_spec` refuses a step 1 that needs it", "`backend: true` where it needs the server",
-		"every step `backend: false`, and never has a server or a database"} {
+		"every step `backend: false`, and never has a server or a database",
+		// A step's description names its pages and data: the builder reads
+		// those sections of SPEC.md alone (buildtask.StepSections).
+		"the pages it builds by their names and paths, as Pages names them", "the Data it adds, each entity with its main fields"} {
 		if !strings.Contains(fullWords, want) {
 			t.Errorf("AGENT.md does not say %q", want)
 		}

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,6 +48,10 @@ func (c *countingStore) GalleryProject(ctx context.Context, id string) (store.Ga
 
 func (c *countingStore) SetGalleryHidden(ctx context.Context, id string, hidden bool, now time.Time) (store.GalleryProject, error) {
 	return c.gallery.SetGalleryHidden(ctx, id, hidden, now)
+}
+
+func (c *countingStore) SetGalleryFeatured(ctx context.Context, id string, featured bool, now time.Time) (store.GalleryProject, error) {
+	return c.gallery.SetGalleryFeatured(ctx, id, featured, now)
 }
 
 func (c *countingStore) DesignHTML(ctx context.Context, projectID string, id int64) (string, error) {
@@ -273,7 +278,7 @@ func TestTheGalleryShowsLiveFreeAppsAndNothingOfTheirOwners(t *testing.T) {
 	_ = json.Unmarshal(body, &raw)
 	for key := range raw.Apps[0] {
 		switch key {
-		case "slug", "name", "description", "live_url", "live_at", "has_preview":
+		case "slug", "name", "description", "live_url", "live_at", "has_preview", "featured":
 		default:
 			t.Fatalf("an app says %q", key)
 		}
@@ -506,6 +511,89 @@ func TestStaffHideAnAppFromTheGalleryAndItStaysHidden(t *testing.T) {
 	}
 	if got := g.page("/api/showcase"); len(got.Apps) != 1 {
 		t.Fatal("shown again, the app is not in the gallery")
+	}
+}
+
+// Staff feature an app, on any plan: it is shown before the rest, across
+// the pages of the gallery; a hide wins over it.
+func TestStaffFeatureAnAppAndItComesFirst(t *testing.T) {
+	g := newGalleryRig(t)
+	now := g.clock.now()
+	t0 := now.Add(-48 * time.Hour).Truncate(time.Microsecond)
+	rosie := g.owner("rosie@example.com", plans.Free, time.Time{})
+	bakery := g.liveApp(rosie, "Rosie's Bakery", "Cakes.", "", t0)
+	priya := g.owner("priya@example.com", plans.Free, time.Time{})
+	plants := g.liveApp(priya, "Priya's Plants", "Plants.", "", t0.Add(time.Hour))
+	sam := g.owner("sam@example.com", plans.Pro, now.Add(30*24*time.Hour))
+	salon := g.liveApp(sam, "Studio Noor", "Bookings.", "", t0.Add(2*time.Hour))
+	staff := g.customer(staffEmail)
+	someone := g.customer("someone@example.com")
+	path := func(id string) string { return "/api/admin/projects/" + id + "/gallery/featured" }
+
+	if got := slugsOf(g.page("/api/showcase").Apps); strings.Join(got, ",") != plants.Slug+","+bakery.Slug {
+		t.Fatalf("before any feature %v", got)
+	}
+	// Only staff can feature: to anyone else the route is not there.
+	if status, code := someone.refused("POST", path(bakery.ID), map[string]bool{"featured": true}); status != 404 || code != "not_found" {
+		t.Fatalf("a customer featured an app: %d %s", status, code)
+	}
+	if status, code := staff.refused("POST", path(bakery.ID), map[string]any{}); status != 400 || code != "invalid_request" {
+		t.Fatalf("a feature that says nothing: %d %s", status, code)
+	}
+	if status, _ := staff.refused("POST", path(rosie.ID), map[string]bool{"featured": true}); status != 404 {
+		t.Fatalf("no such app: %d", status)
+	}
+
+	var got struct{ App adminGalleryApp }
+	if status := staff.do("POST", path(bakery.ID), map[string]bool{"featured": true}, &got); status != 200 ||
+		!got.App.Featured || got.App.FeaturedAt == nil || !got.App.Shown {
+		t.Fatalf("featured %d %+v", status, got.App)
+	}
+	// A paid owner's app, featured, is shown; featured first, newest first
+	// among them, and the page after a featured one goes on from there.
+	if status := staff.do("POST", path(salon.ID), map[string]bool{"featured": true}, &got); status != 200 || !got.App.Shown {
+		t.Fatalf("a Pro owner's app, featured %d %+v", status, got.App)
+	}
+	all := g.page("/api/showcase")
+	if s := slugsOf(all.Apps); strings.Join(s, ",") != salon.Slug+","+bakery.Slug+","+plants.Slug || !all.Apps[0].Featured || all.Apps[2].Featured {
+		t.Fatalf("featured first %v %+v", s, all.Apps)
+	}
+	first := g.page("/api/showcase?limit=2")
+	if first.Next == nil || strings.Join(slugsOf(first.Apps), ",") != salon.Slug+","+bakery.Slug {
+		t.Fatalf("the first page %v", slugsOf(first.Apps))
+	}
+	if rest := g.page("/api/showcase?limit=2&cursor=" + *first.Next); strings.Join(slugsOf(rest.Apps), ",") != plants.Slug || rest.Next != nil {
+		t.Fatalf("the page after a featured app %v", slugsOf(rest.Apps))
+	}
+	one := g.page("/api/showcase?limit=1")
+	if rest := g.page("/api/showcase?cursor=" + *one.Next); strings.Join(slugsOf(rest.Apps), ",") != bakery.Slug+","+plants.Slug {
+		t.Fatalf("the page after a featured app, among featured %v", slugsOf(rest.Apps))
+	}
+	// A cursor from before features reads as an app not featured: after the
+	// salon's place among those, the plants alone.
+	old := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%d.%s", t0.Add(2*time.Hour).UnixMicro(), salon.Slug)))
+	if rest := g.page("/api/showcase?cursor=" + old); strings.Join(slugsOf(rest.Apps), ",") != plants.Slug {
+		t.Fatalf("an old cursor %v", slugsOf(rest.Apps))
+	}
+
+	// Hidden wins.
+	if status := staff.do("POST", "/api/admin/projects/"+salon.ID+"/gallery", map[string]bool{"hidden": true}, &got); status != 200 ||
+		got.App.Shown || !got.App.Featured || !got.App.Hidden {
+		t.Fatalf("featured and hidden %d %+v", status, got.App)
+	}
+	if s := slugsOf(g.page("/api/showcase").Apps); strings.Join(s, ",") != bakery.Slug+","+plants.Slug {
+		t.Fatalf("a hidden app is shown %v", s)
+	}
+	if status := staff.do("POST", path(bakery.ID), map[string]bool{"featured": false}, &got); status != 200 || got.App.Featured || got.App.FeaturedAt != nil {
+		t.Fatalf("no longer featured %d %+v", status, got.App)
+	}
+	if s := slugsOf(g.page("/api/showcase").Apps); strings.Join(s, ",") != plants.Slug+","+bakery.Slug {
+		t.Fatalf("back in its place %v", s)
+	}
+	var admins struct{ Apps []adminGalleryApp }
+	if status := staff.do("GET", "/api/admin/gallery", nil, &admins); status != 200 || len(admins.Apps) != 3 ||
+		admins.Apps[0].ProjectID != salon.ID || !admins.Apps[0].Featured {
+		t.Fatalf("the admins' gallery, featured first %d %+v", status, admins.Apps)
 	}
 }
 

@@ -155,7 +155,8 @@ where visitors sign in, order, book, search or keep things. Each step is a
 `backend`:
 
 - **Step 1**, the one their plan builds: its `description` is for the
-  builder, the whole first version (at most 600). `backend: true` only where
+  builder, the whole first version (at most 600): its pages by name and
+  path, "Menu (/menu)", and the Data it adds, each entity with its fields. `backend: true` only where
   that version must save what people send (a booking, an order, a sign-up, a
   form); otherwise `false`: its pages and their sample content alone, live
   fastest.

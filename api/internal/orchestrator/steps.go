@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -323,7 +324,7 @@ func (w *work) liveWords(ctx context.Context, live string) (string, error) {
 func stepInput(sp store.Spec, n int, need serverNeed) string {
 	steps := stepsOf(sp)
 	if len(steps) == 0 || n < 1 || n > len(steps) {
-		return "Build the app SPEC.md describes."
+		return "Build the app SPEC.md describes. " + buildtask.SpecStart
 	}
 	st := steps[n-1]
 	var b strings.Builder
@@ -340,5 +341,8 @@ func stepInput(sp store.Spec, n int, need serverNeed) string {
 	} else {
 		b.WriteString(" It is the last step: when it is done, the app is everything SPEC.md describes.")
 	}
+	// What it starts from, so it does not explore: the code map, and only its
+	// own parts of SPEC.md and the code, read by the map's line ranges.
+	b.WriteString(" " + buildtask.StepStart(sp, n))
 	return b.String()
 }
