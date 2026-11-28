@@ -1,11 +1,12 @@
 // Package previews makes the Pro previews (docs/plans/design-flow.md, Pro
 // previews): for a Free project whose first version is live, two designs of
-// the app's home screen by the Pro planner, in the palette and spec it was
-// built with, which "What Go Pro builds next" shows its customer locked. One
-// is made only when the customer asks for it there (Make, from the web API's
-// POST /api/projects/{id}/pro-preview); going live makes none.
+// the app's home screen by the planner of Pro's designs (the designer, on
+// Opus, where RAK has one; else the Pro planner), in the palette and spec it
+// was built with, which "What Go Pro builds next" shows its customer locked.
+// One is made only when the customer asks for it there (Make, from the web
+// API's POST /api/projects/{id}/pro-preview); going live makes none.
 //
-// Each is made in a conversation of RAK's own with the Pro planner, never the
+// Each is made in a conversation of RAK's own with that planner, never the
 // customer's: the store keeps it as the preview's (store.ProPreviews), and
 // the MCP server knows its calls by it, keeping its designs as the preview's
 // and refusing every tool but get_project and propose_design. What it costs
@@ -61,7 +62,8 @@ type Runner struct {
 	wg      sync.WaitGroup
 }
 
-// New is a runner that asks pl, the Pro planner, for previews.
+// New is a runner that asks pl, the planner of Pro's designs (the designer,
+// or the Pro planner where RAK has none), for previews.
 func New(cfg Config, st store.Store, pl planner.Client) *Runner {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 15 * time.Minute

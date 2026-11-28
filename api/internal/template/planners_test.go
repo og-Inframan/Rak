@@ -15,11 +15,12 @@ import (
 	"github.com/og-inframan/rak/api/internal/plans"
 )
 
-// RAK's two planners are services of RAK's own inframan.yaml, at the root of
-// this repository, and their knowledge is this package's files: the design
-// skills every app's repository is given. They are held here to the plan
-// (docs/plans/plans-and-credits.md, The planners), and the light planner's
-// instructions to the full one's spec.
+// RAK's two planners and its designer are services of RAK's own
+// inframan.yaml, at the root of this repository, and their knowledge is this
+// package's files: the design skills every app's repository is given. They
+// are held here to the plan (docs/plans/plans-and-credits.md, The planners;
+// docs/plans/opus-for-designs.md), and the light planner's instructions to
+// the full one's spec.
 
 // repoRoot is RAK's repository, three folders up from this package.
 const repoRoot = "../../.."
@@ -89,7 +90,9 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 		instructions, model, effort string
 		budget                      map[string]string
 	}{
-		{"planner", full, "planner/AGENT.md", "anthropic/claude-opus-5-5", "medium",
+		// The planner is Sonnet: RAK keeps Opus for UI design, the
+		// designer's (TestRAKsDesignerIsThePlannerOnOpus).
+		{"planner", full, "planner/AGENT.md", "anthropic/claude-sonnet-5-5", "medium",
 			map[string]string{"conversation": "$8", "day": "$30", "month": "$150"}},
 		// The light planner is on the light builders' model.
 		{"planner-lite", lite, "planner/AGENT-lite.md", liteAgent.model, "",
@@ -140,7 +143,8 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 	// The api asks either, and counts credits at the plans' rates; the kit
 	// charges an SMS at them.
 	api, kit := services["api"], services["kit"]
-	if api.Connections["PLANNER_URL"] != "service/rak/planner" || api.Connections["PLANNER_LITE_URL"] != "service/rak/planner-lite" {
+	if api.Connections["PLANNER_URL"] != "service/rak/planner" || api.Connections["PLANNER_LITE_URL"] != "service/rak/planner-lite" ||
+		api.Connections["DESIGNER_URL"] != "service/rak/designer" {
 		t.Errorf("the api's connections are %v", api.Connections)
 	}
 	rates := map[string]string{
@@ -172,6 +176,52 @@ func TestRAKsPlannersAreThePlans(t *testing.T) {
 	// a person has made them.
 	if strings.Contains(strings.ToUpper(string(raw)), "RAZORPAY") {
 		t.Error("RAK's inframan.yaml names Razorpay before its secrets exist")
+	}
+}
+
+// RAK's designer is the planner on Opus, which RAK keeps for UI design
+// (docs/plans/opus-for-designs.md): the planner's instructions, knowledge,
+// tools, MCP server, limits, replicas and resources, a budget of its own
+// that fits three designs of a home screen in a conversation, and Opus at
+// medium effort. No other always-on agent of RAK's is Opus.
+func TestRAKsDesignerIsThePlannerOnOpus(t *testing.T) {
+	_, services := rakManifest(t)
+	planner, designer := services["planner"], services["designer"]
+	if designer == nil || designer.Agent == nil || designer.Type != "agent" {
+		t.Fatalf("RAK's inframan.yaml has no designer agent: %+v", designer)
+	}
+	a := designer.Agent
+	if a.Run != "always" || a.Model != "anthropic/claude-opus-5-5" || a.Effort != "medium" {
+		t.Errorf("the designer is %s on %s at %s", a.Run, a.Model, a.Effort)
+	}
+	if want := map[string]string{"conversation": "$3", "day": "$30", "month": "$150"}; !reflect.DeepEqual(a.Budget, want) {
+		t.Errorf("the designer's budgets are %v, not %v", a.Budget, want)
+	}
+	for _, same := range []struct {
+		what              string
+		planner, designer any
+	}{
+		{"instructions", planner.Agent.Instructions, a.Instructions},
+		{"tools", planner.Agent.Tools, a.Tools},
+		{"knowledge", planner.Agent.Knowledge, a.Knowledge},
+		{"inframan", planner.Agent.Inframan, a.Inframan},
+		{"egress", planner.Agent.Egress, a.Egress},
+		{"MCP servers", planner.Agent.MCP, a.MCP},
+		{"limits", planner.Agent.Limits, a.Limits},
+		{"scaling", planner.Scaling, designer.Scaling},
+		{"resources", planner.Resources, designer.Resources},
+	} {
+		if !reflect.DeepEqual(same.planner, same.designer) {
+			t.Errorf("the planner's and the designer's %s differ: %v and %v", same.what, same.planner, same.designer)
+		}
+	}
+	if designer.Scaling["min_replicas"] != 1 {
+		t.Errorf("the designer runs %v replicas: a conversation lives in one pod", designer.Scaling["min_replicas"])
+	}
+	for name, s := range services {
+		if s.Agent != nil && s.Agent.Run == "always" && name != "designer" && strings.Contains(s.Agent.Model, "opus") {
+			t.Errorf("%s is %s: only the designer is Opus", name, s.Agent.Model)
+		}
 	}
 }
 

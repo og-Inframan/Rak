@@ -39,7 +39,9 @@ const (
 	// with no effort, for the planner and both builders: its flash model
 	// plans and builds.
 	AgentsLite Agents = "lite"
-	// AgentsFull is the planner and builders RAK had before plans.
+	// AgentsFull is the planner and builders RAK had before plans, on Sonnet
+	// since 2026-11-27, with the designer, Opus, for the designs
+	// (docs/plans/opus-for-designs.md).
 	AgentsFull Agents = "full"
 )
 

@@ -1,8 +1,8 @@
 version: v1
 # RAK, a builder of business apps (docs/plans/rak-platform.md, C5): its web
-# app, its backend, the MCP server its planners call, the planners themselves
-# and its database. Every path below is from the root of RAK's own repository
-# (og-Inframan/rak), which is this folder.
+# app, its backend, the MCP server its planners call, the planners and the
+# designer themselves and its database. Every path below is from the root of
+# RAK's own repository (og-Inframan/rak), which is this folder.
 application: rak   # immutable — managed by Inframan, do not edit
 namespace: rak     # immutable — managed by Inframan, do not edit
 
@@ -48,9 +48,10 @@ services:
       # every plan's apps always on.
       RAK_KNATIVE_READY: "true"
       # "true" sends a Free or Go Live project's design turn (the customer's
-      # palette choice) to the full planner, Opus: their one design is Pro's
-      # quality, the rest of their chat staying on planner-lite. RAK pays
-      # for it above $0.03 a design (web.LiteDesignChargeMicros).
+      # palette choice) to the designer, Opus, as a Pro project's always is:
+      # their one design is Pro's quality, the rest of their chat staying on
+      # planner-lite. RAK pays for it above $0.03 a design
+      # (web.LiteDesignChargeMicros).
       RAK_FULL_DESIGNS_FOR_LITE: "true"
       # The Postgres install every Free app's server shares, each app with a
       # database and a login of its own. Empty, a Free app is its pages
@@ -71,7 +72,7 @@ services:
       RAK_PLAN_SYNC_EVERY: "5m"
       # Pro previews: when the customer of a Free project whose first
       # version is live asks for them in "What Go Pro builds next", the
-      # planner makes two designs of its home screen, shown to them locked,
+      # designer makes two designs of its home screen, shown to them locked,
       # at RAK's cost (logged, and kept on the preview). At most this many
       # projects get them, every customer's together; "0" makes none.
       RAK_PRO_PREVIEW_PROJECTS: "100"
@@ -110,6 +111,9 @@ services:
       DATABASE_URL: postgres/rak-db
       PLANNER_URL: service/rak/planner
       PLANNER_LITE_URL: service/rak/planner-lite
+      # Every design turn of a Pro project, and of a light one where
+      # RAK_FULL_DESIGNS_FOR_LITE says, and the Pro previews.
+      DESIGNER_URL: service/rak/designer
     secrets:
       RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
@@ -197,13 +201,14 @@ services:
   # RAK's planner: it finds out what a business needs and proposes a spec.
   # It has no public address (only the api talks to it), no tool but RAK's
   # own, and no way out. It plans the projects of a plan with the full
-  # agents; planner-lite, below, the rest.
+  # agents, on Sonnet: RAK keeps Opus for UI design, the designer's, below
+  # (docs/plans/opus-for-designs.md). planner-lite, below, plans the rest.
   planner:
     type: agent
     agent:
       run: always
       instructions: planner/AGENT.md
-      model: anthropic/claude-opus-5-5
+      model: anthropic/claude-sonnet-5-5
       effort: medium
       # It reads its knowledge: the design skills every app is built with
       # (Anthropic's frontend-design and Impeccable), the same files RAK
@@ -219,10 +224,13 @@ services:
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
                   get_build_status, propose_change]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
-      # Three designs of a home screen are about 10,000 output tokens. The
-      # Pro previews' conversations (RAK_PRO_PREVIEW_PROJECTS, above) are its
-      # too: two designs each, well within a conversation's budget, and at
-      # most 100 of them in all.
+      # Its chat: the questions, the plan and the palettes, and the edits a
+      # customer asks of a design in words. Its designs (the palette choice's
+      # turn) and the Pro previews are the designer's, so on Sonnet, at half
+      # Opus's price for every token, these caps, kept from when it was Opus
+      # and made every design, leave it more than twice the room they did.
+      # Where DESIGNER_URL is unset it makes the designs again, three of a
+      # home screen about 10,000 output tokens, which they still fit.
       budget: {conversation: "$8", day: "$30", month: "$150"}
       limits:
         # Every message comes from the api's pods, which hold each customer
@@ -239,6 +247,48 @@ services:
     # without zero trust, so the api has no sidecar, and a second replica
     # would answer conversation_not_found to half of a conversation's later
     # messages. Two once Prod runs zero trust.
+    scaling: {type: "off", min_replicas: 1}
+    # They use about 320Mi; the runtime's default request is 640Mi.
+    resources: {memory_request: "384Mi", memory_limit: "1Gi"}
+
+  # RAK's designer: the planner's instructions, knowledge, tools and limits
+  # on Opus, which RAK keeps for UI design alone
+  # (docs/plans/opus-for-designs.md). The api sends it a project's design
+  # turn, the customer's palette choice, in a conversation of its own told
+  # in short what was said: every Pro project's, and a Free or Go Live
+  # one's where RAK_FULL_DESIGNS_FOR_LITE says. The next message goes back
+  # to the project's planner the same way. It makes the Pro previews too.
+  designer:
+    type: agent
+    agent:
+      run: always
+      instructions: planner/AGENT.md
+      model: anthropic/claude-opus-5-5
+      effort: medium
+      tools: [read, grep, glob]
+      knowledge:
+        - path: api/internal/template/files/.rak/skills
+      inframan: none
+      egress: []
+      mcp:
+        - name: rak                    # the designer calls them rak_get_project, …
+          target: service/rak/mcp
+          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
+                  get_build_status, propose_change]
+          secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
+      # A conversation is a design turn or two: three designs of a home
+      # screen are about 10,000 output tokens, with a design guide read
+      # first, $0.50 to $1.50 on Opus (two Pro preview designs, guide and
+      # all, came to $0.50). $3 fits three designs and a second palette
+      # chosen in it. Its day and month are the caps the planner had when it
+      # made every design, which they held.
+      budget: {conversation: "$3", day: "$30", month: "$150"}
+      limits:
+        per_visitor: "100000/1h"
+        concurrency: 16
+        message_chars: 12000
+        messages: 200
+    # One replica, as the planner's.
     scaling: {type: "off", min_replicas: 1}
     # They use about 320Mi; the runtime's default request is 640Mi.
     resources: {memory_request: "384Mi", memory_limit: "1Gi"}

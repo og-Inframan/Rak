@@ -38,6 +38,11 @@ type Config struct {
 	// of the plans with the light agents. Empty, every project is planned by
 	// the full one.
 	PlannerLiteURL string
+	// DesignerURL is the designer's (DESIGNER_URL): the planner's
+	// instructions on Opus, which answers a design turn (the customer's
+	// palette choice) and makes the Pro previews, so Opus is used for UI
+	// design alone. Empty, the full planner makes every design.
+	DesignerURL string
 
 	// PublicURL is RAK's own address, as a browser reaches it
 	// (RAK_PUBLIC_URL), with no trailing slash: Google's sign-in comes back to
@@ -79,9 +84,9 @@ type Config struct {
 	// then a plan's scale-to-zero hosting is given as always on.
 	KnativeReady bool
 	// FullDesignsForLite sends a light plan's design turn (the customer's
-	// palette choice) to the full planner (RAK_FULL_DESIGNS_FOR_LITE, false):
-	// Free and Go Live get Opus's design, the rest of their chat staying on
-	// the light planner.
+	// palette choice) to the designer, or the full planner where RAK has no
+	// designer (RAK_FULL_DESIGNS_FOR_LITE, false): Free and Go Live get Pro's
+	// design, the rest of their chat staying on the light planner.
 	FullDesignsForLite bool
 	// FreeDBInstall is the Postgres install every Free app's server shares,
 	// each app with a database and a login of its own
@@ -258,6 +263,7 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		StepsInOneRun: r.boolean("RAK_STEPS_IN_ONE_RUN"),
 
 		PlannerLiteURL:     r.url("PLANNER_LITE_URL", false, false),
+		DesignerURL:        r.url("DESIGNER_URL", false, false),
 		KnativeReady:       r.boolean("RAK_KNATIVE_READY"),
 		FullDesignsForLite: r.boolean("RAK_FULL_DESIGNS_FOR_LITE"),
 		FreeDBInstall:      r.install("RAK_FREE_DB_INSTALL"),
