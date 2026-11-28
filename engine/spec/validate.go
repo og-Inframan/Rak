@@ -17,11 +17,13 @@ import (
 // compiling (through the check it is given, so spec does not import expr),
 // and the rest of the format's rules. None is a valid app.
 //
-// compile is called with each expression and each {piece} of a message,
-// and where it stands (a Problem's path: "collections.orders.computed.x",
-// "collections.orders.checkout.require[1].message"); its error becomes a
-// problem there. RowFilter says which of those paths are row filters a
-// store reads rows by. A nil compile checks no expression.
+// compile is called with each expression, and each {piece} of a message
+// one by one (SplitTemplate), with where it stands: a Problem's path,
+// "collections.orders.computed.x", or for a piece its message's path,
+// "collections.orders.checkout.require[1].message". What it is handed is
+// always one expression, never a message to split again. Its error becomes
+// a problem there. RowFilter says which paths are row filters a store
+// reads rows by. A nil compile checks no expression.
 func Validate(a *App, compile func(where, expr string) error) []Problem {
 	if a == nil {
 		return []Problem{{Message: "There is no app."}}
@@ -1345,6 +1347,9 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			}
 		}
 	}
+	// Where the flow starts by an expression that names no state, where it
+	// may start is not known, and a state is not judged unreached.
+	reachKnown := !f.Initial.IsExpr() || len(initialStates(f.Initial)) > 0
 	// state checks a state the flow names.
 	state := func(p, s, what string) {
 		if s == "" {
@@ -1357,7 +1362,7 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			}
 			return
 		}
-		if !reach[s] {
+		if !reach[s] && reachKnown {
 			var known []string
 			for _, x := range f.States {
 				if reach[x] {

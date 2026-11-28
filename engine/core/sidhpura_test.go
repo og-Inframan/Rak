@@ -282,6 +282,16 @@ func TestSidhpuraProfileAndAddresses(t *testing.T) {
 	}
 	_, err = h.e.Create(ctx, cust, "wishlist", Record{"product": "nope"})
 	refused(t, err, 400, "That product was not found.")
+	if err := h.e.Delete(ctx, cust2, "wishlist", sprite["id"].(string)); err == nil {
+		t.Fatal("another customer's wishlist has no Sprite to delete")
+	}
+	if err := h.e.Delete(ctx, cust, "wishlist", sprite["id"].(string)); err != nil {
+		t.Fatalf("a wishlist row is named by its product, as DELETE /api/wishlist/{product} did: %v", err)
+	}
+	if n := len(h.list(cust, "wishlist", ListQuery{})); n != 0 {
+		t.Fatalf("deleted: %d", n)
+	}
+	h.create(cust, "wishlist", Record{"product": sprite["id"]})
 	if n := len(h.list(cust2, "wishlist", ListQuery{})); n != 0 {
 		t.Fatalf("another's wishlist is empty: %d", n)
 	}

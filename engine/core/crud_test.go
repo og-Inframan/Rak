@@ -178,6 +178,12 @@ func TestKeyedRefsAndScope(t *testing.T) {
 	if got := h.list(ann, "subtasks", ListQuery{Eq: map[string]any{"task": t2["id"]}}); len(got) != 0 {
 		t.Fatalf("and no other's: %v", got)
 	}
+	if got := h.list(ann, "subtasks", ListQuery{Eq: map[string]any{"task": t1["id"]}}); joined(got, "title") != "a,b" {
+		t.Fatalf("?task= of her own: %v", names(got, "title"))
+	}
+	if got := h.list(ann, "subtasks", ListQuery{Eq: map[string]any{"task": "nope"}}); len(got) != 0 {
+		t.Fatalf("?task= of none: %v", got)
+	}
 	if got := h.list(boss, "subtasks", ListQuery{}); len(got) != 3 {
 		t.Fatalf("the admin lists all: %v", got)
 	}

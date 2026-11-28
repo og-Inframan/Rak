@@ -507,3 +507,25 @@ func TestCheckFile(t *testing.T) {
 		t.Errorf("missing: %v", ps)
 	}
 }
+
+func TestValidateAnInitialOfNoKnownState(t *testing.T) {
+	a, err := Parse([]byte(`
+app: x
+roles:
+  clerk: { from: staff }
+collections:
+  t:
+    fields: { kind: { type: enum, values: [a, b] } }
+    flows:
+      state:
+        initial: "=kind"
+        transitions:
+          go: { from: a, to: c, by: clerk }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := Validate(a, nil); len(ps) != 0 {
+		t.Errorf("a flow that starts by an expression naming no state: %v", ps)
+	}
+}
