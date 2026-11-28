@@ -26,7 +26,8 @@ Contracts (marked shared) change only additively, and the commit says so.
 | `core/core.go`, `core/schema.go`, `core/helpers.go` (signatures) | contracts | shared |
 | `core/engine.go`, `me.go`, `crud.go`, `prepare.go`, `scope.go`, `helpers.go` (bodies) | New, Boot, Me, CRUD, checks, the shared helpers | crud agent |
 | `core/flows.go`, `actions.go`, `checkout.go`, `timers.go` | flows, actions, checkout, timers | flows agent |
-| `core/views.go`, `reports.go`, `exports.go`, `schemadoc.go` | views, reports, exports, the schema doc | reads agent |
+| `core/views.go`, `reports.go`, `exports.go`, `schemadoc.go`, `schematypes.go` | views, reports, exports, the schema doc and its value types | reads agent |
+| `core/can.go` | a row's `_can` (what the person may do to it now) | crud and flows agents |
 | `api/`, `cmd/rak-engine/`, `kit/` | HTTP, the binary, RAK Kit's sign-in and uploads | api agent |
 | `admin/` | the auto-admin (a built React app, embedded) | admin agent |
 | `client/` | the typed TypeScript client generated from a spec | api agent |
@@ -42,9 +43,11 @@ are path segments; a row may also be named by its key or a grant's `by`.
 
 | Route | Core | |
 |---|---|---|
-| `GET /api/_schema` | `Schema(me)` | the app as this person may use it: what the admin and the client read |
-| `GET /api/me` | `Me` | roles, scope, profile |
-| `GET /api/c/:coll` | `List` | `?filter=&q=&order=&limit=&after=` and `?<field>=<value>` |
+| `GET /healthz` | | `ok`, as text: the server is up (it never asks the database) |
+| `GET /api/health` | | `{"status": "ok", "database": "ready\|starting", "app"}`, 200 whether or not the engine has booted |
+| `GET /api/_schema` | `Schema(me)` | the app as this person may use it: what the admin and the client read (below) |
+| `GET /api/me` | `Me` | `{"signed_in", "user": {"id", "name", "email", "phone"} \| null, "name", "roles", "scope", "profile", "pin", "staff"}`: `pin` the admin PIN opened the request, `staff` one of the person's roles is a staff role |
+| `GET /api/c/:coll` | `List` | `?filter=&q=&sort=-created_at,name&limit=&after=` and `?<field>=<value>` (`?order=` is a field's value: `order_items?order=<id>`) |
 | `POST /api/c/:coll` | `Create` | |
 | `GET /api/c/:coll/:id` | `Get` | |
 | `PATCH /api/c/:coll/:id` | `Update` | |
@@ -55,19 +58,70 @@ are path segments; a row may also be named by its key or a grant's `by`.
 | `GET /api/views/:name` | `View` | |
 | `GET /api/reports/:name` | `Report` | query values as input (`?shop=`) |
 | `GET /api/exports/:name` | `Export` | `?from=&to=`, a download |
-| `POST /api/_timers` | `RunTimers` | only with `ENGINE_TEST_TIMERS=1`: `{"advance_minutes": 31}` |
+| `POST /api/_timers` | `RunTimers` | only with `ENGINE_TEST_TIMERS=1`: `{"advance_minutes": 31}` or `{"at": "<RFC 3339>"}`, answers `{"ran", "at"}` |
 | `/api/auth/*`, `/api/uploads/*` | RAK Kit | phone code and Google sign-in; photo uploads |
+| `POST /api/admin/uploads/ticket` | RAK Kit | the upload ticket, where the template's admin pages ask for it (with the PIN in its header) |
 | `/admin/*` | | the auto-admin |
 | `/*` | | the app's built frontend (`ENGINE_FRONTEND_DIR`) |
 
 Sign-in is RAK Kit's session cookie. With `ENGINE_TEST_AUTH=1` (tests only)
 a request names its person in `X-Test-User: {"email": "…", "phone": "…",
-"name": "…"}` instead.
+"name": "…"}` instead. `X-Admin-PIN` with the app's admin PIN makes a
+request the staff's.
+
+### What a row says it may do: `_can`
+
+Every row an answer carries (a list's, a get's, an expanded row, a view's
+or a report's whole rows, the row a create, an update, a step or an action
+answers) has `_can`: what this person may do to it now, as the engine would
+decide each when asked (`core/can.go`).
+
+```json
+"_can": {"update": false, "delete": false, "transitions": ["status.ready", "status.cancel"], "actions": ["bill_sent"]}
+```
+
+`update` and `delete` are a write grant of theirs that holds for the row;
+`transitions` are the `"<flow>.<step>"` they would be let take, given
+nothing (the terms picked as a step picks them: the first of its roles
+through which they see the row; its `from` holding and its `when` holding
+with no input); `actions` the actions they may take on it. A step that asks
+for input is offered, and still checks it. `_can` is left out for someone
+not signed in, and on a collection with no write, step or action for the
+person. It reads nothing a row at a time: a list answers in the same reads
+with it as without, and the refs its conditions read a field of are read
+ahead, one read a ref field.
+
+### What the schema says beside the collections
+
+- `me.staff`: the person keeps the app. A staff role is one whose `from` is
+  `staff` (ADMIN_STAFF), or a role with a create, update or delete grant on
+  a collection that is neither a profile (`profile_of`) nor owned
+  (`owner`): one that manages data not its own (a shopkeeper's shop and
+  products). A role whose writes are all its own rows (a customer's
+  profile, addresses, wishlist) is not, nor are the steps it takes on rows
+  it sees (a customer cancelling their order). `/api/me` says it too.
+- A collection's `own`: its rows are the person's own (owned, or the
+  profile collection of one of their roles); `computed_types`: each
+  computed value's type.
+- An action's `sets`: the row's fields it sets.
+- Value types, each `{"name", "type", "to"}`: a view include's `types`, a
+  report's `value_types` and each list's `list_docs` (`from`, the
+  collection its items are rows of, `key`, the item field naming that row,
+  and its `fields`). A type is money, int, count, text, timestamp, bool or
+  ref (`to` its collection): what the expression evaluates to over the
+  schema's field types (`expr.TypeOf`).
+- `auth`: `sign_in`, the ways the app turns on (`auth.sign_in`; both where
+  it names none), and `pin`, whether an admin PIN is set (never the PIN).
 
 `rak-engine serve` reads `ENGINE_APP` (the app.yaml), `DATABASE_URL`,
-`ADMIN_STAFF`, `PORT`. `rak-engine check app.yaml` prints what is wrong, one
-line each, and exits 1 (the planner's check tool). `rak-engine client
-app.yaml` prints the typed client.
+`ENGINE_DB_MAX_CONNS` (the engine's pool, Postgres's default where unset),
+`ADMIN_STAFF`, the variable `auth.admin_pin` names, `PORT`,
+`ENGINE_FRONTEND_DIR`, `RAK_KIT_URL`, `RAK_KIT_KEY`, `APP_PUBLIC_URL`,
+`RAK_ORIGIN` (the origin that may frame the pages: RAK's live view), and,
+in tests only, `ENGINE_TEST_AUTH` and `ENGINE_TEST_TIMERS`. `rak-engine
+check app.yaml` prints what is wrong, one line each, and exits 1 (the
+planner's check tool). `rak-engine client app.yaml` prints the typed
+client.
 
 ## Rules every part keeps
 
@@ -80,7 +134,8 @@ app.yaml` prints the typed client.
 - A person with two roles acts through the first role, of those the step
   names, through which they can see the row (`SeeAs`).
 - Nothing is read per row that one query can read: lists, views, reports and
-  exports filter in the store (`expr.Filter` into `filter`, rendered to SQL).
+  exports filter in the store (`expr.Filter` into `filter`, rendered to SQL),
+  and a row's `_can` reads nothing a row at a time.
 - Values in a store: string, int64, float64, bool, time.Time, nil. Money is
   float64 rupees with paise, rounded to two places on write.
 - A refusal's sentence is the app.yaml's where it gives one.
