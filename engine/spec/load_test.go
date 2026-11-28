@@ -191,7 +191,7 @@ func TestLoadSidhpuraCustomers(t *testing.T) {
 	ad := mustColl(t, a, "addresses")
 	eq(t, "addresses owner", ad.Owner, &Owner{Field: "customer", Is: "me.profile"})
 	eq(t, "addresses custom_label", *mustField(t, ad, "custom_label"), Field{Name: "custom_label", Type: TypeText, Max: f64(30), KeepWhen: "label == 'Other'"})
-	eq(t, "addresses area", *mustField(t, ad, "area"), Field{Name: "area", Type: TypeRef, To: "delivery_areas", By: "name", Message: "Choose an area from the list."})
+	eq(t, "addresses area", *mustField(t, ad, "area"), Field{Name: "area", Type: TypeRef, To: "delivery_areas", By: "name", Required: true, Message: "Choose an area from the list."})
 	eq(t, "addresses pincode", *mustField(t, ad, "pincode"), Field{Name: "pincode", Type: TypeText, Pattern: `^\d{6}$`, Default: &Value{Literal: "207246"}, Message: "The pincode must be 6 digits."})
 	eq(t, "addresses is_default", *mustField(t, ad, "is_default"), Field{Name: "is_default", Type: TypeBool, OnePerOwner: true})
 	eq(t, "addresses limits", ad.Limits, &Limits{PerOwner: &PerOwner{Max: 10, Message: "You can save up to 10 addresses. Delete one first."}})
