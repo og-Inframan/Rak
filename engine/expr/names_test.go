@@ -97,12 +97,15 @@ func TestCheckPaths(t *testing.T) {
 			t.Errorf("Check(%s): %v", where, err)
 		}
 	}
-	for where, src := range map[string]string{
-		"collections.products.rules[0].check":            "stok_count > 0",
-		"collections.orders.checkout.require[1].message": "{shop.nme} is closed.",
-		"reports.dashboard.values.new_orders":            "order.size()",
-		"collections.shops.computed.open_now":            "me.roles.size() > 0", // a computed value has no me
+	for _, c := range []struct{ where, src string }{
+		{"collections.products.rules[0].check", "stok_count > 0"},
+		{"collections.orders.checkout.require[1].message", "{shop.nme} is closed."},
+		{"collections.orders.checkout.require[1].message", "shop.nme"}, // a piece, as Validate passes it
+		{"exports.orders.file", "fromm"},
+		{"reports.dashboard.values.new_orders", "order.size()"},
+		{"collections.shops.computed.open_now", "me.roles.size() > 0"}, // a computed value has no me
 	} {
+		where, src := c.where, c.src
 		if err := e.Check(where, src); err == nil {
 			t.Errorf("Check(%s, %q) is not an error", where, src)
 		}

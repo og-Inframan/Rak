@@ -67,7 +67,10 @@ func New(app *spec.App, db store.DB, opt Options) (*Engine, error) {
 			}
 		}
 	}
-	for _, p := range spec.Validate(app, compile) {
+	// Validate hands every expression to expr's contextual check: a name
+	// its context does not have, or a field a row does not (shop.open_nw),
+	// is refused here, not when a request runs it.
+	for _, p := range spec.Validate(app, env.Checker()) {
 		problems = append(problems, p.Path+": "+p.Message)
 	}
 	for _, c := range app.Collections {

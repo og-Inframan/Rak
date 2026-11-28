@@ -27,8 +27,10 @@ func TestSidhpuraRoles(t *testing.T) {
 	if _, ok := prof["user"]; ok {
 		t.Fatalf("a profile's user is not answered: %v", prof)
 	}
-	again := h.user("cust@test.in", "Ramesh", "9811111111")
-	_ = again
+	again, err := h.e.Me(h.ctx, cust.User)
+	if err != nil || again.Profile != cust.Profile {
+		t.Fatalf("the same person has the same profile: %v %v", again, err)
+	}
 	if n := len(h.rows("customers")); n != 2 { // owner's and cust's
 		t.Fatalf("one profile each: %d", n)
 	}
@@ -280,6 +282,16 @@ func TestSidhpuraProfileAndAddresses(t *testing.T) {
 	}
 	_, err = h.e.Create(ctx, cust, "wishlist", Record{"product": "nope"})
 	refused(t, err, 400, "That product was not found.")
+	if err := h.e.Delete(ctx, cust2, "wishlist", sprite["id"].(string)); err == nil {
+		t.Fatal("another customer's wishlist has no Sprite to delete")
+	}
+	if err := h.e.Delete(ctx, cust, "wishlist", sprite["id"].(string)); err != nil {
+		t.Fatalf("a wishlist row is named by its product, as DELETE /api/wishlist/{product} did: %v", err)
+	}
+	if n := len(h.list(cust, "wishlist", ListQuery{})); n != 0 {
+		t.Fatalf("deleted: %d", n)
+	}
+	h.create(cust, "wishlist", Record{"product": sprite["id"]})
 	if n := len(h.list(cust2, "wishlist", ListQuery{})); n != 0 {
 		t.Fatalf("another's wishlist is empty: %d", n)
 	}
@@ -323,8 +335,8 @@ func TestSidhpuraOrders(t *testing.T) {
 	if o1["cancelled_by"] != "" || o1["promise_min"] != int64(0) {
 		t.Fatalf("defaults and empty values: %v", o1)
 	}
-	if o1["shop"] != tanya["id"] {
-		t.Fatalf("an order's shop is named by its slug and held by its id: %v", o1["shop"])
+	if h.rowBy("orders", "id", o1["id"])["shop"] != tanya["id"] {
+		t.Fatalf("an order's shop is named by its slug and held by its id: %v", h.rowBy("orders", "id", o1["id"]))
 	}
 
 	// who sees what

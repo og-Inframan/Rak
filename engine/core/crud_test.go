@@ -115,6 +115,13 @@ func TestNewRefusesExpressionsThatDoNotCompile(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "collections.notes.computed.long") {
 		t.Fatalf("New names the expression that does not compile: %v", err)
 	}
+	app, err = spec.Parse([]byte(strings.Replace(teamsApp, `starred: "title.startsWith('*')"`, `starred: "titel.startsWith('*')"`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(app, mem.New(), Options{}); err == nil || !strings.Contains(err.Error(), "collections.notes.filters.starred") {
+		t.Fatalf("New refuses a name the row does not have: %v", err)
+	}
 }
 
 func TestKeyedRefsAndScope(t *testing.T) {
@@ -128,7 +135,7 @@ func TestKeyedRefsAndScope(t *testing.T) {
 	}
 	t1 := h.create(ann, "tasks", Record{"team": "red", "title": "one"})
 	t2 := h.create(boss, "tasks", Record{"team": "blue", "title": "two"})
-	if t1["team"] != "red" || t1["code"] != "T-7" || t2["code"] != "T-8" {
+	if h.rowBy("tasks", "id", t1["id"])["team"] != "red" || t1["team"].(Record)["code"] != "red" || t1["code"] != "T-7" || t2["code"] != "T-8" {
 		t.Fatalf("a ref to a keyed collection holds its key; codes run from T-7: %v %v", t1, t2)
 	}
 	if !regexp.MustCompile(`^\d{6}$`).MatchString(t1["pin"].(string)) {
@@ -170,6 +177,12 @@ func TestKeyedRefsAndScope(t *testing.T) {
 	}
 	if got := h.list(ann, "subtasks", ListQuery{Eq: map[string]any{"task": t2["id"]}}); len(got) != 0 {
 		t.Fatalf("and no other's: %v", got)
+	}
+	if got := h.list(ann, "subtasks", ListQuery{Eq: map[string]any{"task": t1["id"]}}); joined(got, "title") != "a,b" {
+		t.Fatalf("?task= of her own: %v", names(got, "title"))
+	}
+	if got := h.list(ann, "subtasks", ListQuery{Eq: map[string]any{"task": "nope"}}); len(got) != 0 {
+		t.Fatalf("?task= of none: %v", got)
 	}
 	if got := h.list(boss, "subtasks", ListQuery{}); len(got) != 3 {
 		t.Fatalf("the admin lists all: %v", got)
@@ -319,6 +332,11 @@ func TestOwnedRowsFieldsAndFlags(t *testing.T) {
 
 func TestAccessReadInMemory(t *testing.T) {
 	h := teams(t)
+	for coll, src := range map[string]string{"memos": "title.startsWith('pub')", "notes": "title.startsWith('*')"} {
+		if _, err := h.e.Expr.Filter(h.e.App.Collection(coll), src, h.e.constScope(anyone(), nil)); !errors.Is(err, expr.ErrNotSQL) {
+			t.Fatalf("%s is read in memory only where it is not SQL: %v", src, err)
+		}
+	}
 	for _, title := range []string{"pub one", "private", "pub two"} {
 		h.create(anyone(), "memos", Record{"title": title})
 	}
