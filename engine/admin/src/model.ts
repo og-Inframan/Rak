@@ -225,8 +225,11 @@ export function navSections(schema: SchemaDoc): NavSections {
 /** Whether the admin is for this person: the schema says, or they can change something not their own. */
 export function isStaff(schema: SchemaDoc): boolean {
   if (schema.me.staff !== undefined) return schema.me.staff;
+  if (schema.reports.length || schema.exports.length || schema.uploads) return true;
   const nav = navSections(schema);
-  return nav.work.length + nav.manage.length > 0 || schema.reports.length > 0;
+  // A collection the person checks out into holds their own purchases: steps
+  // on those (cancel, "I have paid") do not make them staff.
+  return nav.manage.length > 0 || nav.work.some((c) => !c.checkout);
 }
 
 /** The expanded relation `name` of row: in place, or under row.expand. */
