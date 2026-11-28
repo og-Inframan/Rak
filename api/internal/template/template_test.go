@@ -315,11 +315,12 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 	}
 	// Step 1 on the first builder, at medium effort; every later step,
 	// change and fix on the steps builder, its model the Prod connection's.
+	// Both are Sonnet: RAK keeps Opus for UI design, the designer's.
 	for _, a := range []struct {
 		name, model, run, month string
 		timeout, turns          int
 	}{
-		{first, "anthropic/claude-opus-5-5", "$8", "$40", 60, 200},
+		{first, "anthropic/claude-sonnet-5-5", "$8", "$40", 60, 200},
 		{steps, "anthropic/claude-sonnet-5-5", "$20", "$40", 60, 400},
 	} {
 		b := builders.Services[a.name]

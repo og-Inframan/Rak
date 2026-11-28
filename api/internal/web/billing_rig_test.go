@@ -80,7 +80,7 @@ func (b *billedStore) SetConversationPlanner(ctx context.Context, conversationID
 	if err := b.Postgres.SetConversationPlanner(ctx, conversationID, planner); !notYet(err) {
 		return err
 	}
-	if planner != store.PlannerFull && planner != store.PlannerLite {
+	if !store.KnownPlanner(planner) {
 		return errors.New("no such planner")
 	}
 	b.mem.mu.Lock()

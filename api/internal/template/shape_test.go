@@ -52,8 +52,8 @@ func expectedIn(t *testing.T, shape plans.Shape) string {
 	}
 	if shape.Agents == plans.AgentsLite {
 		lite := "          model: openrouter/deepseek/deepseek-v4.1-flash\n"
-		replace("          model: anthropic/claude-opus-5-5\n          effort: medium\n", lite, 1)
-		replace("          model: anthropic/claude-sonnet-5-5\n          effort: medium\n", lite, 1)
+		// Both full builders are Sonnet (RAK keeps Opus for UI design).
+		replace("          model: anthropic/claude-sonnet-5-5\n          effort: medium\n", lite, 2)
 		budget := "          budget:\n            run: \"$0.60\"\n"
 		replace("          budget:\n            run: \"$8\"\n            month: \"$40\"\n", budget, 1)
 		replace("          budget:\n            run: \"$20\"\n            month: \"$40\"\n", budget, 1)
@@ -99,7 +99,7 @@ func readShaped(t *testing.T, raw []byte, app string) shaped {
 
 const (
 	liteRead        = "openrouter/deepseek/deepseek-v4.1-flash <none> map[run:$0.60]"
-	fullFirstRead   = "anthropic/claude-opus-5-5 medium map[month:$40 run:$8]"
+	fullFirstRead   = "anthropic/claude-sonnet-5-5 medium map[month:$40 run:$8]"
 	fullStepsRead   = "anthropic/claude-sonnet-5-5 medium map[month:$40 run:$20]"
 	alwaysOnRead    = "map[min_replicas:1 type:off]"
 	scaleToZeroRead = "map[max_replicas:1 min_replicas:0 type:concurrency]"
@@ -557,7 +557,7 @@ services:
 	// Changed, each keeps its quoting, and the effort the light agents have
 	// none of comes back after the model.
 	out, _ := applied(t, []byte(file), fullAlwaysOn)
-	for _, want := range []string{"model: \"anthropic/claude-opus-5-5\"\n      effort: medium\n", `budget: {run: "$8", month: "$40"}`,
+	for _, want := range []string{"model: \"anthropic/claude-sonnet-5-5\"\n      effort: medium\n", `budget: {run: "$8", month: "$40"}`,
 		"    scaling:\n      type: \"off\"\n      min_replicas: 1\n  builder:"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("the rewrite does not say %q:\n%s", want, out)
@@ -747,7 +747,7 @@ services:
 		t.Error("applying the light shape again changes it")
 	}
 	full, _ := applied(t, out, fullAlwaysOn)
-	for _, w := range []string{"      model: anthropic/claude-opus-5-5\n      effort: medium\n      # How hard it thinks.\n",
+	for _, w := range []string{"      model: anthropic/claude-sonnet-5-5\n      effort: medium\n      # How hard it thinks.\n",
 		"      model: anthropic/claude-sonnet-5-5\n      effort: medium\n      budget: {run: \"$20\", month: \"$40\"}\n"} {
 		if !strings.Contains(string(full), w) {
 			t.Errorf("the full shape does not say %q:\n%s", w, full)

@@ -1,10 +1,11 @@
 # RAK
 
 Someone tells RAK the app they want, in a chat. RAK's planner writes
-what to build, the customer presses **Build it**, and an Opus 5.5 builder
-agent on Inframan writes the app — a React frontend, a Go API and a Postgres
-database — into a repository of its own. RAK merges the builder's pull
-request, Inframan releases it, and the app is live at its own HTTPS address.
+what to build, its designer draws the home screen, the customer presses
+**Build it**, and a builder agent on Inframan writes the app — a React
+frontend, a Go API and a Postgres database — into a repository of its own.
+RAK merges the builder's pull request, Inframan releases it, and the app is
+live at its own HTTPS address.
 
 A customer can also attach an existing app's GitHub repository: a public one,
 or a private one with a read-only token they make for it, which RAK uses once
@@ -20,11 +21,11 @@ a service account with its cloud identity and no stored key.
 
 | Path | What |
 |---|---|
-| `inframan.yaml` | RAK on Inframan: `web`, `api`, `mcp`, `kit`, the `planner` and `planner-lite` agents, the `builder` agent and Postgres |
+| `inframan.yaml` | RAK on Inframan: `web`, `api`, `mcp`, `kit`, the `planner`, `planner-lite` and `designer` agents, the `builder` agent and Postgres |
 | `web/` | the web app (React and Vite, served by nginx, which proxies `/api/` to the api) |
 | `api/` | the backend (Go): sign-in, projects, the chat relay to the planner, and the orchestrator that turns an accepted spec into a running app; `cmd/mcp` is the MCP server the planner calls; `internal/reference` reads a repository a customer attaches to adapt |
 | `api/internal/template/files/` | what every customer repository starts with: an `inframan.yaml` of two applications (the app, and the builder agent alone, released without waiting for the app), the starter app the builder extends (a Vite and React frontend, a Go and Postgres backend, RAK Kit's client) and the design skills it follows (`.rak/skills/`: Impeccable and frontend-design) |
-| `planner/AGENT.md` | the planner's instructions |
+| `planner/AGENT.md` | the planner's instructions, and the designer's: the planner on Opus, which answers the design turns (`docs/plans/opus-for-designs.md`) |
 | `evals/` | 16 briefs and a runner that builds each one for real (about $3 a brief: approve before running) |
 | `builder/` | RAK's own builder: an agent of `inframan.yaml`, run by hand from Inframan's console, that changes this repository and opens a pull request (`AGENT.md`, and `tc.sh`, its Node and Go) |
 

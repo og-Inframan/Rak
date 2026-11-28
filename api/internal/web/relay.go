@@ -227,16 +227,21 @@ type answer struct {
 
 // relay sends the message to the project's conversation, and the answer on,
 // charged to the project's owner as its done arrives. The conversation is
-// with the planner of the owner's plan (plannerOf): one with the other
-// planner (the plan changed since it began) is ended, and a fresh one with
-// this plan's told in short what was said.
+// with the planner of the owner's plan (plannerOf), or with the designer for
+// a design turn (designPlanner): one with another planner (the plan changed
+// since it began, or the turn before was a design's) is ended, and a fresh
+// one with this turn's told in short what was said.
 func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg store.Message, plan plans.Plan) {
 	props := s.proposalsNow(ctx, pr.ID)
 	pl, which := s.plannerOf(plan)
-	designTurn := false
+	// liteDesign is a light plan's design turn sent to a planner of the full
+	// agents, which RAK pays for above LiteDesignChargeMicros.
+	liteDesign := false
 	if pl2, which2, ok := s.designPlanner(msg, which); ok {
-		pl, which, designTurn = pl2, which2, true
-		s.log.Info("a light plan's design turn goes to the full planner", "project", pr.ID)
+		liteDesign = which == store.PlannerLite
+		s.log.Info("a design turn goes to the planner of designs", "project", pr.ID, "plan", plan.ID,
+			"was", which, "now", which2)
+		pl, which = pl2, which2
 	}
 	conv, fresh, err := s.conversation(ctx, pr.ID, pl, which)
 	if err != nil {
@@ -324,9 +329,10 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 		// The turn is the owner's to pay for whether or not its words are
 		// kept.
 		charged := a.cost
-		if designTurn && charged > LiteDesignChargeMicros {
-			// RAK pays for the full planner's design above what the light
-			// planner's would have cost the customer.
+		if liteDesign && charged > LiteDesignChargeMicros {
+			// RAK pays for a light plan's design above what the light
+			// planner's would have cost the customer. A Pro customer pays
+			// what the designer's turn cost.
 			s.log.Info("RAK pays for a light plan's design", "project", pr.ID, "cost_micros", a.cost,
 				"charged_micros", LiteDesignChargeMicros)
 			charged = LiteDesignChargeMicros
@@ -467,21 +473,32 @@ func (s *Server) plannerOf(plan plans.Plan) (planner.Client, string) {
 }
 
 // LiteDesignChargeMicros is the most a light plan's customer is charged for
-// a design turn the full planner answers ($0.03, about what the light
-// planner's design turn cost): RAK pays the rest.
+// a design turn the designer or the full planner answers ($0.03, about what
+// the light planner's design turn cost): RAK pays the rest.
 const LiteDesignChargeMicros int64 = 30_000
 
-// designPlanner is the full planner for a light plan's design turn, the
-// customer's choice of a palette, where RAK sends it there
-// (Config.FullDesignsForLite): its designs are Opus's, in a conversation of
-// the full planner's started fresh and told in short what was said, and the
-// next message goes back to the light planner the same way. ok is false for
-// every other turn.
+// designPlanner is the planner of a design turn, the customer's choice of a
+// palette, and which it is, where it is not the plan's own planner (which):
+// the designer (Config.Designer, Opus, which RAK keeps for UI design) on a
+// plan with the full agents; and on a light plan, where RAK sends its design
+// turn on (Config.FullDesignsForLite), the designer, or the full planner
+// where RAK has no designer. Its conversation is started fresh and told in
+// short what was said, and the next message goes back to the plan's planner
+// the same way. ok is false for every other turn, and for a design turn the
+// plan's planner keeps.
 func (s *Server) designPlanner(msg store.Message, which string) (planner.Client, string, bool) {
-	if !s.cfg.FullDesignsForLite || which != store.PlannerLite || msg.Kind != store.KindChoice {
+	if msg.Kind != store.KindChoice {
 		return nil, "", false
 	}
-	return s.planner, store.PlannerFull, true
+	switch {
+	case which == store.PlannerLite && !s.cfg.FullDesignsForLite:
+		return nil, "", false
+	case s.cfg.Designer != nil:
+		return s.cfg.Designer, store.PlannerDesign, true
+	case which == store.PlannerLite:
+		return s.planner, store.PlannerFull, true
+	}
+	return nil, "", false
 }
 
 // plannerOfConversation is which planner a conversation is with; one from

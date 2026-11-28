@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -702,8 +703,19 @@ func TestAConversationsPlanner(t *testing.T) {
 	if again := must(st.AddConversation(ctx, pr.ID, "CONV1")); again.Planner != PlannerLite {
 		t.Fatalf("added again %+v", again)
 	}
+	// A design turn's conversation is the designer's, which the database
+	// takes too (migration 0015).
+	if err := st.SetConversationPlanner(ctx, "CONV1", PlannerDesign); err != nil {
+		t.Fatal(err)
+	}
+	if cur := must(st.CurrentConversation(ctx, pr.ID)); cur.Planner != PlannerDesign {
+		t.Fatalf("a designer's conversation read %+v", cur)
+	}
 	if err := st.SetConversationPlanner(ctx, "CONV1", "medium"); err == nil {
 		t.Fatal("a planner that is not one")
+	}
+	if _, err := st.pool.Exec(ctx, "UPDATE conversations SET planner = 'medium' WHERE id = 'CONV1'"); err == nil {
+		t.Fatal("the database took a planner that is not one")
 	}
 	for _, id := range []string{"", "CONV9"} {
 		if err := st.SetConversationPlanner(ctx, id, PlannerFull); !errors.Is(err, ErrNotFound) {
@@ -758,5 +770,46 @@ func TestAProjectsAppliedShape(t *testing.T) {
 	}
 	if got := must(st.AccountSummaries(ctx, t0)); len(got) != 1 || got[0].Projects != 1 {
 		t.Fatalf("summaries count the project %+v", got)
+	}
+}
+
+// Migration 0015 takes every project last written in the full shape as one
+// not written yet, so the plan sync writes its inframan.yaml again and puts
+// its first builder on Sonnet; a project of the light shape, or of none, is
+// left as it is.
+func TestAFullShapeIsWrittenAgainForSonnet(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	u := newUser(t, st, "sonnet@example.com")
+	shapes := map[string]string{
+		"Pro bakery":  plans.Of(plans.Pro).Shape().String(),
+		"Pro café":    plans.Of(plans.Pro).ShapeOn(false).String(),
+		"Free bakery": plans.Of(plans.Free).Shape().String(),
+		"New bakery":  "",
+	}
+	ids := map[string]string{}
+	for name, shape := range shapes {
+		pr := newProject(t, st, u, name)
+		pr.AppliedShape = shape
+		if err := st.UpdateProject(ctx, pr); err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = pr.ID
+	}
+	// The migration again, as a database from before it is migrated.
+	if _, err := st.pool.Exec(ctx, "DELETE FROM rak_schema_migrations WHERE version = 15"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for name, shape := range shapes {
+		want := shape
+		if strings.HasPrefix(shape, string(plans.AgentsFull)+"/") {
+			want = ""
+		}
+		if got := must(st.Project(ctx, ids[name])); got.AppliedShape != want {
+			t.Errorf("%s's shape is %q after the migration, not %q", name, got.AppliedShape, want)
+		}
 	}
 }

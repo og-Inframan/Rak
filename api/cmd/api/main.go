@@ -87,9 +87,11 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	wc := webConfig(cfg, log)
 	notifier := newNotifier(cfg, st, log.With("part", "notify"), &wc)
 	full := planner.NewClient(cfg.PlannerURL)
-	// A Free project's Pro preview is made by the full planner when its
-	// customer asks for it in "What Go Pro builds next" (internal/previews).
-	pro := previews.New(previews.Config{Projects: cfg.ProPreviewProjects, Log: log.With("part", "previews")}, st, full)
+	// A Free project's Pro preview is made when its customer asks for it in
+	// "What Go Pro builds next" (internal/previews): two designs, so by the
+	// designer where RAK has one, else by the full planner.
+	pro := previews.New(previews.Config{Projects: cfg.ProPreviewProjects, Log: log.With("part", "previews")}, st,
+		previewPlanner(wc, full))
 	if cfg.ProPreviewProjects == 0 {
 		log.Warn("RAK_PRO_PREVIEW_PROJECTS is 0: no project is made Pro previews")
 	}
@@ -152,6 +154,13 @@ func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 	} else {
 		log.Warn("PLANNER_LITE_URL is not set: every project is planned by the full planner")
 	}
+	if cfg.DesignerURL != "" {
+		// Likewise: set only where there is one, or every design turn would
+		// be sent to a client of nowhere.
+		wc.Designer = planner.NewClient(cfg.DesignerURL)
+	} else {
+		log.Warn("DESIGNER_URL is not set: the full planner makes every design")
+	}
 	if cfg.PaymentsReady() {
 		// Set only where Razorpay is configured: an interface holding a nil
 		// client is not nil, and the site would offer payments it cannot take.
@@ -166,7 +175,8 @@ func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 // attaches an existing app to adapt (docs/plans/adapt-existing-app.md):
 // public repositories, asked of GitHub's API with RAK's GitHub App's
 // installation token where the App is configured (its rate limit), else
-// anonymously; and, through the App, a project's own repository.
+// anonymously; private ones with the customer's own token alone; and,
+// through the App, a project's own repository.
 func references(wc *web.Config, cfg config.Config, log *slog.Logger) {
 	reader := &reference.Reader{}
 	wc.References, wc.OwnGitHubOrg = reader, cfg.GitHub.Org
@@ -188,6 +198,16 @@ func references(wc *web.Config, cfg config.Config, log *slog.Logger) {
 	if app, ok := gh.(*githubapp.App); ok {
 		reader.Token = app.Token
 	}
+}
+
+// previewPlanner is the planner that makes the Pro previews, which are
+// designs: the designer where RAK has one (web.Config.Designer), else the
+// full planner.
+func previewPlanner(wc web.Config, full planner.Client) planner.Client {
+	if wc.Designer != nil {
+		return wc.Designer
+	}
+	return full
 }
 
 // newNotifier is the notifier of a customer's moments

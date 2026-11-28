@@ -8,7 +8,9 @@ and the code read again, the packages installed again. Four steps, about $12.
 
 What the user decided ("option B"):
 
-1. **Step 1** is its own run on the first builder, Opus at effort medium.
+1. **Step 1** is its own run on the first builder, Opus at effort medium
+   (Sonnet since 2026-11-27: Opus is for UI design alone,
+   `opus-for-designs.md`).
 2. **Every later step** is built by **one run** of a second agent, Sonnet at
    effort medium. It builds a step, publishes it as its own pull request,
    asks RAK what to do next, and goes on until RAK says done. RAK merges and
@@ -42,7 +44,7 @@ so each project's agents carry its slug:
 
 | agent | does | model | effort | budget a run | timeout | turns |
 |---|---|---|---|---|---|---|
-| `builder-<slug>` | step 1, a fix of it | `anthropic/claude-opus-5-5` | medium | $8 | 60 min | 200 |
+| `builder-<slug>` | step 1, a fix of it | `anthropic/claude-sonnet-5-5` (Opus until 2026-11-27) | medium | $8 | 60 min | 200 |
 | `steps-<slug>` | every later step, change and fix | `anthropic/claude-sonnet-5-5` | medium | $20 | 60 min | 400 |
 
 Each has a month's budget of $40, today's egress list, and one MCP server:

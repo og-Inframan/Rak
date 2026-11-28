@@ -84,8 +84,9 @@ type Conversation struct {
 	ProjectID string     `json:"project_id"`
 	CreatedAt time.Time  `json:"created_at"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
-	// Planner is which planner the conversation is with: PlannerFull, or
-	// PlannerLite for a project on a plan with the light agents.
+	// Planner is which planner the conversation is with: PlannerFull,
+	// PlannerLite for a project on a plan with the light agents, or
+	// PlannerDesign for a design turn the designer answers.
 	Planner string `json:"planner"`
 }
 

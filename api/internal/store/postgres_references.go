@@ -10,7 +10,7 @@ import (
 )
 
 // The references (references.go) on Postgres: a row a repository attached,
-// in reference_repos (migration 0015), the project's newest its current one.
+// in reference_repos (migration 0016), the project's newest its current one.
 
 const referenceCols = `id, project_id::text, repo, url, branch, commit_sha, license, description, private, files, digest,
 	digest_cut, stage, app_routes, app_notes, app_read_at, created_at`

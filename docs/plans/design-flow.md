@@ -319,8 +319,9 @@ with **Open your app**. A conversation started again is seeded with them as
 
 On Free the design step shows one design. Once a Free project's first
 version is live, RAK offers its customer a look at what Pro would make of
-it: two designs of the app's home screen by the Pro planner, in the palette
-and spec it was built with, shown **locked** in "What Go Pro builds next".
+it: two designs of the app's home screen by the Pro planner (the designer,
+on Opus, since 2026-11-27: `opus-for-designs.md`), in the palette and spec
+it was built with, shown **locked** in "What Go Pro builds next".
 They are made only when the customer asks. The design step itself is as it
 was.
 
@@ -347,7 +348,8 @@ was.
   none and offers none: the kill switch. A preview already made is still
   shown.
 - **A conversation of RAK's own.** The runner starts a conversation with the
-  Pro planner (`PLANNER_URL`), records it as the preview's
+  designer (`DESIGNER_URL`; the Pro planner, `PLANNER_URL`, where it is
+  unset), records it as the preview's
   (`SetProPreviewConversation`) before sending it anything, and sends "RAK
   preview request…" with the palette in full. The MCP server, finding the
   conversation is no customer's (`ProjectOfConversation`), finds it the

@@ -252,7 +252,7 @@ anyone's to own; its code, text, names, logo, pictures and brand are. So:
 - **Pro** (the full planner): as many rounds as it needs, and the steps it
   plans are built.
 
-## Store (migration `0015_references.sql`)
+## Store (migration `0016_references.sql`)
 
 - `messages.kind` gains `reference`: the customer's message attaching a
   repository (role `user`). Its `Text` is what the planner is sent, which RAK
