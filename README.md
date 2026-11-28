@@ -13,6 +13,9 @@ and keeps nowhere. RAK reads it into a digest, and the planner adapts its featur
 the plan, once the app is live as a change listing the journeys it is missing
 (`docs/plans/adapt-existing-app.md`).
 
+A customer can also do all of it on WhatsApp: chat with the planner there, tap
+**Build it**, and hear there as each step goes live (`docs/plans/whatsapp.md`).
+
 RAK is an application on Inframan, and calls Inframan through the open-source
 [inframan-go](https://github.com/inframan-tech/inframan-go) SDK, signed in as
 a service account with its cloud identity and no stored key.
@@ -23,7 +26,7 @@ a service account with its cloud identity and no stored key.
 |---|---|
 | `inframan.yaml` | RAK on Inframan: `web`, `api`, `mcp`, `kit`, the `planner`, `planner-lite` and `designer` agents, the `builder` agent and Postgres |
 | `web/` | the web app (React and Vite, served by nginx, which proxies `/api/` to the api) |
-| `api/` | the backend (Go): sign-in, projects, the chat relay to the planner, and the orchestrator that turns an accepted spec into a running app; `cmd/mcp` is the MCP server the planner calls; `internal/reference` reads a repository a customer attaches to adapt |
+| `api/` | the backend (Go): sign-in, projects, the chat relay to the planner, and the orchestrator that turns an accepted spec into a running app; `cmd/mcp` is the MCP server the planner calls; `internal/reference` reads a repository a customer attaches to adapt; `internal/whatsapp` is RAK on WhatsApp, through Fast2SMS |
 | `api/internal/template/files/` | what every customer repository starts with: an `inframan.yaml` of two applications (the app, and the builder agent alone, released without waiting for the app), the starter app the builder extends (a Vite and React frontend, a Go and Postgres backend, RAK Kit's client) and the design skills it follows (`.rak/skills/`: Impeccable and frontend-design) |
 | `planner/AGENT.md` | the planner's instructions, and the designer's: the planner on Opus, which answers the design turns (`docs/plans/opus-for-designs.md`) |
 | `evals/` | 16 briefs and a runner that builds each one for real (about $3 a brief: approve before running) |

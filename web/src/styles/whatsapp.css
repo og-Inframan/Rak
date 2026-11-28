@@ -1,0 +1,47 @@
+/* RAK on WhatsApp (docs/plans/whatsapp.md): the account page's card, and the
+   page a sign-in link from the chat opens. */
+
+.whatsapp-card {
+  display: grid;
+  gap: 12px;
+}
+
+.whatsapp-card p {
+  margin: 0;
+}
+
+.whatsapp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.whatsapp-link {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.whatsapp-number,
+.whatsapp-code {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.whatsapp-code {
+  font-weight: 600;
+  user-select: all;
+}
+
+.whatsapp-signin-card {
+  display: grid;
+  gap: 14px;
+  max-width: 440px;
+  margin: 48px auto;
+}
+
+.whatsapp-signin-card h1 {
+  margin: 0;
+}

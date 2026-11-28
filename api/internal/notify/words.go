@@ -2,7 +2,9 @@
 // looking (docs/plans/live-build/R4.md): a step live, the app live, a build
 // that failed for good or waits for credits, and the planner waiting on them
 // (a question, palettes or designs to choose from). It tells them by a push
-// to their phone or browser (Web Push) and by email, best effort: it reads
+// to their phone or browser (Web Push), by email, and on WhatsApp where they
+// linked a number (internal/whatsapp, docs/plans/whatsapp.md), best effort:
+// it reads
 // the moments from the conversation the orchestrator and the planner write,
 // so a build is never slowed or failed by it.
 package notify
