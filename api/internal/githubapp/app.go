@@ -619,3 +619,65 @@ func (a *App) MergePullRequest(ctx context.Context, repo string, number int, tit
 	}
 	return out.SHA, nil
 }
+
+// RevertHead puts branch back as it was before sha, the commit at its head:
+// a new commit of sha's first parent's tree on top of sha, so the branch's
+// history keeps both and nothing is forced. It refuses, with 409, where the
+// branch's head is no longer sha: another commit came since, and putting the
+// tree back would undo it too.
+func (a *App) RevertHead(ctx context.Context, repo, branch, sha, message string) (string, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return "", err
+	}
+	refPath := rp + "/git/ref/heads/" + escapeRef(branch)
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := a.call(ctx, http.MethodGet, refPath, nil, &ref); err != nil {
+		return "", err
+	}
+	if ref.Object.SHA != sha {
+		return "", &Error{Method: http.MethodGet, Path: refPath, Status: http.StatusConflict,
+			Message: fmt.Sprintf("%s has moved on from %s, so it is not put back", branch, sha)}
+	}
+	type commit struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+		Parents []struct {
+			SHA string `json:"sha"`
+		} `json:"parents"`
+	}
+	var head commit
+	if err := a.call(ctx, http.MethodGet, rp+"/git/commits/"+sha, nil, &head); err != nil {
+		return "", err
+	}
+	if len(head.Parents) == 0 || head.Parents[0].SHA == "" {
+		return "", &Error{Method: http.MethodGet, Path: rp + "/git/commits/" + sha, Status: http.StatusUnprocessableEntity,
+			Message: "the commit has no parent to put back"}
+	}
+	var parent commit
+	if err := a.call(ctx, http.MethodGet, rp+"/git/commits/"+head.Parents[0].SHA, nil, &parent); err != nil {
+		return "", err
+	}
+	if parent.Tree.SHA == head.Tree.SHA {
+		return sha, nil // the commit changed nothing: nothing to put back
+	}
+	var made struct {
+		SHA string `json:"sha"`
+	}
+	if err := a.call(ctx, http.MethodPost, rp+"/git/commits", map[string]any{
+		"message": message, "tree": parent.Tree.SHA, "parents": []string{sha},
+	}, &made); err != nil {
+		return "", err
+	}
+	if err := a.call(ctx, http.MethodPatch, rp+"/git/refs/heads/"+escapeRef(branch), map[string]any{
+		"sha": made.SHA, "force": false,
+	}, nil); err != nil {
+		return "", err
+	}
+	return made.SHA, nil
+}

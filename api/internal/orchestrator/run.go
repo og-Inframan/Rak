@@ -51,6 +51,8 @@ func (w *work) what() string {
 		return "the fix"
 	case store.BuildStep, store.BuildSteps:
 		return fmt.Sprintf("step %d", stepOf(w.b))
+	case store.BuildMoveToEngine:
+		return "the move"
 	}
 	return "the app"
 }
@@ -89,6 +91,11 @@ func (w *work) runStage(ctx context.Context) error {
 		none, err := w.reportedNone(ctx)
 		if err != nil {
 			return err
+		}
+		if none != "" && w.moving() {
+			// The builder stopped the move: the engine cannot say
+			// something the Go code does.
+			return w.moveStopped(ctx, none, run)
 		}
 		if none != "" {
 			// The builder said the task needed no change (rak_next_task's
@@ -213,6 +220,8 @@ func (w *work) startRun(ctx context.Context) error {
 		return w.event(ctx, "The builder is making the change%s.", again)
 	case store.BuildFix:
 		return w.event(ctx, "The builder is fixing the release%s.", again)
+	case store.BuildMoveToEngine:
+		return w.event(ctx, "The builder is moving the app's backend onto rak-engine%s.", again)
 	case store.BuildSteps:
 		sp, err := w.spec(ctx)
 		if err != nil {
@@ -266,6 +275,12 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 		input = text
 		// rak_next_task answers it too, from the build.
 		w.b.TaskError = text
+	case store.BuildMoveToEngine:
+		text, err := w.moveInput(ctx)
+		if err != nil {
+			return "", err
+		}
+		input = text
 	default:
 		sp, err := w.spec(ctx)
 		if err != nil {
