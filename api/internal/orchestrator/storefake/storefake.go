@@ -189,7 +189,7 @@ func (s *Store) CreateProject(_ context.Context, userID, name string) (store.Pro
 		slug = base + "-" + itoa(n)
 	}
 	p := &store.Project{ID: newID(), UserID: userID, Name: name, Slug: slug, Status: store.ProjectChatting,
-		CreatedAt: s.now(), UpdatedAt: s.now()}
+		Apps: []store.App{}, CreatedAt: s.now(), UpdatedAt: s.now()}
 	s.projects[p.ID] = p
 	return *p, nil
 }
@@ -492,7 +492,7 @@ func (s *Store) ProposeSpec(_ context.Context, projectID string, kind store.Spec
 			sp.Status = store.SpecSuperseded
 		}
 	}
-	sp := &store.Spec{ID: newID(), ProjectID: projectID, Version: version, Kind: kind, Title: title, Summary: summary,
+	sp := &store.Spec{ID: newID(), Apps: []store.App{}, ProjectID: projectID, Version: version, Kind: kind, Title: title, Summary: summary,
 		Markdown: markdown, Steps: append([]store.Step(nil), steps...), Status: store.SpecProposed, CreatedAt: s.now()}
 	s.specs[sp.ID] = sp
 	if p.Status == store.ProjectChatting || p.Status == store.ProjectFailed {
@@ -607,6 +607,7 @@ func (s *Store) QueueDesignBuild(_ context.Context, specID string, d store.Chose
 	if p, ok := s.projects[sp.ProjectID]; ok {
 		p.Status, p.Error = store.ProjectBuilding, ""
 	}
+	s.mergeApps(sp.ProjectID, sp.Apps)
 	out := withoutDesignHTML(*sp)
 	if bg != nil {
 		// Given its spec, a background build waiting at go is claimable at
@@ -642,7 +643,55 @@ func (s *Store) AcceptSpec(_ context.Context, id string) (store.Spec, error) {
 		return store.Spec{}, store.ErrConflict
 	}
 	sp.Status = store.SpecAccepted
+	s.mergeApps(sp.ProjectID, sp.Apps)
 	return *sp, nil
+}
+
+// mergeApps adds apps accepted to the project's, as the Postgres store
+// does; under the lock.
+func (s *Store) mergeApps(projectID string, more []store.App) {
+	if p, ok := s.projects[projectID]; ok && len(more) > 0 {
+		p.Apps = store.MergeApps(p.Apps, more)
+	}
+}
+
+// SetSpecApps sets the apps of the project's newest spec, proposed.
+func (s *Store) SetSpecApps(_ context.Context, specID string, apps []store.App) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("SetSpecApps"); err != nil {
+		return store.Spec{}, err
+	}
+	sp, ok := s.specs[specID]
+	if !ok {
+		return store.Spec{}, store.ErrNotFound
+	}
+	if sp.Status != store.SpecProposed || s.latestSpec(sp.ProjectID) != sp {
+		return store.Spec{}, store.ErrConflict
+	}
+	sp.Apps = append([]store.App{}, apps...)
+	return withoutDesignHTML(*sp), nil
+}
+
+// SetProjectAppURLs sets the addresses of the project's apps named in urls.
+func (s *Store) SetProjectAppURLs(_ context.Context, projectID string, urls map[string]string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("SetProjectAppURLs"); err != nil {
+		return store.Project{}, err
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.Project{}, store.ErrNotFound
+	}
+	apps := append([]store.App{}, p.Apps...)
+	for i := range apps {
+		if u, ok := urls[apps[i].Name]; ok {
+			apps[i].URL = u
+		}
+	}
+	p.Apps, p.UpdatedAt = apps, s.now()
+	return *p, nil
 }
 
 // PrewarmBuild queues the project's background build, where it has no

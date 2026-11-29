@@ -92,7 +92,12 @@ type Project struct {
 	AppliedShape string `json:"applied_shape,omitempty"`
 	// Backend is what the app has for a server: none yet, Go or the engine.
 	// UpdateProject never writes it; SetProjectBackend does.
-	Backend   Backend   `json:"backend,omitempty"`
+	Backend Backend `json:"backend,omitempty"`
+	// Apps are the project's apps besides its main one, as accepted
+	// (docs/plans/several-apps.md); none for a project of one app.
+	// UpdateProject never writes them: accepting a spec or a change does,
+	// and SetProjectAppURLs their addresses.
+	Apps      []App     `json:"apps"`
 	LiveURL   string    `json:"live_url,omitempty"`
 	Error     string    `json:"error,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
@@ -304,6 +309,10 @@ type Spec struct {
 	// Steps are the app in the order it is built, step 1 the first live
 	// version. A spec from before steps has none, and is built as one step.
 	Steps []Step `json:"steps"`
+	// Apps are the apps the spec gives the project besides its main one
+	// (docs/plans/several-apps.md), none for a project of one app; added to
+	// the project's (MergeApps) when the spec is accepted.
+	Apps []App `json:"apps"`
 	// Palette is the one the customer chose, nil before.
 	Palette *Palette `json:"palette,omitempty"`
 	// Design is the one the customer built with, set at Build with this
@@ -386,7 +395,11 @@ type ChangeRequest struct {
 	// Steps are the plan's, in the order they are built: one at least. A
 	// change kept before plans is read as one step, its title "" and its
 	// description the change's.
-	Steps  []ChangeStep `json:"steps"`
+	Steps []ChangeStep `json:"steps"`
+	// Apps are the apps the change adds to the project, or whose title or
+	// sentence it changes (docs/plans/several-apps.md); merged into the
+	// project's (MergeApps) when the change is accepted.
+	Apps   []App        `json:"apps"`
 	Status ChangeStatus `json:"status"`
 	// Amends is the plan whose steps not started yet this change replaces
 	// once accepted; "" for a plan of its own.
@@ -640,6 +653,9 @@ type Store interface {
 	// SetProjectBackend writes the project's Backend alone, which no other
 	// write takes away; one that is not a Backend is refused.
 	SetProjectBackend(ctx context.Context, projectID string, b Backend) error
+	// SetProjectAppURLs sets the addresses of the project's apps (name →
+	// https URL) a release gave them; the project as it is after.
+	SetProjectAppURLs(ctx context.Context, projectID string, urls map[string]string) (Project, error)
 	// ProjectBySlug is the project of a slug: how the MCP server knows a
 	// builder's project from the agent's name. ErrNotFound for none.
 	ProjectBySlug(ctx context.Context, slug string) (Project, error)
@@ -689,6 +705,11 @@ type Store interface {
 	Spec(ctx context.Context, id string) (Spec, error)
 	LatestSpec(ctx context.Context, projectID string) (Spec, error)
 	AcceptSpec(ctx context.Context, id string) (Spec, error)
+	// SetSpecApps sets the apps of the project's newest spec, proposed
+	// (ErrConflict otherwise): the apps it gives the project besides its
+	// main one (docs/plans/several-apps.md), held to AppsProblem by the
+	// caller. Accepting the spec merges them into the project's.
+	SetSpecApps(ctx context.Context, specID string, apps []App) (Spec, error)
 	// ChooseSpecPalette sets the palette of the project's newest proposed
 	// spec; ErrConflict where specID is not that spec.
 	ChooseSpecPalette(ctx context.Context, specID string, p Palette) (Spec, error)

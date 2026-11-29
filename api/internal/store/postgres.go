@@ -324,16 +324,43 @@ func (p *Postgres) DeleteSession(ctx context.Context, secret string) error {
 // ---- Projects ----
 
 const projectCols = `id::text, user_id::text, name, slug, status, repo_full_name, app_id,
-	builder_app_id, builder_service_id, steps_service_id, applied_shape, live_url, error, created_at, updated_at, backend`
+	builder_app_id, builder_service_id, steps_service_id, applied_shape, live_url, error, created_at, updated_at, backend, apps`
 
 func scanProject(row pgx.Row) (Project, error) {
 	var pr Project
 	var status, backend string
+	var apps []byte
 	err := row.Scan(&pr.ID, &pr.UserID, &pr.Name, &pr.Slug, &status, &pr.RepoFullName, &pr.AppID,
 		&pr.BuilderAppID, &pr.BuilderServiceID, &pr.StepsServiceID, &pr.AppliedShape, &pr.LiveURL, &pr.Error,
-		&pr.CreatedAt, &pr.UpdatedAt, &backend)
+		&pr.CreatedAt, &pr.UpdatedAt, &backend, &apps)
+	if err != nil {
+		return Project{}, mapErr(err)
+	}
 	pr.Status, pr.Backend = ProjectStatus(status), Backend(backend)
-	return pr, mapErr(err)
+	if pr.Apps, err = readApps(apps, "a project"); err != nil {
+		return Project{}, err
+	}
+	return pr, nil
+}
+
+// readApps reads a jsonb list of apps; none for NULL or [].
+func readApps(raw []byte, of string) ([]App, error) {
+	apps := []App{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &apps); err != nil {
+			return nil, fmt.Errorf("store: %s's apps could not be read: %w", of, err)
+		}
+	}
+	return apps, nil
+}
+
+// appsJSON is apps as jsonb, [] for none.
+func appsJSON(apps []App) (string, error) {
+	if apps == nil {
+		apps = []App{}
+	}
+	raw, err := json.Marshal(apps)
+	return string(raw), err
 }
 
 func (p *Postgres) CreateProject(ctx context.Context, userID, name string) (Project, error) {
@@ -594,7 +621,7 @@ func (p *Postgres) ProjectOfConversation(ctx context.Context, conversationID str
 	}
 	return scanProject(p.pool.QueryRow(ctx, `SELECT p.id::text, p.user_id::text, p.name, p.slug, p.status,
 		p.repo_full_name, p.app_id, p.builder_app_id, p.builder_service_id, p.steps_service_id, p.applied_shape,
-		p.live_url, p.error, p.created_at, p.updated_at, p.backend
+		p.live_url, p.error, p.created_at, p.updated_at, p.backend, p.apps
 		FROM conversations c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`, conversationID))
 }
 
@@ -754,7 +781,7 @@ func (p *Postgres) CustomerMessagesSince(ctx context.Context, userID string, sin
 // left out; specColsWithHTML keeps it.
 const (
 	specColsHead = "id::text, project_id::text, version, kind, title, summary, markdown, steps, palette, "
-	specColsTail = ", status, created_at, built_steps_cap"
+	specColsTail = ", status, created_at, built_steps_cap, apps"
 	specCols     = specColsHead + `CASE WHEN design IS NULL THEN NULL
 		ELSE (design - 'html') || jsonb_build_object('has_html', COALESCE(design->>'html', '') <> '') END` + specColsTail
 	specColsWithHTML = specColsHead + `CASE WHEN design IS NULL THEN NULL
@@ -764,11 +791,14 @@ const (
 func scanSpec(row pgx.Row) (Spec, error) {
 	var s Spec
 	var status, kind string
-	var steps, palette, design []byte
+	var steps, palette, design, apps []byte
 	err := row.Scan(&s.ID, &s.ProjectID, &s.Version, &kind, &s.Title, &s.Summary, &s.Markdown, &steps, &palette, &design,
-		&status, &s.CreatedAt, &s.BuiltStepsCap)
+		&status, &s.CreatedAt, &s.BuiltStepsCap, &apps)
 	if err != nil {
 		return Spec{}, mapErr(err)
+	}
+	if s.Apps, err = readApps(apps, "a spec"); err != nil {
+		return Spec{}, err
 	}
 	s.Kind = SpecKind(kind).OrDefault()
 	s.Status = SpecStatus(status)
@@ -890,7 +920,105 @@ func acceptSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error) {
 		return Spec{}, err
 	}
 	s.Status = SpecAccepted
+	if err := mergeProjectApps(ctx, tx, s.ProjectID, s.Apps); err != nil {
+		return Spec{}, err
+	}
 	return s, nil
+}
+
+// mergeProjectApps adds apps accepted to the project's (MergeApps), in tx
+// with the project's row taken.
+func mergeProjectApps(ctx context.Context, tx pgx.Tx, projectID string, more []App) error {
+	if len(more) == 0 {
+		return nil
+	}
+	var raw []byte
+	if err := tx.QueryRow(ctx, "SELECT apps FROM projects WHERE id = $1", projectID).Scan(&raw); err != nil {
+		return mapErr(err)
+	}
+	have, err := readApps(raw, "a project")
+	if err != nil {
+		return err
+	}
+	merged, err := appsJSON(MergeApps(have, more))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE projects SET apps = $2::jsonb, updated_at = clock_timestamp() WHERE id = $1", projectID, merged)
+	return err
+}
+
+// SetSpecApps sets the apps of a spec proposed and its project's newest:
+// ErrConflict for one accepted or superseded.
+func (p *Postgres) SetSpecApps(ctx context.Context, specID string, apps []App) (Spec, error) {
+	if !isID(specID) {
+		return Spec{}, ErrNotFound
+	}
+	raw, err := appsJSON(apps)
+	if err != nil {
+		return Spec{}, err
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Spec{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := newestProposedSpec(ctx, tx, specID); err != nil {
+		return Spec{}, err
+	}
+	s, err := scanSpec(tx.QueryRow(ctx, "UPDATE specs SET apps = $2::jsonb WHERE id = $1 RETURNING "+specCols, specID, raw))
+	if err != nil {
+		return Spec{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Spec{}, mapErr(err)
+	}
+	return s, nil
+}
+
+// SetProjectAppURLs sets the address of each of the project's apps named
+// in urls (name → https URL), leaving the others as they are; a name the
+// project has no app of is passed over.
+func (p *Postgres) SetProjectAppURLs(ctx context.Context, projectID string, urls map[string]string) (Project, error) {
+	if !isID(projectID) {
+		return Project{}, ErrNotFound
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var raw []byte
+	if err := tx.QueryRow(ctx, "SELECT apps FROM projects WHERE id = $1 FOR UPDATE", projectID).Scan(&raw); err != nil {
+		return Project{}, mapErr(err)
+	}
+	apps, err := readApps(raw, "a project")
+	if err != nil {
+		return Project{}, err
+	}
+	changed := false
+	for i := range apps {
+		if u, ok := urls[apps[i].Name]; ok && u != apps[i].URL {
+			apps[i].URL, changed = u, true
+		}
+	}
+	if changed {
+		out, err := appsJSON(apps)
+		if err != nil {
+			return Project{}, err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE projects SET apps = $2::jsonb, updated_at = clock_timestamp() WHERE id = $1", projectID, out); err != nil {
+			return Project{}, err
+		}
+	}
+	pr, err := scanProject(tx.QueryRow(ctx, "SELECT "+projectCols+" FROM projects WHERE id = $1", projectID))
+	if err != nil {
+		return Project{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, mapErr(err)
+	}
+	return pr, nil
 }
 
 // newestProposedSpec is the spec, in tx, with its project's row taken;
@@ -923,16 +1051,19 @@ func newestProposedSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error)
 // ---- Change requests ----
 
 const changeCols = `id::text, project_id::text, title, description, steps, status, COALESCE(amends::text, ''), created_at,
-	replaced_from, replaced_at, accepted_at`
+	replaced_from, replaced_at, accepted_at, apps`
 
 func scanChange(row pgx.Row) (ChangeRequest, error) {
 	var c ChangeRequest
 	var status string
-	var steps []byte
+	var steps, apps []byte
 	err := row.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Description, &steps, &status, &c.Amends, &c.CreatedAt,
-		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt)
+		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps)
 	if err != nil {
 		return ChangeRequest{}, mapErr(err)
+	}
+	if c.Apps, err = readApps(apps, "a change"); err != nil {
+		return ChangeRequest{}, err
 	}
 	c.Status = ChangeStatus(status)
 	var kept []ChangeStep
@@ -1025,9 +1156,13 @@ func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan
 	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'superseded' WHERE project_id = $1 AND status = 'proposed'", projectID); err != nil {
 		return ChangeRequest{}, err
 	}
-	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status)
-		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed' FROM changes WHERE project_id = $2
-		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends)))
+	apps, err := appsJSON(plan.Apps)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status, apps)
+		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed', $7::jsonb FROM changes WHERE project_id = $2
+		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends), apps))
 	if err != nil {
 		return ChangeRequest{}, err
 	}
@@ -1146,6 +1281,9 @@ func acceptChange(ctx context.Context, tx pgx.Tx, id string) (c ChangeRequest, a
 			return ChangeRequest{}, false, err
 		case plan.Status == ChangeAccepted || plan.Status == ChangeFailed:
 			c, err := applyAmendment(ctx, tx, plan, x)
+			if err == nil {
+				err = mergeProjectApps(ctx, tx, projectID, x.Apps)
+			}
 			return c, true, err
 		}
 		// Its plan is built (or gone): the amendment is a plan of its own.
@@ -1154,6 +1292,9 @@ func acceptChange(ctx context.Context, tx pgx.Tx, id string) (c ChangeRequest, a
 		}
 	}
 	c, err = readChange(ctx, tx, "UPDATE changes SET status = 'accepted', accepted_at = clock_timestamp() WHERE id = $1 RETURNING "+changeCols, id)
+	if err == nil {
+		err = mergeProjectApps(ctx, tx, projectID, c.Apps)
+	}
 	return c, false, err
 }
 

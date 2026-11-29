@@ -42,6 +42,9 @@ type ChangePlan struct {
 	Steps []ChangeStep
 	// Amends is the plan whose steps not started yet this one replaces.
 	Amends string
+	// Apps are the apps the change adds to the project, held to
+	// AppsProblem with the project's own by the caller.
+	Apps []App
 }
 
 // Problem is why the plan is not one RAK keeps, in a sentence the planner
@@ -81,6 +84,9 @@ func (p ChangePlan) Problem() string {
 // are none.
 func (p ChangePlan) Clean() ChangePlan {
 	out := ChangePlan{Title: strings.TrimSpace(p.Title), Description: strings.TrimSpace(p.Description), Amends: p.Amends}
+	for _, a := range p.Apps {
+		out.Apps = append(out.Apps, App{Name: strings.TrimSpace(a.Name), Title: strings.TrimSpace(a.Title), For: strings.TrimSpace(a.For)})
+	}
 	for _, st := range p.Steps {
 		out.Steps = append(out.Steps, ChangeStep{Title: strings.TrimSpace(st.Title), Description: strings.TrimSpace(st.Description)})
 	}
