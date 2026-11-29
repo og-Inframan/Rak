@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/og-inframan/rak/api/internal/auth"
+	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/planner"
 	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/reference"
@@ -113,6 +114,11 @@ type Config struct {
 	// Android makes an Android app of a live app (docs/plans/android-app.md);
 	// its zero value makes none.
 	Android AndroidConfig
+
+	// BuilderGitHub writes a project's builder instructions and tools to its
+	// repository (RAK's GitHub App), as an admin refreshes them without a
+	// build (admin_builders.go); nil refreshes none.
+	BuilderGitHub githubapp.GitHub
 
 	Logger *slog.Logger
 	Now    func() time.Time

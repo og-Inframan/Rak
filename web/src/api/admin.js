@@ -103,6 +103,17 @@ export function moveToEngine(projectIds, reason) {
   return request('/api/admin/migrations/engine', { method: 'POST', body });
 }
 
+/**
+ * Brings the projects named to the template's builder instructions and tools
+ * without a build, with why (kept in the audit log for each): the commit a
+ * build makes before it runs. The answer is {refreshes}, each with its
+ * project and state: committed (with its commit and files), up_to_date,
+ * skipped or failed (with why).
+ */
+export function refreshBuilders(projectIds, reason) {
+  return request('/api/admin/builders/refresh', { method: 'POST', body: { project_ids: projectIds, reason } });
+}
+
 /** A page of the moves onto rak-engine, newest first: {state, project_id, page}; with their counts and how many apps are on Go. */
 export function listMoves(params = {}, { signal } = {}) {
   return request(`/api/admin/migrations/engine${queryOf(params)}`, { signal });

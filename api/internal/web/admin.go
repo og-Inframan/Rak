@@ -51,6 +51,7 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	m.Handle("GET /api/admin/builds", s.admin(s.handleAdminBuilds))
 	m.Handle("GET /api/admin/payments", s.admin(s.handleAdminPayments))
 	m.Handle("GET /api/admin/audit", s.admin(s.handleAdminAudit))
+	m.Handle("POST /api/admin/builders/refresh", s.admin(s.handleAdminRefreshBuilders))
 	m.Handle("POST /api/admin/migrations/engine", s.admin(s.handleAdminMoveToEngine))
 	m.Handle("GET /api/admin/migrations/engine", s.admin(s.handleAdminMoves))
 	m.Handle("GET /api/admin/migrations/engine/{moveId}", s.admin(s.handleAdminMove))
