@@ -308,7 +308,7 @@ export default function AdminAccount() {
         <AuditList rows={data.audit} empty="No admin has acted on this account." allTo={`/admin/audit?user=${a.user.id}`} />
       </Card>
 
-      <PlanDialog target={giving} plans={plans} onClose={() => setGiving(null)} onDone={finished} />
+      <PlanDialog target={giving} plans={data?.plans?.length ? data.plans : plans} onClose={() => setGiving(null)} onDone={finished} />
       <CreditsDialog target={crediting} onClose={() => setCrediting(null)} onDone={finished} />
     </>
   );

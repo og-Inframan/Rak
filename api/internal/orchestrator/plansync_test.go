@@ -241,10 +241,17 @@ func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
 	}
 	free := e.repoProject("Florist", plans.Free, "", "")
 	pro := e.repoProject("Garage", plans.Pro, "", "")
-	for _, p := range []store.Project{free, pro} {
+	// A Showcase app that never served: its own database holds nothing.
+	showcase := e.repoProject("Studio", plans.Showcase, "", "")
+	for _, p := range []store.Project{free, pro, showcase} {
 		if _, err := e.gh.PutFiles(ctx, p.RepoFullName, "main", map[string][]byte{"inframan.yaml": []byte(own(p.Slug))}, "RAK: the template"); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The Free app has served: its own database is kept declared.
+	free.Status, free.LiveURL = store.ProjectLive, "https://web-florist.example"
+	if err := e.st.UpdateProject(ctx, free); err != nil {
+		t.Fatal(err)
 	}
 
 	done := map[string]bool{}
@@ -256,7 +263,7 @@ func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
 	c.FreeDBInstall = "rak-free-db"
 	eng := New(c, e.st, e.pf, e.gh)
 	commits := e.gh.commits
-	if n, err := eng.MoveFreeDatabases(ctx, done); err != nil || n != 1 {
+	if n, err := eng.MoveFreeDatabases(ctx, done); err != nil || n != 2 {
 		t.Fatalf("moved %d, %v", n, err)
 	}
 	want := strings.Replace(own(free.Slug), "postgres/"+free.Slug+"-db   #", "postgres/rak-free-db   #", 1)
@@ -266,8 +273,24 @@ func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
 	if got := e.gh.file(pro.RepoFullName, "inframan.yaml"); got != own(pro.Slug) {
 		t.Fatalf("Pro's file was changed:\n%s", got)
 	}
-	if e.gh.commits != commits+1 || e.gh.messages[len(e.gh.messages)-1] != "RAK: the Free plan's shared database" {
-		t.Fatalf("%d commits, %q", e.gh.commits-commits, e.gh.messages[len(e.gh.messages)-1])
+	wantShowcase := "version: v1\napplication: " + showcase.Slug + "\nservices:\n  api:\n    type: web\n    connections:\n      DATABASE_URL: postgres/rak-free-db   # its own\n"
+	if got := e.gh.file(showcase.RepoFullName, "inframan.yaml"); got != wantShowcase {
+		t.Fatalf("Showcase's file:\n%s", got)
+	}
+	if e.gh.commits != commits+2 {
+		t.Fatalf("%d commits", e.gh.commits-commits)
+	}
+	var plain, dropped int
+	for _, m := range e.gh.messages[len(e.gh.messages)-2:] {
+		switch {
+		case m == "RAK: the shared database":
+			plain++
+		case strings.HasPrefix(m, "RAK: the shared database, and the app's own taken out") && strings.Contains(m, showcase.Slug+"-db"):
+			dropped++
+		}
+	}
+	if plain != 1 || dropped != 1 {
+		t.Fatalf("the messages: %q", e.gh.messages[len(e.gh.messages)-2:])
 	}
 	if n, err := eng.MoveFreeDatabases(ctx, map[string]bool{}); err != nil || n != 0 {
 		t.Fatalf("again: %d %v", n, err)

@@ -39,7 +39,7 @@ func (s *Server) refuseWork(ctx context.Context, w http.ResponseWriter, a accoun
 // RAK's own (Config.MaxProjects) where that is fewer. byPlan says the plan's
 // is the one that binds, so a plan of more projects would make room.
 func (s *Server) projectLimit(p plans.Plan) (max int, byPlan bool) {
-	if p.MaxProjects < s.cfg.MaxProjects {
+	if p.MaxProjects < s.cfg.MaxProjects || p.Internal {
 		return p.MaxProjects, true
 	}
 	return s.cfg.MaxProjects, false

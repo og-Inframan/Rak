@@ -123,7 +123,7 @@ const recentEntries = 20
 // maxProjectsOf is the projects the plan may have, under RAK's own bound over
 // every plan.
 func (s *Server) maxProjectsOf(p plans.Plan) int {
-	if s.cfg.MaxProjects > 0 && s.cfg.MaxProjects < p.MaxProjects {
+	if s.cfg.MaxProjects > 0 && s.cfg.MaxProjects < p.MaxProjects && !p.Internal {
 		return s.cfg.MaxProjects
 	}
 	return p.MaxProjects

@@ -29,6 +29,18 @@ The money: RAK has ₹10,000 for AI. Hosting is taken as free.
 | Test phone numbers per app | 10 | 10 | 10 |
 | In RAK's gallery, "Built with RAK" (live-build/R5.md) | yes, no opting out | no | no |
 
+**Showcase** is RAK's own, given from the admin alone (Give a plan) and never
+listed or sold (`plans.Plan.Internal`), for the apps RAK builds to show what it
+builds: Pro's agents and three designs on Free's hosting, scaling to zero, with
+a database of its own on the Postgres every Free app shares
+(`plans.Plan.SharedDatabase`, `RAK_FREE_DB_INSTALL`), so an app needs no disk of
+its own; 100 credits a month (the admin gives more), 30 projects, not bound by
+`RAK_MAX_PROJECTS`, test phone numbers only, and every live app on the wall. An
+account moved onto it has its apps moved to the shared database by the plan
+sync, and an app that never served has its own database taken out of its file
+too: its release then waits for that install's deletion to be approved on
+Inframan, where one was made.
+
 **Done for you** is ₹4,999 + GST once: a month of Pro, and RAK's team builds the
 app with the customer on a call. It's a product, not a plan.
 

@@ -9,7 +9,6 @@ import (
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/engine"
 	"github.com/og-inframan/rak/api/internal/inframan"
-	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
 )
@@ -67,7 +66,7 @@ func (w *work) backend(ctx context.Context) (b template.Backend, ok bool, err er
 		return template.Backend{}, false, err
 	}
 	shared := ""
-	if plan.ID == plans.Free {
+	if plan.SharedDatabase {
 		if shared = w.e.cfg.FreeDBInstall; shared == "" {
 			return template.Backend{}, false, nil
 		}

@@ -72,3 +72,35 @@ func TestPlansAndShapes(t *testing.T) {
 		t.Fatal("products' order")
 	}
 }
+
+// Showcase is RAK's own: Pro's agents and designs on Free's hosting and
+// shared database, given from the admin alone, never listed or sold.
+func TestShowcaseIsProsAgentsOnFreesHosting(t *testing.T) {
+	s := Of(Showcase)
+	if !Known(Showcase) || s.ID != Showcase || !s.Internal {
+		t.Fatalf("%+v", s)
+	}
+	if s.Shape() != (Shape{AgentsFull, HostingScaleToZero}) || s.Designs != Of(Pro).Designs || s.MinToBuild() != MinToBuildFull {
+		t.Fatalf("its shape %v, designs %d", s.Shape(), s.Designs)
+	}
+	if !s.SharedDatabase || !s.Gallery || s.MaxProjects <= Of(Pro).MaxProjects {
+		t.Fatalf("%+v", s)
+	}
+	for _, p := range All() {
+		if p.ID == Showcase || p.Internal {
+			t.Fatal("All lists an internal plan")
+		}
+	}
+	given := Given()
+	if len(given) != len(All())+1 || given[len(given)-1].ID != Showcase {
+		t.Fatalf("Given %v", given)
+	}
+	for _, p := range Products() {
+		if p.Plan == Showcase {
+			t.Fatal("Showcase is sold")
+		}
+	}
+	if !Of(Free).SharedDatabase || Of(GoLive).SharedDatabase || Of(Pro).SharedDatabase {
+		t.Fatal("which plans share the database")
+	}
+}
