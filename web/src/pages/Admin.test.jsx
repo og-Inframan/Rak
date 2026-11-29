@@ -50,11 +50,15 @@ describe('the accounts list', () => {
     expect(rosie.getByText('6.3 of 8')).toBeInTheDocument();
     expect(rosie.getByText('2 h ago')).toBeInTheDocument();
     expect(rosie.getByText('Google')).toBeInTheDocument();
+    // A plan's limit counts apps across the projects, and the projects apart.
+    expect(rosie.getByText('1 of 1')).toBeInTheDocument();
     const sam = within(screen.getByRole('link', { name: 'sam@example.com' }).closest('li'));
     expect(sam.getByText('Pro')).toBeInTheDocument();
     expect(sam.getByText('until 24 December')).toBeInTheDocument();
     expect(sam.getByText('-0.4 of 100')).toBeInTheDocument();
     expect(sam.getByText('Never')).toBeInTheDocument();
+    expect(sam.getByText('3 of 3')).toHaveClass('is-out');
+    expect(sam.getByText('Projects').nextElementSibling).toHaveTextContent('2');
 
     // A search, a plan, an order: each asked of the api, in the address.
     await user.type(screen.getByLabelText('Find an account'), 'SAM{Enter}');
@@ -139,6 +143,33 @@ describe("a person's page", () => {
     expect(actions.getByText('Gave 5 credits: “Sorry about the outage”')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'All of it in the audit log' })).toHaveAttribute('href', '/admin/audit?user=u1');
     expect(screen.getByText('None kept')).toBeInTheDocument();
+  });
+
+  it("says their apps against their plan's room, across their projects, and each project's apps", async () => {
+    const sam = { ...SAM, user: { ...SAM.user, id: 'u1' } };
+    const projects = [
+      { id: 'p1', name: 'Shop', slug: 'shop', status: 'live', state: 'live', live_url: '', created_at: '2026-11-21T10:00:00Z',
+        apps: [{ name: 'partner', title: 'Partner app', for: 'Sellers.' }] },
+      { id: 'p2', name: 'Salon', slug: 'salon', status: 'planning', state: 'planning', live_url: '', created_at: '2026-11-22T10:00:00Z', apps: [] },
+    ];
+    mockFetch(routes({ 'GET /api/admin/accounts/u1': json(person(sam, { projects })) }));
+    renderApp('/admin/accounts/u1');
+    expect(await screen.findByRole('heading', { level: 1, name: 'sam@example.com' })).toBeInTheDocument();
+    const apps = screen.getByText('Apps', { selector: 'dt' }).nextElementSibling;
+    expect(apps).toHaveTextContent('3 of 3 across 2 projects');
+    expect(apps).toHaveClass('is-out');
+    const list = within(screen.getByLabelText('Projects'));
+    expect(list.getByText('2 apps')).toBeInTheDocument();
+    expect(list.getByText('1 app')).toBeInTheDocument();
+  });
+
+  it('reads an answer from before apps were counted by its projects', async () => {
+    const { apps, ...before } = ROSIE;
+    void apps;
+    mockFetch(routes({ 'GET /api/admin/accounts': json(accountsPage([before])) }));
+    renderApp('/admin/accounts');
+    const rosie = within(await screen.findByText('rosie@example.com').then((e) => e.closest('li')));
+    expect(rosie.getByText('Apps').nextElementSibling).toHaveTextContent('1');
   });
 
   it('gives a plan for some days, with why, and shows the account as it is now', async () => {
