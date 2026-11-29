@@ -80,6 +80,11 @@ func TestApplyInstructionsBringsABuilderFromBefore(t *testing.T) {
 	if strings.Count(string(out), "              tools: [next_task, check_app_yaml, engine_client]\n") != 2 {
 		t.Errorf("the builders' tools are not written on their line:\n%s", out)
 	}
+	// Neither builder has a cache disk of Inframan's: cache: false, on the
+	// line after its repository.
+	if strings.Count(string(out), "          repository: true\n          cache: false\n") != 2 {
+		t.Errorf("the builders' cache is not turned off after their repository:\n%s", out)
+	}
 	// The owner's limit is kept, and the comment comes with limits added.
 	if !strings.Contains(string(out), "          limits:\n            concurrency: 1\n            compact_at: 128000\n") ||
 		strings.Count(string(out), "before Inframan\n          # compacts it") != 1 {
@@ -97,6 +102,26 @@ func TestApplyInstructionsBringsABuilderFromBefore(t *testing.T) {
 	lite := plans.Shape{Agents: plans.AgentsLite, Hosting: plans.HostingAlwaysOn}
 	if _, _, err := ApplyShape(out, slug, lite); err != nil {
 		t.Fatalf("the plan sync cannot rewrite it: %v", err)
+	}
+}
+
+// A builder whose file turned its cache on, or names it in quotes, is given
+// the template's cache: false, written over the value where it stands.
+func TestApplyInstructionsTurnsTheBuildersCacheOff(t *testing.T) {
+	file := string(rendered(t)["inframan.yaml"])
+	on := strings.Replace(file, "          cache: false\n", "          cache: true\n", 1)
+	if on == file {
+		t.Fatal("the template has no cache: false")
+	}
+	out, changed, err := ApplyInstructions([]byte(on), slug)
+	if err != nil || !changed {
+		t.Fatalf("changed %v, %v", changed, err)
+	}
+	if !bytes.Equal(out, []byte(file)) {
+		t.Errorf("the cache turned off is not the template's file:\n%s", out)
+	}
+	if _, changed, err := ApplyInstructions(out, slug); err != nil || changed {
+		t.Fatalf("written again: changed %v, %v", changed, err)
 	}
 }
 

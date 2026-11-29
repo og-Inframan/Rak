@@ -45,6 +45,10 @@ applications:
           model: anthropic/claude-sonnet-5-5
           effort: medium
           repository: true
+          # No cache disk of Inframan's: .rak/tc.sh keeps Node, Go and their
+          # packages in the run's own workspace, so a disk would hold little
+          # but the repository's copy, and take 10 GB of the cluster's storage.
+          cache: false
           tools: [read, grep, glob, edit, write, bash, todo]
           inframan: none
           egress:
@@ -227,6 +231,10 @@ applications:
           model: anthropic/claude-sonnet-5-5
           effort: medium
           repository: true
+          # No cache disk of Inframan's: .rak/tc.sh keeps Node, Go and their
+          # packages in the run's own workspace, so a disk would hold little
+          # but the repository's copy, and take 10 GB of the cluster's storage.
+          cache: false
           tools: [read, grep, glob, edit, write, bash, todo]
           inframan: none
           egress:
