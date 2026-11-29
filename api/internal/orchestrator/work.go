@@ -1169,6 +1169,16 @@ func (w *work) release(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A merge released again for the platform's fault (platform_faults.go):
+	// its replay is a release newer than the one that failed, waited for
+	// from when it was asked.
+	replays, replayedFrom, replayedAt, err := w.replays(ctx)
+	if err != nil {
+		return err
+	}
+	if replays > 0 && replayedAt.After(start) {
+		start = replayedAt
+	}
 	failed := 0
 	for {
 		rels, err := w.e.infra.Releases(ctx, w.p.AppID)
@@ -1182,11 +1192,14 @@ func (w *work) release(ctx context.Context) error {
 		default:
 			failed = 0
 			r, ok := releaseOf(rels, w.b.MergedSHA)
+			if ok && replays > 0 && r.Revision <= replayedFrom {
+				ok = false // the replay's release is not listed yet
+			}
 			if !ok && first {
 				// The release that made the application, of the merge.
 				r, ok = firstRelease(rels)
 			}
-			if !ok && !first && w.now().Sub(start) >= skipLookAfter {
+			if !ok && !first && replays == 0 && w.now().Sub(start) >= skipLookAfter {
 				// No release of the merge: Inframan may have skipped it, as
 				// the merge changed nothing the app runs. The app goes on
 				// serving what it did, which is then the merge's outcome.
@@ -1251,6 +1264,12 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 			return fail("The app's release %d on rak-engine failed: %s The version before it goes on serving.", r.Revision, sentence(why))
 		}
 		return fail("The app's release %d on rak-engine failed. The version before it goes on serving.", r.Revision)
+	}
+	if fault, ok := inframan.PlatformFault(text); ok {
+		// Nothing in the app made it fail: released again, not fixed.
+		if handled, err := w.platformFailed(ctx, r, fault); handled || err != nil {
+			return err
+		}
 	}
 	if w.b.Kind == store.BuildSteps {
 		return w.stepsReleaseFailed(ctx, r.Revision, why, text)
