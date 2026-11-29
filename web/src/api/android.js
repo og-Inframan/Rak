@@ -121,8 +121,8 @@ export function androidBuildOf(b) {
     createdAt: str(b?.created_at),
     finishedAt: str(b?.finished_at),
     expiresAt: str(b?.expires_at),
-    // Only RAK's own route is followed.
-    downloadUrl: url.startsWith('/api/projects/') ? url : '',
+    // Only RAK's own routes are followed: the owner's, and the admin console's.
+    downloadUrl: url.startsWith('/api/projects/') || url.startsWith('/api/admin/projects/') ? url : '',
   };
 }
 

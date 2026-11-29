@@ -223,6 +223,20 @@ request, and its file kept:
 - `POST /api/projects/{id}/android/build` stays, answering the file in the
   request as before, for a page from before.
 
+#### From the admin console
+
+An admin builds any live app's Android app for its owner, whatever the
+owner's plan, and sends them the file (`web/android_admin.go`):
+`GET /api/admin/projects/{projectId}/android`,
+`POST /api/admin/projects/{projectId}/android/builds` and
+`GET /api/admin/projects/{projectId}/android/builds/{build}/file`, each an
+admin's alone (404 to anyone else) and answered as the owner's are, the
+plan check passed over and every `download_url` under `/api/admin`. The
+build is the owner's: its first makes the signing key and fixes the
+package name, and the owner's card, on a plan with Android apps, lists its
+file too. Each build is kept in the audit log as `android.build` (its kind,
+the build, whether it started one) and each download as `android.download`.
+
 ### The web (`web/`)
 
 The **Android app** card on a project's page (`web/src/pages/project/`), as
@@ -233,6 +247,11 @@ while one is under way, saves the file of a build this page started once it
 is ready, and lists the files kept with **Download**, their size and until
 when. A build that failed in the last day says why. On a phone the card is
 one column.
+
+Admin → Projects → a project shows an **Android app** card for a live app
+(`web/src/pages/admin/AdminAndroid.jsx`): its package, name and version,
+**Build APK** and **Build AAB**, the build under way, and the files kept
+with **Download**.
 
 ## Later
 

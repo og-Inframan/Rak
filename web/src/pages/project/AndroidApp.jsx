@@ -296,7 +296,7 @@ function OnAnotherPlan({ titleId }) {
 /** How often the card reads the app again while a build is under way. */
 export const BUILD_POLL_MS = 3000;
 
-const KIND_WORDS = { apk: 'APK', aab: 'AAB' };
+export const KIND_WORDS = { apk: 'APK', aab: 'AAB' };
 
 /** A file's size as a person reads it: 2.1 MB, 640 KB. */
 export function sizeWords(bytes) {

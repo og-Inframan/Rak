@@ -8,6 +8,7 @@ import { Badge, Button, Card, ErrorNote, Skeleton } from '../../components/ui.js
 import { displayURL, safeHref, timeAgo } from '../../lib/format.js';
 import { creditsWords, dayWords, planName, rupees } from '../../lib/plans.js';
 import { stageLabel } from '../../lib/words.js';
+import AdminAndroid from './AdminAndroid.jsx';
 import { AuditList } from './AdminAccount.jsx';
 import { AdminError, useAdminRead } from './AdminBits.jsx';
 import { backendOf, buildStatus, dollars, moveEnded, moveState, secondsWords, stateOf, when } from './adminWords.js';
@@ -484,6 +485,8 @@ export default function AdminProject() {
       </div>
 
       <EngineCard project={p} onMove={() => setMoving(true)} />
+
+      {live ? <AdminAndroid projectId={p.id} /> : null}
 
       <Card aria-label="The spec">
         <h2 className="card-title">The spec</h2>

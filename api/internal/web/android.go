@@ -225,6 +225,10 @@ func (s *Server) androidReason(ctx context.Context, pr store.Project) (string, e
 	if !s.android.setUp() {
 		return androidNotSetUp, nil
 	}
+	if adminActing(ctx) {
+		// An admin builds any live app's, whatever its owner's plan.
+		return "", nil
+	}
 	a, err := s.store.Account(ctx, pr.UserID, s.cfg.Now())
 	if err != nil {
 		return "", err

@@ -65,10 +65,20 @@ func TestEveryAdminRouteIsAnAdminsAlone(t *testing.T) {
 		{"GET", "/api/admin/payments", nil},
 		{"GET", "/api/admin/audit", nil},
 		{"GET", "/api/admin/migrations/engine", nil},
+		{"GET", "/api/admin/projects/" + pr.ID + "/android", nil},
+	}
+	// Routes whose answer to the admin is tried elsewhere (an app not live
+	// has no Android build: android_admin_test.go), refused all the same.
+	refusedOnly := []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/api/admin/projects/" + pr.ID + "/android/builds", map[string]any{"kind": "apk"}},
+		{"GET", "/api/admin/projects/" + pr.ID + "/android/builds/" + b.ID + "/file", nil},
 	}
 	// To a customer, and to no one signed in, every route is not there: it
 	// says nothing of what is behind it, and does nothing.
-	for _, c := range routes {
+	for _, c := range append(routes, refusedOnly...) {
 		if status, code := rosa.refused(c.method, c.path, c.body); status != 404 || code != "not_found" {
 			t.Fatalf("a customer %s %s: %d %s", c.method, c.path, status, code)
 		}

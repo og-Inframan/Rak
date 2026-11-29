@@ -264,15 +264,19 @@ type androidRig struct {
 
 // newAndroidRig is the web API with Android apps set up, every customer on
 // plan.
-func newAndroidRig(t *testing.T, plan plans.ID) *androidRig {
+func newAndroidRig(t *testing.T, plan plans.ID, more ...func(*options)) *androidRig {
 	t.Helper()
 	svc, client := newFakeAndroid(t)
 	gh := newFakeAppRepo()
 	live := newLiveApp(t)
 	ck := &clock{t: time.Now()}
 	logs := &syncBuffer{}
-	r := newRig(t, options{plan: plan, now: ck.now, logger: slog.New(slog.NewTextHandler(logs, nil)),
-		android: AndroidConfig{Service: client, Secret: androidSecret, GitHub: gh, Client: live.srv.Client()}})
+	o := options{plan: plan, now: ck.now, logger: slog.New(slog.NewTextHandler(logs, nil)),
+		android: AndroidConfig{Service: client, Secret: androidSecret, GitHub: gh, Client: live.srv.Client()}}
+	for _, f := range more {
+		f(&o)
+	}
+	r := newRig(t, o)
 	return &androidRig{rig: r, svc: svc, gh: gh, live: live, clock: ck, logs: logs}
 }
 
