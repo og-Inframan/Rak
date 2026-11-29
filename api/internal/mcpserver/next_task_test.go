@@ -378,7 +378,9 @@ func TestARunIsNotHandedATaskItReportedOn(t *testing.T) {
 	}
 }
 
-// A wait under way as the server stops is answered wait at once.
+// A wait under way as the server stops is answered wait at once, asking the
+// builder to wait before it calls again: a release replaces the server, and a
+// call made at once would find none.
 func TestAWaitEndsAsTheServerStops(t *testing.T) {
 	f := newBuilderFixture(t)
 	f.steps(t, "run-1")
@@ -391,6 +393,9 @@ func TestAWaitEndsAsTheServerStops(t *testing.T) {
 	_, isErr, res := f.next(t, "run-1", map[string]any{"published": map[string]any{"pr": 12}})
 	if isErr || res["task"] != "wait" || f.slept-start != 3 || !strings.Contains(res["what_to_do"].(string), "restarting") {
 		t.Fatalf("as the server stops: %v %v after %d polls", isErr, res, f.slept-start)
+	}
+	if res["seconds"] != float64(restartWait) || !strings.Contains(res["what_to_do"].(string), "Wait 30 seconds (`sleep 30`), then call rak_next_task again") {
+		t.Fatalf("as the server stops, the builder is not asked to wait: %v", res)
 	}
 }
 

@@ -73,6 +73,34 @@ func (w *work) creditsToRun(ctx context.Context) error {
 		wholeCredits(need), plans.Credits(left), more)}
 }
 
+// creditsForNextTask is why a steps build's run is given no further task for
+// its owner's credits: "" where they have what the next task needs. A run is
+// charged only as it ends, and Inframan says what it cost only then, so the
+// owner's balance says nothing yet of the run's tasks so far: each task and
+// each fix of one is counted at what a run needs to start (Plan.MinToBuild),
+// as each was a run of its own before (one usually costs less, on the full
+// builders), and the next task needs as much again. The run's first task is
+// its start, which creditsToRun holds to the credits; a task refused here is
+// a new build's, which waits for them as any later build does.
+func (w *work) creditsForNextTask(ctx context.Context) (string, error) {
+	plan, err := w.plan(ctx)
+	if err != nil {
+		return "", err
+	}
+	period, err := w.e.store.CurrentPeriod(ctx, w.p.UserID, w.now())
+	if err != nil {
+		return "", err
+	}
+	need := plan.MinToBuild()
+	done := int64(w.b.TasksLive + 1 + w.b.RunFixes)
+	left := period.BalanceMilli() - done*need
+	if left >= need {
+		return "", nil
+	}
+	return fmt.Sprintf("its builder needs %s credits for it, and about %s are left once this run's work so far is charged",
+		wholeCredits(need), plans.Credits(max(left, 0))), nil
+}
+
 // wholeCredits is milli-credits in words, with no decimal where they are
 // whole: "2", "2.5".
 func wholeCredits(milli int64) string {
@@ -115,8 +143,10 @@ func (w *work) runNote(ctx context.Context) string {
 		}
 		return "Making a change"
 	case store.BuildSteps:
-		if sp, err := w.spec(ctx); err == nil && len(sp.Steps) > 0 {
-			return "Building " + stepsSpan(w.b, sp)
+		// The steps its run put live, from its first: not the spec's last,
+		// which a run that ended with steps left never reached.
+		if last := max(w.b.LiveThrough, w.b.FirstStep); last > w.b.FirstStep {
+			return fmt.Sprintf("Building steps %d to %d", w.b.FirstStep, last)
 		}
 		return fmt.Sprintf("Building step %d", w.b.FirstStep)
 	}

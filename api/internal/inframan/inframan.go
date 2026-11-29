@@ -72,7 +72,18 @@ type PullRequest struct {
 	// Seq is which of the run's pull requests it is, from 1, where the
 	// platform says.
 	Seq int `json:"seq,omitempty"`
+	// Partial says it holds unfinished work: a run near one of its limits
+	// (its time, its budget, its turns), or stopped, publishes what it has
+	// so far, and Inframan opens it as a draft ("[Unfinished] …"). Draft
+	// says GitHub has it as one. A publish that is not partial clears both.
+	Partial bool `json:"partial,omitempty"`
+	Draft   bool `json:"draft,omitempty"`
 }
+
+// Unfinished says the pull request holds work its run did not finish, and is
+// not to be merged: GitHub refuses a draft, and one opened as an ordinary
+// pull request (a repository without drafts) would put half a task live.
+func (pr PullRequest) Unfinished() bool { return pr.Partial || pr.Draft }
 
 // RunStatus is an agent run's state, as Inframan says it.
 type RunStatus string

@@ -78,8 +78,11 @@ services:
       RAK_PRO_PREVIEW_PROJECTS: "100"
       # "true" builds a new project's steps after the first in one run of its
       # steps agent, each its own pull request, where Inframan lets one run
-      # open several (docs/plans/builder-loop.md); "false", a run each.
-      RAK_STEPS_IN_ONE_RUN: "false"
+      # open several, for a project on the full or Haiku builders (Pro,
+      # Showcase): a light builder's run (Free, Go Live) is held to about one
+      # step's budget, so each of its steps is a run of its own
+      # (docs/plans/builder-loop.md). "false", a run each.
+      RAK_STEPS_IN_ONE_RUN: "true"
       # The GitHub organization customer repositories are made in, RAK's
       # GitHub App (rak-builder) and its installation there, and RAK's Google
       # OAuth client. None is a secret: the app's private key and the

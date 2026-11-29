@@ -88,7 +88,7 @@ type Config struct {
 	// StepsInOneRun builds a new project's steps after the first in one run
 	// of its steps agent (RAK_STEPS_IN_ONE_RUN, false;
 	// docs/plans/builder-loop.md), once the platform lets a run publish
-	// several pull requests.
+	// several pull requests, for a project not on the light builders.
 	StepsInOneRun bool
 
 	// Plans and credits (docs/plans/plans-and-credits.md).

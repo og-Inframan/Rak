@@ -161,9 +161,15 @@ func Fix(sp *store.Spec, n int, change, failure string) Answer {
 	return a
 }
 
-// Wait is RAK still putting the last pull request live.
+// Wait is RAK still putting the last pull request live, or its server not
+// there to answer: call again, seconds from now where it says (a call made at
+// once would find the server still restarting, and fail).
 func Wait(why string, seconds int) Answer {
-	return Answer{Task: KindWait, Seconds: seconds, WhatToDo: sentence(why) + " Call rak_next_task again, with {}."}
+	again := "Call rak_next_task again, with {}."
+	if seconds > 0 {
+		again = fmt.Sprintf("Wait %d seconds (`sleep %d`), then call rak_next_task again, with {}.", seconds, seconds)
+	}
+	return Answer{Task: KindWait, Seconds: seconds, WhatToDo: sentence(why) + " " + again}
 }
 
 // Done is nothing left for the run.

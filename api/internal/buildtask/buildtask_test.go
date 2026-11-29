@@ -106,6 +106,20 @@ func TestAFixsWords(t *testing.T) {
 	}
 }
 
+// A wait is to call again at once, or after the seconds it gives, said as
+// the command that waits them: a call made at once to a server that is
+// restarting finds none.
+func TestAWaitsWords(t *testing.T) {
+	if a := Wait("RAK is still merging pull request #12", 0); a.Task != KindWait || a.Seconds != 0 ||
+		a.WhatToDo != "RAK is still merging pull request #12. Call rak_next_task again, with {}." {
+		t.Fatalf("a wait: %+v", a)
+	}
+	if a := Wait("RAK's server is restarting", 30); a.Seconds != 30 ||
+		a.WhatToDo != "RAK's server is restarting. Wait 30 seconds (`sleep 30`), then call rak_next_task again, with {}." {
+		t.Fatalf("a wait of 30 seconds: %+v", a)
+	}
+}
+
 // Next: a steps build's task until its run has published it (RAK's word of
 // its pull request, the builder's, or the caller's), then not ready until
 // RAK moves the task on; done once it has none, or has ended. Any other

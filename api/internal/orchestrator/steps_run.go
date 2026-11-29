@@ -8,6 +8,7 @@ import (
 
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
 )
@@ -65,10 +66,25 @@ func builderServices(services []inframan.Service, slug string) (builder, steps s
 }
 
 // stepsInOneRun says the steps after the first are built in one run: RAK is
-// set to (Config.StepsInOneRun), the project has a steps agent, and the
-// platform lets a run publish several pull requests.
+// set to (Config.StepsInOneRun), the project has a steps agent, not on the
+// light builders, and the platform lets a run publish several pull requests.
+//
+// A light builder's run is held to a budget of about one step's work (the
+// template's light shape, $0.60, where a light step's run costs about $0.45):
+// one run of several steps would reach it partway through its second, which
+// would then be built again from the start. A project on the light builders
+// builds each later step in a run of its own; one whose plan cannot be read
+// now too. The full and the Haiku builders' steps agent has $20 a run.
 func (w *work) stepsInOneRun(ctx context.Context) bool {
 	if !w.e.cfg.StepsInOneRun || w.p.StepsServiceID == "" {
+		return false
+	}
+	plan, err := w.plan(ctx)
+	if err != nil {
+		w.e.cfg.Log.Warn("orchestrator: could not read the owner's plan to plan the steps in one run", "build", w.b.ID, "err", err)
+		return false
+	}
+	if plan.Agents == plans.AgentsLite {
 		return false
 	}
 	return w.platformTakesSeveralPRs(ctx)
@@ -235,6 +251,18 @@ func (w *work) runSteps(ctx context.Context) error {
 			w.b.RunID = ""
 			return w.advance(ctx, store.StageDone)
 		}
+		if pr := newPullRequest(run, w.b.LastPR); pr != nil && pr.Unfinished() {
+			// What the run had of its task when it ended is left in its
+			// pull request, unmerged: the task is built again.
+			words, err := w.taskWords(ctx)
+			if err != nil {
+				return err
+			}
+			if err := w.eventOnce(ctx, fmt.Sprintf("The builder's run ended before it finished %s: what it had is in pull request #%d, "+
+				"which RAK does not merge, so the task is built again.", words, pr.Number)); err != nil {
+				return err
+			}
+		}
 		why := runEnding(run)
 		if w.b.Task == store.TaskFix {
 			// The release of its last pull request failed, and the run ended
@@ -273,7 +301,12 @@ func (w *work) runSteps(ctx context.Context) error {
 // (rak_next_task's published, for the task it is at), or once the run has
 // ended: a pull request it left open while it was given its next task (a
 // commit after its last was merged opens a new one) is not taken for the
-// next task's before the builder has built it.
+// next task's before the builder has built it. Nor is one that holds
+// unfinished work (Inframan's partial publish, as a run nears its time,
+// budget or turns, or is stopped), whoever says it is the task's: RAK never
+// merges half a task. A later publish that is not partial finishes it, and
+// it is taken then; a run that ends with it unfinished ends with its task
+// not done (runSteps).
 func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullRequest, error) {
 	failed := 0
 	for {
@@ -300,7 +333,7 @@ func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullReques
 				// moves it on.
 				return run, nil, nil
 			}
-			if pr := newPullRequest(run, w.b.LastPR); pr != nil && (said || run.Status.Finished()) {
+			if pr := newPullRequest(run, w.b.LastPR); pr != nil && !pr.Unfinished() && (said || run.Status.Finished()) {
 				return run, pr, nil
 			}
 			if run.Status.Finished() {
@@ -397,12 +430,14 @@ func newPullRequest(run inframan.Run, last int) *inframan.PullRequest {
 // builds of their own once the run ends (nextBuild). A step that
 // needs a server the app does not have yet is not the run's: the run ends,
 // and the next build gives the app its server before its own run builds the
-// step (declareServer), so the checkout it builds on has it.
+// step (declareServer), so the checkout it builds on has it. Nor is a task
+// its owner's credits do not cover (creditsForNextTask): the run ends, and
+// the next build starts it once they are there, as a run of its own did.
 func (w *work) nextTask(ctx context.Context, sp store.Spec) (store.BuildTask, string, error) {
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
 	case err == nil && c.StepCount() == 1:
-		return store.TaskChange, c.ID, nil
+		return w.ifCredits(ctx, store.TaskChange, c.ID, "The change the owner accepted")
 	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return "", "", err
 	}
@@ -418,7 +453,18 @@ func (w *work) nextTask(ctx context.Context, sp store.Spec) (store.BuildTask, st
 		return "", "", w.eventOnce(ctx, fmt.Sprintf("%s needs the app's server: RAK gives the app one before a new run builds it.",
 			w.stepWords(sp, w.b.LiveThrough+1)))
 	}
-	return store.TaskStep, "", nil
+	return w.ifCredits(ctx, store.TaskStep, "", w.stepWords(sp, w.b.LiveThrough+1))
+}
+
+// ifCredits is task (of changeID, for a change), what says it, where its
+// owner's credits cover it; else no task, as the run's next, and why.
+func (w *work) ifCredits(ctx context.Context, task store.BuildTask, changeID, what string) (store.BuildTask, string, error) {
+	short, err := w.creditsForNextTask(ctx)
+	if err != nil || short == "" {
+		return task, changeID, err
+	}
+	return "", "", w.eventOnce(ctx, fmt.Sprintf("%s waits for credits: %s. RAK ends this run here, and a new run starts it once they are there.",
+		what, short))
 }
 
 // taskLive records the steps build's task live, its release out and the
@@ -532,6 +578,18 @@ func (w *work) stepsReleaseFailed(ctx context.Context, revision int, why, text s
 	msg := fmt.Sprintf("Release %d failed.", revision)
 	if why != "" {
 		msg = fmt.Sprintf("Release %d failed: %s", revision, sentence(why))
+	}
+	if running {
+		// A fix is a task of the run as any is: one its owner's credits do
+		// not cover is a fix build's, which waits for them.
+		short, err := w.creditsForNextTask(ctx)
+		if err != nil {
+			return err
+		}
+		if short != "" {
+			msg += fmt.Sprintf(" Its fix waits for credits: %s.", short)
+			running = false
+		}
 	}
 	if !running {
 		return w.queueFix(ctx, revision, msg)

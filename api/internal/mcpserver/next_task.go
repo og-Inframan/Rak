@@ -17,6 +17,12 @@ import (
 // pull request before goes live, or fails to, and this waits for that,
 // TaskWait at most, then answers wait. The builder calls again.
 
+// restartWait is how long a builder waits before it calls again when RAK's
+// server stops under its call (seconds): a release of RAK replaces the server,
+// stopping the old before the new starts, which takes about a minute, and a
+// call made at once would find nothing and fail.
+const restartWait = 30
+
 // nextTask is the answer of a builder of slug's call of next_task.
 func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[string]any) map[string]any {
 	if why := unexpected(args, "published"); why != "" {
@@ -31,7 +37,7 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 	}
 	b, err := s.buildOfRun(ctx, c.run)
 	if errors.Is(err, errStopping) {
-		return result(buildtask.Wait("RAK's server is restarting", 0))
+		return result(buildtask.Wait("RAK's server is restarting", restartWait))
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		return refusal("RAK has no build of this run: end the run with your summary.")
@@ -89,7 +95,7 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 		}
 		if err := s.opts.Sleep(ctx, s.opts.TaskPoll); err != nil {
 			if errors.Is(err, errStopping) {
-				return result(buildtask.Wait("RAK's server is restarting", 0))
+				return result(buildtask.Wait("RAK's server is restarting", restartWait))
 			}
 			return refusal("The call ended before RAK had your next task: call rak_next_task again, with {}.")
 		}
