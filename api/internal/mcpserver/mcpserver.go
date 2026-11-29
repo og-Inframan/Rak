@@ -799,6 +799,11 @@ type planView struct {
 	// Android says a live app of the plan, and each of its apps, can be
 	// downloaded as an Android app (docs/plans/android-app.md).
 	Android bool `json:"android"`
+	// MaxApps is the apps the plan has room for across the customer's
+	// projects, each project's main app among them, and Apps how many they
+	// have (docs/plans/apps-table.md).
+	MaxApps int `json:"max_apps"`
+	Apps    int `json:"apps"`
 }
 
 type stepView struct {
@@ -922,7 +927,14 @@ func engineMoveOf(b store.Build) engineMoveView {
 func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Plan) map[string]any {
 	out := map[string]any{
 		"project": projectView{Name: p.Name, Status: string(p.Status), LiveURL: p.LiveURL, Error: p.Error, Apps: appViews(p.Apps)},
-		"plan":    planView{ID: plan.ID, Name: plan.Name, Designs: plan.Designs, MaxSteps: plan.MaxSteps, Android: plan.Android},
+		"plan":    planView{ID: plan.ID, Name: plan.Name, Designs: plan.Designs, MaxSteps: plan.MaxSteps, Android: plan.Android, MaxApps: plan.MaxApps},
+	}
+	if n, err := s.appsOfOwner(ctx, p); err == nil {
+		v := out["plan"].(planView)
+		v.Apps = n
+		out["plan"] = v
+	} else {
+		return refusal(unreadable)
 	}
 	spec, err := s.store.LatestSpec(ctx, p.ID)
 	switch {
@@ -1225,6 +1237,12 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 		stepTexts = append(stepTexts, st.Title+"\n"+st.Description)
 	}
 	if why := specAppsProblem(p, kind, apps, stepTexts); why != "" {
+		return refusal(why)
+	}
+	switch why, err := s.appRoomProblem(ctx, p, plan, apps); {
+	case err != nil:
+		return refusal(unreadable)
+	case why != "":
 		return refusal(why)
 	}
 	texts := append(append([]string{title, summary, markdown}, stepTexts...), appsTexts(apps)...)

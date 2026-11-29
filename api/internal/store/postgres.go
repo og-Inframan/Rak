@@ -323,8 +323,17 @@ func (p *Postgres) DeleteSession(ctx context.Context, secret string) error {
 
 // ---- Projects ----
 
-const projectCols = `id::text, user_id::text, name, slug, status, repo_full_name, app_id,
-	builder_app_id, builder_service_id, steps_service_id, applied_shape, live_url, error, created_at, updated_at, backend, apps`
+var projectCols = `id::text, user_id::text, name, slug, status, repo_full_name, app_id,
+	builder_app_id, builder_service_id, steps_service_id, applied_shape, live_url, error, created_at, updated_at, backend, ` +
+	projectAppsCol("projects")
+
+// projectAppsCol is the apps of the projects row named table besides its main
+// one, from apps (0029), in the order they are shown, as the jsonb list
+// readApps reads.
+func projectAppsCol(table string) string {
+	return `coalesce((SELECT jsonb_agg(jsonb_build_object('name', a.name, 'title', a.title, 'for', a.for_whom, 'url', a.url)
+		ORDER BY a.position, a.created_at) FROM apps a WHERE a.project_id = ` + table + `.id AND a.name <> ''), '[]'::jsonb)`
+}
 
 func scanProject(row pgx.Row) (Project, error) {
 	var pr Project
@@ -407,8 +416,10 @@ func (p *Postgres) insertProject(ctx context.Context, userID, name, slug string,
 		return Project{}, mapErr(err)
 	}
 	if max > 0 {
-		var n int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM projects WHERE user_id = $1", userID).Scan(&n); err != nil {
+		// The account's apps, a project's main app among them: a plan's
+		// limit counts apps, and a new project is one more.
+		n, err := appsOfUser(ctx, tx, userID)
+		if err != nil {
 			return Project{}, err
 		}
 		if n >= max {
@@ -621,7 +632,7 @@ func (p *Postgres) ProjectOfConversation(ctx context.Context, conversationID str
 	}
 	return scanProject(p.pool.QueryRow(ctx, `SELECT p.id::text, p.user_id::text, p.name, p.slug, p.status,
 		p.repo_full_name, p.app_id, p.builder_app_id, p.builder_service_id, p.steps_service_id, p.applied_shape,
-		p.live_url, p.error, p.created_at, p.updated_at, p.backend, p.apps
+		p.live_url, p.error, p.created_at, p.updated_at, p.backend, `+projectAppsCol("p")+`
 		FROM conversations c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`, conversationID))
 }
 
@@ -927,25 +938,58 @@ func acceptSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error) {
 }
 
 // mergeProjectApps adds apps accepted to the project's (MergeApps), in tx
-// with the project's row taken.
+// with the project's row taken: each a row of apps, a new one after the
+// project's others, one of a name the project has renamed in its place.
 func mergeProjectApps(ctx context.Context, tx pgx.Tx, projectID string, more []App) error {
 	if len(more) == 0 {
 		return nil
 	}
-	var raw []byte
-	if err := tx.QueryRow(ctx, "SELECT apps FROM projects WHERE id = $1", projectID).Scan(&raw); err != nil {
-		return mapErr(err)
-	}
-	have, err := readApps(raw, "a project")
+	have, err := projectApps(ctx, tx, projectID)
 	if err != nil {
 		return err
 	}
-	merged, err := appsJSON(MergeApps(have, more))
-	if err != nil {
-		return err
+	for i, a := range MergeApps(have, more) {
+		if _, err := tx.Exec(ctx, `INSERT INTO apps (project_id, name, title, for_whom, position)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (project_id, name) DO UPDATE SET title = EXCLUDED.title, for_whom = EXCLUDED.for_whom,
+				position = EXCLUDED.position`, projectID, a.Name, a.Title, a.For, i+1); err != nil {
+			return mapErr(err)
+		}
 	}
-	_, err = tx.Exec(ctx, "UPDATE projects SET apps = $2::jsonb, updated_at = clock_timestamp() WHERE id = $1", projectID, merged)
+	_, err = tx.Exec(ctx, "UPDATE projects SET updated_at = clock_timestamp() WHERE id = $1", projectID)
 	return err
+}
+
+// projectApps are the project's apps besides its main one, in their order.
+func projectApps(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, projectID string) ([]App, error) {
+	rows, err := q.Query(ctx, `SELECT name, title, for_whom, url FROM apps
+		WHERE project_id = $1 AND name <> '' ORDER BY position, created_at`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	apps := []App{}
+	for rows.Next() {
+		var a App
+		if err := rows.Scan(&a.Name, &a.Title, &a.For, &a.URL); err != nil {
+			return nil, err
+		}
+		apps = append(apps, a)
+	}
+	return apps, rows.Err()
+}
+
+// appsOfUser is how many apps the customer's projects have, each project's
+// main app among them: what a plan's limit counts (plans.Plan.MaxApps).
+func appsOfUser(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, userID string) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT count(*) FROM apps a JOIN projects p ON p.id = a.project_id
+		WHERE p.user_id = $1`, userID).Scan(&n)
+	return n, err
 }
 
 // SetSpecApps sets the apps of a spec proposed and its project's newest:
@@ -988,26 +1032,23 @@ func (p *Postgres) SetProjectAppURLs(ctx context.Context, projectID string, urls
 		return Project{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	var raw []byte
-	if err := tx.QueryRow(ctx, "SELECT apps FROM projects WHERE id = $1 FOR UPDATE", projectID).Scan(&raw); err != nil {
+	var one int
+	if err := tx.QueryRow(ctx, "SELECT 1 FROM projects WHERE id = $1 FOR UPDATE", projectID).Scan(&one); err != nil {
 		return Project{}, mapErr(err)
 	}
-	apps, err := readApps(raw, "a project")
-	if err != nil {
-		return Project{}, err
-	}
 	changed := false
-	for i := range apps {
-		if u, ok := urls[apps[i].Name]; ok && u != apps[i].URL {
-			apps[i].URL, changed = u, true
+	for name, u := range urls {
+		if name == "" {
+			continue // the main app's address is the project's live_url
 		}
+		tag, err := tx.Exec(ctx, `UPDATE apps SET url = $3 WHERE project_id = $1 AND name = $2 AND url <> $3`, projectID, name, u)
+		if err != nil {
+			return Project{}, mapErr(err)
+		}
+		changed = changed || tag.RowsAffected() > 0
 	}
 	if changed {
-		out, err := appsJSON(apps)
-		if err != nil {
-			return Project{}, err
-		}
-		if _, err := tx.Exec(ctx, "UPDATE projects SET apps = $2::jsonb, updated_at = clock_timestamp() WHERE id = $1", projectID, out); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE projects SET updated_at = clock_timestamp() WHERE id = $1", projectID); err != nil {
 			return Project{}, err
 		}
 	}

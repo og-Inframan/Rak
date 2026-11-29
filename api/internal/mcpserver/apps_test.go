@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -306,7 +307,9 @@ func TestProposeChangeRenamesAnApp(t *testing.T) {
 }
 
 func TestProposeChangesAppsRefusals(t *testing.T) {
-	f := newFixture(t)
+	// On Showcase, whose thirty apps leave room: these are a project's own
+	// limit of four apps besides its main one.
+	f := newFixtureOn(t, plans.Showcase)
 	ctx := context.Background()
 	f.status(t, store.ProjectLive)
 	// The project has three apps from its spec.

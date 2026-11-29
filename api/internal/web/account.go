@@ -97,7 +97,9 @@ type paymentView struct {
 	CreatedAt   time.Time           `json:"created_at"`
 }
 
-type projectCount struct {
+// appCount is how many apps the account has across its projects, each
+// project's main app among them, and how many its plan has room for.
+type appCount struct {
 	Count int `json:"count"`
 	Max   int `json:"max"`
 }
@@ -108,10 +110,13 @@ type accountView struct {
 	Plan      plans.Plan `json:"plan"`
 	PlanUntil *time.Time `json:"plan_until"`
 	// Shape is the agents and hosting the plan's apps have now.
-	Shape         string        `json:"shape"`
-	Period        periodView    `json:"period"`
-	Recent        []entryView   `json:"recent"`
-	Projects      projectCount  `json:"projects"`
+	Shape  string      `json:"shape"`
+	Period periodView  `json:"period"`
+	Recent []entryView `json:"recent"`
+	Apps   appCount    `json:"apps"`
+	// Projects is how many projects the account has: a project groups its
+	// apps, and only apps are counted against the plan (Apps).
+	Projects      int           `json:"projects"`
 	Payments      []paymentView `json:"payments"`
 	PaymentsReady bool          `json:"payments_ready"`
 	Admin         bool          `json:"admin"`
@@ -120,13 +125,11 @@ type accountView struct {
 // recentEntries is how many of the newest entries the account shows.
 const recentEntries = 20
 
-// maxProjectsOf is the projects the plan may have, under RAK's own bound over
-// every plan.
-func (s *Server) maxProjectsOf(p plans.Plan) int {
-	if s.cfg.MaxProjects > 0 && s.cfg.MaxProjects < p.MaxProjects && !p.Internal {
-		return s.cfg.MaxProjects
-	}
-	return p.MaxProjects
+// maxAppsOf is the apps the plan may have, under RAK's own bound over every
+// plan but an internal one.
+func (s *Server) maxAppsOf(p plans.Plan) int {
+	max, _ := s.appLimit(p)
+	return max
 }
 
 // viewAccount is the customer's account as GET /api/account answers it.
@@ -151,7 +154,8 @@ func (s *Server) viewAccount(ctx context.Context, u store.User) (accountView, er
 		Plan: a.Plan, PlanUntil: a.Account.PlanUntil, Shape: s.shape(a.Plan).String(),
 		Period:        periodOf(a.Period),
 		Recent:        []entryView{},
-		Projects:      projectCount{Count: len(projects), Max: s.maxProjectsOf(a.Plan)},
+		Apps:          appCount{Count: appsOf(projects), Max: s.maxAppsOf(a.Plan)},
+		Projects:      len(projects),
 		Payments:      []paymentView{},
 		PaymentsReady: s.cfg.Payments != nil,
 		Admin:         s.isAdmin(u.Email),

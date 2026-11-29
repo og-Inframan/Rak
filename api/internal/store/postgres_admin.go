@@ -193,9 +193,9 @@ func (p *Postgres) AdminLedger(ctx context.Context, userID string, page Page) ([
 }
 
 // adminProjectCols reads a project (p) and its owner (u).
-const adminProjectCols = `p.id::text, p.user_id::text, p.name, p.slug, p.status, p.repo_full_name, p.app_id,
+var adminProjectCols = `p.id::text, p.user_id::text, p.name, p.slug, p.status, p.repo_full_name, p.app_id,
 	p.builder_app_id, p.builder_service_id, p.steps_service_id, p.applied_shape, p.live_url, p.error, p.created_at, p.updated_at,
-	p.backend, p.apps, u.id::text, u.email, u.name, u.google_sub, u.created_at, u.plan, u.plan_until`
+	p.backend, ` + projectAppsCol("p") + `, u.id::text, u.email, u.name, u.google_sub, u.created_at, u.plan, u.plan_until`
 
 // projectActive is when project p was last active: written, messaged in,
 // or a build of it written. Each is an index's newest row.

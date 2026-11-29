@@ -25,8 +25,9 @@ import (
 
 // Config is the web API's limits.
 type Config struct {
-	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS).
-	MaxProjects int
+	// MaxApps is how many apps a customer may have across their projects,
+	// whatever their plan gives but an internal one (RAK_MAX_APPS).
+	MaxApps int
 	// MessagesPerHour is how many messages a customer may send the planner in
 	// an hour, across their projects (60).
 	MessagesPerHour int
@@ -137,8 +138,8 @@ type Server struct {
 
 // New is the web API's handler.
 func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
-	if cfg.MaxProjects <= 0 {
-		cfg.MaxProjects = 5
+	if cfg.MaxApps <= 0 {
+		cfg.MaxApps = 5
 	}
 	if cfg.MessagesPerHour <= 0 {
 		cfg.MessagesPerHour = 60

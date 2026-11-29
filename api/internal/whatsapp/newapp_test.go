@@ -124,7 +124,7 @@ func TestANewAppOverThePlansLimitSaysSo(t *testing.T) {
 	r.say(rosie, "I want an app for my bakery in Pune, people order cakes")
 	sent := r.say(rosie, "Build a web app for Chalo Parcel, a same-day courier inside Pune.")
 	sent = r.tap(rosie, buttonOf(t, sent, replyNewApp), "Start a new app")
-	mustSay(t, sent, "Your Free plan has room for 1 project.", "/pricing")
+	mustSay(t, sent, "Your Free plan has room for 1 app, across your projects.", "/pricing")
 	if r.pl.count() != 1 {
 		t.Fatalf("the planner was sent %q", r.pl.last())
 	}

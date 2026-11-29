@@ -378,7 +378,7 @@ func TestAnAppMadeOnWhatsAppFromHelloToBuildIt(t *testing.T) {
 	if id := buttonOf(t, apps, "p:"); id != "p:"+projectID {
 		t.Fatalf("the list %q", id)
 	}
-	mustSay(t, r.say(rosie, "new app"), "Your Free plan has room for 1 project", publicURL+"/pricing")
+	mustSay(t, r.say(rosie, "new app"), "Your Free plan has room for 1 app", publicURL+"/pricing")
 }
 
 func TestASignInLinkOpensTheWebOnce(t *testing.T) {

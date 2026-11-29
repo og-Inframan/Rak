@@ -81,9 +81,10 @@ type Config struct {
 	// packages a live app as an Android app. Unset, the site makes none: an
 	// app's card says Android apps are not set up here.
 	AndroidURL string
-	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS,
-	// 5).
-	MaxProjects int
+	// MaxApps is how many apps a customer may have across their projects
+	// whatever their plan gives (RAK_MAX_APPS, 5; RAK_MAX_PROJECTS before),
+	// but on an internal plan.
+	MaxApps int
 	// StepsInOneRun builds a new project's steps after the first in one run
 	// of its steps agent (RAK_STEPS_IN_ONE_RUN, false;
 	// docs/plans/builder-loop.md), once the platform lets a run publish
@@ -307,7 +308,7 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		PlannerURL:  r.url("PLANNER_URL", true, false),
 		PublicURL:   r.url("RAK_PUBLIC_URL", true, true),
 		DevLogin:    r.boolean("RAK_DEV_LOGIN"),
-		MaxProjects: r.positive("RAK_MAX_PROJECTS", 5),
+		MaxApps:     r.positive("RAK_MAX_APPS", r.positive("RAK_MAX_PROJECTS", 5)),
 		// What the orchestrator does, not whether it can: a value that cannot
 		// be read stops the process, as RAK_DEV_LOGIN's does.
 		StepsInOneRun: r.boolean("RAK_STEPS_IN_ONE_RUN"),

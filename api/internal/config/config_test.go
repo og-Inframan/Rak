@@ -31,7 +31,7 @@ func TestTheAPIsSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != 8080 || c.MaxProjects != 5 || c.DevLogin || !c.GoogleEnabled() {
+	if c.Port != 8080 || c.MaxApps != 5 || c.DevLogin || !c.GoogleEnabled() {
 		t.Fatalf("defaults: %+v", c)
 	}
 	if c.PublicURL != "https://rak.example" || c.PlannerURL != "http://planner-v3-00001.rak.svc.cluster.local" {

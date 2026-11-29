@@ -42,7 +42,7 @@ services:
       # back to: /api/auth/google/callback).
       RAK_PUBLIC_URL: https://rak.inframan.live
       RAK_DEV_LOGIN: "false"
-      RAK_MAX_PROJECTS: "5"
+      RAK_MAX_APPS: "5"
       # Plans and credits (docs/plans/plans-and-credits.md). Prod runs
       # Knative, so a Free project's app scales to zero; set "false" to keep
       # every plan's apps always on.

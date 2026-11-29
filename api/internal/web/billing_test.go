@@ -167,10 +167,11 @@ type verifiedAccount struct {
 		Note      string    `json:"note"`
 		ProjectID string    `json:"project_id"`
 	} `json:"recent"`
-	Projects struct {
+	Apps struct {
 		Count int `json:"count"`
 		Max   int `json:"max"`
-	} `json:"projects"`
+	} `json:"apps"`
+	Projects int `json:"projects"`
 	Payments []struct {
 		Product     plans.ProductID     `json:"product"`
 		AmountPaise int64               `json:"amount_paise"`
@@ -386,7 +387,7 @@ func TestVerifyGivesThePaidProductOnce(t *testing.T) {
 		!acct.Period.StartsAt.Equal(clk.now()) {
 		t.Fatalf("the period %+v", acct.Period)
 	}
-	if acct.Projects.Count != 1 || acct.Projects.Max != 1 || !acct.PaymentsReady || !acct.Admin || acct.Recent == nil {
+	if acct.Apps.Count != 1 || acct.Apps.Max != 1 || !acct.PaymentsReady || !acct.Admin || acct.Recent == nil {
 		t.Fatalf("the account %+v", acct)
 	}
 	if len(acct.Payments) != 1 || acct.Payments[0].Status != store.PaymentPaid || acct.Payments[0].Product != plans.GoLiveMonth ||
@@ -616,7 +617,7 @@ func TestRazorpaysClientThroughTheRoutes(t *testing.T) {
 		t.Fatalf("signed with the webhook secret: %d %s", status, code)
 	}
 	status, acct, _ := c.verify(out.OrderID, "pay_E2E", sig)
-	if status != 200 || acct.Plan.ID != plans.Pro || acct.Shape != "full/always_on" || acct.Period.Granted != 100 || acct.Projects.Max != 3 {
+	if status != 200 || acct.Plan.ID != plans.Pro || acct.Shape != "full/always_on" || acct.Period.Granted != 100 || acct.Apps.Max != 3 {
 		t.Fatalf("verify %d %+v", status, acct)
 	}
 

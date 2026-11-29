@@ -69,7 +69,7 @@ export function planFeatures(plan) {
   out.push({ key: 'every-step', text: 'Every step of your plan built, as far as your credits go' });
   const designs = Number(plan.designs) || 1;
   if (designs > 1) out.push({ key: `designs-${designs}`, text: `${capital(numberWord(designs))} designs to pick from` });
-  const apps = Number(plan.max_projects) || 1;
+  const apps = maxApps(plan);
   out.push({ key: `apps-${apps}`, text: apps === 1 ? 'One app' : `Up to ${numberWord(apps)} apps` });
   out.push(
     plan.hosting === 'scale_to_zero'
@@ -169,6 +169,11 @@ export function planName(id, plans = []) {
   return id ? capital(String(id).replace(/_/g, ' ')) : '';
 }
 
+/** How many apps a plan has room for, across an account's projects. */
+function maxApps(plan) {
+  return Number(plan?.max_apps ?? plan?.max_projects) || 1;
+}
+
 /**
  * Why New project can't be pressed, or null when it can: the plan's limit of
  * apps is reached (a plan lowered keeps the projects already made, and makes
@@ -176,8 +181,11 @@ export function planName(id, plans = []) {
  * @returns {{ words: string, upgrade: string | null } | null}
  */
 export function projectLimit(account) {
-  const count = Number(account?.projects?.count);
-  const max = Number(account?.projects?.max);
+  // An app of a project counts as a project does: a project only groups its
+  // apps. account.projects was the count before the API counted apps.
+  const counted = account?.apps ?? account?.projects;
+  const count = Number(counted?.count);
+  const max = Number(counted?.max);
   if (!Number.isFinite(count) || !Number.isFinite(max) || max <= 0 || count < max) return null;
   const name = account?.plan?.name || 'Your plan';
   const room = max === 1 ? 'one app' : `${numberWord(max)} apps`;
@@ -217,8 +225,8 @@ export function planGains(from, to) {
   if (to.phone_codes && !from.phone_codes) {
     out.push({ key: 'sms', text: 'Real phone sign-in codes by SMS' });
   }
-  const apps = Number(to.max_projects) || 1;
-  if (apps > (Number(from.max_projects) || 1)) {
+  const apps = maxApps(to);
+  if (apps > maxApps(from)) {
     out.push({ key: 'apps', text: `Up to ${numberWord(apps)} apps` });
   }
   return out;
