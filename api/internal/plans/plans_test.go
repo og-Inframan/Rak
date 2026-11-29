@@ -72,3 +72,20 @@ func TestPlansAndShapes(t *testing.T) {
 		t.Fatal("products' order")
 	}
 }
+
+// An Android app of a live app (docs/plans/android-app.md) is Go Live's and
+// Pro's, never Free's; Go Live is the cheapest plan with it.
+func TestAndroidAppsAreGoLiveAndPros(t *testing.T) {
+	for id, want := range map[ID]bool{Free: false, GoLive: true, Pro: true} {
+		if got := Of(id).Android; got != want {
+			t.Errorf("%s's Android is %v, want %v", id, got, want)
+		}
+	}
+	p, ok := CheapestWith(func(p Plan) bool { return p.Android })
+	if !ok || p.ID != GoLive {
+		t.Fatalf("the cheapest plan with Android is %v %v", p.ID, ok)
+	}
+	if _, ok := CheapestWith(func(Plan) bool { return false }); ok {
+		t.Fatal("a plan of nothing")
+	}
+}

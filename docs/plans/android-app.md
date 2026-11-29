@@ -164,9 +164,26 @@ Routes, the signed-in owner's project only:
 - `POST /api/projects/{id}/android/build`, `{"kind": "apk" | "aab"}` → the
   file, `Content-Disposition: attachment; filename="<slug>-<version_name>.<kind>"`.
   The first one makes the key and commits `assetlinks.json`, and every one
-  locks the package. Refusals `{"error": {"code", "message"}}`: `402 plan`
-  (with the plan that has it), `409 not_live`, `503 not_set_up`, `502
-  build_failed` (the service's message, never its log).
+  locks the package. Refusals are the api's own `{"error": "<sentence>",
+  "code": "<code>"}` (as `writeError` writes every refusal of the web API):
+  `402 plan` (with `"plan": "go_live"`, the cheapest plan that has it, and
+  `"upgrade": true`), `409 not_live`, `503 not_set_up`, `503 busy` (the
+  service builds another app; `Retry-After: 60`), `502 build_failed` (the
+  service's message, never its log).
+
+As built (`api/internal/android`, `api/internal/web/android.go`): the PUT,
+version and build routes refuse as the build does (`402 plan`, `409
+not_live`, `503 not_set_up`); the PUT's own are `400 invalid_package_id`,
+`invalid_app_name`, `invalid_launcher_name`, `invalid_play_sha256`, `409
+package_locked` and `409 package_taken` (another app on RAK has it); the
+version's `409 version_limit`; the build's `400 invalid_kind`. GET answers
+`"plan": "go_live"` beside `reason: "plan"`, and a PUT whose
+`assetlinks.json` could not be written says so in `asset_links.error` (it
+is written again at the next download). `asset_links.state` is `none`
+until a file naming the fingerprints RAK has now is committed (a new Play
+fingerprint makes it `none` until it is), and `live` is read from the site
+every 30 s at most. A default package another app has is given a number
+(`live.inframan.shop2`).
 
 ### The web (`web/`)
 

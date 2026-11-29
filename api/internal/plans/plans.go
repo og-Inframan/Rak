@@ -85,6 +85,10 @@ type Plan struct {
 	// it has built, "Built with RAK" (docs/plans/live-build/R5.md), and
 	// their owners cannot keep them out but by going to a plan without it.
 	Gallery bool `json:"gallery"`
+	// Android is whether a live app of the plan can be downloaded as an
+	// Android app, to try and to publish on Google Play
+	// (docs/plans/android-app.md).
+	Android bool `json:"android"`
 }
 
 var plans = map[ID]Plan{
@@ -96,12 +100,12 @@ var plans = map[ID]Plan{
 	GoLive: {
 		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxProjects: 1,
 		Agents: AgentsLite, Hosting: HostingAlwaysOn,
-		Designs: 1, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10,
+		Designs: 1, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
 	},
 	Pro: {
 		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxProjects: 3,
 		Agents: AgentsFull, Hosting: HostingAlwaysOn,
-		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10,
+		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
 	},
 }
 
@@ -122,6 +126,17 @@ func Known(id ID) bool {
 // All is every plan, cheapest first.
 func All() []Plan {
 	return []Plan{plans[Free], plans[GoLive], plans[Pro]}
+}
+
+// CheapestWith is the cheapest plan of which has says true; ok false where
+// none is.
+func CheapestWith(has func(Plan) bool) (Plan, bool) {
+	for _, p := range All() {
+		if has(p) {
+			return p, true
+		}
+	}
+	return Plan{}, false
 }
 
 // Shape is what a project's repository is rendered with: which agents build

@@ -76,6 +76,11 @@ type Config struct {
 	// app.yaml with (the api). Unset, those tools are listed to no one, and
 	// a move fails at once.
 	EngineToolsURL string
+	// AndroidURL is RAK's Android service's address (ANDROID_URL, its
+	// connection service/rak/android; docs/plans/android-app.md), which
+	// packages a live app as an Android app. Unset, the site makes none: an
+	// app's card says Android apps are not set up here.
+	AndroidURL string
 	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS,
 	// 5).
 	MaxProjects int
@@ -305,6 +310,7 @@ func LoadAPI(getenv Getenv) (Config, error) {
 
 		PlannerLiteURL:     r.url("PLANNER_LITE_URL", false, false),
 		DesignerURL:        r.url("DESIGNER_URL", false, false),
+		AndroidURL:         r.url("ANDROID_URL", false, false),
 		KnativeReady:       r.boolean("RAK_KNATIVE_READY"),
 		FullDesignsForLite: r.boolean("RAK_FULL_DESIGNS_FOR_LITE"),
 		FreeDBInstall:      r.install("RAK_FREE_DB_INSTALL"),
