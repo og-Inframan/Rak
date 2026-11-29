@@ -38,6 +38,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/previews"
 	"github.com/og-inframan/rak/api/internal/push"
 	"github.com/og-inframan/rak/api/internal/reference"
+	"github.com/og-inframan/rak/api/internal/shots"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/web"
 	"github.com/og-inframan/rak/api/internal/whatsapp"
@@ -252,6 +253,18 @@ func newWhatsApp(cfg config.Config, st *store.Postgres, au *auth.Auth, log *slog
 		wcfg.Sender = whatsapp.NewClient(w.APIKey)
 	} else if len(cfg.WhatsAppProblems) == 0 {
 		log.Info("whatsapp: off: FAST2SMS_API_KEY and RAK_WHATSAPP_WEBHOOK_SECRET are not set")
+	}
+	// Designs as pictures: the shots service takes them, and their addresses
+	// are signed with the session secret, as the bot's sign-in links' are
+	// made from it.
+	switch {
+	case !cfg.WhatsAppReady():
+	case w.ShotsURL == "":
+		log.Warn("whatsapp: SHOTS_URL is not set: designs are sent in words, not as pictures")
+	case len(cfg.SessionSecret) == 0:
+		log.Warn("whatsapp: RAK_SESSION_SECRET is not set: designs are sent in words, not as pictures")
+	default:
+		wcfg.Shots, wcfg.ShotSecret = shots.New(w.ShotsURL), cfg.SessionSecret
 	}
 	return whatsapp.New(wcfg, st)
 }

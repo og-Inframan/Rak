@@ -70,3 +70,26 @@ func TestWrongWhatsAppSettingsTurnItOffAndNeverStopRAK(t *testing.T) {
 		}
 	}
 }
+
+// The picture taker is the shots service's connection: where it is not an
+// address, the bot stays on and sends designs in words.
+func TestShotsURLIsTheBotsPictures(t *testing.T) {
+	e := apiEnv()
+	e["FAST2SMS_API_KEY"] = "the-key-itself"
+	e["RAK_WHATSAPP_WEBHOOK_SECRET"] = strings.Repeat("ab12", 16)
+	c, err := LoadAPI(env(e))
+	if err != nil || c.WhatsApp.ShotsURL != "" {
+		t.Fatalf("unset: %q %v", c.WhatsApp.ShotsURL, err)
+	}
+	e["SHOTS_URL"] = "http://shots-v1-00001.rak.svc.cluster.local/"
+	c, err = LoadAPI(env(e))
+	if err != nil || c.WhatsApp.ShotsURL != "http://shots-v1-00001.rak.svc.cluster.local" || len(c.WhatsAppProblems) != 0 {
+		t.Fatalf("set: %q %v %v", c.WhatsApp.ShotsURL, c.WhatsAppProblems, err)
+	}
+	e["SHOTS_URL"] = "shots:8080"
+	c, err = LoadAPI(env(e))
+	if err != nil || c.WhatsApp.ShotsURL != "" || !c.WhatsAppReady() || len(c.WhatsAppProblems) != 1 ||
+		!strings.Contains(c.WhatsAppProblems[0], "in words") {
+		t.Fatalf("not an address: %q %v %v", c.WhatsApp.ShotsURL, c.WhatsAppProblems, err)
+	}
+}

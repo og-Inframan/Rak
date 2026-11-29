@@ -33,6 +33,14 @@ import (
 type Store interface {
 	store.WhatsApp
 	User(ctx context.Context, id string) (store.User, error)
+	// DesignHTML is a design's page, which its picture is taken of.
+	DesignHTML(ctx context.Context, projectID string, messageID int64) (string, error)
+}
+
+// Shooter takes a picture of a page (shots.Client): a JPEG of its first
+// screen at a phone's width.
+type Shooter interface {
+	Shot(ctx context.Context, html string) ([]byte, error)
 }
 
 // Sender sends WhatsApp messages (Client).
@@ -63,6 +71,16 @@ type Config struct {
 	TemplateLanguage string
 	// Auth starts a session for a sign-in link.
 	Auth *auth.Auth
+	// Shots takes each design's picture (the shots service, SHOTS_URL), and
+	// ShotSecret signs the address WhatsApp fetches it from (RAK's session
+	// secret). Without both a design is sent in words.
+	Shots      Shooter
+	ShotSecret []byte
+	// ShotsFor is how long a picture's address works (7 days).
+	ShotsFor time.Duration
+	// ShotsCacheBytes is how much of the pictures taken is kept, for
+	// WhatsApp's fetch of each (16 MiB).
+	ShotsCacheBytes int
 
 	// Workers is how many people's messages are answered at once (4).
 	Workers int
@@ -104,6 +122,8 @@ type Bot struct {
 	web  Web
 	log  *slog.Logger
 	wake chan struct{}
+	// pics are the designs' pictures taken, for WhatsApp to fetch.
+	pics *pictureCache
 
 	mu sync.RWMutex
 	// number is the WhatsApp number RAK sends from, once it is known.
@@ -144,6 +164,12 @@ func New(cfg Config, st Store) *Bot {
 	if cfg.TemplateLanguage == "" {
 		cfg.TemplateLanguage = "en"
 	}
+	if cfg.ShotsFor <= 0 {
+		cfg.ShotsFor = 7 * 24 * time.Hour
+	}
+	if cfg.ShotsCacheBytes <= 0 {
+		cfg.ShotsCacheBytes = 16 << 20
+	}
 	cfg.PublicURL = strings.TrimSuffix(cfg.PublicURL, "/")
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -151,7 +177,7 @@ func New(cfg Config, st Store) *Bot {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	b := &Bot{cfg: cfg, st: st, log: cfg.Logger, wake: make(chan struct{}, 1)}
+	b := &Bot{cfg: cfg, st: st, log: cfg.Logger, wake: make(chan struct{}, 1), pics: newPictureCache(cfg.ShotsCacheBytes)}
 	if cfg.PhoneNumberID != "" {
 		b.number = Number{PhoneNumberID: cfg.PhoneNumberID, Number: cfg.Number}
 	}
@@ -197,6 +223,7 @@ func (b *Bot) Routes(mux *http.ServeMux) {
 	mux.Handle("GET "+WebhookPath, guard(b.handleVerify))
 	mux.Handle("GET "+WebhookPath+"/{secret}", guard(b.handleVerify))
 	mux.Handle("GET /api/whatsapp/config", guard(b.handleConfig))
+	mux.Handle("GET "+ShotPath+"{file}", guard(b.handleShot))
 	if b.cfg.Auth == nil {
 		return
 	}

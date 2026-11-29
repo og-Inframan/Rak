@@ -41,7 +41,10 @@ already connected there. The code is `api/internal/whatsapp`.
     out as `1a 2b`, and a reply of letters is read as the answers;
   - a palette choice: up to three buttons;
   - a plan (spec): its title and steps, with a link to read it whole;
-  - designs: a button to build with each (**Build it** where there is one);
+  - designs: each design its own message, a picture of its home screen as
+    a phone shows it above its name and idea, and **Build with this** under
+    them (Designs as pictures, below); in words, with the same button, where
+    its picture cannot be taken;
   - a proposed change to a live app: **Make this change**.
 - **Build it** is a reply button. Tapping it starts the build exactly as the
   web's Build it does (`POST /api/projects/{id}/build`, with its credits and
@@ -71,8 +74,15 @@ already connected there. The code is `api/internal/whatsapp`.
   channel for a build's moments: a step live, the app live with its address,
   a change live, a build that failed, a build waiting for credits, and the
   planner waiting for an answer. In WhatsApp's 24 hours after the person's
-  last message an update is a message with a button that opens the app; after
-  them it is a template (below). Someone chatting on WhatsApp about the project
+  last message an update is a message with a button that opens the app, and
+  the planner waiting is sent itself, after a line ("Your designs for *Tāla*
+  are ready 👀"): the designs as pictures with their Build buttons, the
+  palettes with theirs, or the questions to answer (where the chat is on
+  that app or moves there: letters typed in answer go to the chat's app; a
+  person busy with another app is told in words, with the line to send
+  *apps*). A button names its app, so a tap reaches it whatever the chat is
+  on. After the 24 hours an update is a template (below), which is all Meta
+  lets RAK send then. Someone chatting on WhatsApp about the project
   in the last 30 minutes hears there alone, not by push or email as well; one
   watching the project's page hears nothing anywhere, as before. **stop**
   silences WhatsApp's updates (the person can still chat). At most eight a
@@ -82,6 +92,57 @@ already connected there. The code is `api/internal/whatsapp`.
 - **There is no "build started" moment in RAK's notifier** (a build's moments
   are what the orchestrator writes as steps go live or fail). On WhatsApp the
   start is said in answer to the Build it tap, which is the moment it starts.
+
+## Designs as pictures
+
+A design is an HTML page (the designer's, `store.DesignCard`), and WhatsApp
+shows no page: RAK sends a picture of it. The **shots** service (`shots/`, a
+Go module of its own, `github.com/og-inframan/rak/shots`) takes it: `POST
+/v1/shot` with `{"html", "width", "height", "scale", "quality"}` (390 by 844
+CSS pixels at twice the density, quality 80, unless asked; HTML of 2 MiB at
+most) answers a JPEG of the page's first screen, from one headless Chromium
+(chromedp's headless-shell, with Noto's fonts for India's scripts and colour
+emoji), each page in a browser context of its own, at most two at once (one
+more is answered 429 with `Retry-After`), 20 seconds a picture: once its
+styles and pictures load, its requests go quiet and its fonts are ready.
+`GET /healthz` answers once Chromium runs. It runs on Knative, at zero
+between pictures, with no address outside the cluster; the api reaches it at
+`SHOTS_URL` (its connection).
+
+**A design reaches nothing of RAK's.** Its HTML is an AI's, from a customer's
+words. Its tab runs no script (and its page's own policy says so), and
+Chromium is never let onto the network itself: every request it makes is
+paused (DevTools' Fetch domain) and answered by the service's own fetcher,
+which takes a page's styles, fonts and pictures alone (no script, frame,
+fetch, beacon or prefetch), by GET, over http on 80 and https on 443, from
+names it resolves itself (never through the cluster's search domains) to
+public addresses alone, and dials the address it checked, so a name that
+answers one address when checked and another when dialled reaches nothing.
+Refused: loopback, private, link-local (the clouds' metadata servers among
+them), shared (CGNAT), multicast, unspecified and reserved ranges, IPv4
+inside IPv6, GKE's default range of Services (`34.118.224.0/20`), names of a
+network's own (`.local`, `.internal`, `.svc`, `.cluster.local` and the like)
+and any range `SHOTS_BLOCK_CIDRS` adds (a cluster's own pod and Service
+ranges where they look public). A redirect is checked as the first request.
+Chromium itself is started with a proxy that never answers and a resolver
+that finds no name, so nothing of it that slipped past the pause would reach
+anywhere. `shots/render_test.go` runs a real Chromium against a canary on
+loopback, asked for by every way a page can ask, and holds it unreached.
+
+**How the bot sends them.** Before a designs message is sent each design's
+picture is taken (two at a time, a minute for them all) and kept in the api
+(16 MiB of pictures, the oldest let go first). Each design is then a reply
+buttons message whose header is the picture, by its link:
+`https://rak.inframan.live/api/whatsapp/shots/<token>.jpg`, which WhatsApp
+fetches. The token names the design (its project and its message) and when
+the address ends (7 days), signed with HMAC-SHA256 under a key made from
+RAK's session secret (`rak whatsapp shot v1`); any other address there is a
+404, and a picture not kept (another replica, the api started again) is taken
+again for the fetch. A design whose picture cannot be taken is sent in words
+with its button; where none can be (no `SHOTS_URL`, the service down), the
+designs are sent in words as one message, as before, with no link where their
+pictures would have been. Then one line: "Tap *Build with this* under the one
+you like, or tell me what to change."
 
 ## How a message is handled
 
@@ -272,6 +333,7 @@ number connected (step 2 shows it `CONNECTED`), and a shell with the key in
 | `RAK_WHATSAPP_PHONE_NUMBER_ID` | Optional: the number's phone number ID, where the account has several. |
 | `RAK_WHATSAPP_NUMBER` | Optional: the number, with its country code, to choose it, or for chat links where the account's numbers cannot be read. |
 | `RAK_WHATSAPP_TEMPLATE_LANGUAGE` | Optional: the templates' language, `en` unless set. |
+| `SHOTS_URL` | The shots service's address (its connection, `service/rak/shots`), which draws the designs as pictures; unset or wrong, designs are sent in words. Their addresses are signed with `RAK_SESSION_SECRET`. |
 
 A setting that is wrong turns the bot off and says why in the api's log; it
 never stops RAK.
