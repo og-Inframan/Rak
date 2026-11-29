@@ -336,3 +336,88 @@ func TestThePlanSyncPutsAProProjectsFirstBuilderOnSonnet(t *testing.T) {
 		t.Fatalf("again: %d %v", n, err)
 	}
 }
+
+// An engine app that had a database of its own has the engine's import
+// turned off on the shared database (its import copies the old app's tables,
+// which only its own database has, and stops the engine from starting
+// there): in the commit that moves it, or in one of its own where it moved
+// before. A Go app, and an engine app born on the shared database, are left
+// as they are.
+func TestThePlanSyncTurnsTheEnginesImportOffOnTheSharedDatabase(t *testing.T) {
+	e := newBareEnv(t)
+	ctx := context.Background()
+	file := func(slug, db string, declared bool) string {
+		f := "version: v1\napplication: " + slug + "\n"
+		if declared {
+			f += "appstore:\n  " + slug + "-db: {app: postgres}\n"
+		}
+		return f + "services:\n  web:\n    type: web\n    port: 8080\n    connections:\n      DATABASE_URL: postgres/" + db + "\n"
+	}
+	moving := e.repoProject("Dairy", plans.Free, "", "")
+	movedBefore := e.repoProject("Dukaan", plans.Free, "", "")
+	born := e.repoProject("Bakery", plans.Free, "", "")
+	goApp := e.repoProject("Clinic", plans.Free, "", "")
+	files := map[string]string{
+		moving.ID:      file(moving.Slug, moving.Slug+"-db", true),
+		movedBefore.ID: file(movedBefore.Slug, "rak-free-db", true),
+		born.ID:        file(born.Slug, "rak-free-db", false),
+		goApp.ID:       file(goApp.Slug, goApp.Slug+"-db", true),
+	}
+	for _, p := range []store.Project{moving, movedBefore, born, goApp} {
+		if _, err := e.gh.PutFiles(ctx, p.RepoFullName, "main", map[string][]byte{"inframan.yaml": []byte(files[p.ID])}, "RAK: the template"); err != nil {
+			t.Fatal(err)
+		}
+		p.Status, p.LiveURL = store.ProjectLive, "https://web-"+p.Slug+".example"
+		if err := e.st.UpdateProject(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		if p.ID != goApp.ID {
+			if err := e.st.SetProjectBackend(ctx, p.ID, store.BackendEngine); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	c := e.config("w1")
+	c.FreeDBInstall = "rak-free-db"
+	eng := New(c, e.st, e.pf, e.gh)
+	commits, messages := e.gh.commits, len(e.gh.messages)
+	if n, err := eng.MoveFreeDatabases(ctx, map[string]bool{}); err != nil || n != 3 {
+		t.Fatalf("committed %d, %v", n, err)
+	}
+	noImport := "    env:\n      ENGINE_IMPORT_SQL: none\n"
+	if got, want := e.gh.file(moving.RepoFullName, "inframan.yaml"),
+		strings.Replace(strings.Replace(files[moving.ID], "postgres/"+moving.Slug+"-db", "postgres/rak-free-db", 1), "    port: 8080\n", "    port: 8080\n"+noImport, 1); got != want {
+		t.Fatalf("the engine app moved now:\n%s\nwant:\n%s", got, want)
+	}
+	if got, want := e.gh.file(movedBefore.RepoFullName, "inframan.yaml"),
+		strings.Replace(files[movedBefore.ID], "    port: 8080\n", "    port: 8080\n"+noImport, 1); got != want {
+		t.Fatalf("the engine app moved before:\n%s", got)
+	}
+	if got := e.gh.file(born.RepoFullName, "inframan.yaml"); got != files[born.ID] {
+		t.Fatalf("an engine app born on the shared database was changed:\n%s", got)
+	}
+	if got := e.gh.file(goApp.RepoFullName, "inframan.yaml"); strings.Contains(got, "ENGINE_IMPORT_SQL") ||
+		!strings.Contains(got, "postgres/rak-free-db") {
+		t.Fatalf("the Go app:\n%s", got)
+	}
+	if e.gh.commits != commits+3 {
+		t.Fatalf("%d commits", e.gh.commits-commits)
+	}
+	got := map[string]bool{}
+	for _, m := range e.gh.messages[messages:] {
+		got[strings.SplitN(m, "\n", 2)[0]] = true
+		if strings.Contains(m, "import") && !strings.Contains(m, "only the app's own database has") {
+			t.Errorf("a message that does not say why: %q", m)
+		}
+	}
+	for _, want := range []string{"RAK: the shared database, without the engine's import", "RAK: no engine import on the shared database", "RAK: the shared database"} {
+		if !got[want] {
+			t.Errorf("no commit %q among %q", want, e.gh.messages[messages:])
+		}
+	}
+	// Looked at again, nothing more is committed.
+	if n, err := eng.MoveFreeDatabases(ctx, map[string]bool{}); err != nil || n != 0 {
+		t.Fatalf("again: %d %v", n, err)
+	}
+}
