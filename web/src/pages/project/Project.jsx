@@ -22,6 +22,42 @@ import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
 
+/**
+ * The project's apps besides its main one (docs/plans/several-apps.md), each
+ * an entry point of its own at its own address, shown beside the main app's
+ * live address: a link to each live one, with its title, and one with no
+ * address yet says it goes live with the next release. Nothing for a project
+ * of one app.
+ */
+export function ProjectApps({ apps }) {
+  const list = (Array.isArray(apps) ? apps : []).filter((a) => a && typeof a.name === 'string' && a.name);
+  if (!list.length) return null;
+  return (
+    <ul className="project-head-apps" aria-label="Your other apps">
+      {list.map((a) => {
+        const href = safeHref(a.url);
+        const title = a.title || a.name;
+        return (
+          <li key={a.name}>
+            {href ? (
+              <a className="project-head-live" href={href} target="_blank" rel="noopener noreferrer">
+                <span className="project-head-app">{title}</span>
+                <span>{displayURL(a.url)}</span>
+                <Icon name="external" size={14} />
+              </a>
+            ) : (
+              <span className="project-head-soon">
+                <span className="project-head-app">{title}</span>
+                <span className="muted">goes live with the next release</span>
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** The build the page is about: the backend's active one, else the newest. */
 export function currentBuild(data) {
   if (data?.build) return data.build;
@@ -475,6 +511,7 @@ export default function ProjectPage() {
             </a>
           ) : null}
         </div>
+        {live ? <ProjectApps apps={project.apps} /> : null}
       </div>
 
       <StateStrip data={data} />

@@ -326,6 +326,7 @@ func TestTheAndroidCardsDefaults(t *testing.T) {
 	v := c.androidCard(pr.ID)
 	host := strings.TrimPrefix(r.live.srv.URL, "https://")
 	want := androidView{
+		App: "", Apps: []androidAppChoice{{Name: "", Title: "Apni Dukaan", URL: r.live.srv.URL}},
 		Available: true, PackageID: "live.inframan." + strings.ReplaceAll(pr.Slug, "-", ""),
 		AppName: "Apni Dukaan · Sidhpura", LauncherName: "Apni Dukaan", VersionCode: 1, VersionName: "1.0.0",
 		Host: host, AssetLinks: assetLinksView{State: "none", URL: r.live.srv.URL + "/.well-known/assetlinks.json"},
@@ -335,7 +336,7 @@ func TestTheAndroidCardsDefaults(t *testing.T) {
 		t.Fatalf("the defaults:\n%+v\nwant\n%+v", v, want)
 	}
 	// Answering the defaults keeps nothing.
-	if _, err := r.pg.AndroidApp(context.Background(), pr.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := r.pg.AndroidApp(context.Background(), pr.ID, ""); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a GET kept the app: %v", err)
 	}
 
@@ -351,7 +352,7 @@ func TestTheAndroidCardsDefaults(t *testing.T) {
 	// The raw JSON is the contract's.
 	var raw map[string]map[string]any
 	c.do("GET", "/api/projects/"+other.ID+"/android", nil, &raw)
-	for _, key := range []string{"available", "reason", "package_id", "app_name", "launcher_name", "version_code", "version_name",
+	for _, key := range []string{"app", "apps", "available", "reason", "package_id", "app_name", "launcher_name", "version_code", "version_name",
 		"host", "locked", "upload_sha256", "play_sha256", "asset_links", "builds"} {
 		if _, ok := raw["android"][key]; !ok {
 			t.Errorf("the card has no %s: %v", key, raw["android"])
@@ -359,6 +360,9 @@ func TestTheAndroidCardsDefaults(t *testing.T) {
 	}
 	if _, ok := raw["android"]["plan"]; ok {
 		t.Error("an available card names a plan")
+	}
+	if _, ok := raw["android"]["other_build"]; ok {
+		t.Error("a project of one app says another's build")
 	}
 }
 
@@ -472,7 +476,7 @@ func TestTheFirstDownloadMakesTheKeyAndWritesTheSitesFile(t *testing.T) {
 
 	// The key is kept sealed, and opens for this project to what the
 	// service made.
-	app, err := r.pg.AndroidApp(context.Background(), pr.ID)
+	app, err := r.pg.AndroidApp(context.Background(), pr.ID, "")
 	if err != nil || !app.Locked() || app.UploadSHA256 != fingerprintOf(1) {
 		t.Fatalf("kept %+v %v", app, err)
 	}
@@ -495,6 +499,10 @@ func TestTheFirstDownloadMakesTheKeyAndWritesTheSitesFile(t *testing.T) {
 	file, err := r.gh.File(context.Background(), pr.RepoFullName, "main", "frontend/public/.well-known/assetlinks.json")
 	if err != nil || !android.AssetLinksName(file, pkg, []string{fingerprintOf(1)}) {
 		t.Fatalf("the file %s %v", file, err)
+	}
+	// Of a project of one Android app, the file is that app's alone.
+	if string(file) != string(android.AssetLinks(pkg, []string{fingerprintOf(1)})) {
+		t.Fatalf("the file of one app:\n%s", file)
 	}
 	if app.AssetLinksSHA == "" {
 		t.Fatal("the commit is not kept")
@@ -681,7 +689,7 @@ func TestABuildThatFailsSaysWhyAndKeepsItsLogToRAK(t *testing.T) {
 	}
 	// The key it made is kept; the package is not fixed, and nothing was
 	// committed.
-	app, _ := r.pg.AndroidApp(context.Background(), pr.ID)
+	app, _ := r.pg.AndroidApp(context.Background(), pr.ID, "")
 	if app.Keystore == nil || app.Locked() || r.gh.committed() != 0 {
 		t.Fatalf("after a failed build: %+v, %d commits", app, r.gh.committed())
 	}

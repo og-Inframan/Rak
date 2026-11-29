@@ -173,6 +173,83 @@ func TestAssetLinks(t *testing.T) {
 	}
 }
 
+// A project of several apps names every one of its Android apps in the one
+// file every address serves; of one app the file is as it always was.
+func TestAssetLinksOfSeveralApps(t *testing.T) {
+	up := strings.TrimSuffix(strings.Repeat("AB:", 32), ":")
+	play := strings.TrimSuffix(strings.Repeat("CD:", 32), ":")
+	other := strings.TrimSuffix(strings.Repeat("EF:", 32), ":")
+	one := `[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "live.inframan.shop",
+      "sha256_cert_fingerprints": [
+        "` + up + `",
+        "` + play + `"
+      ]
+    }
+  }
+]
+`
+	if got := string(AssetLinks("live.inframan.shop", []string{up, play})); got != one {
+		t.Fatalf("one app's file:\n%s\nwant\n%s", got, one)
+	}
+	if got := string(AssetLinksOf([]AssetLinksApp{{PackageID: "live.inframan.shop", Fingerprints: []string{up, play}}})); got != one {
+		t.Fatalf("one app's, of AssetLinksOf:\n%s", got)
+	}
+	raw := AssetLinksOf([]AssetLinksApp{
+		{PackageID: "live.inframan.shop", Fingerprints: []string{up, play}},
+		{PackageID: "live.inframan.shop.partner", Fingerprints: []string{other}},
+	})
+	var sts []statement
+	if err := json.Unmarshal(raw, &sts); err != nil || len(sts) != 2 || sts[0].Target.PackageName != "live.inframan.shop" ||
+		sts[1].Target.PackageName != "live.inframan.shop.partner" || !bytes.HasSuffix(raw, []byte("]\n")) {
+		t.Fatalf("%s: %v", raw, err)
+	}
+	if !AssetLinksName(raw, "live.inframan.shop", []string{up, play}) || !AssetLinksName(raw, "live.inframan.shop.partner", []string{other}) {
+		t.Error("the file does not name each app")
+	}
+	// Each app with its own fingerprints alone.
+	if AssetLinksName(raw, "live.inframan.shop.partner", []string{up}) || AssetLinksName(raw, "live.inframan.shop", []string{other}) {
+		t.Error("an app is named with another's fingerprints")
+	}
+}
+
+// An app's Android app is the main app's package with its name after it.
+func TestAnAppsPackage(t *testing.T) {
+	for _, c := range []struct{ main, app, want string }{
+		{"live.inframan.apnidukaan", "partner", "live.inframan.apnidukaan.partner"},
+		{"in.apnidukaan.App_2", "staff", "in.apnidukaan.App_2.staff"},
+		{"live.inframan.apnidukaan", "public", "live.inframan.apnidukaan.publicapp"}, // a word of Java's
+		{"live.inframan.apnidukaan", "do", "live.inframan.apnidukaan.doapp"},
+		{"live.inframan.apnidukaan", "rider2", "live.inframan.apnidukaan.rider2"},
+	} {
+		got := AppPackage(c.main, c.app)
+		if got != c.want || PackageProblem(got) != "" {
+			t.Errorf("%s and %s: %q (%s)", c.main, c.app, got, PackageProblem(got))
+		}
+	}
+	// Longer than Play takes, the main app's package is cut.
+	long := DefaultPackage(strings.Repeat("a", 300))
+	if got := AppPackage(long, "partner"); len(got) != MaxPackage || !strings.HasSuffix(got, ".partner") || PackageProblem(got) != "" {
+		t.Errorf("a long package's app: %q (%d, %s)", got, len(got), PackageProblem(got))
+	}
+	// Cut to end in a dot, the dot goes.
+	dotted := "live.inframan." + strings.Repeat("a", MaxPackage-len("live.inframan.")-len(".partner")-1) + ".bb"
+	if got := AppPackage(dotted, "partner"); got != dotted[:MaxPackage-len(".partner")-1]+".partner" || PackageProblem(got) != "" {
+		t.Errorf("a cut at a dot: %q (%s)", got, PackageProblem(got))
+	}
+	// Cut to a word of Java's, the app's package is RAK's own of its name.
+	java := "live.inframan." + strings.Repeat("a", MaxPackage-len("live.inframan.")-len(".int")-len(".partner")) + ".interface"
+	if got := AppPackage(java, "partner"); got != "live.inframan.partner" {
+		t.Errorf("a cut to a word of Java's: %q", got)
+	}
+}
+
 func TestWhatALiveAppSaysOfItself(t *testing.T) {
 	m, ok := ParseManifest([]byte("\xef\xbb\xbf{\"name\":\"Apni Dukaan\",\"short_name\":\"Dukaan\",\"theme_color\":\"#136C3A\",\"background_color\":\"#fff\"}"))
 	if !ok || m.Name != "Apni Dukaan" || m.ShortName != "Dukaan" {

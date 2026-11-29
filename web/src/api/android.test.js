@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { json, mockFetch } from '../test/helpers.jsx';
-import { androidBuildOf, androidOf, getAndroid, newAndroidVersion, startAndroidBuild, updateAndroid } from './android.js';
+import { androidBuildOf, androidOf, appQuery, getAndroid, newAndroidVersion, startAndroidBuild, updateAndroid } from './android.js';
 import { ApiError } from './client.js';
 
 afterEach(() => {
@@ -27,6 +27,8 @@ describe('the Android app as the api answers it', () => {
         },
       }),
     ).toEqual({
+      app: '',
+      apps: [],
       available: true,
       reason: '',
       packageId: 'live.inframan.apnidukaan',
@@ -40,12 +42,40 @@ describe('the Android app as the api answers it', () => {
       playSha256: 'EF:01',
       assetLinks: { state: 'live', url: 'https://web-apni.example.live/.well-known/assetlinks.json' },
       builds: [],
+      otherBuild: null,
     });
     const empty = androidOf(null);
     expect(empty.available).toBe(false);
     expect(empty.locked).toBe(false);
     expect(empty.assetLinks).toEqual({ state: 'none', url: '' });
     expect(androidOf({ android: { asset_links: { state: 'something else' } } }).assetLinks.state).toBe('none');
+    expect(empty.apps).toEqual([]);
+    expect(empty.otherBuild).toBeNull();
+  });
+
+  it('reads which of the project’s apps it is of, the apps to pick from, and another app’s build under way', () => {
+    const card = androidOf({
+      android: {
+        app: 'partner',
+        apps: [
+          { name: '', title: 'Apni Dukaan', url: 'https://web-apni.example.live' },
+          { name: 'partner', title: 'Partner app', url: 'https://partner-apni.example.live' },
+          { name: 'staff', title: 'Staff app', url: '' },
+          null,
+          'odd',
+        ],
+        other_build: { id: 'b9', app: 'staff', kind: 'aab', status: 'building' },
+      },
+    });
+    expect(card.app).toBe('partner');
+    expect(card.apps).toEqual([
+      { name: '', title: 'Apni Dukaan', url: 'https://web-apni.example.live' },
+      { name: 'partner', title: 'Partner app', url: 'https://partner-apni.example.live' },
+      { name: 'staff', title: 'Staff app', url: '' },
+    ]);
+    expect(card.otherBuild).toMatchObject({ id: 'b9', app: 'staff', kind: 'aab', status: 'building' });
+    expect(appQuery('')).toBe('');
+    expect(appQuery('partner')).toBe('?app=partner');
   });
 
   it('reads a build, and follows no download address but RAK’s own', () => {
@@ -64,6 +94,7 @@ describe('the Android app as the api answers it', () => {
     };
     expect(androidBuildOf(ready)).toEqual({
       id: 'b1',
+      app: '',
       kind: 'aab',
       status: 'ready',
       versionCode: 2,
@@ -77,6 +108,10 @@ describe('the Android app as the api answers it', () => {
       downloadUrl: '/api/projects/p1/android/builds/b1/file',
     });
     expect(androidBuildOf({ ...ready, download_url: 'https://elsewhere.example/file' }).downloadUrl).toBe('');
+    expect(androidBuildOf({ ...ready, app: 'partner', download_url: '/api/projects/p1/android/builds/b1/file?app=partner' })).toMatchObject({
+      app: 'partner',
+      downloadUrl: '/api/projects/p1/android/builds/b1/file?app=partner',
+    });
     expect(androidBuildOf({ status: 'odd', kind: 'zip' })).toMatchObject({ status: 'failed', kind: 'apk', downloadUrl: '' });
     expect(androidOf({ android: { builds: [ready] } }).builds).toHaveLength(1);
   });
@@ -115,6 +150,32 @@ describe('the Android routes', () => {
     const unset = await startAndroidBuild('p1', 'apk').catch((e) => e);
     expect(unset.message).toBe('Android apps are not set up here.');
     expect(unset.code).toBe('not_set_up');
+  });
+
+  it('names the app with ?app= on every route, and none for the main app', async () => {
+    const { calls } = mockFetch({
+      'GET /api/projects/p1/android?app=partner': json({ android: { app: 'partner', available: true } }),
+      'PUT /api/projects/p1/android?app=partner': json({ android: { app: 'partner', available: true } }),
+      'POST /api/projects/p1/android/version?app=partner': json({ android: { app: 'partner', available: true } }),
+      'POST /api/projects/p1/android/builds?app=partner': json(
+        { android: { app: 'partner' }, build: { id: 'b1', app: 'partner', kind: 'apk', status: 'building' }, started: true },
+        { status: 202 },
+      ),
+      'GET /api/projects/p1/android': json({ android: { app: '', available: true } }),
+    });
+    expect(await getAndroid('p1', { app: 'partner' })).toMatchObject({ app: 'partner' });
+    expect(await updateAndroid('p1', { launcherName: 'Partner' }, { app: 'partner' })).toMatchObject({ app: 'partner' });
+    expect(await newAndroidVersion('p1', { app: 'partner' })).toMatchObject({ app: 'partner' });
+    expect(await startAndroidBuild('p1', 'apk', { app: 'partner' })).toMatchObject({ build: { app: 'partner' }, started: true });
+    expect(await getAndroid('p1', { app: '' })).toMatchObject({ app: '' });
+    expect(calls.map((c) => c.url)).toEqual([
+      '/api/projects/p1/android?app=partner',
+      '/api/projects/p1/android?app=partner',
+      '/api/projects/p1/android/version?app=partner',
+      '/api/projects/p1/android/builds?app=partner',
+      '/api/projects/p1/android',
+    ]);
+    expect(calls[1].body).toEqual({ launcher_name: 'Partner' });
   });
 
   it('starts a build, and answers it with the card as it is then', async () => {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -39,10 +40,12 @@ const (
 // androidJobFailed is why a build failed where nothing better is known.
 const androidJobFailed = "Something went wrong at RAK while it built your Android app. Build it again in a moment."
 
-// androidBuildView is a build as the card reads it. DownloadURL is where
-// its file is, while it is kept; "" where none is.
+// androidBuildView is a build as the card reads it. App is the project's
+// app it is of ("" its main app). DownloadURL is where its file is, while
+// it is kept; "" where none is.
 type androidBuildView struct {
 	ID          string     `json:"id"`
+	App         string     `json:"app"`
 	Kind        string     `json:"kind"`
 	Status      string     `json:"status"`
 	VersionCode int        `json:"version_code"`
@@ -58,27 +61,31 @@ type androidBuildView struct {
 
 func androidBuildViewOf(ctx context.Context, b store.AndroidBuild) androidBuildView {
 	v := androidBuildView{
-		ID: b.ID, Kind: b.Kind, Status: string(b.Status), VersionCode: b.VersionCode, VersionName: b.VersionName,
+		ID: b.ID, App: b.App, Kind: b.Kind, Status: string(b.Status), VersionCode: b.VersionCode, VersionName: b.VersionName,
 		Filename: b.Filename, Size: b.Size, Error: b.Error, CreatedAt: b.CreatedAt, FinishedAt: b.FinishedAt,
 	}
 	if b.Status == store.AndroidReady && b.HasFile {
 		v.ExpiresAt = b.ExpiresAt
 		v.DownloadURL = androidRoutesOf(ctx) + b.ProjectID + "/android/builds/" + b.ID + "/file"
+		if b.App != "" {
+			v.DownloadURL += "?app=" + url.QueryEscape(b.App)
+		}
 	}
 	return v
 }
 
-// androidBuildsOf are the project's newest builds of each kind, APK first;
-// none where they cannot be read (logged: the card works without them).
-func (s *Server) androidBuildsOf(ctx context.Context, pr store.Project) []androidBuildView {
+// androidBuildsOf are the newest builds of each kind of the project's app
+// t, APK first; none where they cannot be read (logged: the card works
+// without them).
+func (s *Server) androidBuildsOf(ctx context.Context, pr store.Project, t androidTarget) []androidBuildView {
 	out := []androidBuildView{}
 	if s.android.builds == nil {
 		return out
 	}
 	now := s.cfg.Now()
-	builds, err := s.android.builds.LatestAndroidBuilds(ctx, pr.ID, now.Add(-androidStaleAfter), now)
+	builds, err := s.android.builds.LatestAndroidBuilds(ctx, pr.ID, t.Name, now.Add(-androidStaleAfter), now)
 	if err != nil {
-		s.log.Warn("a project's Android builds could not be read", "project", pr.ID, "error", err.Error())
+		s.log.Warn("a project's Android builds could not be read", "project", pr.ID, "app", t.Name, "error", err.Error())
 		return out
 	}
 	for _, kind := range []string{string(android.APK), string(android.AAB)} {
@@ -91,12 +98,35 @@ func (s *Server) androidBuildsOf(ctx context.Context, pr store.Project) []androi
 	return out
 }
 
+// androidOtherBuildOf is the project's build under way of another of its
+// apps than t, while one is: the project builds one at a time, so t's waits
+// for it. Nil where none is (or it cannot be read: logged).
+func (s *Server) androidOtherBuildOf(ctx context.Context, pr store.Project, t androidTarget) *androidBuildView {
+	if s.android.builds == nil || len(pr.Apps) == 0 {
+		// A project of one app builds no other's.
+		return nil
+	}
+	b, err := s.android.builds.AndroidBuildUnderWay(ctx, pr.ID, s.cfg.Now().Add(-androidStaleAfter))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil
+	case err != nil:
+		s.log.Warn("a project's Android build under way could not be read", "project", pr.ID, "error", err.Error())
+		return nil
+	case b.App == t.Name:
+		return nil
+	}
+	v := androidBuildViewOf(ctx, b)
+	return &v
+}
+
 // handleAndroidBuildStart starts a build of the app: 202 with it, or 200
 // with the one under way where the project builds one already (one at a
-// time). It answers at once; the card follows the build on GET.
+// time, whichever of its apps it is of: the card's other_build says so). It
+// answers at once; the card follows the build on GET.
 func (s *Server) handleAndroidBuildStart(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	pr := projectOf(r)
+	pr, t := projectOf(r), targetOf(r)
 	var body struct {
 		Kind android.Kind `json:"kind"`
 	}
@@ -107,17 +137,17 @@ func (s *Server) handleAndroidBuildStart(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid_kind", "kind is apk, to try the app on a phone, or aab, for Google Play.")
 		return
 	}
-	if s.refuseAndroid(ctx, w, pr) {
+	if s.refuseAndroid(ctx, w, pr, t) {
 		return
 	}
-	app, err := s.androidAppMade(ctx, pr)
+	app, err := s.androidAppMade(ctx, pr, t)
 	if err != nil {
 		s.failed(w, "a project's Android app could not be kept", err)
 		return
 	}
 	now := s.cfg.Now()
 	b, started, err := s.android.builds.StartAndroidBuild(ctx, store.AndroidBuild{
-		ProjectID: pr.ID, Kind: string(body.Kind), VersionCode: app.VersionCode, VersionName: app.VersionName,
+		ProjectID: pr.ID, App: t.Name, Kind: string(body.Kind), VersionCode: app.VersionCode, VersionName: app.VersionName,
 	}, now.Add(-androidStaleAfter))
 	if err != nil {
 		s.failed(w, "a project's Android build could not be started", err)
@@ -126,35 +156,39 @@ func (s *Server) handleAndroidBuildStart(w http.ResponseWriter, r *http.Request)
 	status := http.StatusOK
 	if started {
 		status = http.StatusAccepted
-		s.startAndroidJob(b, pr)
+		s.startAndroidJob(b, pr, t)
 	}
 	if adminActing(ctx) {
-		details, _ := json.Marshal(map[string]any{"kind": b.Kind, "build": b.ID, "started": started, "version": b.VersionName})
+		d := map[string]any{"kind": b.Kind, "build": b.ID, "started": started, "version": b.VersionName}
+		if b.App != "" {
+			d["app"] = b.App
+		}
+		details, _ := json.Marshal(d)
 		s.auditAfter(ctx, store.AuditEntry{Action: "android.build", UserID: pr.UserID, ProjectID: pr.ID, Details: details})
 	}
 	writeJSON(w, status, map[string]any{
-		"android": s.androidAnswer(ctx, pr, "", app, ""),
+		"android": s.androidAnswer(ctx, pr, t, "", app, ""),
 		"build":   androidBuildViewOf(ctx, b),
 		"started": started,
 	})
 }
 
-// startAndroidJob packages b on its own, apart from the request that asked
-// for it.
-func (s *Server) startAndroidJob(b store.AndroidBuild, pr store.Project) {
+// startAndroidJob packages b, of the project's app t, on its own, apart from
+// the request that asked for it.
+func (s *Server) startAndroidJob(b store.AndroidBuild, pr store.Project, t androidTarget) {
 	k := s.android
 	k.jobs.Add(1)
 	go func() {
 		defer k.jobs.Done()
-		s.runAndroidJob(b, pr)
+		s.runAndroidJob(b, pr, t)
 	}()
-	s.log.Info("android build started", "project", pr.ID, "build", b.ID, "kind", b.Kind, "version_code", b.VersionCode)
+	s.log.Info("android build started", "project", pr.ID, "app", b.App, "build", b.ID, "kind", b.Kind, "version_code", b.VersionCode)
 }
 
 // runAndroidJob packages the build and keeps its file, or why it failed. It
 // beats while it runs, waits its turn behind the other builds of this
 // process, and asks again while the service builds another app.
-func (s *Server) runAndroidJob(b store.AndroidBuild, pr store.Project) {
+func (s *Server) runAndroidJob(b store.AndroidBuild, pr store.Project, t androidTarget) {
 	k := s.android
 	ctx, cancel := context.WithTimeout(context.Background(), androidJobTimeout)
 	defer cancel()
@@ -189,7 +223,7 @@ func (s *Server) runAndroidJob(b store.AndroidBuild, pr store.Project) {
 	}
 	started := s.cfg.Now()
 	for {
-		out, err := s.packageAndroid(ctx, pr, android.Kind(b.Kind))
+		out, err := s.packageAndroid(ctx, pr, t, android.Kind(b.Kind))
 		var p *androidProblem
 		if errors.As(err, &p) && p.busy() {
 			select {
@@ -205,31 +239,32 @@ func (s *Server) runAndroidJob(b store.AndroidBuild, pr store.Project) {
 			if p != nil {
 				why = p.message
 			} else {
-				s.log.Error("an Android build failed", "project", pr.ID, "build", b.ID, "error", err.Error())
+				s.log.Error("an Android build failed", "project", pr.ID, "app", b.App, "build", b.ID, "error", err.Error())
 			}
 			fail(why)
 			return
 		}
 		ready, err := k.builds.FinishAndroidBuild(end, b.ID, out.file, s.cfg.Now().Add(androidFileKept))
 		if err != nil {
-			s.log.Error("an Android build's file could not be kept", "project", pr.ID, "build", b.ID, "error", err.Error())
+			s.log.Error("an Android build's file could not be kept", "project", pr.ID, "app", b.App, "build", b.ID, "error", err.Error())
 			fail(androidJobFailed)
 			return
 		}
-		s.log.Info("android app built", "project", pr.ID, "build", b.ID, "kind", b.Kind, "package", out.app.PackageID,
+		s.log.Info("android app built", "project", pr.ID, "app", b.App, "build", b.ID, "kind", b.Kind, "package", out.app.PackageID,
 			"version_code", out.app.VersionCode, "bytes", ready.Size, "took", s.cfg.Now().Sub(started).String())
 		return
 	}
 }
 
-// handleAndroidBuildFile is a ready build's file, while it is kept.
+// handleAndroidBuildFile is a ready build's file, while it is kept: of the
+// app ?app= names (the main app's where none), as its download address says.
 func (s *Server) handleAndroidBuildFile(w http.ResponseWriter, r *http.Request) {
-	pr := projectOf(r)
+	pr, t := projectOf(r), targetOf(r)
 	if s.android.builds == nil {
 		writeError(w, http.StatusNotFound, "not_found", "This download is no longer kept: build the app again.")
 		return
 	}
-	b, data, err := s.android.builds.AndroidBuildFile(r.Context(), pr.ID, r.PathValue("build"), s.cfg.Now())
+	b, data, err := s.android.builds.AndroidBuildFile(r.Context(), pr.ID, t.Name, r.PathValue("build"), s.cfg.Now())
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "This download is no longer kept: build the app again.")
@@ -243,7 +278,11 @@ func (s *Server) handleAndroidBuildFile(w http.ResponseWriter, r *http.Request) 
 		contentType = android.Kind(b.Kind).ContentType()
 	}
 	if adminActing(r.Context()) {
-		details, _ := json.Marshal(map[string]any{"kind": b.Kind, "build": b.ID, "file": b.Filename})
+		d := map[string]any{"kind": b.Kind, "build": b.ID, "file": b.Filename}
+		if b.App != "" {
+			d["app"] = b.App
+		}
+		details, _ := json.Marshal(d)
 		s.auditAfter(r.Context(), store.AuditEntry{Action: "android.download", UserID: pr.UserID, ProjectID: pr.ID, Details: details})
 	}
 	w.Header().Set("Content-Type", contentType)
