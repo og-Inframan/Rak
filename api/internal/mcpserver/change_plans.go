@@ -15,7 +15,8 @@ import (
 // the first build's loop, one after another, as far as the customer's
 // credits pay. One plan is made at a time: while one is, a change is either
 // an amendment of its steps left (amends), or waits for it. get_project,
-// get_build_status and project_now give each plan with its steps' states.
+// get_build_status and project_now give each plan with its steps' states. A
+// plan can give the project more apps besides its main one (apps.go).
 
 // changePlanView is a change plan as the planner reads it: its words, and
 // each step's state.
@@ -26,8 +27,10 @@ type changePlanView struct {
 	Status      string `json:"status"`
 	// Amends is the plan whose steps left this change replaces, once
 	// accepted.
-	Amends string           `json:"amends,omitempty"`
-	Steps  []changeStepView `json:"steps"`
+	Amends string `json:"amends,omitempty"`
+	// Apps are the apps the change adds to the project, or renames.
+	Apps  []appView        `json:"apps,omitempty"`
+	Steps []changeStepView `json:"steps"`
 	// StepNow is the step being built, or waiting for credits; none while
 	// none is.
 	StepNow int `json:"step_now,omitempty"`
@@ -56,7 +59,7 @@ const (
 // full, else their titles and states, and its description clipped to max.
 func changePlanOf(c store.ChangeRequest, full bool, max int) changePlanView {
 	v := changePlanView{ID: c.ID, Title: c.Title, Description: clipText(c.Description, max), Status: string(c.Status),
-		Amends: c.Amends, StepNow: c.StepNow, Steps: make([]changeStepView, 0, c.StepCount())}
+		Amends: c.Amends, Apps: appViews(c.Apps), StepNow: c.StepNow, Steps: make([]changeStepView, 0, c.StepCount())}
 	steps := c.Steps
 	if len(steps) == 0 {
 		steps = []store.ChangeStep{{Description: c.Description}}
@@ -79,10 +82,11 @@ func changePlanOf(c store.ChangeRequest, full bool, max int) changePlanView {
 }
 
 // proposedPlanOf is the plan a call of rak_propose_change proposes: title,
-// description (the overview, or the whole change), steps and amends, or why
-// it is refused.
+// description (the overview, or the whole change), steps, amends and apps,
+// or why it is refused. The apps are held to the project's own by
+// proposeChange.
 func proposedPlanOf(args map[string]any) (store.ChangePlan, string) {
-	if why := unexpected(args, "title", "description", "steps", "amends"); why != "" {
+	if why := unexpected(args, "title", "description", "steps", "amends", "apps"); why != "" {
 		return store.ChangePlan{}, why
 	}
 	description, why := text(args, "description", MaxDescription)
@@ -97,7 +101,11 @@ func proposedPlanOf(args map[string]any) (store.ChangePlan, string) {
 	if why != "" {
 		return store.ChangePlan{}, why
 	}
-	plan := store.ChangePlan{Title: title, Description: description, Amends: amends}
+	apps, _, why := appsOf(args)
+	if why != "" {
+		return store.ChangePlan{}, why
+	}
+	plan := store.ChangePlan{Title: title, Description: description, Amends: amends, Apps: apps}
 	if v, ok := args["steps"]; !ok || v == nil {
 		return plan, ""
 	}
@@ -262,11 +270,14 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 	if p.Status != store.ProjectLive && p.Status != store.ProjectChanging {
 		return refusal("A change is proposed only for a live app, and this one is " + string(p.Status) + ".")
 	}
+	if why := changeAppsProblem(p, plan); why != "" {
+		return refusal(why)
+	}
 	texts := []string{plan.Title, plan.Description}
 	for _, st := range plan.Steps {
 		texts = append(texts, st.Title, st.Description)
 	}
-	if why := s.mentionsReference(ctx, p.ID, texts...); why != "" {
+	if why := s.mentionsReference(ctx, p.ID, append(texts, appsTexts(plan.Apps)...)...); why != "" {
 		return refusal(why)
 	}
 	plans, err := s.store.ChangesOf(ctx, p.ID)
@@ -304,7 +315,57 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 		s.log.Error("mcp: propose_change", "err", err)
 		return refusal("RAK could not keep the change just now. Try again in a moment.")
 	}
-	return result(map[string]any{"change_id": ch.ID, "steps": ch.StepCount(), "note": note})
+	out := map[string]any{"change_id": ch.ID, "steps": ch.StepCount(), "note": note + changeAppsNote(p.Apps, plan.Apps)}
+	if len(plan.Apps) > 0 {
+		out["apps"] = appViews(plan.Apps)
+	}
+	return result(out)
+}
+
+// changeAppsProblem is the refusal of a change's apps, "" where they are the
+// project's to have: at most store.MaxApps with its own, and each new one
+// named by a step that builds its pages (the description, for a change of
+// one step with none).
+func changeAppsProblem(p store.Project, plan store.ChangePlan) string {
+	if len(plan.Apps) == 0 {
+		return ""
+	}
+	if why := appsWithProject(p.Apps, plan.Apps); why != "" {
+		return why
+	}
+	texts := []string{plan.Description}
+	if len(plan.Steps) > 0 {
+		texts = texts[:0]
+		for _, st := range plan.Steps {
+			texts = append(texts, st.Title+"\n"+st.Description)
+		}
+	}
+	return unnamedApp(p.Apps, plan.Apps, texts, "step")
+}
+
+// changeAppsNote is what a change's note says of its apps, "" for none:
+// those it adds, each at its own address once released, and those whose
+// title or sentence it changes.
+func changeAppsNote(have, more []store.App) string {
+	var added, renamed []store.App
+	for _, a := range more {
+		if _, ok := store.AppNamed(have, a.Name); ok {
+			renamed = append(renamed, a)
+		} else {
+			added = append(added, a)
+		}
+	}
+	var note string
+	if len(added) > 0 {
+		note += fmt.Sprintf(" Accepted, it gives the project %s %s besides the main app, each at its own address once the "+
+			"step that builds it is live, sharing the app's data and sign-in: tell the customer so.",
+			theApps(len(added)), appsWords(added))
+	}
+	if len(renamed) > 0 {
+		note += fmt.Sprintf(" It gives %s %s the title and sentence it shows; their addresses stay as they are.",
+			theApps(len(renamed)), appsWords(renamed))
+	}
+	return note
 }
 
 // newPlanNote is what to tell the customer of a new change plan, or why it

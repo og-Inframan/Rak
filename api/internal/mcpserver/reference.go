@@ -66,6 +66,8 @@ type nowSpecView struct {
 	Pages  string `json:"pages"`
 	Data   string `json:"data"`
 	Admin  string `json:"admin"`
+	// Apps are the apps the spec gives the project besides its main one.
+	Apps []appView `json:"apps,omitempty"`
 }
 
 type nowStepView struct {
@@ -81,8 +83,10 @@ type nowChangeView struct {
 	Description string `json:"description"`
 	Status      string `json:"status"`
 	// Amends says a change proposed is an amendment of a plan's steps left.
-	Amends bool                `json:"amends,omitempty"`
-	Steps  []nowChangeStepView `json:"steps,omitempty"`
+	Amends bool `json:"amends,omitempty"`
+	// Apps are the apps the change adds to the project, or renames.
+	Apps  []appView           `json:"apps,omitempty"`
+	Steps []nowChangeStepView `json:"steps,omitempty"`
 }
 
 type nowChangeStepView struct {
@@ -96,11 +100,12 @@ type nowCodeView struct {
 	ReadAt      string   `json:"read_at"`
 }
 
-// projectNowView is the project's own app, as RAK knows it: its plan, which
-// of its steps are live, the changes made since, and what its code said when
-// the reference was attached.
+// projectNowView is the project's own app, as RAK knows it: its apps
+// besides its main one, its plan, which of its steps are live, the changes
+// made since, and what its code said when the reference was attached.
 type projectNowView struct {
 	Status  string          `json:"status"`
+	Apps    []appView       `json:"apps,omitempty"`
 	Spec    *nowSpecView    `json:"spec,omitempty"`
 	Steps   []nowStepView   `json:"steps,omitempty"`
 	Changes []nowChangeView `json:"changes,omitempty"`
@@ -178,7 +183,7 @@ func licenseWords(spdx string) string {
 // proposed, before a build), each step live or not, the changes made or
 // accepted since, and its code as the reference read it.
 func (s *server) projectNow(ctx context.Context, p store.Project, ref store.Reference) (projectNowView, error) {
-	now := projectNowView{Status: string(p.Status)}
+	now := projectNowView{Status: string(p.Status), Apps: appViews(p.Apps)}
 	live, spec, err := s.projectLive(ctx, p.ID, nil)
 	if err != nil {
 		return now, err
@@ -199,6 +204,7 @@ func (s *server) projectNow(ctx context.Context, p store.Project, ref store.Refe
 			Pages: clipText(specSection(spec.Markdown, "Pages"), maxNowPages),
 			Data:  clipText(specSection(spec.Markdown, "Data"), maxNowData),
 			Admin: clipText(specSection(spec.Markdown, "Admin"), maxNowAdmin),
+			Apps:  appViews(spec.Apps),
 		}
 		for i, st := range spec.Steps {
 			now.Steps = append(now.Steps, nowStepView{Title: st.Title, Live: spec.Status == store.SpecAccepted && i < live})
@@ -269,7 +275,7 @@ func (s *server) changesOf(ctx context.Context, projectID string) ([]nowChangeVi
 	out := make([]nowChangeView, 0, len(changes))
 	for _, c := range changes {
 		v := nowChangeView{Title: c.Title, Description: clipText(c.Description, maxNowChange), Status: string(c.Status),
-			Amends: c.Amends != ""}
+			Amends: c.Amends != "", Apps: appViews(c.Apps)}
 		if !c.Unplanned() {
 			for i, st := range c.Steps {
 				state := string(store.StepPending)

@@ -194,6 +194,51 @@ describe('the plan card', () => {
   });
 });
 
+describe('a plan of several apps', () => {
+  const APPS = [
+    { name: 'partner', title: 'Partner app', for: 'Shopkeepers list their stock and prices.' },
+    { name: 'rider', title: 'Rider app', for: 'Delivery riders take the orders to deliver.' },
+  ];
+
+  it('shows the apps it gives the project under its steps, each its title, its word and who it is for', async () => {
+    mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS, apps: APPS }), builds: [] }) }));
+    renderApp('/projects/p1');
+    const state = await stateOf();
+    const heading = await within(state).findByRole('heading', { name: '2 more apps' });
+    const apps = within(state).getByRole('list', { name: '2 more apps' });
+    const items = within(apps).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('Partner app');
+    expect(items[0].querySelector('.plan-app-name')).toHaveTextContent('partner');
+    expect(items[0]).toHaveTextContent('Shopkeepers list their stock and prices.');
+    expect(items[1]).toHaveTextContent('Rider app');
+    expect(within(state).getByText(/Your main app is the one most people use/)).toBeInTheDocument();
+    // Under the steps: the steps come first.
+    const steps = within(state).getByRole('heading', { name: 'Built in 3 steps' });
+    expect(steps.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Before its first release, an app has no address to open.
+    expect(within(apps).queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('says one more app, and nothing of apps for a plan of none', async () => {
+    mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS, apps: APPS.slice(0, 1) }), builds: [] }) }));
+    const { unmount } = renderApp('/projects/p1');
+    const state = await stateOf();
+    expect(await within(state).findByRole('heading', { name: 'One more app' })).toBeInTheDocument();
+    unmount();
+
+    for (const apps of [[], undefined]) {
+      mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS, apps }), builds: [] }) }));
+      const view = renderApp('/projects/p1');
+      const plain = await stateOf();
+      await within(plain).findByRole('heading', { name: 'Built in 3 steps' });
+      expect(within(plain).queryByRole('heading', { name: /more app/ })).not.toBeInTheDocument();
+      expect(within(plain).queryByText(/Your main app/)).not.toBeInTheDocument();
+      view.unmount();
+    }
+  });
+});
+
 describe('what comes next, in words', () => {
   const proposed = spec({ steps: STEPS });
 
