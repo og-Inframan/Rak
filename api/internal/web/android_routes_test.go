@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +38,30 @@ type fakeAndroid struct {
 	keystores int
 	builds    []map[string]any
 	refuse    []androidRefusal
+	// gate, where a test sets it, holds every build until it is closed.
+	gateMu sync.Mutex
+	gate   chan struct{}
+}
+
+// hold makes every build wait until the answer is called.
+func (f *fakeAndroid) hold() (release func()) {
+	f.gateMu.Lock()
+	defer f.gateMu.Unlock()
+	g := make(chan struct{})
+	f.gate = g
+	return func() { close(g) }
+}
+
+func (f *fakeAndroid) waitAtGate(path string) {
+	if path != "/v1/build" {
+		return
+	}
+	f.gateMu.Lock()
+	g := f.gate
+	f.gateMu.Unlock()
+	if g != nil {
+		<-g
+	}
 }
 
 type androidRefusal struct {
@@ -53,6 +78,7 @@ func newFakeAndroid(t *testing.T) (*fakeAndroid, *android.Client) {
 	t.Helper()
 	f := &fakeAndroid{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.waitAtGate(r.URL.Path)
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		refuse := func(e androidRefusal) {
@@ -299,8 +325,9 @@ func TestTheAndroidCardsDefaults(t *testing.T) {
 		Available: true, PackageID: "live.inframan." + strings.ReplaceAll(pr.Slug, "-", ""),
 		AppName: "Apni Dukaan · Sidhpura", LauncherName: "Apni Dukaan", VersionCode: 1, VersionName: "1.0.0",
 		Host: host, AssetLinks: assetLinksView{State: "none", URL: r.live.srv.URL + "/.well-known/assetlinks.json"},
+		Builds: []androidBuildView{},
 	}
-	if v != want {
+	if !reflect.DeepEqual(v, want) {
 		t.Fatalf("the defaults:\n%+v\nwant\n%+v", v, want)
 	}
 	// Answering the defaults keeps nothing.
@@ -321,7 +348,7 @@ func TestTheAndroidCardsDefaults(t *testing.T) {
 	var raw map[string]map[string]any
 	c.do("GET", "/api/projects/"+other.ID+"/android", nil, &raw)
 	for _, key := range []string{"available", "reason", "package_id", "app_name", "launcher_name", "version_code", "version_name",
-		"host", "locked", "upload_sha256", "play_sha256", "asset_links"} {
+		"host", "locked", "upload_sha256", "play_sha256", "asset_links", "builds"} {
 		if _, ok := raw["android"][key]; !ok {
 			t.Errorf("the card has no %s: %v", key, raw["android"])
 		}

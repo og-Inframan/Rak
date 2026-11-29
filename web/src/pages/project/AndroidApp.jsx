@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { buildAndroid, getAndroid, newAndroidVersion, updateAndroid } from '../../api/android.js';
-import { isAbort } from '../../api/client.js';
+import { getAndroid, newAndroidVersion, startAndroidBuild, updateAndroid } from '../../api/android.js';
 import Icon, { Spinner } from '../../components/Icon.jsx';
-import { Badge, Button, Card, ErrorNote, Skeleton } from '../../components/ui.jsx';
-import { saveBlob } from '../../lib/download.js';
+import { Badge, Button, ButtonLink, Card, ErrorNote, Skeleton } from '../../components/ui.jsx';
+import { saveURL } from '../../lib/download.js';
 import '../../styles/android.css';
 
 // --- What the customer types, checked as Play takes it -------------------------
@@ -294,12 +293,43 @@ function OnAnotherPlan({ titleId }) {
   );
 }
 
+/** How often the card reads the app again while a build is under way. */
+export const BUILD_POLL_MS = 3000;
+
+const KIND_WORDS = { apk: 'APK', aab: 'AAB' };
+
+/** A file's size as a person reads it: 2.1 MB, 640 KB. */
+export function sizeWords(bytes) {
+  if (!bytes) return '';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** When a kept file goes: "until 4:30 PM", or "until tomorrow, 4:30 PM". */
+export function keptWords(expiresAt, now = new Date()) {
+  const t = new Date(expiresAt);
+  if (!expiresAt || Number.isNaN(t.getTime())) return '';
+  const time = t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  const tomorrow = new Date(day);
+  tomorrow.setDate(day.getDate() + 1);
+  const after = new Date(tomorrow);
+  after.setDate(tomorrow.getDate() + 1);
+  if (t < tomorrow) return `until ${time}`;
+  if (t < after) return `until tomorrow, ${time}`;
+  return `until ${t.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+/** A failure is said while it is news: a day. */
+const FAILURE_SAID_MS = 24 * 60 * 60 * 1000;
+
 /**
  * The Android app card (docs/plans/android-app.md): a live app packaged as an
  * Android app, the web app opened full screen, to try from an APK or to put on
  * Google Play from an AAB. Nothing shows before the app is live.
  */
-export default function AndroidApp({ projectId, slug = '' }) {
+export default function AndroidApp({ projectId }) {
   const titleId = useId();
   const [app, setApp] = useState(null);
   const [gone, setGone] = useState(false);
@@ -312,7 +342,9 @@ export default function AndroidApp({ projectId, slug = '' }) {
   const [raised, setRaised] = useState('');
   const [packageDraft, setPackageDraft] = useState('');
   const [packageError, setPackageError] = useState(null);
-  const buildRef = useRef(null);
+  // The builds this page started: each is saved once it is ready, if the
+  // page is still here then.
+  const wanted = useRef(new Set());
   const savedPackage = app?.packageId ?? '';
 
   // What is typed follows what is saved, each time that changes.
@@ -341,8 +373,33 @@ export default function AndroidApp({ projectId, slug = '' }) {
     load();
   }, [load]);
 
-  // A download still building when the card goes away is let go of.
-  useEffect(() => () => buildRef.current?.abort(), []);
+  // While a build is under way, the card reads the app again, until it ends.
+  const underWay = app?.builds?.some((b) => b.status === 'building') ?? false;
+  useEffect(() => {
+    if (!underWay) return undefined;
+    let stopped = false;
+    const timer = setInterval(() => {
+      getAndroid(projectId)
+        .then((next) => !stopped && setApp(next))
+        .catch(() => {});
+    }, BUILD_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [projectId, underWay]);
+
+  // A build this page started is saved once it is ready.
+  useEffect(() => {
+    for (const b of app?.builds ?? []) {
+      if (!wanted.current.has(b.id) || b.status === 'building') continue;
+      wanted.current.delete(b.id);
+      if (b.status === 'ready' && b.downloadUrl) {
+        saveURL(b.downloadUrl, b.filename);
+        setSaved(b.filename);
+      }
+    }
+  }, [app]);
 
   /** Saves fields; answers a refusal's sentence for its field, or null. */
   const save = useCallback(
@@ -405,30 +462,25 @@ export default function AndroidApp({ projectId, slug = '' }) {
     return null;
   }
 
-  const building = busy === 'apk' || busy === 'aab';
+  const builds = app.builds ?? [];
+  const buildingNow = builds.find((b) => b.status === 'building') ?? null;
+  const files = builds.filter((b) => b.status === 'ready' && b.downloadUrl);
+  const failures = builds.filter(
+    (b) => b.status === 'failed' && b.error && Date.now() - new Date(b.finishedAt || b.createdAt).getTime() < FAILURE_SAID_MS,
+  );
 
-  const download = async (kind) => {
-    const ctrl = new AbortController();
-    buildRef.current = ctrl;
+  const build = async (kind) => {
     setBusy(kind);
     setBuildError(null);
     setSaved('');
     try {
-      const fallbackName = `${slug || 'android-app'}-${app.versionName || '1.0.0'}.${kind}`;
-      const file = await buildAndroid(projectId, kind, { signal: ctrl.signal, fallbackName });
-      saveBlob(file.blob, file.filename);
-      setSaved(file.filename);
-      // Every download fixes the package, and the first makes the key: read it again.
-      setApp((a) => (a ? { ...a, locked: true } : a));
-      getAndroid(projectId)
-        .then((next) => !ctrl.signal.aborted && setApp(next))
-        .catch(() => {});
+      const started = await startAndroidBuild(projectId, kind);
+      if (started.build.id) wanted.current.add(started.build.id);
+      setApp(started.app);
     } catch (err) {
-      if (isAbort(err)) return;
       setBuildError(err);
     } finally {
-      if (!ctrl.signal.aborted) setBusy('');
-      if (buildRef.current === ctrl) buildRef.current = null;
+      setBusy('');
     }
   };
 
@@ -456,7 +508,7 @@ export default function AndroidApp({ projectId, slug = '' }) {
     if (refusal) setPackageError(refusal);
   };
 
-  const others = busy !== '';
+  const others = busy !== '' || buildingNow !== null;
   // A download builds with the saved package name: what is typed waits for Save.
   const unsaved = !app.locked && packageDraft.trim() !== app.packageId;
   const fullName = app.appName && app.appName !== app.launcherName ? app.appName : '';
@@ -506,21 +558,36 @@ export default function AndroidApp({ projectId, slug = '' }) {
       <div className="android-section">
         <h3 className="android-heading">Download</h3>
         {!app.locked ? (
-          <p className="muted small">A download takes about a minute. The first one fixes the package name above for good.</p>
+          <p className="muted small">A build takes about a minute. The first one fixes the package name above for good.</p>
         ) : null}
         <div className="android-downloads">
-          <Button variant="primary" icon="download" busy={busy === 'apk'} disabled={(others && busy !== 'apk') || unsaved} onClick={() => download('apk')}>
-            Download to try (APK)
+          <Button
+            variant="primary"
+            icon="download"
+            busy={busy === 'apk' || buildingNow?.kind === 'apk'}
+            disabled={(others && busy !== 'apk') || unsaved}
+            onClick={() => build('apk')}
+          >
+            Build to try (APK)
           </Button>
-          <Button variant="secondary" icon="download" busy={busy === 'aab'} disabled={(others && busy !== 'aab') || unsaved} onClick={() => download('aab')}>
-            Download for Google Play (AAB)
+          <Button
+            variant="secondary"
+            icon="download"
+            busy={busy === 'aab' || buildingNow?.kind === 'aab'}
+            disabled={(others && busy !== 'aab') || unsaved}
+            onClick={() => build('aab')}
+          >
+            Build for Google Play (AAB)
           </Button>
         </div>
-        {unsaved ? <p className="field-hint">Save the package name, or put it back, to download.</p> : null}
-        {building ? (
+        {unsaved ? <p className="field-hint">Save the package name, or put it back, to build.</p> : null}
+        {buildingNow ? (
           <p className="android-building" role="status">
             <Spinner size={14} />
-            <span>Building your Android app… (about a minute)</span>
+            <span>
+              Building your {KIND_WORDS[buildingNow.kind]}… (about a minute) You can leave this page: it’ll be here to
+              download when you come back.
+            </span>
           </p>
         ) : saved ? (
           <p className="android-saved" role="status">
@@ -530,7 +597,24 @@ export default function AndroidApp({ projectId, slug = '' }) {
             </span>
           </p>
         ) : null}
-        <ErrorNote error={buildError} title="That download didn't work." compact />
+        {files.length ? (
+          <ul className="android-files" aria-label="Your builds">
+            {files.map((f) => (
+              <li key={f.id}>
+                <ButtonLink variant="ghost" size="sm" icon="download" href={f.downloadUrl} download={f.filename}>
+                  Download {KIND_WORDS[f.kind]} {f.versionName}
+                </ButtonLink>
+                <span className="muted small">
+                  {[sizeWords(f.size), keptWords(f.expiresAt) ? `kept ${keptWords(f.expiresAt)}` : ''].filter(Boolean).join(' · ')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {failures.map((f) => (
+          <ErrorNote key={f.id} error={{ message: f.error }} title={`Your ${KIND_WORDS[f.kind]} didn't build.`} compact />
+        ))}
+        <ErrorNote error={buildError} title="That build didn't start." compact />
       </div>
 
       <div className="android-section">

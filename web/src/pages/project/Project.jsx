@@ -515,7 +515,7 @@ export default function ProjectPage() {
             history={history}
           />
           {/* A live app's Android app: nothing before it is live. */}
-          {project.live_url ? <AndroidApp key={project.id} projectId={project.id} slug={project.slug} /> : null}
+          {project.live_url ? <AndroidApp key={project.id} projectId={project.id} /> : null}
           {account?.plan && account.plan.phone_codes === false ? (
             <TestNumbers projectId={project.id} planName={account.plan.name} />
           ) : null}

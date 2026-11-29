@@ -35,6 +35,9 @@ type Store interface {
 	User(ctx context.Context, id string) (store.User, error)
 	// DesignHTML is a design's page, which its picture is taken of.
 	DesignHTML(ctx context.Context, projectID string, messageID int64) (string, error)
+	// MessageByID is one of a project's messages: the palettes card its
+	// palettes' pictures are drawn from.
+	MessageByID(ctx context.Context, projectID string, id int64) (store.Message, error)
 }
 
 // Shooter takes a picture of a page (shots.Client): a JPEG of its first
@@ -224,6 +227,7 @@ func (b *Bot) Routes(mux *http.ServeMux) {
 	mux.Handle("GET "+WebhookPath+"/{secret}", guard(b.handleVerify))
 	mux.Handle("GET /api/whatsapp/config", guard(b.handleConfig))
 	mux.Handle("GET "+ShotPath+"{file}", guard(b.handleShot))
+	mux.Handle("GET "+PalettePath+"{file}", guard(b.handlePaletteShot))
 	if b.cfg.Auth == nil {
 		return
 	}

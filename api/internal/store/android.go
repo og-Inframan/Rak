@@ -114,3 +114,69 @@ type AndroidEdit struct {
 	LauncherName *string
 	PlaySHA256   *string
 }
+
+// An Android build (docs/plans/android-app.md, Builds): an APK or AAB
+// packaged on the server apart from the page that asked for it, its file
+// kept for its owner to download. Like AndroidApps, it is Postgres's alone.
+type AndroidBuilds interface {
+	// StartAndroidBuild keeps a new build of b's project, kind and version,
+	// building: started is false, and the build under way returned, where
+	// the project builds one already. A build that stopped beating before
+	// staleBefore fails first (StaleAndroidBuild), as the process that ran
+	// it has gone.
+	StartAndroidBuild(ctx context.Context, b AndroidBuild, staleBefore time.Time) (build AndroidBuild, started bool, err error)
+	// BeatAndroidBuild says the build is still being made.
+	BeatAndroidBuild(ctx context.Context, id string) error
+	// FinishAndroidBuild keeps the build's file, ready until expires; the
+	// files of the project's earlier builds of its kind are let go of.
+	FinishAndroidBuild(ctx context.Context, id string, file AndroidFile, expires time.Time) (AndroidBuild, error)
+	// FailAndroidBuild ends the build with why, its owner's sentence.
+	FailAndroidBuild(ctx context.Context, id, why string) (AndroidBuild, error)
+	// LatestAndroidBuilds are the project's newest build of each kind,
+	// without their files, a build that stopped beating before staleBefore
+	// failed and every file expired by now let go of first.
+	LatestAndroidBuilds(ctx context.Context, projectID string, staleBefore, now time.Time) ([]AndroidBuild, error)
+	// AndroidBuildFile is a ready build of the project's, with its file:
+	// ErrNotFound for another project's, one not ready, or one whose file
+	// expired by now or was let go of.
+	AndroidBuildFile(ctx context.Context, projectID, id string, now time.Time) (AndroidBuild, []byte, error)
+}
+
+// An Android build's status.
+type AndroidBuildStatus string
+
+const (
+	AndroidBuilding AndroidBuildStatus = "building"
+	AndroidReady    AndroidBuildStatus = "ready"
+	AndroidFailed   AndroidBuildStatus = "failed"
+)
+
+// StaleAndroidBuild is why a build whose process stopped beating failed.
+const StaleAndroidBuild = "RAK restarted while it built your Android app. Build it again."
+
+// AndroidBuild is a build, as kept.
+type AndroidBuild struct {
+	ID          string
+	ProjectID   string
+	Kind        string // apk or aab
+	Status      AndroidBuildStatus
+	VersionCode int
+	VersionName string
+	Filename    string
+	ContentType string
+	Size        int64
+	// HasFile says its file is kept, to download.
+	HasFile     bool
+	Error       string
+	HeartbeatAt time.Time
+	CreatedAt   time.Time
+	FinishedAt  *time.Time
+	ExpiresAt   *time.Time
+}
+
+// AndroidFile is a build's file.
+type AndroidFile struct {
+	Name        string
+	ContentType string
+	Data        []byte
+}

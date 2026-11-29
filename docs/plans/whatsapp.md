@@ -39,7 +39,12 @@ already connected there. The code is `api/internal/whatsapp`.
   has them:
   - questions: one question of one choice is a list to tap; more are written
     out as `1a 2b`, and a reply of letters is read as the answers;
-  - a palette choice: up to three buttons;
+  - a palette choice: each palette its own message, a picture of a phone's
+    screen in its colours and fonts above its swatches (drawn by the shots
+    service from `whatsapp.PalettePage`, served at `/api/whatsapp/palettes/`
+    under a token signed apart from a design's), its name and mood, and
+    **Use these colours** under them; in words with its main colours, a
+    button each, where no picture can be taken. Never a link to RAK's page;
   - a plan (spec): its title and steps, with a link to read it whole;
   - designs: each design its own message, a picture of its home screen as
     a phone shows it above its name and idea, and **Build with this** under

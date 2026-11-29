@@ -68,9 +68,14 @@ RUN apt-get update \
 COPY --from=sdk /opt/android-sdk /opt/android-sdk
 COPY --from=gradle /opt/gradle /opt/gradle
 COPY --from=build /out/android /app/android
+# GRADLE_OPTS is the project's org.gradle.jvmargs: with --no-daemon, Gradle
+# builds in its own JVM where that JVM was started with the settings the
+# build asks for, and forks a second, single-use one where it was not. A
+# second JVM's start is seconds of a build on a node with little CPU.
 ENV ANDROID_HOME=/opt/android-sdk \
     GRADLE=/opt/gradle/bin/gradle \
     GRADLE_USER_HOME=/home/rak/.gradle \
+    GRADLE_OPTS="-Xmx1536m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
     PATH=/opt/gradle/bin:$PATH
 # Numeric, so a pod's runAsNonRoot can tell.
 USER 65532:65532
