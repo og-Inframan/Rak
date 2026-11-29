@@ -127,6 +127,39 @@ func (p *Postgres) SetWhatsAppOptOut(ctx context.Context, phone string, out bool
 	return nil
 }
 
+func (p *Postgres) HoldWhatsAppText(ctx context.Context, phone, text string, now time.Time) error {
+	tag, err := p.pool.Exec(ctx, `UPDATE whatsapp_numbers SET held_text = $2, held_at = $3 WHERE phone = $1`,
+		phone, cutRunes(text, 8000), dbTime(now))
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (p *Postgres) TakeWhatsAppHeld(ctx context.Context, phone string, since time.Time) (string, error) {
+	var (
+		text string
+		at   *time.Time
+	)
+	err := p.pool.QueryRow(ctx, `WITH old AS (
+			SELECT phone, held_text, held_at FROM whatsapp_numbers WHERE phone = $1 FOR UPDATE)
+		UPDATE whatsapp_numbers w SET held_text = '', held_at = NULL FROM old WHERE w.phone = old.phone
+		RETURNING old.held_text, old.held_at`, phone).Scan(&text, &at)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", mapErr(err)
+	}
+	if at == nil || at.Before(dbTime(since)) {
+		return "", nil
+	}
+	return text, nil
+}
+
 func (p *Postgres) WarnWhatsAppCredits(ctx context.Context, phone string, now time.Time) (bool, error) {
 	now = dbTime(now)
 	tag, err := p.pool.Exec(ctx, `UPDATE whatsapp_numbers SET credits_warned_at = $2
@@ -512,6 +545,7 @@ func (p *Postgres) PruneWhatsApp(ctx context.Context, before time.Time) error {
 		`DELETE FROM whatsapp_sent WHERE created_at < $1`,
 		`DELETE FROM whatsapp_link_codes WHERE expires_at < $1`,
 		`DELETE FROM whatsapp_signins WHERE expires_at < $1`,
+		`UPDATE whatsapp_numbers SET held_text = '', held_at = NULL WHERE held_at < $1`,
 	} {
 		if _, err := p.pool.Exec(ctx, q, before); err != nil {
 			return err

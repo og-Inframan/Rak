@@ -55,6 +55,18 @@ already connected there. The code is `api/internal/whatsapp`.
   "madad", "band karo", "नया ऐप", "मेरे ऐप", "मदद", "बंद", "बनाओ" and the like
   are read too. A message that only begins like a command ("stop the bookings
   at 6pm", "help me plan a bakery app") goes to the planner.
+- **Another app.** A message that asks for an app or a website from its first
+  words ("Build a web app for Chalo Parcel…", "I need a website for my gym"),
+  sent to a chat on an app that knows what it is (past planning, or told
+  something already) and not naming it, is held, and RAK asks: **Start a new
+  app** or **Add it to this app**. The tap sends the message held there
+  (`api/internal/whatsapp/newapp.go`, `whatsapp_numbers.held_text`); the
+  current app's planner never gets to turn it into another app. A new app
+  over the plan's limit says the limit, with the pricing link.
+- **A moment's chat.** An update says "reply here", so telling one makes its
+  app the chat's and says so ("Your messages here now go to *Tāla*"), but
+  for someone who wrote about another app in the last 10 minutes, who is
+  told to send **my apps** and pick it instead.
 - **Updates.** RAK's notifier (`api/internal/notify`) gains WhatsApp as a
   channel for a build's moments: a step live, the app live with its address,
   a change live, a build that failed, a build waiting for credits, and the

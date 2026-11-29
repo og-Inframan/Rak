@@ -145,10 +145,16 @@ func (b *Bot) tell(ctx context.Context, m notify.WhatsAppMoment) (bool, string) 
 		name = "Your app"
 	}
 	open := n.LastInboundAt != nil && now.Sub(*n.LastInboundAt) < Window
+	// Its words say "reply here", so a reply should reach its project: the
+	// chat moves there, unless the person is in the middle of talking about
+	// another app, who is told how to move it instead.
+	elsewhere := m.ProjectID != "" && n.ProjectID != "" && n.ProjectID != m.ProjectID
+	busy := elsewhere && n.LastInboundAt != nil && now.Sub(*n.LastInboundAt) < busyWithin
+	moves := m.ProjectID != "" && n.ProjectID != m.ProjectID && !busy
 	var msg Message
 	how := "session"
 	if open {
-		msg = b.momentMessage(ctx, m, name)
+		msg = b.momentMessage(ctx, m, name, chatMove{moved: moves && elsewhere, stays: busy})
 	} else {
 		t, ok := templateFor(m.Kind)
 		if !ok {
@@ -162,19 +168,41 @@ func (b *Bot) tell(ctx context.Context, m notify.WhatsAppMoment) (bool, string) 
 			if t, ok := templateFor(m.Kind); ok {
 				if _, err := b.send(ctx, n.Phone, TemplateMessage(t.Name, b.cfg.TemplateLanguage, b.templateParams(m, name)),
 					MomentRef(m.MessageID)); err == nil {
+					b.moveChat(ctx, n.Phone, m, moves)
 					return true, "template " + t.Name
 				}
 			}
 		}
 		return false, "not sent: " + oneLine(err.Error(), 150)
 	}
+	b.moveChat(ctx, n.Phone, m, moves)
 	b.log.Info("whatsapp: a moment told", "message", m.MessageID, "kind", m.Kind, "how", how, "number", maskNumber(n.Phone))
 	return true, how
 }
 
+// busyWithin is how recent the person's last message must be for a moment of
+// another app not to move their chat: they are talking about the app it is
+// on now.
+const busyWithin = 10 * time.Minute
+
+// chatMove is what a moment does to the project the person's messages go
+// to: moved there from another, or left on another they are talking about.
+type chatMove struct{ moved, stays bool }
+
+// moveChat makes the moment's project the one the number's messages go to,
+// where moves says so.
+func (b *Bot) moveChat(ctx context.Context, phone string, m notify.WhatsAppMoment, moves bool) {
+	if !moves {
+		return
+	}
+	if err := b.st.SetWhatsAppProject(ctx, phone, m.ProjectID); err != nil {
+		b.log.Warn("whatsapp: a moment's project could not be made the chat's", "message", m.MessageID, "error", err.Error())
+	}
+}
+
 // momentMessage is a moment inside the 24 hours: its words, and a button
 // that opens the app or its page.
-func (b *Bot) momentMessage(ctx context.Context, m notify.WhatsAppMoment, name string) Message {
+func (b *Bot) momentMessage(ctx context.Context, m notify.WhatsAppMoment, name string, move chatMove) Message {
 	w := m.Words
 	body := strings.TrimSpace(w.Title)
 	detail := w.Body
@@ -184,11 +212,16 @@ func (b *Bot) momentMessage(ctx context.Context, m notify.WhatsAppMoment, name s
 	if detail = strings.TrimSpace(detail); detail != "" {
 		body += "\n\n" + detail
 	}
-	switch m.Kind {
-	case store.MomentWaits:
+	switch {
+	case move.stays:
+		body += fmt.Sprintf("\n\nTo carry on with *%s* here, send *apps* and pick it.", name)
+	case m.Kind == store.MomentWaits:
 		body += "\n\nOr reply here to carry on on WhatsApp."
-	case store.MomentFailed:
+	case m.Kind == store.MomentFailed:
 		body += "\n\nTell me here what you'd like, and the planner can help you try again."
+	}
+	if move.moved {
+		body += fmt.Sprintf("\n\nYour messages here now go to *%s*. Send *apps* to switch.", name)
 	}
 	link, display := w.LiveURL, w.Button
 	if link == "" || m.Kind == store.MomentFailed || m.Kind == store.MomentCredits || m.Kind == store.MomentWaits {
