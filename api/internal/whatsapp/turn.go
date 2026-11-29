@@ -490,31 +490,76 @@ func (b *Bot) sendPalettes(ctx context.Context, p person, projectID string, card
 	if !ok || len(pc.Palettes) == 0 {
 		return
 	}
+	pals := pc.Palettes
+	if len(pals) > maxPalettes {
+		pals = pals[:maxPalettes]
+	}
+	choose := func(i int) string { return fmt.Sprintf("pal:%s:%d:%d", projectID, card.ID, i) }
+	// Each palette its own message, its picture above its name and mood and
+	// its button under them, as a design is sent.
+	pictures := b.palettePictures(ctx, projectID, card.ID, len(pals))
+	drawn := 0
+	for _, link := range pictures {
+		if link != "" {
+			drawn++
+		}
+	}
+	if drawn > 0 {
+		for i, pal := range pals {
+			body := "*" + oneLine(pal.Name, 60) + "*"
+			if mood := strings.TrimSpace(pal.Mood); mood != "" {
+				body += "\n" + cutRunes(mood, MaxButtonsBody-80)
+			}
+			buttons := []Button{{ID: choose(i), Title: "Use these colours"}}
+			if link := pictures[i]; link != "" {
+				if _, err := b.send(ctx, p.phone, ImageButtonsMessage(link, body, "", buttons), "palettes"); err == nil {
+					continue
+				}
+			}
+			if !b.sendButtons(ctx, p.phone, body+"\n"+colorWords(pal), "", buttons, "palettes") {
+				b.sendText(ctx, p.phone, body+"\n"+colorWords(pal)+"\n\nReply with its name to pick it.", "palettes")
+			}
+		}
+		if len(pals) == 1 {
+			b.sendText(ctx, p.phone, "Tap *Use these colours* to pick them, or tell me what to change.", "palettes")
+			return
+		}
+		b.sendText(ctx, p.phone, "Tap *Use these colours* under the one you like, or tell me what to change.", "palettes")
+		return
+	}
+	// No picture could be taken: the palettes in words, their colours with
+	// them, one message with a button each.
 	var w strings.Builder
 	w.WriteString("🎨 Pick the colours you like:\n")
-	for i, pal := range pc.Palettes {
-		fmt.Fprintf(&w, "\n%d. *%s*: %s", i+1, oneLine(pal.Name, 60), oneLine(pal.Mood, 140))
+	for i, pal := range pals {
+		fmt.Fprintf(&w, "\n%d. *%s*: %s\n%s\n", i+1, oneLine(pal.Name, 60), oneLine(pal.Mood, 140), colorWords(pal))
 	}
-	fmt.Fprintf(&w, "\n\nSee them: %s", b.signInLink(ctx, p.u.ID, "/projects/"+url.PathEscape(projectID)))
-	body := w.String()
-	if len(pc.Palettes) <= MaxButtons {
+	body := strings.TrimRight(w.String(), "\n")
+	if len(pals) <= MaxButtons {
 		var buttons []Button
-		for i, pal := range pc.Palettes {
-			buttons = append(buttons, Button{ID: fmt.Sprintf("pal:%s:%d:%d", projectID, card.ID, i), Title: pal.Name})
+		for i, pal := range pals {
+			buttons = append(buttons, Button{ID: choose(i), Title: pal.Name})
 		}
 		if b.sendButtons(ctx, p.phone, body, "Or tell me what to change", buttons, "palettes") {
 			return
 		}
 	} else {
 		var rows []Row
-		for i, pal := range pc.Palettes {
-			rows = append(rows, Row{ID: fmt.Sprintf("pal:%s:%d:%d", projectID, card.ID, i), Title: pal.Name, Description: pal.Mood})
+		for i, pal := range pals {
+			rows = append(rows, Row{ID: choose(i), Title: pal.Name, Description: pal.Mood})
 		}
 		if b.sendList(ctx, p.phone, body, "Or tell me what to change", "Pick a palette", []Section{{Title: "Palettes", Rows: rows}}, "palettes") {
 			return
 		}
 	}
 	b.sendText(ctx, p.phone, body+"\n\nReply with the palette's name.", "palettes")
+}
+
+// colorWords are a palette's main colours in words, where its picture is
+// not sent: its background, its main colour and its accent.
+func colorWords(pal store.Palette) string {
+	return fmt.Sprintf("Background %s · Main %s · Accent %s",
+		colorOr(pal.Colors.Background, "—"), colorOr(pal.Colors.Primary, "—"), colorOr(pal.Colors.Accent, "—"))
 }
 
 // sendDesigns sends the designs made: each its own message, its picture
@@ -589,7 +634,7 @@ func (b *Bot) designPictures(ctx context.Context, projectID string, designs []st
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			if _, err := b.picture(ctx, projectID, d.ID); err == nil {
+			if _, err := b.picture(ctx, projectID, d.ID, 0); err == nil {
 				links[i] = link
 			}
 		}()

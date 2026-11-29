@@ -25,8 +25,8 @@ import (
 // Android service (ANDROID_URL) and published by the business from its own
 // Google Play account. The api keeps each project's names, version and
 // upload key (sealed), writes the site's assetlinks.json to the app's
-// repository, and streams a build's file to the browser: nothing of the
-// file is kept.
+// repository, and packages each build on its own, keeping its file a day
+// for its owner to download (android_builds.go).
 
 // AndroidConfig is how the web API makes Android apps; its zero value makes
 // none, and the card says Android apps are not set up here.
@@ -95,6 +95,7 @@ const assetLinksCommit = "RAK: the Android app's assetlinks.json"
 type androidKit struct {
 	cfg    AndroidConfig
 	store  store.AndroidApps
+	builds store.AndroidBuilds
 	sealer *android.Sealer
 	client *http.Client
 	now    func() time.Time
@@ -102,6 +103,16 @@ type androidKit struct {
 	mu        sync.Mutex
 	manifests map[string]manifestRead
 	served    map[string]servedRead
+
+	// turn is held by the build this process packages: the service packages
+	// one app at a time, so the others wait their turn here. jobs are the
+	// builds under way, beatEvery and busyWait their beat and their wait
+	// while the service is busy (androidBeatEvery, androidBusyWait; shorter
+	// in tests).
+	turn      chan struct{}
+	jobs      sync.WaitGroup
+	beatEvery time.Duration
+	busyWait  time.Duration
 }
 
 type manifestRead struct {
@@ -116,8 +127,10 @@ type servedRead struct {
 }
 
 func newAndroidKit(cfg AndroidConfig, st store.Store, now func() time.Time) *androidKit {
-	k := &androidKit{cfg: cfg, now: now, manifests: map[string]manifestRead{}, served: map[string]servedRead{}}
+	k := &androidKit{cfg: cfg, now: now, manifests: map[string]manifestRead{}, served: map[string]servedRead{},
+		turn: make(chan struct{}, 1), beatEvery: androidBeatEvery, busyWait: androidBusyWait}
 	k.store, _ = st.(store.AndroidApps)
+	k.builds, _ = st.(store.AndroidBuilds)
 	if len(cfg.Secret) > 0 {
 		k.sealer, _ = android.NewSealer(cfg.Secret)
 	}
@@ -142,7 +155,7 @@ func newAndroidKit(cfg AndroidConfig, st store.Store, now func() time.Time) *and
 
 // setUp says Android apps can be made here.
 func (k *androidKit) setUp() bool {
-	return k.cfg.Service != nil && k.sealer != nil && k.store != nil
+	return k.cfg.Service != nil && k.sealer != nil && k.store != nil && k.builds != nil
 }
 
 func (s *Server) androidRoutes(m *http.ServeMux) {
@@ -151,6 +164,8 @@ func (s *Server) androidRoutes(m *http.ServeMux) {
 	m.Handle("PUT /api/projects/{id}/android", user(s.ownProject(s.handlePutAndroid)))
 	m.Handle("POST /api/projects/{id}/android/version", user(s.ownProject(s.handleAndroidVersion)))
 	m.Handle("POST /api/projects/{id}/android/build", user(s.ownProject(s.handleAndroidBuild)))
+	m.Handle("POST /api/projects/{id}/android/builds", user(s.ownProject(s.handleAndroidBuildStart)))
+	m.Handle("GET /api/projects/{id}/android/builds/{build}/file", user(s.ownProject(s.handleAndroidBuildFile)))
 }
 
 // androidView is the card: GET's answer, and every change's.
@@ -171,6 +186,9 @@ type androidView struct {
 	UploadSHA256 string         `json:"upload_sha256"`
 	PlaySHA256   string         `json:"play_sha256"`
 	AssetLinks   assetLinksView `json:"asset_links"`
+	// Builds are its newest build of each kind (android_builds.go): one
+	// under way, the file of one ready, or why one failed.
+	Builds []androidBuildView `json:"builds"`
 }
 
 // assetLinksView is the site's assetlinks.json: none (RAK has committed no
@@ -282,6 +300,10 @@ func (s *Server) androidAnswer(ctx context.Context, pr store.Project, reason str
 		VersionCode: app.VersionCode, VersionName: app.VersionName, Host: host, Locked: app.Locked(),
 		UploadSHA256: app.UploadSHA256, PlaySHA256: app.PlaySHA256,
 		AssetLinks: assetLinksView{State: "none", Error: assetErr},
+		Builds:     []androidBuildView{},
+	}
+	if reason == "" {
+		v.Builds = s.androidBuildsOf(ctx, pr)
 	}
 	if reason == androidPlan {
 		v.Plan = androidPlanOf().ID
@@ -477,9 +499,10 @@ func (s *Server) handleAndroidVersion(w http.ResponseWriter, r *http.Request) {
 // versionFileRe is what of a version's name may be in a file's name.
 var versionFileRe = regexp.MustCompile(`[^0-9A-Za-z._-]+`)
 
-// handleAndroidBuild is a download: the file packaged now and streamed as it
-// comes, nothing of it kept. The first makes the app's upload key and writes
-// its site's assetlinks.json; every one fixes the package.
+// handleAndroidBuild is the download of before builds were kept
+// (android_builds.go): the file packaged now and answered whole by this
+// request. A page that goes away while it builds loses it: the card starts
+// a kept build instead.
 func (s *Server) handleAndroidBuild(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pr := projectOf(r)
@@ -496,72 +519,94 @@ func (s *Server) handleAndroidBuild(w http.ResponseWriter, r *http.Request) {
 	if s.refuseAndroid(ctx, w, pr) {
 		return
 	}
+	started := s.cfg.Now()
+	out, err := s.packageAndroid(ctx, pr, body.Kind)
+	if err != nil {
+		s.androidFailed(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", out.file.ContentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+out.file.Name+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(out.file.Data)))
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(out.file.Data); err != nil {
+		s.log.Warn("an Android app's file was cut off", "project", pr.ID, "kind", body.Kind, "error", err.Error())
+		return
+	}
+	u, _ := auth.UserFrom(ctx)
+	s.log.Info("android app built", "project", pr.ID, "user", u.ID, "kind", body.Kind, "package", out.app.PackageID,
+		"version_code", out.app.VersionCode, "bytes", len(out.file.Data), "took", s.cfg.Now().Sub(started).String())
+}
+
+// androidOutput is a build's file, and the app as it is once built.
+type androidOutput struct {
+	file store.AndroidFile
+	app  store.AndroidApp
+}
+
+// maxAndroidFile is the most of a built file that is read and kept: a
+// Trusted Web Activity's APK or AAB is a few megabytes.
+const maxAndroidFile = 64 << 20
+
+// packageAndroid builds the project's Android app of kind and reads its
+// file whole. The first build makes the app's upload key; every one fixes
+// the package and writes the site's assetlinks.json where it says
+// otherwise. A refusal its owner reads is an *androidProblem.
+func (s *Server) packageAndroid(ctx context.Context, pr store.Project, kind android.Kind) (androidOutput, error) {
 	app, err := s.androidAppMade(ctx, pr)
 	if err != nil {
-		s.failed(w, "a project's Android app could not be kept", err)
-		return
+		return androidOutput{}, fmt.Errorf("a project's Android app could not be kept: %w", err)
 	}
 	if app.Keystore == nil {
 		if app, err = s.makeUploadKey(ctx, pr, app); err != nil {
-			s.androidFailed(w, pr, "The app's signing key could not be made", err)
-			return
+			return androidOutput{}, s.androidProblemOf(pr, "The app's signing key could not be made", err)
 		}
 	}
 	p12, err := s.android.sealer.Open(pr.ID, app.Keystore)
 	if err != nil {
-		s.failed(w, "a project's Android upload key does not open", err)
-		return
+		return androidOutput{}, fmt.Errorf("a project's Android upload key does not open: %w", err)
 	}
 	password, err := s.android.sealer.Open(pr.ID, app.KeystorePassword)
 	if err != nil {
-		s.failed(w, "a project's Android upload key's password does not open", err)
-		return
+		return androidOutput{}, fmt.Errorf("a project's Android upload key's password does not open: %w", err)
 	}
 	base, host := liveBase(pr)
 	theme, background := s.androidColors(ctx, pr, base)
 	req := android.BuildRequest{
-		Kind: body.Kind, PackageID: app.PackageID, AppName: app.AppName, LauncherName: app.LauncherName,
+		Kind: kind, PackageID: app.PackageID, AppName: app.AppName, LauncherName: app.LauncherName,
 		Host: host, StartPath: "/", ThemeColor: theme, BackgroundColor: background,
 		IconSVG:     s.android.icon(ctx, base),
 		VersionCode: app.VersionCode, VersionName: app.VersionName,
 		Signing: android.Signing{P12: p12, Password: string(password), Alias: android.UploadAlias},
 	}
-	started := s.cfg.Now()
 	file, err := s.android.cfg.Service.Build(ctx, req)
 	if err != nil {
-		s.androidFailed(w, pr, "The Android app could not be built", err)
-		return
+		return androidOutput{}, s.androidProblemOf(pr, "The Android app could not be built", err)
 	}
 	defer file.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(file.Body, maxAndroidFile+1))
+	if err != nil {
+		return androidOutput{}, &androidProblem{status: http.StatusBadGateway, code: "build_failed",
+			message: "The Android app could not be built: its file was cut off on its way. Try again in a minute."}
+	}
+	if len(data) > maxAndroidFile || len(data) == 0 {
+		return androidOutput{}, fmt.Errorf("an Android build's file is %d bytes", len(data))
+	}
 	if got, err := android.NormalizeFingerprint(file.UploadSHA256); err == nil && got != "" && got != app.UploadSHA256 {
 		s.log.Warn("an Android build was signed with another certificate than the app's upload key", "project", pr.ID,
 			"said", got, "kept", app.UploadSHA256)
 	}
 	if app, err = s.android.store.LockAndroidPackage(ctx, pr.ID, s.cfg.Now()); err != nil {
-		s.failed(w, "a project's Android package could not be fixed", err)
-		return
+		return androidOutput{}, fmt.Errorf("a project's Android package could not be fixed: %w", err)
 	}
 	if app, err = s.writeAssetLinks(ctx, pr, app); err != nil {
 		// The file is good: the site says it is its app at the next
 		// download, or when Play's fingerprint is pasted.
 		s.log.Warn("an Android app's assetlinks.json could not be written", "project", pr.ID, "error", err.Error())
 	}
-	name := fmt.Sprintf("%s-%s.%s", pr.Slug, versionFileRe.ReplaceAllString(app.VersionName, "-"), body.Kind)
-	w.Header().Set("Content-Type", file.ContentType)
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	w.Header().Set("Cache-Control", "no-store")
-	if file.Length > 0 && file.Length <= android.MaxFile {
-		w.Header().Set("Content-Length", strconv.FormatInt(file.Length, 10))
-	}
-	w.WriteHeader(http.StatusOK)
-	n, err := io.Copy(w, io.LimitReader(file.Body, android.MaxFile))
-	u, _ := auth.UserFrom(ctx)
-	if err != nil {
-		s.log.Warn("an Android app's file was cut off", "project", pr.ID, "kind", body.Kind, "bytes", n, "error", err.Error())
-		return
-	}
-	s.log.Info("android app built", "project", pr.ID, "user", u.ID, "kind", body.Kind, "package", app.PackageID,
-		"version_code", app.VersionCode, "bytes", n, "took", s.cfg.Now().Sub(started).String())
+	name := fmt.Sprintf("%s-%s.%s", pr.Slug, versionFileRe.ReplaceAllString(app.VersionName, "-"), kind)
+	return androidOutput{file: store.AndroidFile{Name: name, ContentType: file.ContentType, Data: data}, app: app}, nil
 }
 
 // makeUploadKey asks the service for the app's upload key and keeps it
@@ -583,21 +628,32 @@ func (s *Server) makeUploadKey(ctx context.Context, pr store.Project, app store.
 	return app, nil
 }
 
-// androidFailed answers what the Android service refused: 503 busy while it
-// builds another app, else 502 build_failed with its message. Its build log
-// is RAK's alone: logged, never answered.
-func (s *Server) androidFailed(w http.ResponseWriter, pr store.Project, what string, err error) {
+// androidProblem is a build refused for a reason its owner reads: what
+// the Android service refused (busy while it builds another app), or a file
+// cut off on its way.
+type androidProblem struct {
+	status  int
+	code    string
+	message string
+}
+
+func (p *androidProblem) Error() string { return p.message }
+
+// busy says the service builds another app just now.
+func (p *androidProblem) busy() bool { return p.code == "busy" }
+
+// androidProblemOf is err as its owner reads it where the Android service
+// refused (its build log logged, never answered), else err.
+func (s *Server) androidProblemOf(pr store.Project, what string, err error) error {
 	var e *android.Error
 	if !errors.As(err, &e) {
-		s.failed(w, "a project's Android app could not be made", err)
-		return
+		return err
 	}
 	s.log.Warn("the Android service refused", "project", pr.ID, "status", e.Status, "code", e.Code,
 		"message", e.Message, "log", e.Log)
 	if e.Busy() {
-		w.Header().Set("Retry-After", "60")
-		writeError(w, http.StatusServiceUnavailable, "busy", "RAK is making another Android app just now: try again in a minute.")
-		return
+		return &androidProblem{status: http.StatusServiceUnavailable, code: "busy",
+			message: "RAK is making another Android app just now: try again in a minute."}
 	}
 	why := strings.TrimSuffix(strings.TrimSpace(e.Message), ".")
 	if r := []rune(why); len(r) > 300 {
@@ -606,7 +662,21 @@ func (s *Server) androidFailed(w http.ResponseWriter, pr store.Project, what str
 	if e.Status == 0 || why == "" {
 		why = "RAK's Android service did not answer in time; try again in a minute"
 	}
-	writeError(w, http.StatusBadGateway, "build_failed", what+": "+why+".")
+	return &androidProblem{status: http.StatusBadGateway, code: "build_failed", message: what + ": " + why + "."}
+}
+
+// androidFailed answers a build that failed: 503 busy while the service
+// builds another app, 502 build_failed with what it said, else 500.
+func (s *Server) androidFailed(w http.ResponseWriter, err error) {
+	var p *androidProblem
+	if !errors.As(err, &p) {
+		s.failed(w, "a project's Android app could not be made", err)
+		return
+	}
+	if p.busy() {
+		w.Header().Set("Retry-After", "60")
+	}
+	writeError(w, p.status, p.code, p.message)
 }
 
 // writeAssetLinks writes the site's assetlinks.json for the app's package

@@ -1,6 +1,6 @@
 // A live app's Android app (docs/plans/android-app.md, The api): what the
 // card shows, the package name and Play's signing key saved, a new version,
-// and the APK or AAB built and handed back as a file. The routes are the
+// and the APK or AAB built on the server, its file kept a day to download. The routes are the
 // signed-in owner's project only.
 
 import { ApiError, send } from './client.js';
@@ -47,7 +47,7 @@ const STATES = new Set(['none', 'committed', 'live']);
 
 /**
  * The api's answer as the card reads it.
- * @returns {{available: boolean, reason: string, packageId: string, appName: string, launcherName: string, versionCode: number, versionName: string, host: string, locked: boolean, uploadSha256: string, playSha256: string, assetLinks: {state: string, url: string}}}
+ * @returns {{available: boolean, reason: string, packageId: string, appName: string, launcherName: string, versionCode: number, versionName: string, host: string, locked: boolean, uploadSha256: string, playSha256: string, assetLinks: {state: string, url: string}, builds: Array<ReturnType<typeof androidBuildOf>>}}
  */
 export function androidOf(body) {
   const a = body?.android && typeof body.android === 'object' ? body.android : {};
@@ -66,6 +66,7 @@ export function androidOf(body) {
     uploadSha256: str(a.upload_sha256),
     playSha256: str(a.play_sha256),
     assetLinks: { state: STATES.has(links.state) ? links.state : 'none', url: str(links.url) },
+    builds: Array.isArray(a.builds) ? a.builds.map(androidBuildOf) : [],
   };
 }
 
@@ -97,53 +98,45 @@ export async function newAndroidVersion(projectId) {
   return androidOf(await readJSON(res));
 }
 
+const KINDS = new Set(['apk', 'aab']);
+const BUILD_STATES = new Set(['building', 'ready', 'failed']);
+
 /**
- * The file's name from a Content-Disposition header, or '' where it names
- * none. RFC 6266's filename* (UTF-8) comes before filename; a path is never
- * kept, only its last part.
+ * A build as the card reads it: one under way, a ready one's file (its
+ * `downloadUrl`, while RAK keeps it), or why one failed.
+ * @returns {{id: string, kind: string, status: string, versionCode: number, versionName: string, filename: string, size: number, error: string, createdAt: string, finishedAt: string, expiresAt: string, downloadUrl: string}}
  */
-export function filenameOf(disposition) {
-  if (!disposition) return '';
-  let name = '';
-  const star = /filename\*\s*=\s*([^']*)'[^']*'([^;]+)/i.exec(disposition);
-  if (star) {
-    try {
-      name = decodeURIComponent(star[2].trim().replace(/^"(.*)"$/, '$1'));
-    } catch {
-      name = '';
-    }
-  }
-  if (!name) {
-    const quoted = /filename\s*=\s*"((?:\\.|[^"\\])*)"/i.exec(disposition);
-    const bare = /filename\s*=\s*([^;"\s]+)/i.exec(disposition);
-    if (quoted) name = quoted[1].replace(/\\(.)/g, '$1');
-    else if (bare) name = bare[1];
-  }
-  name = name.split(/[\\/]/).pop() || '';
-  // Nothing a file system would refuse, nor a name that is only dots.
-  name = name.replace(/[\u0000-\u001f<>:"|?*]/g, '').trim();
-  return /^\.*$/.test(name) ? '' : name;
+export function androidBuildOf(b) {
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const url = str(b?.download_url);
+  return {
+    id: str(b?.id),
+    kind: KINDS.has(b?.kind) ? b.kind : 'apk',
+    status: BUILD_STATES.has(b?.status) ? b.status : 'failed',
+    versionCode: Number(b?.version_code) || 0,
+    versionName: str(b?.version_name),
+    filename: str(b?.filename),
+    size: Number(b?.size) || 0,
+    error: str(b?.error),
+    createdAt: str(b?.created_at),
+    finishedAt: str(b?.finished_at),
+    expiresAt: str(b?.expires_at),
+    // Only RAK's own route is followed.
+    downloadUrl: url.startsWith('/api/projects/') ? url : '',
+  };
 }
 
-const ACCEPT = 'application/vnd.android.package-archive, application/octet-stream, application/json';
-
 /**
- * Builds the Android app and hands back the file: an APK to try on a phone
- * or the AAB the Play Console takes. It takes about a minute. The first one
- * makes the upload key; every one fixes the package name. A refusal is an
- * ApiError: 402 plan, 409 not_live, 503 not_set_up, 502 build_failed.
+ * Starts a build of the Android app: an APK to try on a phone, or the AAB
+ * the Play Console takes. RAK builds it on its own, so the page may go: the
+ * card shows it under way, then its file, on every read. Where one is under
+ * way already, that one is answered (`started` false). A refusal is an
+ * ApiError: 402 plan, 409 not_live, 503 not_set_up.
  * @param {'apk' | 'aab'} kind
- * @param {{signal?: AbortSignal, fallbackName?: string}} [opts]
- * @returns {Promise<{blob: Blob, filename: string, uploadSha256: string}>}
+ * @returns {Promise<{app: ReturnType<typeof androidOf>, build: ReturnType<typeof androidBuildOf>, started: boolean}>}
  */
-export async function buildAndroid(projectId, kind, { signal, fallbackName = '' } = {}) {
-  const res = await call(`/api/projects/${p(projectId)}/android/build`, {
-    method: 'POST',
-    body: { kind },
-    accept: ACCEPT,
-    signal,
-  });
-  const blob = await res.blob();
-  const filename = filenameOf(res.headers.get('Content-Disposition')) || fallbackName || `android-app.${kind}`;
-  return { blob, filename, uploadSha256: res.headers.get('X-Upload-SHA256') || '' };
+export async function startAndroidBuild(projectId, kind) {
+  const res = await call(`/api/projects/${p(projectId)}/android/builds`, { method: 'POST', body: { kind } });
+  const body = await readJSON(res);
+  return { app: androidOf(body), build: androidBuildOf(body?.build), started: body?.started === true };
 }

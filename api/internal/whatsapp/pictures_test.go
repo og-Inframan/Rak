@@ -97,7 +97,7 @@ func withShots(f *fakeShots) func(*Config) {
 // of RAK's public URL, asked of the rig's server).
 func (r *rig) fetch(link string) (int, string, []byte) {
 	r.t.Helper()
-	if !strings.HasPrefix(link, publicURL+ShotPath) {
+	if !strings.HasPrefix(link, publicURL+ShotPath) && !strings.HasPrefix(link, publicURL+PalettePath) {
 		r.t.Fatalf("a picture at %s, not RAK's", link)
 	}
 	resp, err := r.srv.Client().Get(r.srv.URL + strings.TrimPrefix(link, publicURL))
@@ -225,9 +225,13 @@ func TestDesignsAreSentAsPictures(t *testing.T) {
 		emit(planner.Event{Kind: "done"})
 		return nil
 	})
+	// The palettes were drawn too: two pictures before the designs'.
+	if n := len(shooter.taken()); n != 2 {
+		t.Fatalf("the palettes' pictures: %d", n)
+	}
 	sent := r.tap(rosie, fmt.Sprintf("pal:%s:%d:1", projectID, palettes.ID), "Bakehouse")
 	pics := pictures(sent)
-	if len(pics) != 3 || len(shooter.taken()) != 3 {
+	if len(pics) != 3 || len(shooter.taken()) != 5 {
 		t.Fatalf("%d pictures sent, %d taken:\n%s", len(pics), len(shooter.taken()), bodies(sent))
 	}
 	for i, m := range pics {
@@ -251,7 +255,7 @@ func TestDesignsAreSentAsPictures(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n := len(shooter.taken()); n != 3 {
+	if n := len(shooter.taken()); n != 5 {
 		t.Fatalf("the pictures were taken again: %d", n)
 	}
 	// Each picture is of its design's own page, each once.
@@ -282,7 +286,7 @@ func TestDesignsAreSentAsPictures(t *testing.T) {
 	if status, _, body := r.fetch(pics[1].Interactive.Header.Image.Link); status != 200 || !bytes.Equal(body, shooter.jpeg) {
 		t.Fatalf("not kept: %d", status)
 	}
-	if n := len(shooter.taken()); n != 4 {
+	if n := len(shooter.taken()); n != 6 {
 		t.Fatalf("taken %d times", n)
 	}
 
@@ -477,9 +481,14 @@ func TestAWaitsMomentSendsWhatWaits(t *testing.T) {
 		t.Fatal("not told")
 	}
 	sent = r.f.take()
-	mustSay(t, sent, "Pick a look for *Tāla* 🎨", "*Harbour*: Calm blues")
+	mustSay(t, sent, "Pick a look for *Tāla* 🎨", "*Harbour*\nCalm blues")
 	if id := buttonOf(t, sent, "pal:"); id != fmt.Sprintf("pal:%s:%d:0", studio.ID, pal.ID) {
 		t.Fatalf("the palette's button %q", id)
+	}
+	if pals := pictures(sent); len(pals) != 2 {
+		t.Fatalf("the palettes as %d pictures:\n%s", len(pals), bodies(sent))
+	} else if status, kind, _ := r.fetch(pals[1].Interactive.Header.Image.Link); status != 200 || kind != "image/jpeg" {
+		t.Fatalf("a palette's picture: %d %s", status, kind)
 	}
 
 	// Its designs: pictures, each with Build with this, after a line.

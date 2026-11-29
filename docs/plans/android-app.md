@@ -24,9 +24,12 @@ app** card:
 - the app's name on the phone, its Play Store package name (editable until
   the first download, fixed for good after: Play keys an app by it), and its
   version;
-- **Download to try (APK)**: an APK to install on an Android phone (sent
+- **Build to try (APK)**: an APK to install on an Android phone (sent
   over WhatsApp, opened, installed with "Install unknown apps" allowed);
-- **Download for Google Play (AAB)**: the bundle the Play Console takes;
+- **Build for Google Play (AAB)**: the bundle the Play Console takes. A
+  build is made on RAK's side (Builds, below): the page may be refreshed or
+  closed while it builds, and the card shows it under way, then **Download**
+  for its file, kept a day;
 - **New version**: raises the version, for when the app's name, icon or
   address changed (the web app's own changes need none);
 - **Play app signing key**: after the first upload, Play Console shows the
@@ -64,8 +67,10 @@ none.
    the Android service to build (`POST /v1/build`): it fills a fixed TWA
    project (androidbrowserhelper's `LauncherActivity`), renders the launcher
    and splash icons from the SVG, and runs Gradle offline, signing with the
-   upload key. The file comes back in the response, and RAK streams it to
-   the browser; nothing is stored.
+   upload key. The file comes back in the response, and RAK keeps it a day
+   for its owner to download (Builds, below). The release build is not
+   shrunk (no R8): the app has no code of its own, and R8 was most of a
+   build's time, past its four minutes on a busy node (2026-11-29).
 4. **The package name is fixed** once a file has been downloaded
    (`android_apps.locked_at`): Play never takes another package for an app.
 
@@ -185,12 +190,49 @@ fingerprint makes it `none` until it is), and `live` is read from the site
 every 30 s at most. A default package another app has is given a number
 (`live.inframan.shop2`).
 
+#### Builds (2026-11-29)
+
+A build was the request that asked for it: a page refreshed or closed while
+it built cancelled it, and nothing was kept. Now it is made apart from the
+request, and its file kept:
+
+- Table `android_builds` (migration 0027): `id`, `project_id`, `kind`,
+  `status` (`building`, `ready`, `failed`), the version it was asked at,
+  `filename`, `content_type`, `size`, `file` (bytea, NULL once let go of),
+  `error`, `heartbeat_at`, `created_at`, `finished_at`, `expires_at`. One
+  build at a time a project (a partial unique index); deleted with the
+  project.
+- `POST /api/projects/{id}/android/builds`, `{"kind": "apk" | "aab"}` →
+  `202 {"android": <the card>, "build": <the build>, "started": true}`, or
+  `200` with the build under way (`"started": false`) where the project
+  builds one already. Refused as the card is (`402 plan`, `409 not_live`,
+  `503 not_set_up`, `400 invalid_kind`).
+- The api packages it on its own (`web/android_builds.go`): one at a time a
+  process, beating every 20 s; while the service builds another app it asks
+  again every 20 s, fifteen minutes in all. Ready, its file is kept 24 hours
+  and the project's earlier file of its kind let go of; failed, `error` is
+  its owner's sentence (the service's log stays RAK's). A build that stopped
+  beating 90 s ago (the api restarted under it) reads failed, "RAK restarted
+  while it built your Android app. Build it again."
+- `GET /api/projects/{id}/android` gains `builds`: the newest of each kind,
+  APK first, each `{id, kind, status, version_code, version_name, filename,
+  size, error, created_at, finished_at, expires_at, download_url}`;
+  `download_url` is there while the file is kept.
+- `GET /api/projects/{id}/android/builds/{build}/file` → the file, as an
+  attachment; `404 not_found` once it is not kept.
+- `POST /api/projects/{id}/android/build` stays, answering the file in the
+  request as before, for a page from before.
+
 ### The web (`web/`)
 
 The **Android app** card on a project's page (`web/src/pages/project/`), as
-above, with its own small API module. A download is a `fetch` of the build
-route, shown as "Building your Android app… (about a minute)", saved with a
-`blob:` link. On a phone the card is one column.
+above, with its own small API module. A build is started on RAK's side and
+shown as "Building your APK… (about a minute) You can leave this page: it'll
+be here to download when you come back"; the card reads the app every 3 s
+while one is under way, saves the file of a build this page started once it
+is ready, and lists the files kept with **Download**, their size and until
+when. A build that failed in the last day says why. On a phone the card is
+one column.
 
 ## Later
 

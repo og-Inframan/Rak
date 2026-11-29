@@ -157,6 +157,22 @@ input.android-mono {
   color: var(--ok);
 }
 
+/* The files RAK keeps, newest of each kind: a day each. */
+.android-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.android-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
 .android-saved .android-mono {
   color: var(--text);
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { json, mockFetch } from '../test/helpers.jsx';
-import { androidOf, buildAndroid, filenameOf, getAndroid, newAndroidVersion, updateAndroid } from './android.js';
+import { androidBuildOf, androidOf, getAndroid, newAndroidVersion, startAndroidBuild, updateAndroid } from './android.js';
 import { ApiError } from './client.js';
 
 afterEach(() => {
@@ -39,6 +39,7 @@ describe('the Android app as the api answers it', () => {
       uploadSha256: 'AB:CD',
       playSha256: 'EF:01',
       assetLinks: { state: 'live', url: 'https://web-apni.example.live/.well-known/assetlinks.json' },
+      builds: [],
     });
     const empty = androidOf(null);
     expect(empty.available).toBe(false);
@@ -47,15 +48,37 @@ describe('the Android app as the api answers it', () => {
     expect(androidOf({ android: { asset_links: { state: 'something else' } } }).assetLinks.state).toBe('none');
   });
 
-  it('reads a file name from Content-Disposition, and never a path', () => {
-    expect(filenameOf('attachment; filename="apni-dukaan-1.0.0.apk"')).toBe('apni-dukaan-1.0.0.apk');
-    expect(filenameOf('attachment; filename=apni-dukaan-1.0.0.aab')).toBe('apni-dukaan-1.0.0.aab');
-    expect(filenameOf("attachment; filename*=UTF-8''apni%20dukaan-1.0.0.apk; filename=\"x.apk\"")).toBe('apni dukaan-1.0.0.apk');
-    expect(filenameOf('attachment; filename="../../etc/passwd"')).toBe('passwd');
-    expect(filenameOf('attachment; filename="C:\\\\files\\\\a.apk"')).toBe('a.apk');
-    expect(filenameOf('attachment; filename=".."')).toBe('');
-    expect(filenameOf('attachment')).toBe('');
-    expect(filenameOf(null)).toBe('');
+  it('reads a build, and follows no download address but RAK’s own', () => {
+    const ready = {
+      id: 'b1',
+      kind: 'aab',
+      status: 'ready',
+      version_code: 2,
+      version_name: '1.0.1',
+      filename: 'apni-dukaan-1.0.1.aab',
+      size: 2200000,
+      created_at: '2026-11-29T06:00:00Z',
+      finished_at: '2026-11-29T06:01:10Z',
+      expires_at: '2026-11-30T06:01:10Z',
+      download_url: '/api/projects/p1/android/builds/b1/file',
+    };
+    expect(androidBuildOf(ready)).toEqual({
+      id: 'b1',
+      kind: 'aab',
+      status: 'ready',
+      versionCode: 2,
+      versionName: '1.0.1',
+      filename: 'apni-dukaan-1.0.1.aab',
+      size: 2200000,
+      error: '',
+      createdAt: '2026-11-29T06:00:00Z',
+      finishedAt: '2026-11-29T06:01:10Z',
+      expiresAt: '2026-11-30T06:01:10Z',
+      downloadUrl: '/api/projects/p1/android/builds/b1/file',
+    });
+    expect(androidBuildOf({ ...ready, download_url: 'https://elsewhere.example/file' }).downloadUrl).toBe('');
+    expect(androidBuildOf({ status: 'odd', kind: 'zip' })).toMatchObject({ status: 'failed', kind: 'apk', downloadUrl: '' });
+    expect(androidOf({ android: { builds: [ready] } }).builds).toHaveLength(1);
   });
 });
 
@@ -82,31 +105,34 @@ describe('the Android routes', () => {
         { error: { code: 'package_locked', message: 'The package name is fixed once a file has been downloaded.' } },
         { status: 409 },
       ),
-      'POST /api/projects/p1/android/build': json({ error: 'Android apps are not set up here.', code: 'not_set_up' }, { status: 503 }),
+      'POST /api/projects/p1/android/builds': json({ error: 'Android apps are not set up here.', code: 'not_set_up' }, { status: 503 }),
     });
     const locked = await updateAndroid('p1', { packageId: 'x.y' }).catch((e) => e);
     expect(locked).toBeInstanceOf(ApiError);
     expect(locked.message).toBe('The package name is fixed once a file has been downloaded.');
     expect(locked.code).toBe('package_locked');
     expect(locked.status).toBe(409);
-    const unset = await buildAndroid('p1', 'apk').catch((e) => e);
+    const unset = await startAndroidBuild('p1', 'apk').catch((e) => e);
     expect(unset.message).toBe('Android apps are not set up here.');
     expect(unset.code).toBe('not_set_up');
   });
 
-  it('hands back the built file, its name and the upload key', async () => {
+  it('starts a build, and answers it with the card as it is then', async () => {
     const { calls } = mockFetch({
-      'POST /api/projects/p1/android/build': () =>
-        new Response('bundle', {
-          status: 200,
-          headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-SHA256': 'AB:CD' },
-        }),
+      'POST /api/projects/p1/android/builds': json(
+        {
+          android: { available: true, builds: [{ id: 'b1', kind: 'apk', status: 'building' }] },
+          build: { id: 'b1', kind: 'apk', status: 'building', version_name: '1.0.0' },
+          started: true,
+        },
+        { status: 202 },
+      ),
     });
-    const file = await buildAndroid('p1', 'aab', { fallbackName: 'rosies-bakery-1.0.0.aab' });
-    expect(file.filename).toBe('rosies-bakery-1.0.0.aab');
-    expect(file.uploadSha256).toBe('AB:CD');
-    expect(await file.blob.text()).toBe('bundle');
-    expect(calls[0].body).toEqual({ kind: 'aab' });
-    expect(calls[0].headers.get('Accept')).toMatch(/application\/vnd\.android\.package-archive/);
+    const out = await startAndroidBuild('p1', 'apk');
+    expect(out.started).toBe(true);
+    expect(out.build).toMatchObject({ id: 'b1', status: 'building', versionName: '1.0.0' });
+    expect(out.app.builds[0]).toMatchObject({ id: 'b1', status: 'building' });
+    expect(calls[0].body).toEqual({ kind: 'apk' });
+    expect(calls[0].headers.get('X-RAK')).toBe('1');
   });
 });

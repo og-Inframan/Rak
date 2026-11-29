@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { GO_LIVE, USER, accountBody, json, mockFetch, project, renderApp } from '../../test/helpers.jsx';
-import { formatPlayKey, packageProblem, playKeyProblem } from './AndroidApp.jsx';
+import { BUILD_POLL_MS, formatPlayKey, keptWords, packageProblem, playKeyProblem, sizeWords } from './AndroidApp.jsx';
 
 const LIVE = project({ status: 'live', live_url: 'https://web-rosies-bakery.example.live' });
 const HOST = 'web-rosies-bakery.example.live';
@@ -136,7 +136,7 @@ describe('the Android app card', () => {
     const alert = await c.findByRole('alert');
     expect(alert).toHaveTextContent("Your Android app didn't load.");
     await user.click(within(alert).getByRole('button', { name: 'Try again' }));
-    expect(await c.findByRole('button', { name: 'Download to try (APK)' })).toBeInTheDocument();
+    expect(await c.findByRole('button', { name: 'Build to try (APK)' })).toBeInTheDocument();
     expect(c.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -188,8 +188,8 @@ describe('the Android app card', () => {
     expect(within(pkg.closest('form')).getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(c.getByRole('heading', { name: 'Version 1.0.0' })).toBeInTheDocument();
     expect(c.getByText(/Google Play counts this one as version code 1/)).toBeInTheDocument();
-    expect(c.getByRole('button', { name: 'Download to try (APK)' })).toBeEnabled();
-    expect(c.getByRole('button', { name: 'Download for Google Play (AAB)' })).toBeEnabled();
+    expect(c.getByRole('button', { name: 'Build to try (APK)' })).toBeEnabled();
+    expect(c.getByRole('button', { name: 'Build for Google Play (AAB)' })).toBeEnabled();
     expect(c.getByText(/The first one fixes the package name above for good/)).toBeInTheDocument();
     expect(c.getByLabelText('SHA-256 of the app signing key')).toHaveValue('');
     expect(c.getByText(/Setup → App signing/)).toBeInTheDocument();
@@ -231,8 +231,8 @@ describe('the Android app card', () => {
     await user.clear(pkg);
     await user.type(pkg, 'in.rosies.bakery');
     expect(save).toBeEnabled();
-    expect(c.getByRole('button', { name: 'Download to try (APK)' })).toBeDisabled();
-    expect(c.getByText('Save the package name, or put it back, to download.')).toBeInTheDocument();
+    expect(c.getByRole('button', { name: 'Build to try (APK)' })).toBeDisabled();
+    expect(c.getByText('Save the package name, or put it back, to build.')).toBeInTheDocument();
 
     await user.click(save);
     const put = await waitFor(() => {
@@ -243,7 +243,7 @@ describe('the Android app card', () => {
     expect(put.url).toBe('/api/projects/p1/android');
     expect(put.body).toEqual({ package_id: 'in.rosies.bakery' });
     expect(put.headers.get('X-RAK')).toBe('1');
-    await waitFor(() => expect(c.getByRole('button', { name: 'Download to try (APK)' })).toBeEnabled());
+    await waitFor(() => expect(c.getByRole('button', { name: 'Build to try (APK)' })).toBeEnabled());
     expect(pkg).toHaveValue('in.rosies.bakery');
     expect(save).toBeDisabled();
     expect(c.queryByText(/Save the package name, or put it back/)).not.toBeInTheDocument();
@@ -287,107 +287,159 @@ describe('the Android app card', () => {
     await waitFor(() => expect(pkg).toHaveAccessibleDescription('That package name is one Google Play refuses.'));
   });
 
-  it('a download builds the file, and saves it with its own name', async () => {
-    const wait = held();
-    let gets = 0;
-    const { calls } = mockFetch(
-      routes({
-        'GET /api/projects/p1/android': () => json(android(gets++ === 0 ? {} : { locked: true, upload_sha256: UPLOAD, asset_links: { state: 'committed' } })),
-        'POST /api/projects/p1/android/build': wait.handler,
-      }),
-    );
-    const user = userEvent.setup();
-    renderApp('/projects/p1');
-    const c = await card();
-    const apk = await c.findByRole('button', { name: 'Download to try (APK)' });
-    await user.click(apk);
+  it('a build runs on RAK, and its file is saved once it is ready', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const building = { id: 'b1', kind: 'apk', status: 'building', version_code: 1, version_name: '1.0.0', created_at: new Date().toISOString() };
+      const ready = {
+        ...building,
+        status: 'ready',
+        filename: 'rosies-bakery-1.0.0.apk',
+        size: 2200000,
+        finished_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+        download_url: '/api/projects/p1/android/builds/b1/file',
+      };
+      let gets = 0;
+      const { calls } = mockFetch(
+        routes({
+          'GET /api/projects/p1/android': () =>
+            json(
+              gets++ === 0
+                ? android()
+                : android({ locked: true, upload_sha256: UPLOAD, asset_links: { state: 'committed' }, builds: [ready] }),
+            ),
+          'POST /api/projects/p1/android/builds': () =>
+            json({ android: android({ builds: [building] }).android, build: building, started: true }, { status: 202 }),
+        }),
+      );
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      renderApp('/projects/p1');
+      const c = await card();
+      const apk = await c.findByRole('button', { name: 'Build to try (APK)' });
+      await user.click(apk);
 
-    expect(await c.findByRole('status')).toHaveTextContent('Building your Android app… (about a minute)');
-    expect(apk).toHaveAttribute('aria-busy', 'true');
-    expect(c.getByRole('button', { name: 'Download for Google Play (AAB)' })).toBeDisabled();
-    expect(c.getByRole('button', { name: 'New version' })).toBeDisabled();
-    const post = calls.find((x) => x.method === 'POST');
-    expect(post.url).toBe('/api/projects/p1/android/build');
-    expect(post.body).toEqual({ kind: 'apk' });
-    expect(post.headers.get('X-RAK')).toBe('1');
-    expect(post.init.credentials).toBe('same-origin');
+      // It builds on RAK: the page may go.
+      expect(await c.findByRole('status')).toHaveTextContent(
+        'Building your APK… (about a minute) You can leave this page: it’ll be here to download when you come back.',
+      );
+      expect(apk).toHaveAttribute('aria-busy', 'true');
+      expect(c.getByRole('button', { name: 'Build for Google Play (AAB)' })).toBeDisabled();
+      expect(c.getByRole('button', { name: 'New version' })).toBeDisabled();
+      const post = calls.find((x) => x.method === 'POST');
+      expect(post.url).toBe('/api/projects/p1/android/builds');
+      expect(post.body).toEqual({ kind: 'apk' });
+      expect(post.headers.get('X-RAK')).toBe('1');
 
-    wait.release(
-      new Response('PK\u0003\u0004 an apk', {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/vnd.android.package-archive',
-          'Content-Disposition': 'attachment; filename="rosies-bakery-1.0.0.apk"',
-          'X-Upload-SHA256': UPLOAD,
-        },
-      }),
-    );
-
-    await waitFor(() => expect(c.getByRole('status')).toHaveTextContent('Downloaded rosies-bakery-1.0.0.apk.'));
-    expect(clicked).toEqual([{ href: 'blob:http://localhost/file-1', download: 'rosies-bakery-1.0.0.apk', inPage: true }]);
-    expect(blobs).toHaveLength(1);
-    expect(await blobs[0].text()).toBe('PK\u0003\u0004 an apk');
-    expect(document.querySelector('a[download]')).toBeNull();
-    // The download fixed the package name: the card reads the app again.
-    expect(await c.findByText('live.inframan.rosiesbakery')).toBeInTheDocument();
-    expect(c.queryByRole('textbox', { name: 'Package name' })).not.toBeInTheDocument();
-    expect(c.getByText('Being published')).toBeInTheDocument();
-    expect(c.getByText('Being published with your app’s next release.')).toBeInTheDocument();
-    expect(apk).toBeEnabled();
+      // The card reads the app again until the build ends, then saves its file.
+      await vi.advanceTimersByTimeAsync(BUILD_POLL_MS);
+      await waitFor(() => expect(c.getByRole('status')).toHaveTextContent('Downloaded rosies-bakery-1.0.0.apk.'));
+      expect(clicked).toEqual([
+        { href: expect.stringMatching(/^http:\/\/localhost(:\d+)?\/api\/projects\/p1\/android\/builds\/b1\/file$/), download: 'rosies-bakery-1.0.0.apk', inPage: true },
+      ]);
+      const files = c.getByRole('list', { name: 'Your builds' });
+      const link = within(files).getByRole('link', { name: 'Download APK 1.0.0' });
+      expect(link).toHaveAttribute('href', '/api/projects/p1/android/builds/b1/file');
+      expect(link).toHaveAttribute('download', 'rosies-bakery-1.0.0.apk');
+      expect(files).toHaveTextContent('2.1 MB · kept until tomorrow');
+      // The build fixed the package name.
+      expect(c.queryByRole('textbox', { name: 'Package name' })).not.toBeInTheDocument();
+      expect(c.getByText('Being published')).toBeInTheDocument();
+      expect(apk).toBeEnabled();
+      // It stops reading once nothing is under way.
+      const reads = calls.filter((x) => x.url === '/api/projects/p1/android').length;
+      await vi.advanceTimersByTimeAsync(BUILD_POLL_MS * 3);
+      expect(calls.filter((x) => x.url === '/api/projects/p1/android')).toHaveLength(reads);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('the AAB is saved with the name the api gives, else the slug and version', async () => {
-    let n = 0;
-    const { calls } = mockFetch(
-      routes({
-        'POST /api/projects/p1/android/build': () =>
-          new Response('aab', {
-            status: 200,
-            headers:
-              n++ === 0
-                ? { 'Content-Type': 'application/octet-stream', 'Content-Disposition': "attachment; filename*=UTF-8''rosies-bakery-1.0.0.aab" }
-                : { 'Content-Type': 'application/octet-stream' },
-          }),
-      }),
-    );
-    const user = userEvent.setup();
-    renderApp('/projects/p1');
-    const c = await card();
-    const aab = await c.findByRole('button', { name: 'Download for Google Play (AAB)' });
-    await user.click(aab);
-    await waitFor(() => expect(clicked).toHaveLength(1));
-    expect(clicked[0].download).toBe('rosies-bakery-1.0.0.aab');
-    expect(calls.find((x) => x.method === 'POST').body).toEqual({ kind: 'aab' });
-    await waitFor(() => expect(aab).toBeEnabled());
-    await user.click(aab);
-    await waitFor(() => expect(clicked).toHaveLength(2));
-    expect(clicked[1].download).toBe('rosies-bakery-1.0.0.aab');
+  it('a build under way when the page opens is shown, and its file offered, not saved by itself', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const building = { id: 'b2', kind: 'aab', status: 'building', version_code: 1, version_name: '1.0.0', created_at: new Date().toISOString() };
+      let gets = 0;
+      mockFetch(
+        routes({
+          'GET /api/projects/p1/android': () =>
+            json(
+              android({
+                locked: true,
+                upload_sha256: UPLOAD,
+                builds: [
+                  gets++ === 0
+                    ? building
+                    : {
+                        ...building,
+                        status: 'ready',
+                        filename: 'rosies-bakery-1.0.0.aab',
+                        size: 640 * 1024,
+                        finished_at: new Date().toISOString(),
+                        expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
+                        download_url: '/api/projects/p1/android/builds/b2/file',
+                      },
+                ],
+              }),
+            ),
+        }),
+      );
+      renderApp('/projects/p1');
+      const c = await card();
+      expect(await c.findByRole('status')).toHaveTextContent('Building your AAB…');
+      expect(c.getByRole('button', { name: 'Build to try (APK)' })).toBeDisabled();
+      await vi.advanceTimersByTimeAsync(BUILD_POLL_MS);
+      const link = await c.findByRole('link', { name: 'Download AAB 1.0.0' });
+      expect(link).toHaveAttribute('href', '/api/projects/p1/android/builds/b2/file');
+      expect(c.getByRole('list', { name: 'Your builds' })).toHaveTextContent('640 KB · kept until');
+      expect(clicked).toEqual([]);
+      expect(c.queryByRole('status')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('a refused download is said in place, with the plans for a plan without it', async () => {
+  it('a refused build is said in place, with the plans for a plan without it; a failed one says why', async () => {
     let n = 0;
     mockFetch(
       routes({
-        'POST /api/projects/p1/android/build': () =>
+        'GET /api/projects/p1/android': json(
+          android({
+            builds: [
+              {
+                id: 'b3',
+                kind: 'aab',
+                status: 'failed',
+                version_code: 1,
+                version_name: '1.0.0',
+                error: 'The Android app could not be built: the icon is not an SVG.',
+                created_at: new Date().toISOString(),
+                finished_at: new Date().toISOString(),
+              },
+            ],
+          }),
+        ),
+        'POST /api/projects/p1/android/builds': () =>
           n++ === 0
-            ? json({ error: { code: 'build_failed', message: 'The Android app could not be built. Try again in a few minutes.' } }, { status: 502 })
+            ? json({ error: 'Android apps are not set up here yet.', code: 'not_set_up' }, { status: 503 })
             : json({ error: { code: 'plan', message: 'Android apps come with Go Live and Pro.' }, plan: 'go_live' }, { status: 402 }),
       }),
     );
     const user = userEvent.setup();
     renderApp('/projects/p1');
     const c = await card();
-    await user.click(await c.findByRole('button', { name: 'Download to try (APK)' }));
-    const alert = await c.findByRole('alert');
-    expect(alert).toHaveTextContent("That download didn't work.");
-    expect(alert).toHaveTextContent('The Android app could not be built. Try again in a few minutes.');
-    expect(clicked).toEqual([]);
-    expect(c.queryByRole('status')).not.toBeInTheDocument();
+    const failed = await c.findByRole('alert');
+    expect(failed).toHaveTextContent("Your AAB didn't build.");
+    expect(failed).toHaveTextContent('The Android app could not be built: the icon is not an SVG.');
 
-    await user.click(c.getByRole('button', { name: 'Download for Google Play (AAB)' }));
-    await waitFor(() => expect(c.getByRole('alert')).toHaveTextContent('Android apps come with Go Live and Pro.'));
-    expect(within(c.getByRole('alert')).getByRole('link', { name: 'See the plans' })).toHaveAttribute('href', '/pricing');
-    // The package is not fixed by a download that did not happen.
+    await user.click(c.getByRole('button', { name: 'Build to try (APK)' }));
+    await waitFor(() => expect(c.getAllByRole('alert')).toHaveLength(2));
+    expect(c.getAllByRole('alert')[1]).toHaveTextContent("That build didn't start.Android apps are not set up here yet.");
+    await user.click(c.getByRole('button', { name: 'Build for Google Play (AAB)' }));
+    await waitFor(() => expect(c.getAllByRole('alert')[1]).toHaveTextContent('Android apps come with Go Live and Pro.'));
+    expect(within(c.getAllByRole('alert')[1]).getByRole('link', { name: 'See the plans' })).toHaveAttribute('href', '/pricing');
+    expect(clicked).toEqual([]);
+    // The package is not fixed by a build that did not happen.
     expect(c.getByLabelText('Package name')).toBeInTheDocument();
   });
 
@@ -486,5 +538,22 @@ describe('the Android app card', () => {
     expect(steps.getByText(/Send it to Production/)).toBeInTheDocument();
     const phone = within(c.getByRole('list', { name: 'Trying it on a phone' }));
     expect(phone.getByText(/allow installing unknown apps/)).toBeInTheDocument();
+  });
+});
+
+describe('how a build’s file is said', () => {
+  it('says a size as a person reads it', () => {
+    expect(sizeWords(0)).toBe('');
+    expect(sizeWords(500)).toBe('1 KB');
+    expect(sizeWords(640 * 1024)).toBe('640 KB');
+    expect(sizeWords(2.2 * 1024 * 1024)).toBe('2.2 MB');
+  });
+
+  it('says until when a file is kept', () => {
+    const now = new Date(2026, 10, 29, 10, 0);
+    expect(keptWords('', now)).toBe('');
+    expect(keptWords(new Date(2026, 10, 29, 16, 30).toISOString(), now)).toMatch(/^until \d/);
+    expect(keptWords(new Date(2026, 10, 30, 9, 15).toISOString(), now)).toMatch(/^until tomorrow, /);
+    expect(keptWords(new Date(2026, 11, 2, 9, 15).toISOString(), now)).toMatch(/^until (?!tomorrow).*2.*, .*9:15/);
   });
 });

@@ -44,11 +44,12 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.upload
-            // As Bubblewrap does: the app has no code of its own, and R8 leaves of
-            // androidbrowserhelper and its libraries only what the manifest reaches.
-            minifyEnabled = true
-            shrinkResources = true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            // No R8: the app has no code of its own, and shrinking
+            // androidbrowserhelper and its libraries saves the file a megabyte
+            // or so while it is most of a build's time; on a node with little
+            // CPU to spare it ran past the build's four minutes (2026-11-29).
+            minifyEnabled = false
+            shrinkResources = false
         }
     }
 
