@@ -85,10 +85,10 @@ applications:
 func TestDeclaresOwnDatabase(t *testing.T) {
 	for f, want := range map[string]bool{
 		"version: v1\napplications:\n  shop:\n    appstore:\n      shop-db: {app: postgres}\n    services: {}\n": true,
-		"version: v1\napplication: shop\nappstore:\n  shop-db: {app: postgres}\nservices: {}\n":               true,
-		"version: v1\napplications:\n  shop:\n    services: {}\n":                                           false,
-		"version: v1\napplications:\n  shop:\n    appstore:\n      other-db: {app: postgres}\n":              false,
-		"version: v1\napplications:\n  other:\n    appstore:\n      shop-db: {app: postgres}\n":              false,
+		"version: v1\napplication: shop\nappstore:\n  shop-db: {app: postgres}\nservices: {}\n":                  true,
+		"version: v1\napplications:\n  shop:\n    services: {}\n":                                                false,
+		"version: v1\napplications:\n  shop:\n    appstore:\n      other-db: {app: postgres}\n":                  false,
+		"version: v1\napplications:\n  other:\n    appstore:\n      shop-db: {app: postgres}\n":                  false,
 		"not: [yaml": false,
 	} {
 		if got := DeclaresOwnDatabase([]byte(f), "shop"); got != want {
