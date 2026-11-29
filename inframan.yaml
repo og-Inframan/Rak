@@ -247,8 +247,10 @@ services:
     # most of the time). Requested low, so it fits a node of Prod's full
     # application pool, whose GCE quota adds no node (2026-11-29: at 500m and
     # 1536Mi its first pod never scheduled); the limit holds Gradle's heap
-    # (-Xmx1536m) and its metaspace.
-    resources: {cpu_request: "50m", memory_request: "384Mi", memory_limit: "2Gi"}
+    # (-Xmx1536m) and its metaspace. Its CPU may burst to the node's two:
+    # left at the chart's default limit of 500m, a build of Sidhpura's app
+    # ran out of its four minutes in dexing (2026-11-29), its node 70% idle.
+    resources: {cpu_request: "50m", memory_request: "384Mi", cpu_limit: "2", memory_limit: "2Gi"}
     network:
       readiness_probe: {path: /healthz}
       liveness_probe: {path: /healthz}
