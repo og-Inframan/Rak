@@ -322,6 +322,13 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 	return result(out)
 }
 
+// engineMoveBusy is propose_change's refusal while RAK moves the app onto its
+// new engine: one build of a project runs at a time, and the move is RAK's
+// own, not a change of the customer's being made.
+const engineMoveBusy = "RAK is moving this app's backend onto its new engine now. It is RAK's own work on the app, " +
+	"not a change of the customer's: nothing of theirs has stopped. Propose the change once the move is done, in a " +
+	"few minutes (get_build_status's engine_move goes away), and tell the customer so."
+
 // changeAppsProblem is the refusal of a change's apps, "" where they are the
 // project's to have: at most store.MaxApps with its own, and each new one
 // named by a step that builds its pages (the description, for a change of
@@ -397,6 +404,8 @@ func (s *server) newPlanNote(ctx context.Context, p store.Project, plan store.Ch
 		}
 	case err != nil:
 		return "", unreadable
+	case b.Kind == store.BuildMoveToEngine:
+		return "", engineMoveBusy
 	case b.Step > 0:
 		if waitsFor, err = s.stepWords(ctx, b); err != nil {
 			return "", unreadable

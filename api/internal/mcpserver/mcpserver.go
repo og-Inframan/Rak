@@ -467,13 +467,15 @@ var tools = []tool{
 	},
 	{
 		Name: "get_build_status",
-		Description: "Reads the project's newest build: its status (queued, running, succeeded, failed or cancelled, or " +
+		Description: "Reads the project's newest build of the customer's app: its status (queued, running, succeeded, failed or cancelled, or " +
 			"none), the stage it is at, the step it builds (step 2 of 4: List your shop), its last ten progress " +
 			"lines, the app's live address and its other apps' (apps: each its name, title and address once a release " +
 			"gave it one), and any error, in words the customer can read. Where one run builds " +
 			"the steps after the first, each going live as it goes, step says the one it is at and how many are " +
 			"live, and live_steps counts them. A build of a change plan's step says it (step 2 of 4 of the change " +
-			"Seller portal: Add the products page), and change is that plan, each step with its state.",
+			"Seller portal: Add the products page), and change is that plan, each step with its state. engine_move, " +
+			"while it is there, is RAK moving the app's backend onto its new engine: RAK's own work, never a build of " +
+			"the customer's, so never say their work stopped or was not saved because of it.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -865,29 +867,56 @@ func (s *server) projectLive(ctx context.Context, projectID string, b *store.Bui
 	return min(store.LiveSteps(builds, specID), len(spec.Steps)), &spec, nil
 }
 
-// newestBuild is the project's build running or queued, else its newest.
-func (s *server) newestBuild(ctx context.Context, projectID string) (store.Build, bool, error) {
-	b, err := s.store.ActiveBuild(ctx, projectID)
-	if err == nil {
-		return b, true, nil
-	}
-	if !errors.Is(err, store.ErrNotFound) {
-		return store.Build{}, false, err
+// newestBuild is the customer's build running or queued, else their newest:
+// a build of the app they asked for. move is RAK's move of the app onto its
+// new engine under way (store.BuildMoveToEngine), nil for none. A move is
+// RAK's own work on the app, never a build of the customer's, so it is never
+// b: one that stopped was read as their app's build stopping, and the
+// planner told a customer that live changes had not been built.
+func (s *server) newestBuild(ctx context.Context, projectID string) (b store.Build, ok bool, move *store.Build, err error) {
+	active, err := s.store.ActiveBuild(ctx, projectID)
+	switch {
+	case err == nil && active.Kind != store.BuildMoveToEngine:
+		return active, true, nil, nil
+	case err == nil:
+		move = &active
+	case !errors.Is(err, store.ErrNotFound):
+		return store.Build{}, false, nil, err
 	}
 	builds, err := s.store.BuildsOf(ctx, projectID)
 	if err != nil {
-		return store.Build{}, false, err
+		return store.Build{}, false, nil, err
 	}
 	var newest *store.Build
 	for i := range builds {
+		if builds[i].Kind == store.BuildMoveToEngine {
+			continue
+		}
 		if newest == nil || builds[i].CreatedAt.After(newest.CreatedAt) {
 			newest = &builds[i]
 		}
 	}
 	if newest == nil {
-		return store.Build{}, false, nil
+		return store.Build{}, false, move, nil
 	}
-	return *newest, true, nil
+	return *newest, true, move, nil
+}
+
+// engineMoveView is RAK's move of the app onto its new engine, while it runs.
+type engineMoveView struct {
+	Since string `json:"since"`
+	Note  string `json:"note"`
+}
+
+// engineMoveNote is what the planner is told of a move under way.
+const engineMoveNote = "RAK is moving this app's backend onto its new engine. This is RAK's own work on the app, " +
+	"not a build of the customer's: nothing they asked for is being built or has stopped, and the app stays live " +
+	"meanwhile. Their next change can be proposed once the move is done, in a few minutes; build and changes say " +
+	"what of theirs is built."
+
+// engineMoveOf is the view of a move under way.
+func engineMoveOf(b store.Build) engineMoveView {
+	return engineMoveView{Since: b.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), Note: engineMoveNote}
 }
 
 func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Plan) map[string]any {
@@ -920,9 +949,12 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 	case !errors.Is(err, store.ErrNotFound):
 		return refusal(unreadable)
 	}
-	b, ok, err := s.newestBuild(ctx, p.ID)
+	b, ok, move, err := s.newestBuild(ctx, p.ID)
 	if err != nil {
 		return refusal(unreadable)
+	}
+	if move != nil {
+		out["engine_move"] = engineMoveOf(*move)
 	}
 	if ok {
 		step, err := s.stepWords(ctx, b)
@@ -1054,11 +1086,14 @@ type eventView struct {
 }
 
 func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string]any {
-	b, ok, err := s.newestBuild(ctx, p.ID)
+	b, ok, move, err := s.newestBuild(ctx, p.ID)
 	if err != nil {
 		return refusal(unreadable)
 	}
 	out := map[string]any{"status": "none", "stage": "", "step": "", "events": []eventView{}, "live_url": p.LiveURL, "error": p.Error}
+	if move != nil {
+		out["engine_move"] = engineMoveOf(*move)
+	}
 	if apps := appViews(p.Apps); apps != nil {
 		// The project's other apps, each at its own address once released.
 		out["apps"] = apps
