@@ -98,6 +98,8 @@ its one service, web, and its database where it has one. The builders are the
   writes them, and Inframan sets DATABASE_URL to the database's connection
   string. On the Free plan the database is the app's own on a Postgres shared
   with other apps.
+- Never change web's `auto_domain_names`: they are the project's other apps'
+  addresses, which RAK writes (.rak/platform.md's Several apps).
 - Never write an address or a password into the code or the file: a setting
   goes in env, as this app has no secrets.
 - web watches only what it builds from (`watch_paths`), so a push rebuilds it

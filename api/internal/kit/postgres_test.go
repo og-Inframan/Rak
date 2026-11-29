@@ -337,3 +337,32 @@ func testAuthStore(t *testing.T, st AuthStore) {
 		t.Fatalf("a sign-in not expired is swept: %v", err)
 	}
 }
+
+// A project of several apps signs in from each app's address
+// (projects.apps), as a release records them, read each time.
+func TestThePostgresAppDirectoryAllowsEveryAppsAddress(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clock := &testClock{t: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)}
+	apps := NewPostgresApps(pool, newFakeBilling(), clock.Now)
+	addProject(t, pool, "shop", "https://web-shop.prod.example")
+	if _, err := pool.Exec(ctx, `UPDATE projects SET apps = $1::jsonb WHERE slug = 'shop'`,
+		`[{"name":"partner","title":"Partner app","for":"Shops.","url":""}]`); err != nil {
+		t.Fatal(err)
+	}
+	app, err := apps.App(ctx, "shop")
+	if err != nil || len(app.Origins) != 1 || app.Origins[0] != "https://web-shop.prod.example" {
+		t.Fatalf("an app with no address yet: %+v %v", app, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE projects SET apps = $1::jsonb WHERE slug = 'shop'`,
+		`[{"name":"partner","title":"Partner app","for":"Shops.","url":"https://partner-shop.prod.example"}]`); err != nil {
+		t.Fatal(err)
+	}
+	app, err = apps.App(ctx, "shop")
+	if err != nil || !app.Allows("https://partner-shop.prod.example/api/auth/google/callback") || !app.Allows("https://web-shop.prod.example/") {
+		t.Fatalf("once released: %+v %v", app, err)
+	}
+	if app.Allows("https://admin-shop.prod.example/") {
+		t.Fatal("an address of no app is allowed")
+	}
+}

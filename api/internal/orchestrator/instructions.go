@@ -17,9 +17,12 @@ import (
 // stage brings them to the template's (refreshBuilders): one commit on the
 // default branch, which releases the builder's application where its
 // section changed, and nothing else; and the run waits for that release, as
-// a run started before it would build with the old instructions. Nothing of
-// it fails a build: what cannot be read, written or released is logged, and
-// the build goes on with what the repository has.
+// a run started before it would build with the old instructions. The same
+// commit brings the repository's files of the project's apps to the
+// project's (apps.go): a change of the app's section releases the app, which
+// the run does not wait for. Nothing of it fails a build: what cannot be
+// read, written or released is logged, and the build goes on with what the
+// repository has.
 
 // applyInstructions and builderFiles are the template's, which the tests
 // replace.
@@ -38,7 +41,8 @@ const (
 )
 
 // refreshBuilders brings the project's builder instructions and tools to the
-// template's, and waits for the builder's release of them.
+// template's, and the repository's apps to the project's (apps.go), and
+// waits for the builder's release of new instructions.
 func (w *work) refreshBuilders(ctx context.Context) error {
 	if w.b.Kind == store.BuildInitial || w.p.RepoFullName == "" {
 		// The first build wrote the template as it is now.
@@ -47,21 +51,56 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 	log := w.e.cfg.Log.With("build", w.b.ID, "repository", w.p.RepoFullName)
 	repo, branch := w.p.RepoFullName, w.e.cfg.Branch
 	files := map[string][]byte{}
-	if w.p.BuilderAppID != "" {
-		// A builder of an application of its own; one that is a service of
-		// the app's, from before, keeps its instructions.
-		file, err := w.e.github.File(ctx, repo, branch, shapeFile)
+	// A move's commit gave the app's section the engine's settings, which
+	// nothing releases until the move's pull request merges: its apps wait
+	// for the build after it, as a commit of the app's section would
+	// release them.
+	var apps []store.App
+	withApps := !w.moving()
+	if withApps {
+		var err error
+		if apps, err = w.projectApps(ctx); err != nil {
+			return err
+		}
+	}
+	// The repository's inframan.yaml, and the file as the commit writes it.
+	var file, yaml []byte
+	if w.p.BuilderAppID != "" || len(apps) > 0 {
+		var err error
+		file, err = w.e.github.File(ctx, repo, branch, shapeFile)
 		if err != nil {
 			log.Warn("orchestrator: could not read inframan.yaml to bring the builders' instructions up to date", "err", err)
 			return nil
 		}
-		out, changed, err := applyInstructions(file, w.p.Slug)
+		yaml = file
+	}
+	instructions := false
+	if w.p.BuilderAppID != "" {
+		// A builder of an application of its own; one that is a service of
+		// the app's, from before, keeps its instructions.
+		out, changed, err := applyInstructions(yaml, w.p.Slug)
 		switch {
 		case err != nil:
 			log.Warn("orchestrator: could not bring the builders' instructions up to date", "err", err)
 		case changed:
-			files[shapeFile] = out
+			yaml, instructions = out, true
 		}
+	}
+	appsChanged := false
+	if withApps {
+		out, changed, front, err := w.appsFiles(ctx, yaml, apps)
+		if err != nil {
+			return err
+		}
+		if changed {
+			yaml, appsChanged = out, true
+		}
+		for name, raw := range front {
+			files[name], appsChanged = raw, true
+		}
+	}
+	if instructions || (appsChanged && !bytes.Equal(yaml, file)) {
+		files[shapeFile] = yaml
 	}
 	want, err := builderFiles(w.p.Slug)
 	if err != nil {
@@ -87,6 +126,7 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	tools := false
 	for _, name := range names {
 		cur, err := w.e.github.File(ctx, repo, branch, name)
 		if err != nil && !isNotFound(err) {
@@ -94,7 +134,7 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 			continue
 		}
 		if !bytes.Equal(cur, want[name]) {
-			files[name] = want[name]
+			files[name], tools = want[name], true
 		}
 	}
 	if len(files) == 0 {
@@ -104,6 +144,9 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 		return nil
 	}
 	message := instructionsMessage
+	if !instructions && !tools {
+		message = appsMessage
+	}
 	if _, ok := files[shapeFile]; !ok {
 		message += skipCI
 	}
@@ -120,10 +163,19 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 		log.Warn("orchestrator: could not commit the builders' instructions", "refused", refused, "err", err)
 		return nil
 	}
-	if err := w.event(ctx, "Brought the builder's instructions and its code map up to date."); err != nil {
-		return err
+	if instructions || tools {
+		if err := w.event(ctx, "Brought the builder's instructions and its code map up to date."); err != nil {
+			return err
+		}
 	}
-	if _, ok := files[shapeFile]; !ok {
+	if appsChanged {
+		if err := w.appsEvent(ctx, apps); err != nil {
+			return err
+		}
+	}
+	if !instructions {
+		// Only new instructions release the builder's application: the
+		// app's section, where its apps changed it, releases the app.
 		return nil
 	}
 	return w.waitBuilderRelease(ctx, sha)

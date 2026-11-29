@@ -334,6 +334,15 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
+	if w.b.Kind != store.BuildSteps && w.b.Kind != store.BuildMoveToEngine {
+		// What it builds in a project of several apps, which a steps build's
+		// task says itself.
+		section, err := w.appsSection(ctx)
+		if err != nil {
+			return "", err
+		}
+		input = withAppsSection(input, section, w.b.Kind == store.BuildFix)
+	}
 	if w.b.Attempt > 1 {
 		events, err := w.e.store.BuildEvents(ctx, w.b.ID, 0)
 		if err != nil {
