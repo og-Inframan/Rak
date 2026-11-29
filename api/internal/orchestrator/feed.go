@@ -447,9 +447,12 @@ func commandLine(cmd, says string) (string, string) {
 	switch {
 	case has("tc.sh setup"):
 		return "Getting the tools ready", ""
+	case has("tc.sh check"):
+		// Every gate in one: the tests, the build and the design's check.
+		return "Running the tests and the build", "tests"
 	case has("impeccable") && has(" context"):
 		return "Reading up on good design", ""
-	case has("impeccable"):
+	case has("impeccable", "tc.sh detect"):
 		return "Checking the design", ""
 	case frontTests && goTests:
 		return "Running the tests", "tests"

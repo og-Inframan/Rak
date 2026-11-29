@@ -33,8 +33,10 @@ The app is one service, `web`, at its public address.
   later steps follow.
 - `.rak/platform.md` is what the app runs on, and what its code must allow
   for (more than one copy of its server at once, the database's connections). RAK writes it.
-- `.rak/tc.sh` gives the builders Node and Go, which their runs do not have.
-  RAK keeps it.
+- `.rak/tc.sh` gives the builders Node and Go, which their runs do not have,
+  and runs their tests, builds and design checks quietly. RAK keeps it.
+- `.impeccable/config.json` is what the design detector leaves out: RAK
+  Kit's files, and the findings kept as the owner's choice.
 - `inframan.yaml` is how Inframan runs the app, as two applications: the app
   itself (`__APP__`), and RAK's builder agents alone (`__APP__-builder`: one
   for the first step, one for every step after it), which are released on

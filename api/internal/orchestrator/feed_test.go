@@ -92,6 +92,13 @@ func TestTheFeedSaysWhatTheBuilderDoesInTheCustomersWords(t *testing.T) {
 		{tool(1, "bash sh .rak/tc.sh sh -c 'cd frontend && npm run build'"), "Building the app"},
 		{tool(1, "bash sh .rak/tc.sh sh -c 'cd backend && go build ./...'"), "Building the server"},
 		{tool(1, "bash sh .rak/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src"), "Checking the design"},
+		// The toolchain's own: every gate at once, the detector, and a
+		// command run quietly, read as the command it runs.
+		{tool(1, "bash sh .rak/tc.sh check"), "Running the tests and the build"},
+		{tool(1, "bash sh .rak/tc.sh check frontend"), "Running the tests and the build"},
+		{tool(1, "bash sh .rak/tc.sh detect"), "Checking the design"},
+		{tool(1, "bash sh .rak/tc.sh quiet sh -c 'cd frontend && npx vitest run src/pages/Orders.test.jsx'"), "Testing the Orders page"},
+		{tool(1, "bash sh .rak/tc.sh quiet sh -c 'cd backend && go test ./internal/orders/'"), "Testing orders on the server"},
 		{tool(1, "bash sh .rak/tc.sh sh .rak/skills/impeccable/scripts/impeccable context"), "Reading up on good design"},
 		{tool(1, "bash sh .rak/tc.sh sh -c 'cd frontend && npm install date-fns'"), "Installing something the app needs"},
 		{tool(1, "bash cd frontend && npm ci"), "Installing what the app needs"},

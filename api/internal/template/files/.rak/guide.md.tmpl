@@ -79,7 +79,8 @@ rak-engine, which runs that file, and nothing else is the backend.
   plain `<a href="/admin">`, never the router's Link. Build only what
   SPEC.md's Admin asks beyond it, as pages of the frontend's.
 - Its tests are the frontend's (`npm test`, `npm run build`): there is no Go,
-  and `sh .rak/tc.sh setup` downloads Node alone.
+  `sh .rak/tc.sh setup` downloads Node alone, and `sh .rak/tc.sh check` runs
+  the frontend's gates alone.
 
 ## inframan.yaml
 
@@ -111,14 +112,16 @@ its one service, web, and its database where it has one. The builders are the
 Read it before you decide what to do with a finding of Impeccable's
 detector, or when a task designs a kind of screen the app has not had yet.
 
-- The detector (`sh .rak/tc.sh sh .rak/skills/impeccable/scripts/impeccable
-  detect frontend/src`, from /workspace) exits 0 when it finds nothing and 2
-  when it finds something, each with its file, line and fix. Fix what it
-  finds and run it again until it finds nothing.
+- The detector (`sh .rak/tc.sh detect`, from /workspace, and the last of
+  `sh .rak/tc.sh check`'s gates) exits 0 when it finds nothing and 2 when it
+  finds something, each with its file, line and fix (a rule's fix said
+  once). Fix what it finds and run it again until it finds nothing. RAK Kit's
+  files (frontend/src/rak/) are left out: .impeccable/config.json ignores
+  them.
 - A finding about the owner's own palette or fonts (theme.css, DESIGN.md) is
-  their choice: keep it, and record it with the same command's `ignores
-  add-value <rule> <value> --reason "The owner's choice (DESIGN.md)"` in
-  place of `detect frontend/src`.
+  their choice: keep it, and record it with `sh .rak/tc.sh sh
+  .rak/skills/impeccable/scripts/impeccable ignores add-value <rule> <value>
+  --reason "The owner's choice (DESIGN.md)"`.
 - On a landing page, a finding against what landing-page-design asks for and
   DESIGN.md keeps is kept too: name it in the pull request.
 - If the detector cannot run, say so in the pull request. There is no browser
