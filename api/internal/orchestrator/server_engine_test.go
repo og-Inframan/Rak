@@ -25,7 +25,7 @@ func TestAGoAppIsGivenAGoServer(t *testing.T) {
 		t.Fatalf("the builds ran as %s", got)
 	}
 	has, yaml := e.checkout(1)
-	if !has || !strings.Contains(yaml, "DATABASE_URL: postgres/bakery-db") || strings.Contains(yaml, "ENGINE_DB_MAX_CONNS") {
+	if !has || !strings.Contains(yaml, "DATABASE_URL: postgres/"+testSharedDB) || strings.Contains(yaml, "ENGINE_DB_MAX_CONNS") {
 		t.Fatalf("step 2's checkout:\n%s", yaml)
 	}
 	repo := e.project1().RepoFullName

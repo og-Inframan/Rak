@@ -62,7 +62,10 @@ const (
 	HostingAlwaysOn Hosting = "always_on"
 )
 
-// Plan is what a plan gives.
+// Plan is what a plan gives. Its apps' data is not one of them: on every
+// plan an app keeps it in a database of its own on the Postgres every app
+// shares (RAK_FREE_DB_INSTALL), never in a Postgres of its own
+// (orchestrator/server.go, MoveToSharedDatabase).
 type Plan struct {
 	ID   ID     `json:"id"`
 	Name string `json:"name"`
@@ -91,10 +94,6 @@ type Plan struct {
 	// it has built, "Built with RAK" (docs/plans/live-build/R5.md), and
 	// their owners cannot keep them out but by going to a plan without it.
 	Gallery bool `json:"gallery"`
-	// SharedDatabase is that the plan's apps keep their data in a database
-	// of their own on the Postgres every such app shares (RAK_FREE_DB_INSTALL),
-	// never in a Postgres of their own.
-	SharedDatabase bool `json:"shared_database"`
 	// Internal is a plan RAK's staff give from the admin alone: never
 	// listed on the pricing page or sold, never upgraded to, and not bound by
 	// RAK's own bound on projects (RAK_MAX_PROJECTS).
@@ -110,7 +109,6 @@ var plans = map[ID]Plan{
 		ID: Free, Name: "Free", MonthlyCredits: 8, MaxProjects: 1,
 		Agents: AgentsLite, Hosting: HostingScaleToZero,
 		Designs: 1, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
-		SharedDatabase: true,
 	},
 	GoLive: {
 		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxProjects: 1,
@@ -126,7 +124,7 @@ var plans = map[ID]Plan{
 		ID: Showcase, Name: "Showcase", MonthlyCredits: 100, MaxProjects: 30,
 		Agents: AgentsFull, Hosting: HostingScaleToZero,
 		Designs: 3, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
-		SharedDatabase: true, Internal: true, Android: true,
+		Internal: true, Android: true,
 	},
 }
 

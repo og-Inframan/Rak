@@ -31,21 +31,35 @@ The money: RAK has ₹10,000 for AI. Hosting is taken as free.
 
 **Showcase** is RAK's own, given from the admin alone (Give a plan) and never
 listed or sold (`plans.Plan.Internal`), for the apps RAK builds to show what it
-builds: Pro's agents and three designs on Free's hosting, scaling to zero, with
-a database of its own on the Postgres every Free app shares
-(`plans.Plan.SharedDatabase`, `RAK_FREE_DB_INSTALL`), so an app needs no disk of
-its own; 100 credits a month (the admin gives more), 30 projects, not bound by
-`RAK_MAX_PROJECTS`, test phone numbers only, and every live app on the wall. An
-account moved onto it has its apps moved to the shared database by the plan
-sync, and an app that never served has its own database taken out of its file
-too: its release then waits for that install's deletion to be approved on
-Inframan, where one was made. Its data is not copied: the server makes its
-tables again on the shared database. An app on rak-engine that moved onto the
-engine with an import (`backend/import.sql`, which copies the Go app's tables)
-has the import turned off there (`ENGINE_IMPORT_SQL: none` in its service's
-env, in the same commit, or in one of its own where it moved before): those
-tables are only in its own database, and the import would stop the engine from
-starting.
+builds: Pro's agents and three designs on Free's hosting, scaling to zero; 100
+credits a month (the admin gives more), 30 projects, not bound by
+`RAK_MAX_PROJECTS`, test phone numbers only, and every live app on the wall.
+
+**The database is the same on every plan** (2026-11-29). An app's server keeps
+its data in a database of its own on the Postgres every app shares
+(`RAK_FREE_DB_INSTALL`, `rak-free-db` on Prod), never in a Postgres of its own,
+so an app needs no disk of its own; no plan decides otherwise. While no shared
+install is set, no app is given a server. An app with a Postgres of its own,
+from before, is moved to the shared one by the plan sync
+(`MoveToSharedDatabase`), whatever its plan, and an app that never served has
+its own database taken out of its file too: its release then waits for that
+install's deletion to be approved on Inframan, where one was made. Its data is
+not copied: the server makes its tables again on the shared database, and the
+old database stays declared, with its data, until a person deletes it. An app
+on rak-engine that moved onto the engine with an import (`backend/import.sql`,
+which copies the Go app's tables) has the import turned off there
+(`ENGINE_IMPORT_SQL: none` in its service's env, in the same commit, or in one
+of its own where it moved before): those tables are only in its own database,
+and the import would stop the engine from starting.
+
+**A plan change reaches a change in progress at its next step.** The plan sync
+passes a project over while a build of it is under way, and a change's steps
+are builds one after another; so each build after the first gives the project
+its owner's plan's shape where it was last written in another, in the commit
+that brings its builders up to date (`refreshBuilders`), and its run waits for
+the builder's release where the plan's agents changed. An account moved from
+Free to Pro while a change is built gets Pro's builders from the change's next
+step, not after its last.
 
 **Done for you** is ₹4,999 + GST once: a month of Pro, and RAK's team builds the
 app with the customer on a call. It's a product, not a plan.
@@ -411,7 +425,6 @@ naming a secret Prod lacks fails.
 ## Not in this work
 
 - Starter apps.
-- A shared database for Free apps (hosting is taken as free).
 - Custom domains.
 - A "Made with RAK" badge.
 - Top-ups.

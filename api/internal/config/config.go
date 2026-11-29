@@ -100,11 +100,11 @@ type Config struct {
 	// designer (RAK_FULL_DESIGNS_FOR_LITE, false): Free and Go Live get Pro's
 	// design, the rest of their chat staying on the light planner.
 	FullDesignsForLite bool
-	// FreeDBInstall is the Postgres install every Free app's server shares,
-	// each app with a database and a login of its own
+	// FreeDBInstall is the Postgres install every app's server shares, on
+	// every plan, each app with a database and a login of its own
 	// (RAK_FREE_DB_INSTALL, its name on Prod; docs/plans/live-build.md).
-	// Empty, a Free app is the frontend alone: no server and no database,
-	// so nothing shares a database before that isolation is there.
+	// Empty, an app is the frontend alone: no server and no database, so
+	// nothing shares a database before that isolation is there.
 	FreeDBInstall string
 	// AdminEmails may use /api/admin (RAK_ADMIN_EMAILS, a comma between
 	// each).
