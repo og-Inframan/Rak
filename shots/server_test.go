@@ -136,6 +136,17 @@ func TestTwoPicturesAtOnceAndNoMore(t *testing.T) {
 	}
 }
 
+// The pod is alive whether or not Chromium runs yet: only its readiness waits
+// for Chromium, which takes a while to start on a cold node.
+func TestLivenessAsksNothingOfChromium(t *testing.T) {
+	h := NewServer(&fakeRenderer{}, 2, nil).Handler()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/livez", nil))
+	if rec.Code != 200 || rec.Body.String() != "ok\n" {
+		t.Fatalf("alive while Chromium starts: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHealthIsChromiumRunning(t *testing.T) {
 	f := &fakeRenderer{}
 	h := NewServer(f, 2, nil).Handler()

@@ -224,10 +224,15 @@ services:
     port: 8080
     scaling: {type: concurrency, min_replicas: 0, max_replicas: 1, target: 2}
     # Chromium: about 170Mi waiting, 250Mi taking two pictures (measured).
-    resources: {cpu_request: "100m", memory_request: "256Mi", memory_limit: "1Gi"}
+    # Its CPU may burst to a core: at the chart's default limit of 500m,
+    # Chromium took over 30 s to start on a node just made (2026-11-29), and
+    # the release failed.
+    resources: {cpu_request: "100m", memory_request: "256Mi", cpu_limit: "1", memory_limit: "1Gi"}
     network:
       readiness_probe: {path: /healthz}   # ready once Chromium runs
-      liveness_probe: {path: /healthz}
+      # Alive while Chromium starts: the server listens first. On /healthz,
+      # a slow start had the pod stopped before Chromium was up.
+      liveness_probe: {path: /livez}
     build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [shots]}
 
   # RAK's Android service (docs/plans/android-app.md): it makes each app's

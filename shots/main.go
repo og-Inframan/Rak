@@ -58,14 +58,22 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("SHOTS_BLOCK_CIDRS: %w", err)
 	}
-	guard := Guard{Extra: extra}
-	r := &Renderer{ExecPath: os.Getenv("SHOTS_CHROME"), Fetcher: NewPublicFetcher(guard, nil), Timeout: timeout, Logger: log}
-	if err := r.Start(ctx); err != nil {
-		return err
+	startTimeout := 2 * time.Minute
+	if v := os.Getenv("SHOTS_START_TIMEOUT"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d < time.Second || d > 10*time.Minute {
+			return fmt.Errorf("SHOTS_START_TIMEOUT is %q: a duration of 1s to 10m", v)
+		}
+		startTimeout = d
 	}
-	defer r.Stop()
-	log.Info("shots: Chromium is running", "renders_at_once", maxRenders, "timeout", timeout.String())
+	guard := Guard{Extra: extra}
+	r := &Renderer{ExecPath: os.Getenv("SHOTS_CHROME"), Fetcher: NewPublicFetcher(guard, nil), Timeout: timeout,
+		StartTimeout: startTimeout, Logger: log}
 
+	// The server listens first, and Chromium starts after: the pod is alive
+	// (GET /livez) while Chromium starts, and ready (GET /healthz) once it
+	// runs. Started the other way round, a node slow to start Chromium had
+	// the pod stopped for not answering before Chromium was up.
 	srv := &http.Server{
 		Addr:              ":" + port,
 		Handler:           NewServer(r, maxRenders, log).Handler(),
@@ -77,6 +85,19 @@ func run(log *slog.Logger) error {
 	errs := make(chan error, 1)
 	go func() { errs <- srv.ListenAndServe() }()
 	log.Info("shots: listening", "port", port)
+	started := make(chan error, 1)
+	go func() { started <- r.Start(ctx) }()
+	select {
+	case err := <-started:
+		if err != nil {
+			_ = srv.Close()
+			return err
+		}
+	case err := <-errs:
+		return err
+	}
+	defer r.Stop()
+	log.Info("shots: Chromium is running", "renders_at_once", maxRenders, "timeout", timeout.String())
 	select {
 	case err := <-errs:
 		if !errors.Is(err, http.ErrServerClosed) {

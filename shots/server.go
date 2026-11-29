@@ -13,7 +13,9 @@ import (
 
 // The service's API.
 //
-//	GET  /healthz   200 once Chromium runs, 503 otherwise
+//	GET  /livez     200 while the process runs: its liveness, which never
+//	                waits for Chromium (starting it takes a while on a cold node)
+//	GET  /healthz   200 once Chromium runs, 503 otherwise: its readiness
 //	POST /v1/shot   {"html", "width", "height", "scale", "quality"} → image/jpeg
 //
 // A picture is of the page's first screen, width by height CSS pixels at
@@ -66,9 +68,19 @@ func NewServer(r renderer, maxRenders int, log *slog.Logger) *Server {
 // Handler is the routes.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /livez", live)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("POST /v1/shot", s.shot)
 	return mux
+}
+
+// live says the process runs. It asks nothing of Chromium: Chromium is
+// started after the server listens, and while it starts (a minute or more on a
+// cold node) the pod is alive, only not ready.
+func live(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, "ok\n")
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
