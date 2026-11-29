@@ -1,0 +1,9 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [
+      "frontend/src/rak/**"
+    ],
+    "ignoreValues": []
+  }
+}
