@@ -62,6 +62,9 @@ type Renderer struct {
 	Fetcher Fetcher
 	// Timeout is the most one picture may take (20 s).
 	Timeout time.Duration
+	// StartTimeout is the most Chromium may take to start (2 minutes): on a
+	// node just made, with the CPU the pod shares, it took over 30 s.
+	StartTimeout time.Duration
 	// LoadWait is how long a page's load is waited for (12 s); what has not
 	// loaded by then is not in the picture.
 	LoadWait time.Duration
@@ -81,6 +84,9 @@ type Renderer struct {
 func (r *Renderer) defaults() {
 	if r.Timeout <= 0 {
 		r.Timeout = 20 * time.Second
+	}
+	if r.StartTimeout <= 0 {
+		r.StartTimeout = 2 * time.Minute
 	}
 	if r.LoadWait <= 0 {
 		r.LoadWait = 12 * time.Second
@@ -152,7 +158,7 @@ func (r *Renderer) startLocked(ctx context.Context) error {
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	browser, cancel := chromedp.NewContext(allocCtx, chromedp.WithLogf(func(string, ...any) {}),
 		chromedp.WithErrorf(func(f string, v ...any) { r.Logger.Debug("chromium: " + fmt.Sprintf(f, v...)) }))
-	start, stop := context.WithTimeout(ctx, 30*time.Second)
+	start, stop := context.WithTimeout(ctx, r.StartTimeout)
 	defer stop()
 	done := make(chan error, 1)
 	go func() { done <- chromedp.Do(browser) }()

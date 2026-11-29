@@ -55,10 +55,15 @@ func TestRAKsShotsService(t *testing.T) {
 	if s.Resources["memory_limit"] == "" || s.Resources["memory_request"] == "" || s.Resources["cpu_request"] == "" {
 		t.Errorf("the shots service's resources: %v", s.Resources)
 	}
-	for _, probe := range []string{"readiness_probe", "liveness_probe"} {
-		if p, _ := s.Network[probe].(map[string]any); p["path"] != "/healthz" {
-			t.Errorf("the shots service's %s is %v", probe, s.Network[probe])
+	// Ready once Chromium runs; alive while it starts, which on a node just
+	// made takes longer than the liveness probe waits.
+	for probe, path := range map[string]string{"readiness_probe": "/healthz", "liveness_probe": "/livez"} {
+		if p, _ := s.Network[probe].(map[string]any); p["path"] != path {
+			t.Errorf("the shots service's %s is %v, not %s", probe, s.Network[probe], path)
 		}
+	}
+	if s.Resources["cpu_limit"] == "" {
+		t.Error("the shots service has no cpu_limit: at the chart's 500m, Chromium was slow to start")
 	}
 	if s.Build["method"] != "docker" || s.Build["dockerfile"] != "./Dockerfile" ||
 		!reflect.DeepEqual(s.Build["watch_paths"], []any{"shots"}) {
