@@ -68,7 +68,7 @@ func TestApplyInstructionsBringsABuilderFromBefore(t *testing.T) {
 	}
 	for _, agent := range []string{BuilderAgent(slug), StepsAgent(slug)} {
 		ag := m.Applications[BuilderApplication(slug)].Services[agent].Agent
-		if c := ag.Limits.CompactAt; c != 96000 {
+		if c := ag.Limits.CompactAt; c != compactAt(agent) {
 			t.Errorf("%s compacts at %d", agent, c)
 		}
 		// The tools of RAK's MCP server are the template's: the engine's
@@ -81,7 +81,7 @@ func TestApplyInstructionsBringsABuilderFromBefore(t *testing.T) {
 		t.Errorf("the builders' tools are not written on their line:\n%s", out)
 	}
 	// The owner's limit is kept, and the comment comes with limits added.
-	if !strings.Contains(string(out), "          limits:\n            concurrency: 1\n            compact_at: 96000\n") ||
+	if !strings.Contains(string(out), "          limits:\n            concurrency: 1\n            compact_at: 128000\n") ||
 		strings.Count(string(out), "before Inframan\n          # compacts it") != 1 {
 		t.Errorf("the limits are not kept and added:\n%s", out)
 	}
@@ -142,12 +142,12 @@ func TestBuilderFilesAreTheTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := rendered(t)
-	for _, name := range []string{".rak/tc.sh", ".rak/map.sh", ".rak/guide.md", ".rak/platform.md"} {
+	for _, name := range []string{".rak/tc.sh", ".rak/map.sh", ".rak/client.sh", ".rak/guide.md", ".rak/platform.md"} {
 		if !bytes.Equal(got[name], out[name]) || len(got[name]) == 0 {
 			t.Errorf("%s is not the template's", name)
 		}
 	}
-	if len(got) != 4 {
+	if len(got) != 5 {
 		t.Errorf("BuilderFiles keeps %d files", len(got))
 	}
 	if _, err := BuilderFiles("Not A Slug"); err == nil {

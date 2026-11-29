@@ -64,8 +64,9 @@ rak-engine, which runs that file, and nothing else is the backend.
   it answers none. The image's build runs the same check and stops on one.
 - frontend/src/rak/engine.ts is the typed client made from app.yaml: once a
   collection, field, flow, action, view, report or export is added, renamed
-  or taken out, call rak_engine_client with the file and write its client
-  there as it is, never by hand. The image's build makes it again.
+  or taken out, run `sh .rak/client.sh`, which calls rak_engine_client with
+  the file and writes its client there as it comes. Never type it out or
+  edit it by hand. The image's build makes it again.
 - The UI calls the server only through it (`import { api, EngineError } from
   './rak/engine'`): never fetch /api yourself, nor use src/lib/ or
   src/components/AdminGate.jsx, the Go starter's (delete them once nothing

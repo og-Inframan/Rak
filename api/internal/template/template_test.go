@@ -364,7 +364,7 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		}
 		// It compacts later than Inframan's 64,000 tokens, which a builder
 		// paid for in files read again.
-		if ag.Limits.CompactAt != 96000 {
+		if ag.Limits.CompactAt != compactAt(a.name) {
 			t.Errorf("%s compacts at %d tokens", a.name, ag.Limits.CompactAt)
 		}
 	}
@@ -928,4 +928,15 @@ func TestTheStarterAppBuildsAndPasses(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// compactAt is where a builder's context is compacted, in tokens: later
+// than Inframan's 64,000, which a builder paid for in files read again; the
+// steps builder, whose runs are longest (a move onto the engine, several
+// steps), later still.
+func compactAt(agent string) int {
+	if strings.HasPrefix(agent, "steps-") {
+		return 128000
+	}
+	return 96000
 }

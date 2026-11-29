@@ -45,9 +45,10 @@ var engineTools = []tool{
 	{
 		Name: "engine_client",
 		Description: "Makes the typed TypeScript client of the app's backend from its backend/app.yaml (send the whole file as " +
-			"app_yaml): the one way the UI calls the server. Write its client to " + template.EngineClientPath + " as it is, " +
-			"never edited by hand, and make it again whenever a collection, field, flow, action, view, report or export is " +
-			"added, renamed or taken out. A file the engine refuses is answered with its problems instead.",
+			"app_yaml): the one way the UI calls the server. `sh .rak/client.sh` calls this tool with backend/app.yaml and writes " +
+			"its client to " + template.EngineClientPath + " as it comes: run that rather than writing the client out, and run it " +
+			"again whenever a collection, field, flow, action, view, report or export is added, renamed or taken out. Never edit " +
+			"the client by hand. A file the engine refuses is answered with its problems instead.",
 		InputSchema: json.RawMessage(appYAMLSchema),
 	},
 }
@@ -185,7 +186,8 @@ func (s *server) engineTool(ctx context.Context, slug string, t tool, raw json.R
 			return refusal(strings.Join(lines, "\n"))
 		}
 		return result(map[string]any{"path": template.EngineClientPath, "client": client,
-			"next": "Write client to " + template.EngineClientPath + " as it is, replacing what is there."})
+			"next": "Write client to " + template.EngineClientPath + " as it is, replacing what is there: `sh .rak/client.sh` " +
+				"does it for you, without typing it out."})
 	}
 	return refusal("Unknown tool: " + cleanName(t.Name))
 }
