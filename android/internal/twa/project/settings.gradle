@@ -1,0 +1,35 @@
+// The Trusted Web Activity every RAK app is packaged as (docs/plans/android-app.md):
+// a fixed project, after the one Google's Bubblewrap generates, whose per-app values
+// the Android service writes beside it as files (twa.properties, signing.properties,
+// app/src/main/res/values/twa.xml and the icons). Nothing here changes per app, so
+// Gradle compiles these scripts once, at image build, and reuses them.
+//
+// The repositories are Google's Maven, Google's mirror of Maven Central, then Maven
+// Central itself: the image fetches everything once, and Maven Central answers a
+// build's burst of downloads with 429 often enough to fail it. A request's build
+// runs offline, from what the image fetched.
+pluginManagement {
+    repositories {
+        google()
+        maven {
+            name = 'MavenCentralMirror'
+            url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
+        mavenCentral()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        google()
+        maven {
+            name = 'MavenCentralMirror'
+            url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'twa'
+include ':app'

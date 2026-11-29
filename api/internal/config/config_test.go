@@ -199,6 +199,25 @@ func TestTheAPIReadsTheEnginesAddress(t *testing.T) {
 	}
 }
 
+// The api reads the Android service's address, which packages a live app as
+// an Android app (docs/plans/android-app.md); unset, it makes none.
+func TestTheAPIReadsTheAndroidServicesAddress(t *testing.T) {
+	m := apiEnv()
+	if c, err := LoadAPI(env(m)); err != nil || c.AndroidURL != "" {
+		t.Fatalf("unset: %q %v", c.AndroidURL, err)
+	}
+	m["ANDROID_URL"] = "http://android-v1-00001.rak.svc.cluster.local/"
+	if c, err := LoadAPI(env(m)); err != nil || c.AndroidURL != "http://android-v1-00001.rak.svc.cluster.local" {
+		t.Fatalf("the connection: %q %v", c.AndroidURL, err)
+	}
+	for _, bad := range []string{"android:8080", "ftp://android", "http://android?x=1"} {
+		m["ANDROID_URL"] = bad
+		if _, err := LoadAPI(env(m)); err == nil || !strings.Contains(err.Error(), "ANDROID_URL") {
+			t.Errorf("%q was taken: %v", bad, err)
+		}
+	}
+}
+
 // The steps after the first are built in one run only where RAK is set to
 // (docs/plans/builder-loop.md): off unless RAK_STEPS_IN_ONE_RUN says true.
 func TestTheStepsInOneRunAreOffUnlessSet(t *testing.T) {

@@ -109,6 +109,10 @@ type Config struct {
 	// (RAK_GITHUB_ORG): a repository of it is never attached.
 	OwnGitHubOrg string
 
+	// Android makes an Android app of a live app (docs/plans/android-app.md);
+	// its zero value makes none.
+	Android AndroidConfig
+
 	Logger *slog.Logger
 	Now    func() time.Time
 }
@@ -124,6 +128,7 @@ type Server struct {
 	frames  *frameChecks
 	paces   *paceCache
 	gallery *gallery
+	android *androidKit
 	// uploads holds a slot for each .zip being read (UploadsAtOnce).
 	uploads chan struct{}
 	mux     *http.ServeMux
@@ -164,6 +169,7 @@ func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
 	s.frames = newFrameChecks(cfg.PreviewClient, cfg.Now)
 	s.paces = newPaceCache(cfg.Now)
 	s.gallery = newGallery(st, cfg.Now, cfg.Logger)
+	s.android = newAndroidKit(cfg.Android, st, cfg.Now)
 	s.uploads = make(chan struct{}, UploadsAtOnce)
 	s.routes()
 	s.handler = s.withCSRF(s.mux)
@@ -196,6 +202,7 @@ func (s *Server) routes() {
 	s.notifyRoutes(m)
 	s.showcaseRoutes(m)
 	s.adminRoutes(m)
+	s.androidRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})

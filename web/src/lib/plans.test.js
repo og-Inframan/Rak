@@ -48,6 +48,15 @@ describe('plans in words', () => {
     });
   });
 
+  it('says the Android app where the api says a plan has it, once', () => {
+    const free = { ...FREE, android: false };
+    const goLive = { ...GO_LIVE, android: true };
+    const pro = { ...PRO, android: true };
+    expect(planLines(free).lines).not.toContain('An Android app of your app, for Google Play');
+    expect(planLines(goLive, free).lines).toEqual(['Always on', 'Phone sign-in codes by SMS', 'An Android app of your app, for Google Play']);
+    expect(planLines(pro, goLive).lines).not.toContain('An Android app of your app, for Google Play');
+  });
+
   it('says credits as the customer reads them, a balance rounded down', () => {
     expect(creditsWords(6.49)).toBe('6.4');
     expect(creditsWords(8)).toBe('8.0');
