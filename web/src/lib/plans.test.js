@@ -111,3 +111,13 @@ describe('plans in words', () => {
     expect(writeToUs('A RAK plan')).toBe(`mailto:${RAK_EMAIL}?subject=A%20RAK%20plan`);
   });
 });
+
+describe('planFeatures', () => {
+  it("says what builds each plan's apps: the best AI, a faster one to build, or a lighter one", async () => {
+    const { planFeatures } = await import('./plans.js');
+    const first = (agents) => planFeatures({ agents, hosting: 'always_on', max_apps: 1 })[0];
+    expect(first('full')).toEqual({ key: 'ai-full', text: 'The best AI, to plan and build it' });
+    expect(first('haiku')).toEqual({ key: 'ai-haiku', text: 'The best AI to plan and design it, a faster one to build it' });
+    expect(first('lite').key).toBe('ai-lite');
+  });
+});
