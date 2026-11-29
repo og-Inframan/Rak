@@ -39,7 +39,13 @@ its own; 100 credits a month (the admin gives more), 30 projects, not bound by
 account moved onto it has its apps moved to the shared database by the plan
 sync, and an app that never served has its own database taken out of its file
 too: its release then waits for that install's deletion to be approved on
-Inframan, where one was made.
+Inframan, where one was made. Its data is not copied: the server makes its
+tables again on the shared database. An app on rak-engine that moved onto the
+engine with an import (`backend/import.sql`, which copies the Go app's tables)
+has the import turned off there (`ENGINE_IMPORT_SQL: none` in its service's
+env, in the same commit, or in one of its own where it moved before): those
+tables are only in its own database, and the import would stop the engine from
+starting.
 
 **Done for you** is ₹4,999 + GST once: a month of Pro, and RAK's team builds the
 app with the customer on a call. It's a product, not a plan.

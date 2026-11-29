@@ -121,12 +121,19 @@ func (e *Engine) syncShape(ctx context.Context, p store.Project, plan plans.Plan
 	return e.store.UpdateProject(ctx, cur)
 }
 
-// applySharedDatabase is template.ApplySharedDatabase, and dropOwnDatabase
-// template.DropOwnDatabase, which the tests replace.
+// applySharedDatabase is template.ApplySharedDatabase, dropOwnDatabase
+// template.DropOwnDatabase and applyNoEngineImport
+// template.ApplyNoEngineImport, which the tests replace.
 var (
 	applySharedDatabase = template.ApplySharedDatabase
 	dropOwnDatabase     = template.DropOwnDatabase
+	applyNoEngineImport = template.ApplyNoEngineImport
 )
+
+// noImportWhy is what a commit that turns the engine's import off says.
+const noImportWhy = "The engine's import (backend/import.sql) copies the old app's tables, which only the app's own " +
+	"database has: on the shared database it is turned off (" + template.EngineImportEnv + ": " + template.NoEngineImport +
+	"), and the engine starts on tables of its own there. The app's data stays in its own database, which stays declared."
 
 // neverServed says the project's app has never been live: its first build
 // has not finished, so a database of its own holds nothing.
@@ -193,6 +200,10 @@ func (e *Engine) MoveFreeDatabases(ctx context.Context, done map[string]bool) (i
 
 // moveFreeDatabase points a project's app at install on the default branch,
 // and for an app that never served takes its own database out of the file.
+// An engine app that had a database of its own has the engine's import
+// turned off on install, moved now or before (template.ApplyNoEngineImport):
+// the import copies the old app's tables, which only its own database has,
+// and the engine makes its own tables on install.
 func (e *Engine) moveFreeDatabase(ctx context.Context, p store.Project, install string) (bool, error) {
 	file, err := e.github.File(ctx, p.RepoFullName, e.cfg.Branch, shapeFile)
 	if err != nil {
@@ -202,16 +213,28 @@ func (e *Engine) moveFreeDatabase(ctx context.Context, p store.Project, install 
 	if err != nil {
 		return false, err
 	}
+	noImport := false
+	if p.Backend == store.BackendEngine && template.DeclaresOwnDatabase(out, p.Slug) {
+		if out, noImport, err = applyNoEngineImport(out, p.Slug, install); err != nil {
+			return false, err
+		}
+	}
 	dropped := false
 	if neverServed(p) {
 		if out, dropped, err = dropOwnDatabase(out, p.Slug); err != nil {
 			return false, err
 		}
 	}
-	if !changed && !dropped {
+	if !changed && !dropped && !noImport {
 		return false, nil
 	}
 	message := "RAK: the shared database"
+	switch {
+	case noImport && !changed:
+		message = "RAK: no engine import on the shared database\n\n" + noImportWhy
+	case noImport:
+		message = "RAK: the shared database, without the engine's import\n\n" + noImportWhy
+	}
 	if dropped {
 		message = "RAK: the shared database, and the app's own taken out, as it never served\n\n" +
 			"Inframan releases this once the deletion of the app's own database (" + template.AppDatabase(p.Slug) +
