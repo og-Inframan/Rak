@@ -164,6 +164,10 @@ type Platform interface {
 	StopRun(ctx context.Context, runID string) error
 	// Releases is the application's releases, newest first.
 	Releases(ctx context.Context, appID string) ([]Release, error)
+	// SkippedRelease says Inframan skipped releasing the push of commit: it
+	// changed nothing the application runs (or asked to skip), so no
+	// release of it comes.
+	SkippedRelease(ctx context.Context, appID, commit string) (bool, error)
 	// ReleaseFailure is what went wrong in a failed release, in a few
 	// thousand characters a builder can act on: the failing step and its log's
 	// tail.

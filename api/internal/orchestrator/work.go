@@ -1076,6 +1076,22 @@ func releaseOf(rels []inframan.Release, sha string) (inframan.Release, bool) {
 	return best, found
 }
 
+// skipLookAfter is how long a merge's release is waited for before Inframan's
+// feed is read for a skip of it: the webhook decides within seconds.
+const skipLookAfter = time.Minute
+
+// servingRelease is the newest release that succeeded: what the app serves.
+func servingRelease(rels []inframan.Release) (inframan.Release, bool) {
+	var best inframan.Release
+	found := false
+	for _, r := range rels {
+		if r.Status == "succeeded" && (!found || r.Revision > best.Revision) {
+			best, found = r, true
+		}
+	}
+	return best, found
+}
+
 // firstRelease is the release Inframan makes as it makes an application: of
 // its branch as it stands, naming no commit ("Initial deploy"); the first of
 // those where there are several.
@@ -1156,6 +1172,22 @@ func (w *work) release(ctx context.Context) error {
 			if !ok && first {
 				// The release that made the application, of the merge.
 				r, ok = firstRelease(rels)
+			}
+			if !ok && !first && w.now().Sub(start) >= skipLookAfter {
+				// No release of the merge: Inframan may have skipped it, as
+				// the merge changed nothing the app runs. The app goes on
+				// serving what it did, which is then the merge's outcome.
+				if skipped, err := w.e.infra.SkippedRelease(ctx, w.p.AppID, w.b.MergedSHA); err == nil && skipped {
+					serving, found := servingRelease(rels)
+					if !found {
+						return fail("Inframan did not release the builder's change, as it changes nothing the app runs, and the app has no release that served.")
+					}
+					w.b.Revision = serving.Revision
+					if err := w.event(ctx, "Inframan did not release the change, as it changes nothing the app runs: release %d goes on serving.", serving.Revision); err != nil {
+						return err
+					}
+					return w.advance(ctx, store.StageSmoke)
+				}
 			}
 			if ok {
 				if r.Status == "superseded" {
