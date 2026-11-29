@@ -95,7 +95,8 @@ type Config struct {
 	// StepsInOneRun builds a new project's steps after the first in one run
 	// of its steps agent, each published as its own pull request
 	// (RAK_STEPS_IN_ONE_RUN; docs/plans/builder-loop.md), where the platform
-	// lets a run publish several. Off, or before the platform does, each
+	// lets a run publish several and the project is not on the light
+	// builders. Off, before the platform does, or on the light builders, each
 	// later step is a run of its own on the steps agent.
 	StepsInOneRun bool
 	// DesignWait is how long a background build waits at go for the

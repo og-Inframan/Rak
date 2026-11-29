@@ -182,8 +182,15 @@ Why it waits rather than answering at once:
   wait is a turn or two of a conversation already cached. The run's
   workspace, packages and reading are kept, which is where the saving is.
 
-A server that stops answers a waiting call `wait` at once, and the builder
-asks another replica.
+**RAK's server restarts.** A release of RAK replaces the MCP server
+(`rollout_strategy: recreate`: the old pod stops before the new starts, about
+a minute), and a run spends most of its time in `rak_next_task`. A server that
+stops answers a waiting call `wait` at once with `seconds: 30` ("Wait 30
+seconds (`sleep 30`), then call rak_next_task again"; `restartWait` in
+`next_task.go`), and the steps agent's prompt says to `sleep 30` and call
+again after a call that fails, ending the run only after four failures in a
+row: a call made at once would find no server, and two quick failures used to
+end the run (followed by a new run, so nothing was lost but the saving).
 
 ## The build: kind `steps`
 
@@ -244,6 +251,45 @@ queued that no task's notice said.
 - A run that ends with **nothing live** is run once more, then fails.
 - A change the build **failed at** is its, as a failed change build holds its
   change: it is not made again, and the steps after it go on.
+- A run **stopped** as its build fails for good (`stopRun`) is waited for, up
+  to two minutes, to say what it cost, and charged then (`chargeStopped`): it
+  had built tasks before it was stopped, some of them live, and nothing else
+  follows it once the build has ended.
+
+**Unfinished work is never merged.** Inframan's runtime has a run near one of
+its limits (its time, its budget or its turns) publish what its workspace
+holds of its task with `partial: true`, and publishes it itself at a hard end
+or a stop: Inframan opens it as a GitHub draft titled "[Unfinished] …", and
+`get_agent_run` says `partial` and `draft` of it (`inframan.PullRequest.Partial`,
+`Draft`, `Unfinished()`). A steps run's limits often fall inside a task (an
+hour holds only a few), so `watchRun` never takes an unfinished pull
+request for its task's, whether the run ended or the builder told
+`rak_next_task` it published it: merging it would put half a task live, and
+GitHub refuses a draft, which would fail the build for good. A later publish
+that is not partial (the run finishing the same pull request) is taken. A run
+that ends with its task unfinished ends as one that published nothing: a new
+run builds the task again (`endWithWorkLeft`, or the run once more where
+nothing is live yet, or a fix build), and the build's events say which pull
+request holds the unfinished work. It is left open.
+
+**Credits.** A run is started only while its owner has what their plan's
+builders need (`creditsToRun`), and each run is charged once, as it ends: one
+line for a steps run, "Building steps 2 to 4", the steps it put live. Inframan
+says what a run cost only as it ends, so the owner's balance says nothing of a
+steps run's tasks while it goes on; a run is given its next task (a step, a
+change, or a fix of a release that failed) only while the balance covers
+another, its tasks and fixes so far counted at what a run needs to start
+(`Plan.MinToBuild`: 10 credits on the full builders, more than a Sonnet step
+usually costs; 2 on the Haiku builders): `creditsForNextTask`. Short of it, the run is given no task
+(the event says "Step 4 of 5, …, waits for credits: …"), ends with its
+summary and is charged, and the next build (a steps build, a change build or a
+fix build) waits for the credits as any later build does (`waitForCredits`),
+then goes on in a run of its own.
+
+**CHANGES.md.** A change the run makes as one of its tasks has no change build
+of its own, so nothing writes it to CHANGES.md as it goes live; the next
+change build lists it with the rest, in the order they were asked for
+(`changesSoFar` reads the project's done changes too).
 
 **Which agent.** `work.agentService`: the first builder for the first build
 and a fix of step 1; the steps agent for everything else; a project from
@@ -251,14 +297,21 @@ before has one builder for everything.
 
 ## The switch, and the platform
 
-`RAK_STEPS_IN_ONE_RUN` (the api's environment; off unless `true`):
+`RAK_STEPS_IN_ONE_RUN` (the api's environment; off unless `true`; **on** in
+RAK's `inframan.yaml` since 2026-11-29):
 
-- **Off** (the default): every later step is a build of kind `step`, its own
-  run on the steps agent, with medium effort and the design notes, asked its
-  one task in the run's input; its `rak_next_task` answers that task, then
-  `done`.
+- **Off**: every later step is a build of kind `step`, its own run on the
+  steps agent, with medium effort and the design notes, asked its one task in
+  the run's input; its `rak_next_task` answers that task, then `done`.
 - **On**: the steps after the first are one `steps` build, where the
-  platform lets a run publish several pull requests.
+  platform lets a run publish several pull requests and the project is on the
+  **full or Haiku builders** (Pro; Showcase, `haiku-builders.md`), whose steps
+  agent has $20 a run. A project on the light builders (Free, Go Live) builds
+  each later step in a run of its own, as with the switch off: a light run is held to $0.60 (the template's light shape), about one
+  step's work (a light step's run costs about $0.45), so one run of several
+  steps would reach its budget partway through its second, and that step
+  would be built again from the start (`stepsInOneRun`). A plan that cannot be
+  read is planned a run a step too.
 
 **Detection.** A platform that does lists a run's pull requests: its
 `get_agent_run` answer has `pull_requests` (`[]` for none) beside
@@ -268,10 +321,29 @@ The orchestrator reads it of the build that ends as the next is planned
 build only where it says so. With the switch on and a platform from before,
 each later step is its own run, as with the switch off.
 
-To turn it on: change `RAK_STEPS_IN_ONE_RUN: "false"` to `"true"` in the env
-of the `api` service in RAK's `inframan.yaml`, and merge it: the push releases
-RAK. It reaches the next build of a later step planned once the new api runs;
-a project whose next step is queued already builds it as it was queued.
+It was turned on by setting `RAK_STEPS_IN_ONE_RUN: "true"` in the env of the
+`api` service in RAK's `inframan.yaml` and merging it: the push releases RAK.
+It reaches the next build of a later step planned once the new api runs; a
+project whose next step is queued already builds it as it was queued. To turn
+it off, set it back to `"false"`: a steps build running goes on to its end,
+and the next later step planned is a run of its own.
+
+**Not yet.**
+
+- A run that ends with its task unfinished leaves its draft open, and the next
+  run builds the task from main. Inframan's `run_agent` takes `resume_from`
+  (the next run clones the draft's branch and finishes it), which would keep
+  that work; RAK does not pass it yet, nor close the draft.
+- A change made in a steps run is in CHANGES.md only once a change build
+  writes it, not as it goes live.
+- A steps build holds one of the api's build slots (`Config.Builds`, 4 a
+  process, one api replica) for its whole run, an hour or more, where a step
+  build gave its slot back between steps: the same work, but other projects'
+  builds wait longer for a slot while several steps runs go on.
+- The credits a steps run's tasks are counted at are an estimate: a balance
+  that covers fewer tasks than counted ends a run early (the next run is
+  started on the real balance), and one run's real cost can still take a
+  balance below zero by at most its budget, as any run's can.
 
 ## Projects made before
 

@@ -413,7 +413,40 @@ func (w *work) stopRun(ctx context.Context) {
 	}
 	if err := w.e.infra.StopRun(ctx, w.b.RunID); err != nil {
 		w.e.cfg.Log.Warn("orchestrator: could not stop the steps build's run", "build", w.b.ID, "run", w.b.RunID, "err", err)
+		return
 	}
+	if !w.moving() {
+		w.chargeStopped(ctx)
+	}
+}
+
+// stopLooks is how many polls a stopped run is waited for to say what it
+// cost (two minutes, at a 10 s poll): its pod has its grace to stop in, and
+// its runtime reports what the run spent as it ends.
+const stopLooks = 12
+
+// chargeStopped charges the steps build's run once it has ended after a
+// stop: nothing else follows it once the build has ended, and the tasks it
+// built before it was stopped (some of them live) would otherwise be its
+// owner's for nothing. A run that never says it ended is not charged, and
+// said so.
+func (w *work) chargeStopped(ctx context.Context) {
+	for i := 0; i < stopLooks; i++ {
+		if err := w.wait(ctx); err != nil {
+			return
+		}
+		run, err := w.e.infra.AgentRun(ctx, w.b.RunID)
+		if err != nil || !run.Status.Finished() || (run.CostMicros == 0 && i+1 < stopLooks) {
+			// Its cost comes with its runtime's last report, which can
+			// follow the stop that ended it.
+			continue
+		}
+		if err := w.chargeRun(ctx, run); err != nil {
+			w.e.cfg.Log.Error("orchestrator: could not charge the steps build's stopped run", "build", w.b.ID, "run", w.b.RunID, "err", err)
+		}
+		return
+	}
+	w.e.cfg.Log.Warn("orchestrator: the steps build's stopped run did not end, and is not charged", "build", w.b.ID, "run", w.b.RunID)
 }
 
 // permanent says a platform's answer will be the same when asked again: a
@@ -759,6 +792,23 @@ func (w *work) changesSoFar(ctx context.Context) ([]store.ChangeRequest, error) 
 		if b.ID == w.b.ID || b.Status == store.BuildSucceeded || c.Status == store.ChangeDone {
 			out = append(out, c)
 		}
+	}
+	// A change a steps build's run made, as one of its tasks, has no change
+	// build of its own: it is done all the same, and listed with the rest,
+	// in the order they were asked for.
+	all, err := w.e.store.ChangesOf(ctx, w.b.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	more := false
+	for _, c := range all {
+		if c.Status == store.ChangeDone && !seen[c.ID] {
+			seen[c.ID], more = true, true
+			out = append(out, c)
+		}
+	}
+	if more {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	}
 	return out, nil
 }

@@ -329,6 +329,17 @@ type stepsRun struct {
 	// as Inframan adds a commit to the run's pull request while it is open.
 	strayAt int
 	open    *inframan.PullRequest
+	// partialAt is the run nearing a limit (its time, its budget) as it
+	// builds its partialAt-th task (from 1): Inframan's runtime has it
+	// publish what it has as unfinished work (a draft, partial), and the run
+	// ends as end. saysPartial has the builder also tell RAK it published it
+	// (rak_next_task's published), as one following its loop may, and
+	// finishPartial has it go on instead, its next publish finishing the
+	// same pull request (no longer partial).
+	partialAt     int
+	saysPartial   bool
+	finishPartial bool
+	partialDone   bool
 
 	// What the run has done: the tasks it was given, in order, and the
 	// pull requests it opened.
@@ -754,12 +765,36 @@ func (f *fakePlatform) stepLocked(r *fakeRun) {
 		if sr.working > 0 {
 			return
 		}
+		if sr.partialAt > 0 && sr.partialAt == len(sr.tasks) && !sr.partialDone {
+			// Near a limit: what the task has so far, published unfinished.
+			sr.partialDone = true
+			pr := f.gh.openPR(f.repoOfLocked(r.service), sr.files)
+			pr.Seq, pr.Partial, pr.Draft = len(sr.prs)+1, true, true
+			sr.prs = append(sr.prs, pr)
+			if sr.saysPartial {
+				_ = f.st.PublishTask(ctx, b.ID, sr.seq, pr.Number)
+				sr.published = pr.Number
+			}
+			if sr.finishPartial {
+				sr.open, sr.working = &pr, sr.work
+				return
+			}
+			sr.ended, sr.status = true, sr.end
+			return
+		}
 		var pr inframan.PullRequest
 		if open := sr.open; open != nil {
-			// The run's pull request is still open: the work goes into it.
+			// The run's pull request is still open: the work goes into it,
+			// finished (a publish that is not partial).
 			sr.open = nil
 			if got, err := f.gh.prLocked(f.repoOfLocked(r.service), open.Number); err == nil && got.State == "open" {
 				pr = *open
+				pr.Partial, pr.Draft = false, false
+				for i := range sr.prs {
+					if sr.prs[i].Number == pr.Number {
+						sr.prs[i].Partial, sr.prs[i].Draft = false, false
+					}
+				}
 			}
 		}
 		if pr.Number == 0 {
@@ -811,7 +846,8 @@ func (f *fakePlatform) stepsViewLocked(r *fakeRun) inframan.Run {
 	out := inframan.Run{ID: r.id, Status: inframan.RunRunning, SeveralPRs: true}
 	switch {
 	case r.stopped:
-		out.Status = inframan.RunCancelled
+		// A run stopped says what it spent as it ends, as any run does.
+		out.Status, out.CostMicros = inframan.RunCancelled, sr.cost
 	case sr.ended:
 		out.Status, out.CostMicros = sr.status, sr.cost
 	}

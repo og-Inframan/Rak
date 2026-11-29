@@ -286,7 +286,7 @@ applications:
                (call again with {}) or `done` (end the run with a short summary), and
                `what_to_do`.
             4. Repeat until it answers done, starting no task it has not given. If a
-               call fails, make it once more; if it still fails, end the run.
+               call fails, `sleep 30` and call again; after four failures, end the run.
 
             A step moves data the frontend kept in its own files to the backend once the
             app has its server (its seed from Sample content). The workspace keeps the

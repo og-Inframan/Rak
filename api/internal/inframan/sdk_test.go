@@ -704,6 +704,22 @@ func TestARunSaysWhetherThePlatformTakesSeveralPullRequests(t *testing.T) {
 	if !run.SeveralPRs || !reflect.DeepEqual(run.PullRequests, want) || run.PullRequest == nil || run.PullRequest.Number != 13 {
 		t.Errorf("a run of two pull requests: %+v", run)
 	}
+	// A run near its limit publishes what it has as a draft, partial: it
+	// says so of the pull request, in the list and as the newest.
+	run = read(t, func(v map[string]any) {
+		unfinished := pr(14, 3, "open")
+		unfinished["partial"], unfinished["draft"], unfinished["title"] = true, true, "[Unfinished] Step 4: …"
+		v["pull_request"] = unfinished
+		v["pull_requests"] = []any{unfinished, pr(13, 2, "merged")}
+	})
+	if len(run.PullRequests) != 2 || !run.PullRequests[0].Unfinished() || !run.PullRequests[0].Partial || !run.PullRequests[0].Draft ||
+		run.PullRequests[1].Unfinished() || run.PullRequest == nil || !run.PullRequest.Unfinished() {
+		t.Errorf("a run's unfinished pull request: %+v", run)
+	}
+	// A draft alone is unfinished too: GitHub merges no draft.
+	if (PullRequest{Draft: true}).Unfinished() != true || (PullRequest{}).Unfinished() {
+		t.Error("Unfinished is a partial publish or a draft")
+	}
 }
 
 // The builder's application is made in RAK's namespace, which

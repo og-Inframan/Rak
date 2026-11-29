@@ -422,10 +422,15 @@ type prAnswer struct {
 	State  string `json:"state"`
 	Title  string `json:"title"`
 	Seq    int    `json:"seq"`
+	// Partial and Draft are a run's unfinished work (a partial publish),
+	// where the platform says; one from before says neither.
+	Partial bool `json:"partial"`
+	Draft   bool `json:"draft"`
 }
 
 func (a prAnswer) pullRequest() PullRequest {
-	return PullRequest{Number: a.Number, URL: a.URL, Branch: a.Branch, State: a.State, Title: a.Title, Seq: a.Seq}
+	return PullRequest{Number: a.Number, URL: a.URL, Branch: a.Branch, State: a.State, Title: a.Title, Seq: a.Seq,
+		Partial: a.Partial, Draft: a.Draft}
 }
 
 type runEventAnswer struct {
