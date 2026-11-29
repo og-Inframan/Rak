@@ -91,16 +91,16 @@ describe('plans in words', () => {
 
   it("holds New project at the plan's limit, saying why", () => {
     expect(projectLimit(null)).toBeNull();
-    expect(projectLimit({ plan: FREE, projects: { count: 0, max: 1 } })).toBeNull();
-    expect(projectLimit({ plan: FREE, projects: { count: 1, max: 1 } })).toEqual({
+    expect(projectLimit({ plan: FREE, apps: { count: 0, max: 1 } })).toBeNull();
+    expect(projectLimit({ plan: FREE, apps: { count: 1, max: 1 } })).toEqual({
       words: 'Free has room for one app, and you have it.',
       upgrade: 'Go Pro for up to three.',
     });
     // A plan lowered keeps the projects made before.
-    expect(projectLimit({ plan: GO_LIVE, projects: { count: 3, max: 1 } }).words).toBe(
+    expect(projectLimit({ plan: GO_LIVE, apps: { count: 3, max: 1 } }).words).toBe(
       'Go Live has room for one app, and you have three from before.',
     );
-    expect(projectLimit({ plan: PRO, projects: { count: 3, max: 3 } })).toEqual({
+    expect(projectLimit({ plan: PRO, apps: { count: 3, max: 3 } })).toEqual({
       words: 'Pro has room for three apps, and you have them.',
       upgrade: null,
     });

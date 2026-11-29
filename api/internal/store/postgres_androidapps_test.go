@@ -184,6 +184,7 @@ func TestEachOfAProjectsAppsHasAnAndroidAppOfItsOwn(t *testing.T) {
 	u := newUser(t, st, "rosa@example.com")
 	pr := newProject(t, st, u, "Apni Dukaan")
 	other := newProject(t, st, u, "Eve's Shop")
+	giveApps(t, st, pr.ID, partner, App{Name: "staff", Title: "Staff app", For: "Staff."}, App{Name: "admin", Title: "Admin app", For: "The owner."})
 
 	main, made, err := st.CreateAndroidApp(ctx, AndroidApp{ProjectID: pr.ID, PackageID: "live.inframan.apni", AppName: "Apni Dukaan", LauncherName: "Apni"})
 	if err != nil || !made || main.App != "" {

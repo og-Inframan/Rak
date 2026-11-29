@@ -238,7 +238,7 @@ describe('new projects at the plan’s limit', () => {
   it('New project is held, saying why', async () => {
     mockFetch({
       'GET /api/me': json({ user: USER }),
-      'GET /api/account': json(accountBody({ projects: { count: 1, max: 1 } })),
+      'GET /api/account': json(accountBody({ apps: { count: 1, max: 1 } })),
       'GET /api/projects': json({ projects: [project()] }),
     });
     const user = userEvent.setup();

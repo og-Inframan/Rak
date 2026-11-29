@@ -83,7 +83,7 @@ func TestShowcaseIsProsAgentsOnFreesHosting(t *testing.T) {
 	if s.Shape() != (Shape{AgentsFull, HostingScaleToZero}) || s.Designs != Of(Pro).Designs || s.MinToBuild() != MinToBuildFull {
 		t.Fatalf("its shape %v, designs %d", s.Shape(), s.Designs)
 	}
-	if !s.Gallery || s.MaxProjects <= Of(Pro).MaxProjects {
+	if !s.Gallery || s.MaxApps <= Of(Pro).MaxApps {
 		t.Fatalf("%+v", s)
 	}
 	for _, p := range All() {

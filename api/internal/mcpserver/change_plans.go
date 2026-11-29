@@ -273,6 +273,18 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 	if why := changeAppsProblem(p, plan); why != "" {
 		return refusal(why)
 	}
+	if len(plan.Apps) > 0 {
+		owner, err := s.planOf(ctx, p)
+		if err != nil {
+			return refusal(unreadable)
+		}
+		switch why, err := s.appRoomProblem(ctx, p, owner, plan.Apps); {
+		case err != nil:
+			return refusal(unreadable)
+		case why != "":
+			return refusal(why)
+		}
+	}
 	texts := []string{plan.Title, plan.Description}
 	for _, st := range plan.Steps {
 		texts = append(texts, st.Title, st.Description)

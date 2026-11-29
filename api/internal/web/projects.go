@@ -32,7 +32,8 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 // projectsWithin is the store's count-and-create in one, which the Postgres
-// store has, so two creates at once cannot pass the limit.
+// store has, so two creates at once cannot pass the limit: max is the apps
+// the account may have, and a new project is one more (its main app).
 type projectsWithin interface {
 	CreateProjectWithin(ctx context.Context, userID, name string, max int) (store.Project, error)
 }
@@ -50,23 +51,23 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_name", fmt.Sprintf("A project needs a name of 1 to %d characters.", MaxProjectName))
 		return
 	}
-	// The plan's projects, or RAK's own limit where that is fewer. A plan
-	// lowered keeps the projects made before, past its limit: no more are
-	// made until the account is back under it.
+	// The plan's apps, or RAK's own limit where that is fewer: a project is
+	// one more app, its main one. A plan lowered keeps the apps made before,
+	// past its limit: no more are made until the account is back under it.
 	a, err := s.store.Account(r.Context(), u.ID, s.cfg.Now())
 	if err != nil {
 		s.failed(w, "the customer's plan could not be read", err)
 		return
 	}
 	plan := plans.Of(a.Plan)
-	max, byPlan := s.projectLimit(plan)
+	max, byPlan := s.appLimit(plan)
 	var pr store.Project
 	if within, ok := s.store.(projectsWithin); ok {
 		pr, err = within.CreateProjectWithin(r.Context(), u.ID, name, max)
 	} else {
 		var mine []store.Project
 		if mine, err = s.store.ProjectsOf(r.Context(), u.ID); err == nil {
-			if len(mine) >= max {
+			if appsOf(mine) >= max {
 				err = store.ErrLimit
 			} else {
 				pr, err = s.store.CreateProject(r.Context(), u.ID, name)
@@ -79,7 +80,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writePlanLimit(w, words, upgrade)
 		return
 	case errors.Is(err, store.ErrLimit):
-		writeError(w, http.StatusConflict, "project_limit", fmt.Sprintf("You can have %d projects at most.", max))
+		writeError(w, http.StatusConflict, "app_limit", fmt.Sprintf("You can have %d apps at most, across your projects.", max))
 		return
 	}
 	if err != nil {
@@ -216,6 +217,9 @@ func (s *Server) handleBuild(w http.ResponseWriter, r *http.Request) {
 	if s.refuseBuild(ctx, w, pr) {
 		return
 	}
+	if s.refuseApps(ctx, w, pr, spec.Apps) {
+		return
+	}
 
 	_, build, err := s.store.QueueDesignBuild(ctx, spec.ID, design)
 	if errors.Is(err, store.ErrNotFound) {
@@ -328,6 +332,9 @@ func (s *Server) handleAcceptChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.refuseBuild(ctx, w, pr) {
+		return
+	}
+	if s.refuseApps(ctx, w, pr, change.Apps) {
 		return
 	}
 

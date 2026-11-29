@@ -341,9 +341,9 @@ export default function Account() {
               </h2>
               <p>{planTimeWords(account)}</p>
               <p className="muted small">{nextCreditsWords(account, plans.data?.plans)}</p>
-              {account.projects ? (
+              {account.apps ? (
                 <p className="muted small">
-                  Apps: {account.projects.count} of {account.projects.max}.
+                  Apps: {account.apps.count} of {account.apps.max}, across your projects.
                 </p>
               ) : null}
               {account.plan?.gallery ? (

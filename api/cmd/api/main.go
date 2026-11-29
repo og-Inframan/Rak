@@ -157,7 +157,7 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 // it holds work to (docs/plans/plans-and-credits.md).
 func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 	wc := web.Config{
-		MaxProjects:        cfg.MaxProjects,
+		MaxApps:            cfg.MaxApps,
 		Rates:              cfg.Rates,
 		KnativeReady:       cfg.KnativeReady,
 		FullDesignsForLite: cfg.FullDesignsForLite,

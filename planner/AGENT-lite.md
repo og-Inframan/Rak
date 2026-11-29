@@ -149,7 +149,9 @@ never that it isn't possible. Where different people do different jobs
 an app of its own: its own address, its own pages and, on a plan with
 `plan.android`, its own Android app, all sharing one store of data and one
 sign-in. The **main app** is the one most people use; the others are
-`apps` of `rak_propose_spec`, four at most, each a `name` (2 to 12
+`apps` of `rak_propose_spec`, four at most and no more than the plan has
+room for (`plan.max_apps` across all the customer's projects, of which
+they have `plan.apps`; past it, a bigger plan has room for more), each a `name` (2 to 12
 lower-case letters and digits, a letter first, no hyphen: `partner`,
 `seller`, `rider`, `staff`, `admin`), a `title` ("Partner app") and `for`
 (who it is for and what they do in it, a sentence). A page or a section is

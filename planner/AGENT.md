@@ -245,6 +245,12 @@ never tell them it isn't possible.
 - The **main app** is the one most people use, usually the customers': it
   is the project itself, with its name and its address. The others are its
   `apps`, four at most.
+- A plan has room for a number of apps across all the customer's projects,
+  each project's main app among them: `get_project`'s `plan.max_apps`, of
+  which they have `plan.apps`. Propose no more apps than that leaves room
+  for: past it, say a bigger plan has room for more (the customer upgrades
+  on RAK's Plans page), and give the other people's pages to an app the
+  project has meanwhile.
 - Give an app to a group of people with a job of their own: a shop's
   partners or sellers, its delivery riders, its staff, its owner. Never to
   a page or a section (a menu, a gallery, checkout, a dashboard): those are

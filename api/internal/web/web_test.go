@@ -198,7 +198,7 @@ func newRig(t *testing.T, o options) *rig {
 		st = plainStore{st}
 	}
 	pl := &fakePlanner{}
-	cfg := Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
+	cfg := Config{MaxApps: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
 		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise,
 		Notify: o.notify, FullDesignsForLite: o.fullDesigns, References: o.references, ProjectFiles: o.projectFiles,
 		OwnGitHubOrg: o.ownOrg, Logger: o.logger, Android: o.android, AdminEmails: o.admins}
@@ -459,7 +459,7 @@ func TestProjectsAreTheirCustomersAlone(t *testing.T) {
 		t.Fatalf("a long name: %d %s", status, code)
 	}
 	rosa.project("second")
-	if status, code := rosa.refused("POST", "/api/projects", map[string]string{"name": "third"}); status != 409 || code != "project_limit" {
+	if status, code := rosa.refused("POST", "/api/projects", map[string]string{"name": "third"}); status != 409 || code != "app_limit" {
 		t.Fatalf("past the limit: %d %s", status, code)
 	}
 }
@@ -468,7 +468,7 @@ func TestTheLimitOfAStoreWithoutItsOwnCount(t *testing.T) {
 	r := newRig(t, options{plain: true, maxProjects: 1})
 	c := r.customer("p@example.com")
 	c.project("one")
-	if status, code := c.refused("POST", "/api/projects", map[string]string{"name": "two"}); status != 409 || code != "project_limit" {
+	if status, code := c.refused("POST", "/api/projects", map[string]string{"name": "two"}); status != 409 || code != "app_limit" {
 		t.Fatalf("past the limit: %d %s", status, code)
 	}
 }

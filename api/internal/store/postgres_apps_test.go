@@ -9,6 +9,24 @@ import (
 
 var partner = App{Name: "partner", Title: "Partner app", For: "Shopkeepers list their stock and riders take orders."}
 
+// giveApps gives the project apps, as accepting a spec that proposes them
+// does (mergeProjectApps).
+func giveApps(t *testing.T, st *Postgres, projectID string, apps ...App) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := st.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if err := mergeProjectApps(ctx, tx, projectID, apps); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A project's apps (docs/plans/several-apps.md): a spec proposes them, Build
 // with this design merges them into the project's, a change adds more or
 // renames one, and a release sets their addresses; none is ever taken away.

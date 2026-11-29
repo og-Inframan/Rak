@@ -72,11 +72,13 @@ type Plan struct {
 	// MonthlyCredits is the whole credits granted each period. They do not
 	// carry over.
 	MonthlyCredits int64 `json:"monthly_credits"`
-	// MaxProjects is the projects an account on the plan may make. Projects
+	// MaxApps is the apps an account on the plan may have, across its
+	// projects: each project's main app and the apps it adds
+	// (docs/plans/apps-table.md); a project only groups its apps. Apps
 	// made before a plan was lowered are kept; no more are made.
-	MaxProjects int     `json:"max_projects"`
-	Agents      Agents  `json:"agents"`
-	Hosting     Hosting `json:"hosting"`
+	MaxApps int     `json:"max_apps"`
+	Agents  Agents  `json:"agents"`
+	Hosting Hosting `json:"hosting"`
 	// Designs is how many designs the planner may make for one palette
 	// choice.
 	Designs int `json:"designs"`
@@ -106,22 +108,22 @@ type Plan struct {
 
 var plans = map[ID]Plan{
 	Free: {
-		ID: Free, Name: "Free", MonthlyCredits: 8, MaxProjects: 1,
+		ID: Free, Name: "Free", MonthlyCredits: 8, MaxApps: 1,
 		Agents: AgentsLite, Hosting: HostingScaleToZero,
 		Designs: 1, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
 	},
 	GoLive: {
-		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxProjects: 1,
+		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxApps: 1,
 		Agents: AgentsLite, Hosting: HostingAlwaysOn,
 		Designs: 1, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
 	},
 	Pro: {
-		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxProjects: 3,
+		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxApps: 3,
 		Agents: AgentsFull, Hosting: HostingAlwaysOn,
 		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
 	},
 	Showcase: {
-		ID: Showcase, Name: "Showcase", MonthlyCredits: 100, MaxProjects: 30,
+		ID: Showcase, Name: "Showcase", MonthlyCredits: 100, MaxApps: 30,
 		Agents: AgentsFull, Hosting: HostingScaleToZero,
 		Designs: 3, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
 		Internal: true, Android: true,

@@ -1,10 +1,12 @@
 package mcpserver
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
 
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -175,4 +177,59 @@ func appsTexts(apps []store.App) []string {
 		out = append(out, a.Title, a.For)
 	}
 	return out
+}
+
+// appsOfOwner is how many apps the project's owner has across their projects,
+// each project's main app among them: what their plan's limit counts.
+func (s *server) appsOfOwner(ctx context.Context, p store.Project) (int, error) {
+	mine, err := s.store.ProjectsOf(ctx, p.UserID)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, pr := range mine {
+		n += 1 + len(pr.Apps)
+	}
+	return n, nil
+}
+
+// appRoomProblem is the refusal of apps the owner's plan has no room for:
+// a plan's limit counts the apps of every project of theirs (plan.MaxApps),
+// and the customer accepting these would be refused. An app of a name the
+// project has renames it and takes no room. "" where there is room.
+func (s *server) appRoomProblem(ctx context.Context, p store.Project, plan plans.Plan, more []store.App) (string, error) {
+	add := 0
+	for _, a := range more {
+		if _, ok := store.AppNamed(p.Apps, a.Name); !ok {
+			add++
+		}
+	}
+	if add == 0 {
+		return "", nil
+	}
+	have, err := s.appsOfOwner(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	if have+add <= plan.MaxApps {
+		return "", nil
+	}
+	room := plan.MaxApps - have
+	what := "Propose no new app: give the new people's pages to an app the project has, as routes of it"
+	if room > 0 {
+		what = fmt.Sprintf("Propose at most %d new app%s, the one%s that matter most, and the rest as routes of an app the project has",
+			room, plural(room), plural(room))
+	}
+	return fmt.Sprintf("The customer's %s plan has room for %d app%s across all their projects, each project's main app "+
+		"among them; they have %d, and these would add %d, so they could not accept it. %s, and tell the customer a "+
+		"bigger plan has room for more apps: they can upgrade on RAK's Plans page, then ask again.",
+		plan.Name, plan.MaxApps, plural(plan.MaxApps), have, add, what), nil
+}
+
+// plural is "s" for a count that is not one.
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
