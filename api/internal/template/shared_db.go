@@ -105,3 +105,131 @@ func ApplySharedDatabase(file []byte, app, install string) (out []byte, changed 
 	}
 	return out, true, nil
 }
+
+// DropOwnDatabase takes the app's own database (AppDatabase of its slug) out
+// of its section's appstore, and appstore: with it where that was its one
+// entry, with the comment lines just above what goes: for an app moved to a
+// shared database that never served, so its own holds nothing. changed is
+// false where the section declares none. A file adds and never takes out on
+// Inframan, so the release that reads it waits for the install's deletion to
+// be approved, where one was made (Inframan's RELEASE_WOULD_DELETE); the
+// commit says so. Every other byte is kept, and the result is read back.
+func DropOwnDatabase(file []byte, app string) (out []byte, changed bool, err error) {
+	if !slugRe.MatchString(app) {
+		return nil, false, fmt.Errorf("template: %q is not an app's slug", app)
+	}
+	db := AppDatabase(app)
+	refuse := func(format string, args ...any) error {
+		return fmt.Errorf("template: cannot take the app's own database out of inframan.yaml: "+format, args...)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(file, &doc); err != nil {
+		return nil, false, refuse("inframan.yaml does not read as YAML: %v", err)
+	}
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, false, refuse("inframan.yaml is not a mapping")
+	}
+	root := doc.Content[0]
+	sec, apps := root, valueOf(root, "applications")
+	if apps != nil {
+		if sec = valueOf(apps, app); sec == nil || sec.Kind != yaml.MappingNode {
+			return nil, false, refuse("it has no section %s under applications:", app)
+		}
+	}
+	k, v := pairOf(sec, "appstore")
+	if k == nil {
+		return file, false, nil
+	}
+	if v.Kind != yaml.MappingNode || v.Style&yaml.FlowStyle != 0 || v.Anchor != "" {
+		return nil, false, refuse("its appstore is not a mapping written as a block")
+	}
+	at := -1
+	for i := 0; i+1 < len(v.Content); i += 2 {
+		if v.Content[i].Value == db {
+			at = i
+		}
+	}
+	if at < 0 {
+		return file, false, nil
+	}
+	e := newEditor(file)
+	// What goes: the entry, or appstore: whole where the entry is its one.
+	from, within := v.Content[at], v
+	if len(v.Content) == 2 {
+		from, within = k, sec
+	}
+	// It ends where the next key at its level, or a level out, begins.
+	end := e.lineCount()
+	for _, n := range []*yaml.Node{nextKey(within, from), nextKey(sec, k), nextKey(apps, valueKey(apps, sec))} {
+		if n != nil && n.Line > from.Line {
+			end = n.Line - 1
+			// The comment lines just above the next key are its own.
+			for end > from.Line && isComment(e.text(end-1)) {
+				end--
+			}
+			break
+		}
+	}
+	start := from.Line - 1
+	for start > 0 && isComment(e.text(start-1)) && indentOf(e.text(start-1)) == from.Column-1 {
+		start--
+	}
+	e.edits = append(e.edits, edit{start: e.lines[start], end: e.lines[end], text: ""})
+	out, err = e.apply()
+	if err != nil {
+		return nil, false, err
+	}
+	// Read back: the same file, but for the entry taken out.
+	var before, after map[string]any
+	if err := yaml.Unmarshal(file, &before); err != nil {
+		return nil, false, err
+	}
+	if err := yaml.Unmarshal(out, &after); err != nil {
+		return nil, false, refuse("the rewritten file does not read as YAML: %v", err)
+	}
+	path := []string{}
+	if apps != nil {
+		path = []string{"applications", app}
+	}
+	section, _ := dig(before, path...).(map[string]any)
+	if section == nil {
+		section = before
+	}
+	store, _ := section["appstore"].(map[string]any)
+	delete(store, db)
+	if len(store) == 0 {
+		delete(section, "appstore")
+	}
+	if !reflect.DeepEqual(before, after) {
+		return nil, false, refuse("the rewritten file differs from the file in more than its own database")
+	}
+	return out, true, nil
+}
+
+// nextKey is the key after key in the mapping m, nil for the last or none.
+func nextKey(m, key *yaml.Node) *yaml.Node {
+	if m == nil || key == nil {
+		return nil
+	}
+	for i := 0; i+2 < len(m.Content); i += 2 {
+		if m.Content[i] == key {
+			return m.Content[i+2]
+		}
+	}
+	return nil
+}
+
+// valueKey is the key of the mapping m whose value is v.
+func valueKey(m, v *yaml.Node) *yaml.Node {
+	if m == nil {
+		return nil
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i+1] == v {
+			return m.Content[i]
+		}
+	}
+	return nil
+}
+
+func isComment(line string) bool { return strings.HasPrefix(strings.TrimSpace(line), "#") }

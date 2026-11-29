@@ -77,6 +77,14 @@ export default function AdminOverview() {
             <Stat label="On Free" value={count(o.people.by_plan.free)} to="/admin/accounts?plan=free" />
             <Stat label="On Go Live" value={count(o.people.by_plan.go_live)} to="/admin/accounts?plan=go_live" />
             <Stat label="On Pro" value={count(o.people.by_plan.pro)} to="/admin/accounts?plan=pro" />
+            {o.people.by_plan.showcase ? (
+              <Stat
+                label="On Showcase"
+                value={count(o.people.by_plan.showcase)}
+                hint="RAK's own apps"
+                to="/admin/accounts?plan=showcase"
+              />
+            ) : null}
             <Stat
               label="Paying customers"
               value={count(o.paying)}

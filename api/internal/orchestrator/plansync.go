@@ -121,15 +121,27 @@ func (e *Engine) syncShape(ctx context.Context, p store.Project, plan plans.Plan
 	return e.store.UpdateProject(ctx, cur)
 }
 
-// applySharedDatabase is template.ApplySharedDatabase, which the tests replace.
-var applySharedDatabase = template.ApplySharedDatabase
+// applySharedDatabase is template.ApplySharedDatabase, and dropOwnDatabase
+// template.DropOwnDatabase, which the tests replace.
+var (
+	applySharedDatabase = template.ApplySharedDatabase
+	dropOwnDatabase     = template.DropOwnDatabase
+)
 
-// MoveFreeDatabases moves each Free project's app from a database of its own
-// to the Postgres every Free app shares (Config.FreeDBInstall), where it has
-// one: its inframan.yaml's DATABASE_URL pointed there and committed to the
-// default branch, which releases the app on a new, empty database of its own
-// there; its data is not copied, and its old database stays declared until a
-// person deletes it. A project is looked at once a process (done records it),
+// neverServed says the project's app has never been live: its first build
+// has not finished, so a database of its own holds nothing.
+func neverServed(p store.Project) bool {
+	return p.Status != store.ProjectLive && p.Status != store.ProjectChanging && p.LiveURL == ""
+}
+
+// MoveFreeDatabases moves the app of each project on a plan of the shared
+// database (Free, Showcase: plans.Plan.SharedDatabase) from a database of its
+// own to the Postgres every such app shares (Config.FreeDBInstall), where it
+// has one: its inframan.yaml's DATABASE_URL pointed there and committed to
+// the default branch, which releases the app on a new, empty database of its
+// own there; its data is not copied, and its old database stays declared
+// until a person deletes it. An app that never served has its own database
+// taken out of the file too, as it holds nothing (moveFreeDatabase). A project is looked at once a process (done records it),
 // but for one whose build is under way, taken at a later look. It returns how
 // many it committed; one that fails is logged, and taken again later.
 func (e *Engine) MoveFreeDatabases(ctx context.Context, done map[string]bool) (int, error) {
@@ -143,7 +155,7 @@ func (e *Engine) MoveFreeDatabases(ctx context.Context, done map[string]bool) (i
 	}
 	committed := 0
 	for _, a := range accounts {
-		if a.Projects == 0 || plans.Of(a.Account.Plan).ID != plans.Free {
+		if a.Projects == 0 || !plans.Of(a.Account.Plan).SharedDatabase {
 			continue
 		}
 		projects, err := e.store.ProjectsOf(ctx, a.User.ID)
@@ -164,14 +176,14 @@ func (e *Engine) MoveFreeDatabases(ctx context.Context, done map[string]bool) (i
 			}
 			changed, err := e.moveFreeDatabase(ctx, p, install)
 			if err != nil {
-				e.cfg.Log.Error("orchestrator: the plan sync could not move a Free app's database", "project", p.ID,
+				e.cfg.Log.Error("orchestrator: the plan sync could not move an app's database", "project", p.ID,
 					"repository", p.RepoFullName, "install", install, "err", err)
 				continue
 			}
 			done[p.ID] = true
 			if changed {
 				committed++
-				e.cfg.Log.Info("orchestrator: a Free app's database is the shared one", "project", p.ID,
+				e.cfg.Log.Info("orchestrator: an app's database is the shared one", "project", p.ID,
 					"repository", p.RepoFullName, "install", install)
 			}
 		}
@@ -179,17 +191,34 @@ func (e *Engine) MoveFreeDatabases(ctx context.Context, done map[string]bool) (i
 	return committed, nil
 }
 
-// moveFreeDatabase points a project's app at install on the default branch.
+// moveFreeDatabase points a project's app at install on the default branch,
+// and for an app that never served takes its own database out of the file.
 func (e *Engine) moveFreeDatabase(ctx context.Context, p store.Project, install string) (bool, error) {
 	file, err := e.github.File(ctx, p.RepoFullName, e.cfg.Branch, shapeFile)
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", shapeFile, err)
 	}
 	out, changed, err := applySharedDatabase(file, p.Slug, install)
-	if err != nil || !changed {
+	if err != nil {
 		return false, err
 	}
-	message := "RAK: the Free plan's shared database"
+	dropped := false
+	if neverServed(p) {
+		if out, dropped, err = dropOwnDatabase(out, p.Slug); err != nil {
+			return false, err
+		}
+	}
+	if !changed && !dropped {
+		return false, nil
+	}
+	message := "RAK: the shared database"
+	if dropped {
+		message = "RAK: the shared database, and the app's own taken out, as it never served\n\n" +
+			"Inframan releases this once the deletion of the app's own database (" + template.AppDatabase(p.Slug) +
+			") is approved, where it was installed: it holds nothing."
+		e.cfg.Log.Warn("orchestrator: an app's own database is taken out of its file; approve its deletion on Inframan",
+			"project", p.ID, "repository", p.RepoFullName, "database", template.AppDatabase(p.Slug))
+	}
 	if _, err := e.github.PutFiles(ctx, p.RepoFullName, e.cfg.Branch, map[string][]byte{shapeFile: out}, message); err != nil {
 		return false, fmt.Errorf("commit %s: %w", shapeFile, err)
 	}

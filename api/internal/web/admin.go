@@ -650,6 +650,9 @@ func (s *Server) handleAdminPerson(w http.ResponseWriter, r *http.Request) {
 		"account": adminAccountOf(row, period, true), "period": adminPeriodOf(period, row),
 		"ledger": adminEntries(ledger), "ledger_more": more,
 		"payments": payments, "projects": ps, "audit": adminAuditRows(audit),
+		// The plans an admin may give, Showcase among them, which the
+		// pricing page's list leaves out.
+		"plans": plans.Given(),
 	})
 }
 
@@ -1369,7 +1372,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	rates := s.cfg.Rates
 	recorded := o.BuildCostMicros + o.PreviewCostMicros
 	byPlan := map[plans.ID]int{}
-	for _, p := range plans.All() {
+	for _, p := range plans.Given() {
 		byPlan[p.ID] = o.ByPlan[p.ID]
 	}
 	projects := map[string]int{}

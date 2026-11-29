@@ -177,6 +177,23 @@ func TestAFreeAppThatMustSaveUsesTheSharedDatabase(t *testing.T) {
 	}
 }
 
+// A Showcase app, RAK's own, is built by Pro's agents and saves to the
+// shared database as a Free app does: it needs no Postgres, and no disk, of
+// its own.
+func TestAShowcaseAppThatMustSaveUsesTheSharedDatabase(t *testing.T) {
+	e := stepsEnv(t, mustSave, false, true)
+	e.onPlan(plans.Showcase, 100*plans.MilliPerCredit)
+	e.freeDB = "rak-free-apps"
+	e.runAll(e.engine("w1"))
+	if got := e.kinds(); got != "initial:1:succeeded step:2:succeeded" {
+		t.Fatalf("the builds ran as %s", got)
+	}
+	has, yaml := e.checkout(0)
+	if !has || !strings.Contains(yaml, "DATABASE_URL: postgres/rak-free-apps") || strings.Contains(yaml, "\n    appstore:\n") {
+		t.Fatalf("the checkout:\n%s", yaml)
+	}
+}
+
 // While no shared Postgres is set, a Free app is its pages alone: a step 1
 // that would save is built as the frontend, told so, and nothing is shared.
 func TestAFreeAppWithNoSharedDatabaseIsItsPagesAlone(t *testing.T) {

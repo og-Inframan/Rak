@@ -510,17 +510,19 @@ func (p *Postgres) AdminOverview(ctx context.Context, q OverviewQuery) (Overview
 	since := sinceOr(q.Since)
 	dayAgo := now.Add(-24 * time.Hour)
 	o := Overview{ByPlan: map[plans.ID]int{}, ProjectsByStatus: map[ProjectStatus]int{}}
-	var goLive, pro int
+	var goLive, pro, showcase int
 	if err := p.pool.QueryRow(ctx, `SELECT count(*),
 		count(*) FILTER (WHERE created_at >= $1), count(*) FILTER (WHERE created_at >= $2),
 		count(*) FILTER (WHERE created_at >= $3), count(*) FILTER (WHERE created_at >= $4),
 		count(*) FILTER (WHERE plan = 'go_live' AND plan_until > $5),
-		count(*) FILTER (WHERE plan = 'pro' AND plan_until > $5)
+		count(*) FILTER (WHERE plan = 'pro' AND plan_until > $5),
+		count(*) FILTER (WHERE plan = 'showcase' AND plan_until > $5)
 		FROM users`, sinceOr(q.Day), sinceOr(q.Week), sinceOr(q.Month), since, now).
-		Scan(&o.People, &o.SignupsDay, &o.SignupsWeek, &o.SignupsMonth, &o.SignupsPeriod, &goLive, &pro); err != nil {
+		Scan(&o.People, &o.SignupsDay, &o.SignupsWeek, &o.SignupsMonth, &o.SignupsPeriod, &goLive, &pro, &showcase); err != nil {
 		return Overview{}, err
 	}
-	o.ByPlan[plans.Free], o.ByPlan[plans.GoLive], o.ByPlan[plans.Pro] = o.People-goLive-pro, goLive, pro
+	o.ByPlan[plans.Free], o.ByPlan[plans.GoLive], o.ByPlan[plans.Pro] = o.People-goLive-pro-showcase, goLive, pro
+	o.ByPlan[plans.Showcase] = showcase
 
 	if err := p.pool.QueryRow(ctx, `SELECT count(DISTINCT user_id), COALESCE(sum(amount_paise), 0)::bigint,
 		COALESCE(sum(gst_paise), 0)::bigint, count(*)

@@ -29,6 +29,12 @@ const (
 	// Pro is the best agents, three designs, always on, 100 credits a month
 	// and up to three projects.
 	Pro ID = "pro"
+	// Showcase is RAK's own, for the apps it builds to show what it builds:
+	// Pro's agents and designs, on Free's hosting (asleep when nobody visits,
+	// a database of its own on the Postgres every Free app shares, so an app
+	// needs no disk of its own), shown in the gallery, and room for many
+	// apps. RAK's staff give it from the admin; it is never sold or listed.
+	Showcase ID = "showcase"
 )
 
 // Agents is which agents a project is planned and built by.
@@ -85,6 +91,14 @@ type Plan struct {
 	// it has built, "Built with RAK" (docs/plans/live-build/R5.md), and
 	// their owners cannot keep them out but by going to a plan without it.
 	Gallery bool `json:"gallery"`
+	// SharedDatabase is that the plan's apps keep their data in a database
+	// of their own on the Postgres every such app shares (RAK_FREE_DB_INSTALL),
+	// never in a Postgres of their own.
+	SharedDatabase bool `json:"shared_database"`
+	// Internal is a plan RAK's staff give from the admin alone: never
+	// listed on the pricing page or sold, never upgraded to, and not bound by
+	// RAK's own bound on projects (RAK_MAX_PROJECTS).
+	Internal bool `json:"internal,omitempty"`
 }
 
 var plans = map[ID]Plan{
@@ -92,6 +106,7 @@ var plans = map[ID]Plan{
 		ID: Free, Name: "Free", MonthlyCredits: 8, MaxProjects: 1,
 		Agents: AgentsLite, Hosting: HostingScaleToZero,
 		Designs: 1, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
+		SharedDatabase: true,
 	},
 	GoLive: {
 		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxProjects: 1,
@@ -102,6 +117,12 @@ var plans = map[ID]Plan{
 		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxProjects: 3,
 		Agents: AgentsFull, Hosting: HostingAlwaysOn,
 		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10,
+	},
+	Showcase: {
+		ID: Showcase, Name: "Showcase", MonthlyCredits: 100, MaxProjects: 30,
+		Agents: AgentsFull, Hosting: HostingScaleToZero,
+		Designs: 3, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
+		SharedDatabase: true, Internal: true,
 	},
 }
 
@@ -122,6 +143,12 @@ func Known(id ID) bool {
 // All is every plan, cheapest first.
 func All() []Plan {
 	return []Plan{plans[Free], plans[GoLive], plans[Pro]}
+}
+
+// Given is every plan RAK's staff may give from the admin: All, then the
+// internal ones.
+func Given() []Plan {
+	return append(All(), plans[Showcase])
 }
 
 // Shape is what a project's repository is rendered with: which agents build

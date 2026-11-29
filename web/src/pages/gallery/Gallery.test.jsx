@@ -82,7 +82,7 @@ describe('the Built with RAK page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Built with RAK' })).toBeInTheDocument();
     const list = await screen.findByRole('list', { name: 'Apps built with RAK' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(24);
-    expect(screen.getByText(/A Free app sleeps when nobody visits/)).toBeInTheDocument();
+    expect(screen.getByText(/An app here sleeps while nobody visits/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Load more' }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(30));

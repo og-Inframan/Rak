@@ -13,7 +13,7 @@ export default function GalleryBand() {
         <h2 id="gallery-title" className="band-title">
           Built with RAK
         </h2>
-        <p className="band-lede">Real apps, live now, made by people on RAK’s Free plan. These are the newest.</p>
+        <p className="band-lede">Real apps, live now, built with RAK. These are the newest.</p>
       </div>
       <GalleryShelf gallery={gallery} label="The newest apps built with RAK" />
       {gallery.apps?.length ? (
