@@ -10,7 +10,7 @@ import { displayURL, safeHref, timeAgo } from '../../lib/format.js';
 import { chargeWords, creditsWords, dayWords, planName, rupees } from '../../lib/plans.js';
 import { CreditsDialog, PlanDialog, PLANS } from './AccountDialogs.jsx';
 import { AdminError, useAdminRead } from './AdminBits.jsx';
-import { actionLabel, detailsWords, paymentStatus, signInLabel, stateOf, when } from './adminWords.js';
+import { actionLabel, appsFull, appsWords, detailsWords, paymentStatus, projectAppsWords, signInLabel, stateOf, when } from './adminWords.js';
 
 /**
  * The month in a sentence: its days, what work spent, and what admins gave or
@@ -220,6 +220,16 @@ export default function AdminAccount() {
               </dd>
             </div>
             <div>
+              <dt>Apps</dt>
+              <dd className={appsFull(a) ? 'is-out' : ''}>
+                {appsWords(a)}{' '}
+                <span className="admin-until">
+                  {'across '}
+                  {a.projects === 1 ? '1 project' : `${a.projects ?? 0} projects`}
+                </span>
+              </dd>
+            </div>
+            <div>
               <dt>Signed up</dt>
               <dd>{dayWords(a.created_at)}</dd>
             </div>
@@ -264,6 +274,7 @@ export default function AdminAccount() {
                     {p.name}
                   </Link>
                   <Badge tone={state.tone}>{state.label}</Badge>
+                  <span className="admin-dim">{projectAppsWords(p)}</span>
                   {href ? (
                     <a className="admin-address" href={href} target="_blank" rel="noopener noreferrer">
                       {displayURL(p.live_url)}

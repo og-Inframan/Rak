@@ -325,12 +325,16 @@ type adminUser struct {
 // in. Spent is what they spent in the list's period, where it is sorted by
 // it.
 type adminAccount struct {
-	User       adminUser  `json:"user"`
-	Plan       plans.ID   `json:"plan"`
-	PlanUntil  *time.Time `json:"plan_until"`
-	Balance    float64    `json:"balance"`
-	Granted    float64    `json:"granted"`
-	Projects   int        `json:"projects"`
+	User      adminUser  `json:"user"`
+	Plan      plans.ID   `json:"plan"`
+	PlanUntil *time.Time `json:"plan_until"`
+	Balance   float64    `json:"balance"`
+	Granted   float64    `json:"granted"`
+	Projects  int        `json:"projects"`
+	// Apps are its apps across its projects, each project's main app among
+	// them, and the most its plan has room for: what the plan's limit
+	// counts, as the customer's own account reads it.
+	Apps       appCount   `json:"apps"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastSeenAt *time.Time `json:"last_seen_at"`
 	SignIns    []string   `json:"sign_ins"`
@@ -340,10 +344,11 @@ type adminAccount struct {
 // adminAccountOf is an account as an admin sees it, its credits those of
 // period. A list's account whose period has ended reads its plan's credits,
 // which its next work is granted.
-func adminAccountOf(a store.AdminAccount, period store.CreditPeriod, open bool) adminAccount {
+func (s *Server) adminAccountOf(a store.AdminAccount, period store.CreditPeriod, open bool) adminAccount {
 	v := adminAccount{
 		User: adminUser{ID: a.User.ID, Email: a.User.Email, Name: a.User.Name},
 		Plan: a.Account.Plan, PlanUntil: a.Account.PlanUntil, Projects: a.Projects,
+		Apps:      appCount{Count: a.Apps, Max: s.maxAppsOf(plans.Of(a.Account.Plan))},
 		CreatedAt: a.User.CreatedAt, LastSeenAt: a.LastSeenAt, SignIns: a.SignIns(),
 	}
 	if open {
@@ -394,7 +399,7 @@ func (s *Server) handleAdminAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]adminAccount, 0, len(rows))
 	for _, row := range rows {
-		v := adminAccountOf(row, row.Period, row.PeriodOpen)
+		v := s.adminAccountOf(row, row.Period, row.PeriodOpen)
 		if sort == "spent" {
 			spent := plans.CreditsFloat(row.SpentMilli)
 			v.Spent = &spent
@@ -573,7 +578,7 @@ func (s *Server) adminAccountNow(ctx context.Context, userID string) (adminAccou
 	if err != nil {
 		return adminAccount{}, err
 	}
-	return adminAccountOf(row, period, true), nil
+	return s.adminAccountOf(row, period, true), nil
 }
 
 // adminPeriodView is a customer's period with its spending split: Work is
@@ -665,7 +670,7 @@ func (s *Server) handleAdminPerson(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"account": adminAccountOf(row, period, true), "period": adminPeriodOf(period, row),
+		"account": s.adminAccountOf(row, period, true), "period": adminPeriodOf(period, row),
 		"ledger": adminEntries(ledger), "ledger_more": more,
 		"payments": payments, "projects": ps, "audit": adminAuditRows(audit),
 		// The plans an admin may give, Showcase among them, which the

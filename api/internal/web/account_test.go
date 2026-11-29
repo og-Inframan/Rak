@@ -420,13 +420,14 @@ type adminAnswer struct {
 	Balance   float64    `json:"balance"`
 	Granted   float64    `json:"granted"`
 	Projects  int        `json:"projects"`
+	Apps      appCount   `json:"apps"`
 }
 
 func TestTheAdminRoutes(t *testing.T) {
 	clock := &accountClock{t: accountNow}
 	r := newAccountRig(t, Config{AdminEmails: []string{" Boss@RAK.example "}, Now: clock.now})
 	rosa := r.customer("rosa@example.com")
-	rosa.project("Bakery")
+	bakery := rosa.project("Bakery")
 	boss := r.customer("boss@rak.example")
 	plan := "/api/admin/accounts/" + rosa.user.ID + "/plan"
 	credits := "/api/admin/accounts/" + rosa.user.ID + "/credits"
@@ -454,7 +455,7 @@ func TestTheAdminRoutes(t *testing.T) {
 		t.Fatalf("accounts %d %+v", status, list)
 	}
 	if a := list.Accounts[1]; a.User.ID != rosa.user.ID || a.User.Email != "rosa@example.com" || a.Plan != plans.Free ||
-		a.PlanUntil != nil || a.Balance != 8 || a.Granted != 8 || a.Projects != 1 {
+		a.PlanUntil != nil || a.Balance != 8 || a.Granted != 8 || a.Projects != 1 || a.Apps != (appCount{Count: 1, Max: 1}) {
 		t.Fatalf("rosa %+v", a)
 	}
 	if list.Accounts[0].User.ID != boss.user.ID {
@@ -465,11 +466,22 @@ func TestTheAdminRoutes(t *testing.T) {
 	var got struct{ Account adminAnswer }
 	if status := boss.do("POST", plan, map[string]any{"plan": "pro", "days": 30}, &got); status != 200 ||
 		got.Account.Plan != plans.Pro || got.Account.PlanUntil == nil || !got.Account.PlanUntil.Equal(accountNow.Add(30*24*time.Hour)) ||
-		got.Account.Balance != 100 || got.Account.Granted != 100 || got.Account.Projects != 1 {
+		got.Account.Balance != 100 || got.Account.Granted != 100 || got.Account.Projects != 1 || got.Account.Apps != (appCount{Count: 1, Max: 3}) {
 		t.Fatalf("given Pro %d %+v", status, got)
 	}
 	if a := rosa.account(); a.Plan.ID != plans.Pro || a.Shape != "full/always_on" || a.Apps.Max != 3 {
 		t.Fatalf("rosa on Pro %+v", a)
+	}
+	// A plan's limit counts apps, not projects: an admin reads the apps
+	// across the account's projects, each project's main app among them,
+	// beside how many projects there are.
+	ctx := context.Background()
+	spec := must(r.pg.ProposeSpec(ctx, bakery.ID, store.SpecWebApp, "Bakery", "s", "m", nil))
+	must(r.pg.SetSpecApps(ctx, spec.ID, []store.App{{Name: "partner", Title: "Partner app", For: "Shopkeepers."}}))
+	must(r.pg.AcceptSpec(ctx, spec.ID))
+	if status := boss.do("GET", "/api/admin/accounts", nil, &list); status != 200 ||
+		list.Accounts[1].Apps != (appCount{Count: 2, Max: 3}) || list.Accounts[1].Projects != 1 {
+		t.Fatalf("rosa's apps %d %+v", status, list.Accounts)
 	}
 
 	// Credits given and taken, each an entry the customer reads.

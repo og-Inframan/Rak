@@ -206,3 +206,29 @@ export function moveState(id) {
 export function moveEnded(m) {
   return m?.state === 'live' || m?.state === 'failed' || m?.state === 'stopped';
 }
+
+/**
+ * An account's apps against its plan's room, as GET /api/admin/accounts
+ * answers them ({count, max}): "2 of 3". A plan's limit counts apps across
+ * the account's projects, each project's main app among them. An answer from
+ * before apps were counted says only its projects, read as one app each.
+ */
+export function appsWords(entry) {
+  const apps = entry?.apps;
+  if (apps && Number.isFinite(apps.count)) {
+    return apps.max > 0 ? `${apps.count} of ${apps.max}` : String(apps.count);
+  }
+  return String(entry?.projects ?? 0);
+}
+
+/** An account at or past its plan's room for apps. */
+export function appsFull(entry) {
+  const apps = entry?.apps;
+  return Boolean(apps && apps.max > 0 && apps.count >= apps.max);
+}
+
+/** A project's apps, its main one among them: "3 apps". */
+export function projectAppsWords(project) {
+  const n = 1 + (Array.isArray(project?.apps) ? project.apps.filter((a) => a && a.name).length : 0);
+  return n === 1 ? '1 app' : `${n} apps`;
+}

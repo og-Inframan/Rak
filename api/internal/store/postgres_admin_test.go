@@ -47,7 +47,9 @@ func TestTheAdminsAccountsArePagedFoundAndSorted(t *testing.T) {
 	must2(st.SetPlan(ctx, pria.ID, plans.GoLive, &ended, now.Add(-48*time.Hour)))
 
 	// Rosa spent 3 credits this week, and was given 5 (no spending).
-	newProject(t, st, rosa, "Bakery")
+	bakery := newProject(t, st, rosa, "Bakery")
+	// Her bakery has a partner app beside its main one: two apps, one project.
+	giveApps(t, st, bakery.ID, partner)
 	must2(st.Charge(ctx, CreditEntry{UserID: rosa.ID, Milli: 3000, Ref: RefBuildRun, RefID: "run-rosa", Note: "Building step 1"}, now.Add(-24*time.Hour)))
 	must2(st.Charge(ctx, CreditEntry{UserID: rosa.ID, Milli: -5000, Ref: RefAdmin, RefID: "gift-rosa", Note: "Sorry"}, now.Add(-24*time.Hour)))
 	// Sam spent 1, long ago.
@@ -79,10 +81,10 @@ func TestTheAdminsAccountsArePagedFoundAndSorted(t *testing.T) {
 	if a := byID[pria.ID]; a.Account.Plan != plans.Free || a.Account.PlanUntil != nil {
 		t.Fatalf("pria's ended plan %+v", a.Account)
 	}
-	if a := byID[rosa.ID]; a.Projects != 1 || a.Period.SpentMilli != -2000 || !a.PeriodOpen {
+	if a := byID[rosa.ID]; a.Projects != 1 || a.Apps != 2 || a.Period.SpentMilli != -2000 || !a.PeriodOpen {
 		t.Fatalf("rosa %+v", a)
 	}
-	if a := byID[old.ID]; a.Period.ID != "" || a.PeriodOpen || a.LastSeenAt != nil {
+	if a := byID[old.ID]; a.Apps != 0 || a.Period.ID != "" || a.PeriodOpen || a.LastSeenAt != nil {
 		t.Fatalf("an account never read has no period %+v", a)
 	}
 	if got := byID[dev.ID].SignIns(); len(got) != 1 || got[0] != "dev" {

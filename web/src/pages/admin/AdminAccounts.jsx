@@ -5,7 +5,7 @@ import { Badge } from '../../components/ui.jsx';
 import { timeAgo } from '../../lib/format.js';
 import { creditsWords, dayWords, planName } from '../../lib/plans.js';
 import { AdminEmpty, AdminError, AdminHead, FilterSelect, ListSkeleton, Pager, SearchForm, useAdminRead } from './AdminBits.jsx';
-import { creditsSum, periodLabel, PERIODS, signInLabel } from './adminWords.js';
+import { appsFull, appsWords, creditsSum, periodLabel, PERIODS, signInLabel } from './adminWords.js';
 
 const PLAN_OPTIONS = [
   { value: '', label: 'Any plan' },
@@ -61,6 +61,10 @@ function AccountRow({ entry, sorted, period }) {
         ) : null}
         <div>
           <dt>Apps</dt>
+          <dd className={appsFull(entry) ? 'is-out' : ''}>{appsWords(entry)}</dd>
+        </div>
+        <div>
+          <dt>Projects</dt>
           <dd>{entry.projects ?? 0}</dd>
         </div>
         <div>

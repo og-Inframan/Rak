@@ -55,11 +55,13 @@ const lastSeen = `GREATEST(
 	(SELECT m.created_at FROM messages m WHERE m.user_id = u.id AND m.role = 'user' ORDER BY m.created_at DESC LIMIT 1),
 	(SELECT max(pp.visible_at) FROM project_presence pp WHERE pp.user_id = u.id))`
 
-// adminAccountCols reads an account (u) with its projects, its newest
+// adminAccountCols reads an account (u) with its projects, its apps (each
+// project's main app and its others: what a plan's limit counts), its newest
 // period (cp, a LATERAL join) and what that spent, and when it was last
 // seen; the column after them is the spending the list sorts by.
 const adminAccountCols = `u.id::text, u.email, u.name, u.google_sub, u.created_at, u.plan, u.plan_until,
 	(SELECT count(*) FROM projects pr WHERE pr.user_id = u.id),
+	(SELECT count(*) FROM apps ap JOIN projects pr ON pr.id = ap.project_id WHERE pr.user_id = u.id),
 	cp.id::text, cp.plan, cp.starts_at, cp.ends_at, cp.granted_milli,
 	COALESCE((SELECT sum(e.milli) FROM credit_entries e WHERE e.period_id = cp.id), 0)::bigint,
 	` + lastSeen
@@ -82,7 +84,7 @@ func scanAdminAccount(row pgx.Row, now time.Time) (AdminAccount, error) {
 	var granted *int64
 	var spent int64
 	err := row.Scan(&a.User.ID, &a.User.Email, &a.User.Name, &a.User.GoogleSub, &a.User.CreatedAt, &plan, &until,
-		&a.Projects, &pid, &pplan, &starts, &ends, &granted, &spent, &a.LastSeenAt, &a.SpentMilli)
+		&a.Projects, &a.Apps, &pid, &pplan, &starts, &ends, &granted, &spent, &a.LastSeenAt, &a.SpentMilli)
 	if err != nil {
 		return AdminAccount{}, mapErr(err)
 	}

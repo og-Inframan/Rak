@@ -108,6 +108,9 @@ type AdminAccount struct {
 	Period     CreditPeriod
 	PeriodOpen bool
 	Projects   int
+	// Apps are its apps across its projects, each project's main app among
+	// them: what its plan's limit counts (apps-table.md).
+	Apps int
 	// LastSeenAt is the last time RAK saw the account: a sign-in, a message
 	// to the planner, a project's page in front of them. Nil for never.
 	LastSeenAt *time.Time
