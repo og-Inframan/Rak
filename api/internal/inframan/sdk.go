@@ -739,6 +739,35 @@ func (p *sdkPlatform) Releases(ctx context.Context, appID string) ([]Release, er
 	return out, nil
 }
 
+// SkippedRelease reads the application's feed for the release_skipped
+// event of commit: Inframan records one where a push to a pipeline's branch
+// changed nothing the application's services watch, or its message asked to
+// skip. The newest fifty deploy events are read.
+func (p *sdkPlatform) SkippedRelease(ctx context.Context, appID, commit string) (bool, error) {
+	commit = strings.ToLower(strings.TrimSpace(commit))
+	if len(commit) < 7 {
+		return false, nil
+	}
+	var out struct {
+		Events []struct {
+			EventType  string `json:"event_type"`
+			CommitHash string `json:"commit_hash"`
+		} `json:"events"`
+	}
+	if err := p.c.Call(ctx, "list_application_activity", map[string]any{
+		"application_id": appID, "categories": "deploy", "limit": 50,
+	}, &out); err != nil {
+		return false, err
+	}
+	for _, e := range out.Events {
+		c := strings.ToLower(e.CommitHash)
+		if e.EventType == "release_skipped" && len(c) >= 7 && (strings.HasPrefix(commit, c) || strings.HasPrefix(c, commit)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // maxFailure is about what ReleaseFailure answers at most.
 const maxFailure = 6000
 

@@ -388,6 +388,9 @@ type fakePlatform struct {
 	// failed or never; releaseAfter is how many looks a release is pending.
 	releases     []string
 	releaseAfter int
+	// skipReleases is Inframan skipping every merge's release after the
+	// application was made, as one that changes nothing the app runs.
+	skipReleases bool
 	releaseLooks map[string]int
 	webHost      string
 	// onAgent is called (unlocked) as an agent is looked at, with how many
@@ -880,7 +883,7 @@ func (f *fakePlatform) Releases(_ context.Context, appID string) ([]inframan.Rel
 	shas := f.gh.mergedSHAs(a.repo)
 	// The merges after it was made, each a push that releases it.
 	from := a.mergesAtCreate
-	for i := len(shas) - 1; i >= from; i-- {
+	for i := len(shas) - 1; i >= from && !f.skipReleases; i-- {
 		out = append(out, inframan.Release{Revision: i - from + 2, Commit: shas[i][:7], Status: f.releaseStatusLocked(i, shas[i], true)})
 	}
 	// Its first release, as it was made, names no commit: the starter's,
@@ -893,6 +896,23 @@ func (f *fakePlatform) Releases(_ context.Context, appID string) ([]inframan.Rel
 	}
 	out = append(out, inframan.Release{Revision: 1, Status: first})
 	return out, nil
+}
+
+func (f *fakePlatform) SkippedRelease(_ context.Context, appID, commit string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "SkippedRelease "+appID)
+	a, ok := f.apps[appID]
+	if !ok || !f.skipReleases {
+		return false, nil
+	}
+	shas := f.gh.mergedSHAs(a.repo)
+	for i := a.mergesAtCreate; i < len(shas); i++ {
+		if shas[i] == commit {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // callsWith is what was asked of the platform that begins with prefix.

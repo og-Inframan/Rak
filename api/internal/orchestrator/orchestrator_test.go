@@ -555,6 +555,27 @@ func TestAChangeBuild(t *testing.T) {
 	}
 }
 
+// A change Inframan does not release, as it changes nothing the app runs,
+// is no wait for a release that never comes: the release serving is its
+// outcome, and the build goes on to the smoke test.
+func TestAChangeInframanSkipsGoesOnAsServed(t *testing.T) {
+	e := newEnv(t)
+	e.liveProject("Fix a typo in the README.")
+	e.pf.skipReleases = true
+	start := e.clock.Now()
+	e.runAll(e.engine("w1"))
+	p, b := e.reload()
+	if b.Status != store.BuildSucceeded || p.Status != store.ProjectLive || p.Error != "" {
+		t.Fatalf("build %+v, project %+v", b, p)
+	}
+	if b.Revision != 1 || !hasLine(e.messages(b.ID), "release: Inframan did not release the change, as it changes nothing the app runs: release 1 goes on serving.") {
+		t.Fatalf("revision %d, events %v", b.Revision, e.messages(b.ID))
+	}
+	if took := e.clock.Now().Sub(start); took > 10*time.Minute {
+		t.Fatalf("it waited %s", took)
+	}
+}
+
 func TestAFailedChangeLeavesTheAppLive(t *testing.T) {
 	e := newEnv(t)
 	ch := e.liveProject("Add a gallery.")
