@@ -14,6 +14,39 @@
   font-size: 20px;
 }
 
+/* Which of the project's apps the card shows the Android app of, where it
+   has more than one (docs/plans/several-apps.md): the viewer's segmented
+   control, its choices wrapping onto a second line on a narrow card. */
+.android-apps {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 26px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.android-apps .seg {
+  min-width: 0;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.android-apps .seg:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* Another app's Android app being read: the picker stays above it. */
+.android-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 /* Each part of the card, under a seam. */
 .android-section {
   display: flex;

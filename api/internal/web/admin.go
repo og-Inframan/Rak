@@ -43,10 +43,11 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	m.Handle("GET /api/admin/projects/{projectId}/builds", s.admin(s.handleAdminProjectBuilds))
 	m.Handle("GET /api/admin/projects/{projectId}/builds/{buildId}/events", s.admin(s.handleAdminBuildEvents))
 	m.Handle("POST /api/admin/projects/{projectId}/conversation", s.admin(s.handleAdminConversation))
-	// A live app's Android app, as its owner builds it (admin_android.go).
-	m.Handle("GET /api/admin/projects/{projectId}/android", s.admin(s.adminProject(s.handleGetAndroid)))
-	m.Handle("POST /api/admin/projects/{projectId}/android/builds", s.admin(s.adminProject(s.handleAndroidBuildStart)))
-	m.Handle("GET /api/admin/projects/{projectId}/android/builds/{build}/file", s.admin(s.adminProject(s.handleAndroidBuildFile)))
+	// A live app's Android app, as its owner builds it (android_admin.go):
+	// of the app ?app= names, its main app's where none.
+	m.Handle("GET /api/admin/projects/{projectId}/android", s.admin(s.adminProject(s.androidOfApp(s.handleGetAndroid))))
+	m.Handle("POST /api/admin/projects/{projectId}/android/builds", s.admin(s.adminProject(s.androidOfApp(s.handleAndroidBuildStart))))
+	m.Handle("GET /api/admin/projects/{projectId}/android/builds/{build}/file", s.admin(s.adminProject(s.androidOfApp(s.handleAndroidBuildFile))))
 	m.Handle("GET /api/admin/builds", s.admin(s.handleAdminBuilds))
 	m.Handle("GET /api/admin/payments", s.admin(s.handleAdminPayments))
 	m.Handle("GET /api/admin/audit", s.admin(s.handleAdminAudit))

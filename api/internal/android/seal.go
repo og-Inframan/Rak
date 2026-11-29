@@ -17,8 +17,9 @@ const SealLabel = "rak android keystore v1"
 
 // Sealer seals an app's upload key and its password for the database:
 // AES-256-GCM, a random nonce before each sealed value, the project's ID
-// its additional data, so a value sealed for one project never opens as
-// another's.
+// its additional data (with the app's name after it, for the Android app of
+// another of the project's apps than its main one: web.sealedFor), so a
+// value sealed for one project's app never opens as another's.
 type Sealer struct {
 	aead cipher.AEAD
 }

@@ -4839,6 +4839,33 @@ span.project-card-live {
   overflow-wrap: anywhere;
 }
 
+/* The project's other apps (docs/plans/several-apps.md), each at its own
+   address, under the main app's: its title, then its address. */
+.project-head-apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-head-app {
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.project-head-soon {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 13px;
+}
+
 .project-layout {
   display: grid;
   gap: 18px;

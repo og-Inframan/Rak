@@ -128,6 +128,23 @@ describe("a project's page", () => {
     expect(screen.queryByRole('list', { name: 'Messages' })).not.toBeInTheDocument();
   });
 
+  it("shows each of the project's other apps at its address, or when it goes live", async () => {
+    const apps = [
+      { name: 'partner', title: 'Partner app', for: 'Shopkeepers', url: 'https://partner-rosies-bakery.prod.inframan.live' },
+      { name: 'staff', title: 'Staff app', for: 'Staff', url: '' },
+    ];
+    mockFetch(adminRoutes({ 'GET /api/admin/projects/p1': json(projectBody({ project: { ...BAKERY, apps } })) }));
+    renderApp('/admin/projects/p1');
+    const where = within(await screen.findByRole('region', { name: 'Where it is' }));
+    expect(where.getByText('Partner app')).toBeInTheDocument();
+    expect(where.getByRole('link', { name: 'partner-rosies-bakery.prod.inframan.live' })).toHaveAttribute(
+      'href',
+      'https://partner-rosies-bakery.prod.inframan.live/',
+    );
+    expect(where.getByText('Staff app')).toBeInTheDocument();
+    expect(where.getByText('Live with the next release')).toBeInTheDocument();
+  });
+
   it("opens a build's stages, and its older builds a page at a time", async () => {
     mockFetch(
       adminRoutes({
