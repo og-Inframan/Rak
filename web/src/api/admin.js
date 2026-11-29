@@ -3,6 +3,7 @@
 // {<rows>, page, limit, has_more, total?}.
 
 import { request } from './client.js';
+import { androidBuildOf, androidOf } from './android.js';
 
 const p = (id) => encodeURIComponent(id);
 
@@ -110,4 +111,23 @@ export function listMoves(params = {}, { signal } = {}) {
 /** One move onto rak-engine, with its report. */
 export function getMove(moveId, { signal } = {}) {
   return request(`/api/admin/migrations/engine/${p(moveId)}`, { signal });
+}
+
+/**
+ * A live app's Android app as an admin builds it: what its owner's card
+ * shows, whatever the owner's plan (`reason` not_live or not_set_up where it
+ * cannot be made), its builds' files at the admin console's address.
+ */
+export async function getAdminAndroid(projectId, { signal } = {}) {
+  return androidOf(await request(`/api/admin/projects/${p(projectId)}/android`, { signal }));
+}
+
+/**
+ * Builds a live app's APK or AAB for its owner, kept in the audit log. The
+ * first build of an app makes its signing key and fixes its package name.
+ * @param {'apk' | 'aab'} kind
+ */
+export async function startAdminAndroidBuild(projectId, kind) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/android/builds`, { method: 'POST', body: { kind } });
+  return { app: androidOf(body), build: androidBuildOf(body?.build), started: body?.started === true };
 }

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -55,14 +56,14 @@ type androidBuildView struct {
 	DownloadURL string     `json:"download_url,omitempty"`
 }
 
-func androidBuildViewOf(b store.AndroidBuild) androidBuildView {
+func androidBuildViewOf(ctx context.Context, b store.AndroidBuild) androidBuildView {
 	v := androidBuildView{
 		ID: b.ID, Kind: b.Kind, Status: string(b.Status), VersionCode: b.VersionCode, VersionName: b.VersionName,
 		Filename: b.Filename, Size: b.Size, Error: b.Error, CreatedAt: b.CreatedAt, FinishedAt: b.FinishedAt,
 	}
 	if b.Status == store.AndroidReady && b.HasFile {
 		v.ExpiresAt = b.ExpiresAt
-		v.DownloadURL = "/api/projects/" + b.ProjectID + "/android/builds/" + b.ID + "/file"
+		v.DownloadURL = androidRoutesOf(ctx) + b.ProjectID + "/android/builds/" + b.ID + "/file"
 	}
 	return v
 }
@@ -83,7 +84,7 @@ func (s *Server) androidBuildsOf(ctx context.Context, pr store.Project) []androi
 	for _, kind := range []string{string(android.APK), string(android.AAB)} {
 		for _, b := range builds {
 			if b.Kind == kind {
-				out = append(out, androidBuildViewOf(b))
+				out = append(out, androidBuildViewOf(ctx, b))
 			}
 		}
 	}
@@ -127,9 +128,13 @@ func (s *Server) handleAndroidBuildStart(w http.ResponseWriter, r *http.Request)
 		status = http.StatusAccepted
 		s.startAndroidJob(b, pr)
 	}
+	if adminActing(ctx) {
+		details, _ := json.Marshal(map[string]any{"kind": b.Kind, "build": b.ID, "started": started, "version": b.VersionName})
+		s.auditAfter(ctx, store.AuditEntry{Action: "android.build", UserID: pr.UserID, ProjectID: pr.ID, Details: details})
+	}
 	writeJSON(w, status, map[string]any{
 		"android": s.androidAnswer(ctx, pr, "", app, ""),
-		"build":   androidBuildViewOf(b),
+		"build":   androidBuildViewOf(ctx, b),
 		"started": started,
 	})
 }
@@ -236,6 +241,10 @@ func (s *Server) handleAndroidBuildFile(w http.ResponseWriter, r *http.Request) 
 	contentType := b.ContentType
 	if contentType == "" {
 		contentType = android.Kind(b.Kind).ContentType()
+	}
+	if adminActing(r.Context()) {
+		details, _ := json.Marshal(map[string]any{"kind": b.Kind, "build": b.ID, "file": b.Filename})
+		s.auditAfter(r.Context(), store.AuditEntry{Action: "android.download", UserID: pr.UserID, ProjectID: pr.ID, Details: details})
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+b.Filename+`"`)
