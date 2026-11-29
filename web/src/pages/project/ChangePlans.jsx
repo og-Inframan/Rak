@@ -14,6 +14,7 @@ import {
 } from '../../lib/changes.js';
 import { safeHref } from '../../lib/format.js';
 import { dayWords } from '../../lib/plans.js';
+import '../../styles/apps.css';
 
 /** The dot of a step: a tick once live, a ring while built, its number otherwise. */
 function StepDot({ step }) {
@@ -114,6 +115,61 @@ export function PlanSteps({ steps, showState = false, showErrors = true, label }
   );
 }
 
+/** How many apps a plan gives the project besides its main one: "One more app", "2 more apps". */
+export function moreAppsWords(n) {
+  return n === 1 ? 'One more app' : `${n} more apps`;
+}
+
+/**
+ * The apps a spec gives the project, or a change adds or renames
+ * (docs/plans/several-apps.md): each its title, the word its address begins
+ * with, who it is for and, once a release gave it one, its address. Shown
+ * under the steps; nothing for a plan of none.
+ */
+export function PlanApps({ apps, title, note }) {
+  const id = useId();
+  const list = Array.isArray(apps) ? apps.filter((a) => a?.name) : [];
+  if (!list.length) return null;
+  return (
+    <div className="plan-apps">
+      <h3 id={`${id}-apps`} className="spec-steps-title">
+        {title ?? moreAppsWords(list.length)}
+      </h3>
+      <ul className="plan-apps-list" aria-labelledby={`${id}-apps`}>
+        {list.map((app) => {
+          const href = safeHref(app.url);
+          return (
+            <li key={app.name} className="plan-app">
+              <span className="plan-app-icon" aria-hidden="true">
+                <Icon name="phone" size={14} />
+              </span>
+              <div className="plan-app-text">
+                <span className="plan-app-title">
+                  {app.title || app.name}
+                  {app.title ? (
+                    <>
+                      {' '}
+                      <span className="plan-app-name">{app.name}</span>
+                    </>
+                  ) : null}
+                </span>
+                {app.for ? <span className="plan-app-for">{app.for}</span> : null}
+                {href ? (
+                  <a className="plan-app-url" href={href} target="_blank" rel="noopener noreferrer">
+                    Open {app.title || app.name}
+                    <Icon name="external" size={12} />
+                  </a>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {note ? <p className="muted small plan-apps-note">{note}</p> : null}
+    </div>
+  );
+}
+
 /** When a plan was accepted (or asked for, where the api says no more), in words. */
 function whenWords(change) {
   if (change.accepted_at) return `Accepted ${dayWords(change.accepted_at)}`;
@@ -171,10 +227,17 @@ function PlanEntry({ change, amended, startOpen }) {
             {open ? 'Hide its steps' : `Show its ${steps.length} steps`}
           </button>
           <div id={id} hidden={!open}>
-            {open ? <PlanSteps steps={steps} showState label={`${changeName(change)}: its steps`} /> : null}
+            {open ? (
+              <>
+                <PlanSteps steps={steps} showState label={`${changeName(change)}: its steps`} />
+                <PlanApps apps={change.apps} title="Its apps" />
+              </>
+            ) : null}
           </div>
         </>
-      ) : null}
+      ) : (
+        <PlanApps apps={change.apps} title="Its apps" />
+      )}
     </li>
   );
 }

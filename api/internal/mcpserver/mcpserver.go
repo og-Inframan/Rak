@@ -383,11 +383,15 @@ var tools = []tool{
 	{
 		Name: "get_project",
 		Description: "Reads the project this conversation is about: its name and status (chatting, spec_proposed, " +
-			"building, live, changing or failed), its live address and any error, the customer's plan (its name, " +
-			"how many designs it shows a palette and how many steps a spec has at most), the newest spec you proposed " +
-			"(version, kind: landing_page or web_app, title, summary, status, its steps and which need the server, the palette the customer chose and the design they built " +
-			"with), the newest build (status, stage, the step it builds as step 2 of 4, pull request, error), the " +
-			"newest change (change: its id, title, overview, status, its steps each with its state, pending, building, " +
+			"building, live, changing or failed), its live address and any error, its apps besides its main one where " +
+			"it has any (project.apps: each its name, title, who it is for and its address once a release gave it one; " +
+			"the main app is the project itself, at its live address), the customer's plan (its name, how many " +
+			"designs it shows a palette, how many steps a spec has at most, and android: whether a live app and each " +
+			"of its apps can be downloaded as an Android app), the newest spec you proposed (version, kind: " +
+			"landing_page or web_app, title, summary, status, its steps and which need the server, the apps it gives " +
+			"the project, the palette the customer chose and the design they built with), the newest build (status, " +
+			"stage, the step it builds as step 2 of 4, pull request, error), the newest change (change: its id, title, " +
+			"overview, status, the apps it adds or renames, its steps each with its state, pending, building, " +
 			"waiting_credits, live or failed, and step_now, the step being built) and the change plans accepted, newest " +
 			"first (changes: each its steps' titles and states), so you can say what is built and what is left. Call it " +
 			"first in a conversation, and whenever the customer asks how things stand.",
@@ -413,10 +417,15 @@ var tools = []tool{
 			"content in the pages themselves (backend false); each later step a slice the customer can see (a form, " +
 			"the admin page), backend true where it needs the app's server: it saves or reads data there, signs " +
 			"people in, has an admin page or takes uploads. Every step is built, one after another, on every plan, as " +
-			"far as the customer's credits pay: a step that waits for credits starts once they come. It replaces the " +
+			"far as the customer's credits pay: a step that waits for credits starts once they come. A web app can also " +
+			"have apps besides its main one (apps, up to four): each a separate entry point for a different group of " +
+			"people doing a different job (customers order in the main app; the shop's partners, its riders or its staff " +
+			"work in one of their own), at its own address and, on a plan with Android apps (plan.android), with its own " +
+			"Android app, sharing the main app's server, data and sign-in. A page or a section is never an app, but a " +
+			"route of the app it belongs to, and a step that builds an app's pages names the app. It replaces the " +
 			"spec you proposed before, and builds nothing. To change the " +
 			"spec proposed now, send edits in place of markdown (each a piece of it, found once, and what replaces " +
-			"it), and only the kind, title, summary or steps that change: what you leave out stays as it was. With " +
+			"it), and only the kind, title, summary, steps or apps that change: what you leave out stays as it was. With " +
 			"keep_look, a change that leaves the look and the home screen as they were keeps the palette the customer " +
 			"chose and the designs made in it (never a change of kind); otherwise, in the same turn, call propose_palettes. Not for a live " +
 			"app: propose a change with propose_change.",
@@ -433,7 +442,8 @@ var tools = []tool{
 	},
 	{
 		Name: "propose_design",
-		Description: "Proposes one design of the app's home screen, in the palette the customer chose: a name, its idea " +
+		Description: "Proposes one design of the app's home screen (its main app's, where the spec gives it more), " +
+			"in the palette the customer chose: a name, its idea " +
 			"in a sentence (\"Search first: one big box that finds any shop or item\"), and the screen as one " +
 			"self-contained HTML document at phone width, from <!doctype html> to </html>, its styles in a <style> of " +
 			"its own in the palette's colours and fonts. A design runs no script, frames nothing, sends no form, links " +
@@ -459,7 +469,8 @@ var tools = []tool{
 		Name: "get_build_status",
 		Description: "Reads the project's newest build: its status (queued, running, succeeded, failed or cancelled, or " +
 			"none), the stage it is at, the step it builds (step 2 of 4: List your shop), its last ten progress " +
-			"lines, the app's live address and any error, in words the customer can read. Where one run builds " +
+			"lines, the app's live address and its other apps' (apps: each its name, title and address once a release " +
+			"gave it one), and any error, in words the customer can read. Where one run builds " +
 			"the steps after the first, each going live as it goes, step says the one it is at and how many are " +
 			"live, and live_steps counts them. A build of a change plan's step says it (step 2 of 4 of the change " +
 			"Seller portal: Add the products page), and change is that plan, each step with its state.",
@@ -476,7 +487,12 @@ var tools = []tool{
 			"reads it and accepts it once, and RAK builds the steps one after another, each released and live before the " +
 			"next, as far as their credits pay, telling them as each goes live. One plan is made at a time: while one is " +
 			"(get_project's change, step_now), a new change is refused, so wait for it, or send amends (its id) with the " +
-			"steps that replace those not started yet; the steps built and the one being built stay. A plan stopped at a " +
+			"steps that replace those not started yet; the steps built and the one being built stay. With apps, the change " +
+			"gives the live app more apps besides its main one (four in all at most): each a separate entry point for a " +
+			"different group of people doing a different job, at its own address and, on a plan with Android apps, with " +
+			"its own Android app, sharing the app's server, data and sign-in; an app that has the name of one of the " +
+			"project's (get_project's project.apps) gives it a new title or sentence, and no app is ever taken away. A " +
+			"page or a section is never an app, and a step that builds an app's pages names the app. A plan stopped at a " +
 			"step that failed can be amended too. Only for a live app, which includes one whose later steps are being " +
 			"built: a change accepted then waits, and runs before the steps left. It refuses a change that only asks for a " +
 			"step of the spec that is live already (get_project's live_steps), and says why.",
@@ -491,7 +507,8 @@ const proposeChangeSchema = `{"type":"object","properties":{
 "title":{"type":"string","minLength":1,"maxLength":80,"description":"The step in a few words, as the customer sees it: Add the products page."},
 "description":{"type":"string","minLength":1,"maxLength":2000,"description":"What the step adds or changes, as the builder should read it: the pages by name and path, what each shows and does, the data it keeps, how the admin page changes."}},
 "required":["title","description"],"additionalProperties":false}},
-"amends":{"type":"string","description":"The id of the plan being made (get_project's change.id), or stopped at a step that failed, whose steps not started yet these steps replace once the customer accepts them. Leave it out for a new change."}},
+"amends":{"type":"string","description":"The id of the plan being made (get_project's change.id), or stopped at a step that failed, whose steps not started yet these steps replace once the customer accepts them. Leave it out for a new change."},
+"apps":{"type":"array","maxItems":4,"description":"The apps the change gives the project besides its main one, once the customer accepts it: each a separate entry point for a different group of people doing a different job, at its own address and, on a plan with Android apps, with its own Android app, sharing the app's server, data and sign-in. One that has the name of one of the project's (get_project's project.apps) gives it this title and sentence; the project's others stay as they are. Four in all at most. Leave it out for a change that adds none; the steps that build a new app's pages name it.","items":` + appItemSchema + `}},
 "required":["description"],"additionalProperties":false}`
 
 const askQuestionsSchema = `{"type":"object","properties":{
@@ -522,7 +539,8 @@ const proposeSpecSchema = `{"type":"object","properties":{
 "title":{"type":"string","minLength":1,"maxLength":80,"description":"The step in a few words, as the customer sees it: Browse shops."},
 "description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it: the pages it builds by name and path (Checkout (/checkout)), and the Data it adds, each entity with its main fields."},
 "backend":{"type":"boolean","description":"true where the step needs the app's server: it saves or reads data there, signs people in, has an admin page or takes uploads. Step 1 is false on every plan (the frontend alone, its content in the pages): what saves what people send (a booking, an order, a sign-up, a form) is step 2."}},
-"required":["title","description"],"additionalProperties":false}}},
+"required":["title","description"],"additionalProperties":false}},
+"apps":{"type":"array","maxItems":4,"description":"The apps the spec gives the project besides its main one, for a web_app (never a landing_page): each a separate entry point for a different group of people doing a different job (the shop's partners, its riders, its staff), while the main app is the one most people use. Each gets its own address and, on a plan with Android apps (get_project's plan.android), its own Android app, and all share the main app's server, data and sign-in. A page or a section is never an app. With markdown, the whole list: leave it out for an app of one. With edits, leave it out to keep the apps proposed now, or send [] to take them away. The steps that build an app's pages name it.","items":` + appItemSchema + `}},
 "additionalProperties":false}`
 
 const colorSchema = `{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"}`
@@ -746,6 +764,9 @@ type projectView struct {
 	Status  string `json:"status"`
 	LiveURL string `json:"live_url"`
 	Error   string `json:"error"`
+	// Apps are the project's apps besides its main one, each with its
+	// address once a release gave it one; none for a project of one app.
+	Apps []appView `json:"apps,omitempty"`
 }
 
 type specView struct {
@@ -755,6 +776,8 @@ type specView struct {
 	Summary string     `json:"summary"`
 	Status  string     `json:"status"`
 	Steps   []stepView `json:"steps"`
+	// Apps are the apps the spec gives the project besides its main one.
+	Apps []appView `json:"apps,omitempty"`
 	// Palette is the name of the palette the customer chose, and Design the
 	// design they built with.
 	Palette string `json:"palette,omitempty"`
@@ -771,6 +794,9 @@ type planView struct {
 	Name     string   `json:"name"`
 	Designs  int      `json:"designs"`
 	MaxSteps int      `json:"max_steps"`
+	// Android says a live app of the plan, and each of its apps, can be
+	// downloaded as an Android app (docs/plans/android-app.md).
+	Android bool `json:"android"`
 }
 
 type stepView struct {
@@ -866,14 +892,14 @@ func (s *server) newestBuild(ctx context.Context, projectID string) (store.Build
 
 func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Plan) map[string]any {
 	out := map[string]any{
-		"project": projectView{Name: p.Name, Status: string(p.Status), LiveURL: p.LiveURL, Error: p.Error},
-		"plan":    planView{ID: plan.ID, Name: plan.Name, Designs: plan.Designs, MaxSteps: plan.MaxSteps},
+		"project": projectView{Name: p.Name, Status: string(p.Status), LiveURL: p.LiveURL, Error: p.Error, Apps: appViews(p.Apps)},
+		"plan":    planView{ID: plan.ID, Name: plan.Name, Designs: plan.Designs, MaxSteps: plan.MaxSteps, Android: plan.Android},
 	}
 	spec, err := s.store.LatestSpec(ctx, p.ID)
 	switch {
 	case err == nil:
 		view := specView{Version: spec.Version, Kind: string(spec.Kind.OrDefault()), Title: spec.Title, Summary: spec.Summary, Status: string(spec.Status),
-			Steps: make([]stepView, 0, len(spec.Steps))}
+			Steps: make([]stepView, 0, len(spec.Steps)), Apps: appViews(spec.Apps)}
 		for _, st := range spec.Steps {
 			view.Steps = append(view.Steps, stepView{Title: st.Title, Description: st.Description, Backend: st.Backend})
 		}
@@ -1033,6 +1059,10 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 		return refusal(unreadable)
 	}
 	out := map[string]any{"status": "none", "stage": "", "step": "", "events": []eventView{}, "live_url": p.LiveURL, "error": p.Error}
+	if apps := appViews(p.Apps); apps != nil {
+		// The project's other apps, each at its own address once released.
+		out["apps"] = apps
+	}
 	if !ok {
 		return result(out)
 	}
@@ -1076,7 +1106,7 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 }
 
 func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Plan, args map[string]any) map[string]any {
-	if why := unexpected(args, "kind", "title", "summary", "markdown", "edits", "steps", "keep_look"); why != "" {
+	if why := unexpected(args, "kind", "title", "summary", "markdown", "edits", "steps", "keep_look", "apps"); why != "" {
 		return refusal(why)
 	}
 	switch p.Status {
@@ -1110,8 +1140,10 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 	title, summary, markdown := "", "", ""
 	var kind store.SpecKind
 	var planned []store.Step
+	var apps []store.App
 	if editing {
 		kind, title, summary, markdown, planned = prev.Kind.OrDefault(), prev.Title, prev.Summary, prev.Markdown, prev.Steps
+		apps = prev.Apps
 	}
 	if !editing || args["title"] != nil {
 		if title, why = text(args, "title", MaxTitle); why != "" {
@@ -1143,12 +1175,25 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 			return refusal(why)
 		}
 	}
+	// With edits, apps left out are the spec's proposed now; with markdown,
+	// the whole spec, they are none.
+	given, sent, why := appsOf(args)
+	if why != "" {
+		return refusal(why)
+	}
+	if sent {
+		apps = given
+	}
 
 	stepTexts := make([]string, 0, len(planned))
 	for _, st := range planned {
 		stepTexts = append(stepTexts, st.Title+"\n"+st.Description)
 	}
-	if why := s.mentionsReference(ctx, p.ID, append([]string{title, summary, markdown}, stepTexts...)...); why != "" {
+	if why := specAppsProblem(p, kind, apps, stepTexts); why != "" {
+		return refusal(why)
+	}
+	texts := append(append([]string{title, summary, markdown}, stepTexts...), appsTexts(apps)...)
+	if why := s.mentionsReference(ctx, p.ID, texts...); why != "" {
 		return refusal(why)
 	}
 
@@ -1160,7 +1205,16 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 		s.log.Error("mcp: propose_spec", "err", err)
 		return refusal("RAK could not keep the spec just now. Try again in a moment.")
 	}
+	if len(apps) > 0 {
+		if _, err := s.store.SetSpecApps(ctx, spec.ID, apps); err != nil {
+			s.log.Error("mcp: propose_spec could not keep the spec's apps", "err", err)
+			return refusal("RAK kept the spec but not its apps just now. Try again in a moment: propose the spec again, with its apps.")
+		}
+	}
 	out := map[string]any{"spec_version": spec.Version, "kind": string(spec.Kind)}
+	if len(apps) > 0 {
+		out["apps"] = appViews(apps)
+	}
 	// A landing page is designed as a landing page, a web app as a web app:
 	// the designs made for the one are not the other's.
 	kindChanged := prev != nil && prev.Kind.OrDefault() != spec.Kind
@@ -1170,7 +1224,7 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 		if _, err := s.store.ChooseSpecPalette(ctx, spec.ID, *prev.Palette); err == nil {
 			out["note"] = fmt.Sprintf("The spec and %s are shown to the customer, with the palette %s and the "+
 				"designs made in it kept: they build with one of those designs as before. Do not propose palettes or "+
-				"designs again; end your turn.", itsSteps(len(spec.Steps)), prev.Palette.Name)
+				"designs again; end your turn.", itsSteps(len(spec.Steps)), prev.Palette.Name) + specAppsNote(apps)
 			return result(out)
 		} else {
 			s.log.Warn("mcp: propose_spec could not keep the palette", "err", err)
@@ -1186,8 +1240,36 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 	case keepLook:
 		note = "No palette had been chosen to keep, so the look could not be kept. " + note
 	}
-	out["note"] = note
+	out["note"] = note + specAppsNote(apps)
 	return result(out)
+}
+
+// specAppsProblem is the refusal of a spec's apps, "" where they are a
+// project's: a web app's alone, at most store.MaxApps with the project's own
+// (a project whose first build failed keeps the apps of the spec it was
+// built from), and each named by a step that builds its pages.
+func specAppsProblem(p store.Project, kind store.SpecKind, apps []store.App, stepTexts []string) string {
+	if len(apps) == 0 {
+		return ""
+	}
+	if kind == store.SpecLandingPage {
+		return "A landing page is one page that presents the business to its visitors, so it has no apps besides it. Make " +
+			"the spec a web_app where different people do different jobs, each in an app of their own, or leave apps out " +
+			"(with edits, send apps: [])."
+	}
+	if why := appsWithProject(p.Apps, apps); why != "" {
+		return why
+	}
+	return unnamedApp(p.Apps, apps, stepTexts, "step")
+}
+
+// specAppsNote is what a spec's note says of its apps, "" for none.
+func specAppsNote(apps []store.App) string {
+	if len(apps) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" The card shows %s %s beside the main app. Tell the customer each is an app of its own, at its own "+
+		"address once released, all of them sharing the main app's data and sign-in.", theApps(len(apps)), appsWords(apps))
 }
 
 // specKind is propose_spec's kind, or why it is refused.

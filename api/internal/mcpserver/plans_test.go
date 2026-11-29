@@ -18,9 +18,9 @@ func TestGetProjectSaysThePlan(t *testing.T) {
 		plan plans.ID
 		want map[string]any
 	}{
-		{plans.Free, map[string]any{"id": "free", "name": "Free", "designs": 1.0, "max_steps": 6.0}},
-		{plans.GoLive, map[string]any{"id": "go_live", "name": "Go Live", "designs": 1.0, "max_steps": 6.0}},
-		{plans.Pro, map[string]any{"id": "pro", "name": "Pro", "designs": 3.0, "max_steps": 6.0}},
+		{plans.Free, map[string]any{"id": "free", "name": "Free", "designs": 1.0, "max_steps": 6.0, "android": false}},
+		{plans.GoLive, map[string]any{"id": "go_live", "name": "Go Live", "designs": 1.0, "max_steps": 6.0, "android": true}},
+		{plans.Pro, map[string]any{"id": "pro", "name": "Pro", "designs": 3.0, "max_steps": 6.0, "android": true}},
 	} {
 		f := newFixtureOn(t, tc.plan)
 		_, _, res := toolResult(t, f.post(t, call("get_project", nil), nil))
