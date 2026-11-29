@@ -63,6 +63,18 @@ func (w *work) runStage(ctx context.Context) error {
 	if w.b.Kind == store.BuildSteps {
 		return w.runSteps(ctx)
 	}
+	if w.moving() && w.b.RunID == "" && w.b.Attempt == 1 && w.b.PRNumber == 0 {
+		// A move started again after RAK's checks refused the last one's
+		// pull request, still open: that pull request is checked again
+		// rather than the move built again from the start.
+		if n, url, ok := w.refusedMovePR(ctx); ok {
+			w.b.PRNumber, w.b.PRURL = n, url
+			if err := w.event(ctx, "RAK checks the move's pull request #%d again, which its checks refused before: the builder does not run again.", n); err != nil {
+				return err
+			}
+			return w.advance(ctx, store.StagePullRequest)
+		}
+	}
 	for {
 		if w.b.RunID == "" {
 			if err := w.startRun(ctx); err != nil {

@@ -3,6 +3,7 @@ package buildtask
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -141,8 +142,10 @@ func Move(f MoveFacts) Answer {
 	b.WriteString("- Write none of the columns the engine keeps but id, created_at, updated_at and <flow>_since: never _seq.\n")
 	b.WriteString("- Read the old tables, never change them: no UPDATE, DELETE, DROP, ALTER or TRUNCATE of a table outside app. " +
 		"They stay as they are, and the app can go back to them.\n")
-	b.WriteString("- End it with one count check for each collection, in exactly this form (tables merged into one collection are " +
-		"summed, `(SELECT count(*) FROM public.a) + (SELECT count(*) FROM public.b)`):\n\n" + CountCheck + "\n\n")
+	b.WriteString("- End it with one count check for each collection, in exactly this form, the old table first (tables merged " +
+		"into one collection are summed, `(SELECT count(*) FROM public.a) + (SELECT count(*) FROM public.b)`; an old table " +
+		"whose rows become one row, as key/value settings become a singleton, is counted `(SELECT least(count(*), 1) FROM " +
+		"public.<table>)`):\n\n" + CountCheck + "\n\n")
 	b.WriteString("- A table none of whose rows are the app's data any more is not copied: say so in a line of its own, `" +
 		NotCopiedLine + "`, and in your report. Every other table is copied and checked.\n\n")
 
@@ -200,6 +203,23 @@ func GoTables(src string) []string {
 type ImportCheck struct {
 	Tables     []string
 	Collection string
+	// Single are the tables of Tables counted as one row at most
+	// (`least(count(*), 1)`): an old table whose rows become one row of
+	// the collection, as key/value settings become a singleton.
+	Single []string
+}
+
+// Want is the rows the collection must hold, given each old table's.
+func (c ImportCheck) Want(old map[string]int64) int64 {
+	var want int64
+	for _, t := range c.Tables {
+		n := old[t]
+		if slices.Contains(c.Single, t) && n > 1 {
+			n = 1
+		}
+		want += n
+	}
+	return want
 }
 
 // ImportFacts are what RAK reads of an import.sql.
@@ -214,8 +234,13 @@ type ImportFacts struct {
 }
 
 var (
-	ifCountRE     = regexp.MustCompile(`(?is)\bIF\s+(\(\s*SELECT\s+count\s*\(\s*\*\s*\)\s+FROM\s+public\.[^)]*\)(?:\s*\+\s*\(\s*SELECT\s+count\s*\(\s*\*\s*\)\s+FROM\s+public\.[^)]*\))*)\s*<>\s*\(\s*SELECT\s+count\s*\(\s*\*\s*\)\s+FROM\s+app\."?([A-Za-z_][A-Za-z0-9_]*)"?\s*\)\s*THEN`)
-	fromPublicRE  = regexp.MustCompile(`(?i)FROM\s+public\."?([A-Za-z_][A-Za-z0-9_]*)"?`)
+	// ifCompareRE is an IF comparing two counts, either side first; each
+	// side is read by appSideRE and publicSideRE.
+	ifCompareRE   = regexp.MustCompile(`(?is)\bIF\s+([^;]+?)\s*<>\s*([^;]+?)\s*THEN`)
+	appSideRE     = regexp.MustCompile(`(?is)^\(\s*SELECT\s+count\s*\(\s*\*\s*\)\s+FROM\s+app\."?([A-Za-z_][A-Za-z0-9_]*)"?\s*\)$`)
+	publicPart    = `\(\s*SELECT\s+(?:count\s*\(\s*\*\s*\)|least\s*\(\s*count\s*\(\s*\*\s*\)\s*,\s*1\s*\))\s+FROM\s+public\.[^)]*\)`
+	publicSideRE  = regexp.MustCompile(`(?is)^` + publicPart + `(?:\s*\+\s*` + publicPart + `)*$`)
+	publicPartRE  = regexp.MustCompile(`(?is)SELECT\s+(count\s*\(\s*\*\s*\)|least\s*\(\s*count\s*\(\s*\*\s*\)\s*,\s*1\s*\))\s+FROM\s+public\."?([A-Za-z_][A-Za-z0-9_]*)"?`)
 	notCopiedRE   = regexp.MustCompile(`(?im)^\s*--\s*rak-move:\s*not\s+copied:\s*public\."?([A-Za-z_][A-Za-z0-9_]*)"?\s*:\s*(.+?)\s*$`)
 	writeRE       = regexp.MustCompile(`(?i)\b(UPDATE|DELETE\s+FROM|DROP\s+TABLE|ALTER\s+TABLE|TRUNCATE(?:\s+TABLE)?)\s+(?:ONLY\s+)?(?:IF\s+EXISTS\s+)?("?[A-Za-z_][A-Za-z0-9_]*"?(?:\."?[A-Za-z_][A-Za-z0-9_]*"?)?)`)
 	lineCommentRE = regexp.MustCompile(`--[^\n]*`)
@@ -229,12 +254,12 @@ func ReadImport(sql string) ImportFacts {
 		f.NotCopied[strings.ToLower(m[1])] = strings.TrimSpace(m[2])
 	}
 	code := lineCommentRE.ReplaceAllString(sql, "")
-	for _, m := range ifCountRE.FindAllStringSubmatch(code, -1) {
-		c := ImportCheck{Collection: strings.ToLower(m[2])}
-		for _, t := range fromPublicRE.FindAllStringSubmatch(m[1], -1) {
-			c.Tables = append(c.Tables, strings.ToLower(t[1]))
+	for _, m := range ifCompareRE.FindAllStringSubmatch(code, -1) {
+		if c, ok := countCheck(m[1], m[2]); ok {
+			f.Checks = append(f.Checks, c)
+		} else if c, ok := countCheck(m[2], m[1]); ok {
+			f.Checks = append(f.Checks, c)
 		}
-		f.Checks = append(f.Checks, c)
 	}
 	for _, m := range writeRE.FindAllStringSubmatch(code, -1) {
 		target := strings.ToLower(strings.ReplaceAll(m[2], `"`, ""))
@@ -244,6 +269,25 @@ func ReadImport(sql string) ImportFacts {
 		f.Writes = append(f.Writes, strings.Join(strings.Fields(m[1]), " ")+" "+target)
 	}
 	return f
+}
+
+// countCheck reads an IF's comparison as a count check: the old tables'
+// rows (public) against the collection's (app).
+func countCheck(public, app string) (ImportCheck, bool) {
+	public, app = strings.TrimSpace(public), strings.TrimSpace(app)
+	a := appSideRE.FindStringSubmatch(app)
+	if a == nil || !publicSideRE.MatchString(public) {
+		return ImportCheck{}, false
+	}
+	c := ImportCheck{Collection: strings.ToLower(a[1])}
+	for _, t := range publicPartRE.FindAllStringSubmatch(public, -1) {
+		name := strings.ToLower(t[2])
+		c.Tables = append(c.Tables, name)
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(t[1])), "least") {
+			c.Single = append(c.Single, name)
+		}
+	}
+	return c, true
 }
 
 // Counted is every old table the import's checks count.

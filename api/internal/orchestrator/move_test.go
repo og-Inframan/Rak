@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -562,6 +563,49 @@ func TestAMovesPullRequestIsCheckedBeforeItIsMerged(t *testing.T) {
 	}
 	if !strings.Contains(m.Error, "Nothing was merged") {
 		t.Fatalf("its sentence %q", m.Error)
+	}
+}
+
+// A move started again after RAK's checks refused the last one's pull
+// request, still open, checks that pull request again (mended meanwhile)
+// rather than run the builder from the start.
+func TestAMoveStartedAgainChecksTheRefusedPullRequestAgain(t *testing.T) {
+	r := newMoveRig(t)
+	good := r.mg.head[buildtask.ImportSQL]
+	r.mg.head[buildtask.ImportSQL] = []byte(strings.Replace(movedImport,
+		"  IF (SELECT count(*) FROM public.orders) <> (SELECT count(*) FROM app.orders) THEN RAISE EXCEPTION 'rak-move: orders'; END IF;\n", "", 1))
+	eng := r.orchestrator()
+	r.ask(eng)
+	r.runAll(eng)
+	first := r.moved()
+	_, b1 := r.reload()
+	if first.State != store.MigrationFailed || !strings.Contains(first.Error, "is not ready to merge") {
+		t.Fatalf("the first move %+v", first)
+	}
+	runs := len(r.pf.inputs())
+
+	r.mg.head[buildtask.ImportSQL] = good
+	r.ask(eng)
+	r.runAll(eng)
+	m := r.moved()
+	_, b := r.reload()
+	if m.State != store.MigrationLive || b.Status != store.BuildSucceeded {
+		t.Fatalf("the move started again %+v, its build %s %q", m, b.Status, b.Error)
+	}
+	if got := len(r.pf.inputs()); got != runs {
+		t.Fatalf("the builder ran again: %d runs, %d before", got, runs)
+	}
+	if b.PRNumber != b1.PRNumber || b.ID == b1.ID {
+		t.Fatalf("the move started again checked pull request #%d (build %s), the refused one was #%d (build %s)", b.PRNumber, b.ID, b1.PRNumber, b1.ID)
+	}
+	said := false
+	for _, ev := range r.events(b.ID) {
+		if strings.Contains(ev.Message, fmt.Sprintf("RAK checks the move's pull request #%d again", b1.PRNumber)) {
+			said = true
+		}
+	}
+	if !said {
+		t.Fatal("the build does not say it checks the pull request again")
 	}
 }
 
