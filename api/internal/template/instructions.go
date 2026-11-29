@@ -43,7 +43,7 @@ var BuilderFiles = func(app string) (map[string][]byte, error) {
 }
 
 // builderFiles are the paths BuilderFiles keeps.
-var builderFiles = []string{".rak/tc.sh", ".rak/map.sh", ".rak/guide.md", ".rak/platform.md"}
+var builderFiles = []string{".rak/tc.sh", ".rak/map.sh", ".rak/client.sh", ".rak/guide.md", ".rak/platform.md"}
 
 // The keys of a builder agent ApplyInstructions keeps the template's: its
 // instructions, and where its context is compacted.

@@ -34,6 +34,17 @@ const (
 	// copy, run once by the engine.
 	AppYAML   = "backend/app.yaml"
 	ImportSQL = "backend/import.sql"
+	// ClientCommand writes EngineClient from AppYAML with rak_engine_client
+	// (.rak/client.sh, which RAK keeps), so the builder never types it out.
+	ClientCommand = "sh .rak/client.sh"
+	// KeepGoing is the move's rule for a long run: the move is one run's
+	// work, and a run that ends with a report of what is left loses it.
+	KeepGoing = "The move is long, and your context is summarised several times as you go. After each summary, go on with " +
+		"the next thing it says is left: never end the run with a report of what is still to do. End it only with the pull " +
+		"request open (Step 4), or stopped by the stop rule (Step 1). Where something of the workspace, not the engine, stops " +
+		"you (a command you need fails, a tool is missing), end as the stop rule does, naming it: " +
+		`{"published": {"none": "` + StopPrefix + ` the workspace: <what stopped you>"}}` + ", then your report. Never open the " +
+		"pull request with a frontend you could not build and test."
 	// EngineClient is the typed client made from AppYAML
 	// (rak_engine_client), which the pages call the server through.
 	EngineClient = "frontend/src/rak/engine.ts"
@@ -97,6 +108,7 @@ func Move(f MoveFacts) Answer {
 		fmt.Fprintf(&b, "Its tables are those %s, and any other Go code of backend/, makes. ", GoMigrations)
 	}
 	b.WriteString("RAK Kit's users and sessions are not the app's: never copy, change or name them.\n\n")
+	b.WriteString(KeepGoing + "\n\n")
 
 	b.WriteString(MoveStep1 + ", saying everything backend/ does.\n")
 	b.WriteString("- Go through backend/ route by route (every mux.Handle and HandleFunc): what each reads, writes and answers, " +
@@ -135,9 +147,10 @@ func Move(f MoveFacts) Answer {
 		NotCopiedLine + "`, and in your report. Every other table is copied and checked.\n\n")
 
 	b.WriteString(MoveStep3 + ", page by page, keeping what every page does and shows.\n")
-	b.WriteString("- Make the client with rak_engine_client from backend/app.yaml and write it to " + EngineClient + ", made again " +
-		"whenever app.yaml changes. The pages call the server only through it: no fetch of /api of their own, but RAK Kit's " +
-		"sign-in and uploads (src/rak/), which stay as they are.\n")
+	b.WriteString("- Make the client with `" + ClientCommand + "`: it calls rak_engine_client with backend/app.yaml and writes " +
+		EngineClient + " as it comes, so never type the client out. Run it again whenever app.yaml changes. The pages call " +
+		"the server only through it: no fetch of /api of their own, but RAK Kit's sign-in and uploads (src/rak/), which stay " +
+		"as they are.\n")
 	b.WriteString("- Each call goes to its engine route (a list, a record, a create, an update, a flow's step, an action, a view, " +
 		"a report, an export); map the old fields onto the engine's in the page's code, so each page shows what it did.\n")
 	b.WriteString("- Delete the hand-written admin pages and their routes: the admin is the engine's. Where the old admin was " +

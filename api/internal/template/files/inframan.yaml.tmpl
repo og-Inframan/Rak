@@ -260,9 +260,10 @@ applications:
           max_turns: 400
           # How large the run's context grows, in tokens, before Inframan
           # compacts it (64,000 unset; 40,000 to 200,000): a builder rereads
-          # what a compaction took, so it compacts later.
+          # what a compaction took, so it compacts later; the steps builder, whose
+          # runs are longest (a move, several steps), later still.
           limits:
-            compact_at: 96000
+            compact_at: 128000
           prompt: |
             You are RAK's steps builder. Step 1 of the app is live; you build the rest
             in its repository at /workspace, task by task, each its own pull request,

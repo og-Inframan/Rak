@@ -65,7 +65,7 @@ const (
 	// whose backend is its backend/app.yaml.
 	EngineServerLine = "It needs the app's server, which the app has as rak-engine (web is one server, as inframan.yaml says, and " +
 		"backend/app.yaml is its whole backend): add the step's data, rules and flows to app.yaml, checked with rak_check_app_yaml, " +
-		"make frontend/src/rak/engine.ts from it with rak_engine_client, and build its pages in the frontend, calling the server " +
+		"make frontend/src/rak/engine.ts from it with `sh .rak/client.sh` (rak_engine_client, written as it comes), and build its pages in the frontend, calling the server " +
 		"only through that client. Its admin is the engine's /admin: build none."
 	// FrontendLine is a step that needs no server: the frontend's alone, so
 	// its run never builds or tests the backend.

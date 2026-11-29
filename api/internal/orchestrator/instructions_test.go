@@ -24,7 +24,7 @@ func (e *env) builtBefore() {
 	}
 	e.gh.mu.Lock()
 	files := e.gh.repos[bakeryRepo].files
-	yaml := regexp.MustCompile(`(?m)^          # How large[^\n]*\n(          #[^\n]*\n)*          limits:\n            compact_at: 96000\n`).
+	yaml := regexp.MustCompile(`(?m)^          # How large[^\n]*\n(          #[^\n]*\n)*          limits:\n            compact_at: [0-9]+\n`).
 		ReplaceAllString(string(files["inframan.yaml"]), "")
 	yaml = regexp.MustCompile(`(?m)^          prompt: \|\n((            [^\n]*)?\n)+`).ReplaceAllString(yaml, "          prompt: |\n            You build the app, as RAK said once.\n")
 	files["inframan.yaml"] = []byte(yaml)
