@@ -1195,8 +1195,10 @@ func (w *work) release(ctx context.Context) error {
 			if ok && replays > 0 && r.Revision <= replayedFrom {
 				ok = false // the replay's release is not listed yet
 			}
-			if !ok && first {
-				// The release that made the application, of the merge.
+			if !ok && first && replays == 0 {
+				// The release that made the application, of the merge. Not
+				// once the merge was released again: the first release may be
+				// the very one that failed, and the replay's is waited for.
 				r, ok = firstRelease(rels)
 			}
 			if !ok && !first && replays == 0 && w.now().Sub(start) >= skipLookAfter {
