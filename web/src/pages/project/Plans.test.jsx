@@ -34,6 +34,8 @@ function routes(extra = {}) {
     'GET /api/projects/p1': json({ project: project(), builds: [] }),
     'GET /api/projects/p1/messages': json({ messages: HELLO }),
     'GET /api/projects/p1/test-numbers': json({ numbers: [], max: 10, phone_codes: false }),
+    // A live app's Android app card has nothing to say here.
+    'GET /api/projects/p1/android': json({ android: { available: false, reason: 'not_live' } }),
     ...extra,
   };
 }

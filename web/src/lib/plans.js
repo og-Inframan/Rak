@@ -82,6 +82,8 @@ export function planFeatures(plan) {
       ? { key: 'sms', text: 'Phone sign-in codes by SMS' }
       : { key: 'test-numbers', text: 'Phone sign-in with test numbers you set' },
   );
+  // docs/plans/android-app.md: the api says which plans have it.
+  if (plan.android === true) out.push({ key: 'android', text: 'An Android app of your app, for Google Play' });
   return out;
 }
 
