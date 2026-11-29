@@ -813,3 +813,28 @@ func TestAFullShapeIsWrittenAgainForSonnet(t *testing.T) {
 		}
 	}
 }
+
+// Every plan RAK may give is one the database takes: an account on it, and
+// its credit period. Showcase failed on 0006's checks until 0025.
+func TestEveryPlanGivenIsOneTheDatabaseTakes(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	for i, p := range plans.Given() {
+		u := newUser(t, st, fmt.Sprintf("given%d@example.com", i))
+		var until *time.Time
+		if p.ID != plans.Free {
+			end := t0.Add(30 * 24 * time.Hour)
+			until = &end
+		}
+		a, period, err := st.SetPlan(ctx, u.ID, p.ID, until, t0.Add(time.Hour))
+		if err != nil {
+			t.Fatalf("%s: %v", p.ID, err)
+		}
+		if a.Plan != p.ID || period.Plan != p.ID || period.GrantedMilli != p.MonthlyCredits*plans.MilliPerCredit {
+			t.Fatalf("%s: %+v %+v", p.ID, a, period)
+		}
+		if got := must(st.Account(ctx, u.ID, t0.Add(2*time.Hour))); got.Plan != p.ID {
+			t.Fatalf("%s read as %s", p.ID, got.Plan)
+		}
+	}
+}
