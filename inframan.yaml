@@ -242,9 +242,13 @@ services:
     path: android
     port: 8080
     scaling: {type: concurrency, min_replicas: 0, max_replicas: 1, target: 1}
-    # Gradle and the Android build tools. CPU is requested low next to what
-    # a build uses (no limit): it is idle CPU most of the time.
-    resources: {cpu_request: "500m", memory_request: "1536Mi", memory_limit: "3Gi"}
+    # Gradle and the Android build tools: a build peaks at about 1.3Gi, for
+    # 30 s or so, and the service waits idle between builds (and is at zero
+    # most of the time). Requested low, so it fits a node of Prod's full
+    # application pool, whose GCE quota adds no node (2026-11-29: at 500m and
+    # 1536Mi its first pod never scheduled); the limit holds Gradle's heap
+    # (-Xmx1536m) and its metaspace.
+    resources: {cpu_request: "50m", memory_request: "384Mi", memory_limit: "2Gi"}
     network:
       readiness_probe: {path: /healthz}
       liveness_probe: {path: /healthz}
