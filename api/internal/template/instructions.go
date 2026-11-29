@@ -53,6 +53,8 @@ const (
 	compactAtKey = "compact_at"
 	mcpKey       = "mcp"
 	toolsKey     = "tools"
+	cacheKey     = "cache"
+	repoKey      = "repository"
 )
 
 // rakMCPServer is the name of RAK's own MCP server among a builder's.
@@ -72,8 +74,9 @@ func templateBuilders(app string) ([]byte, located, error) {
 
 // ApplyInstructions brings file's builder agents, builder-<app> and
 // steps-<app>, to the template's instructions (their prompt), their
-// limits' compact_at and the tools they may call of RAK's MCP server (its
-// rak entry's tools, written on one line), editing those lines alone:
+// limits' compact_at, their cache and the tools they may call of RAK's MCP
+// server (its rak entry's tools, written on one line), editing those lines
+// alone:
 // everything else of the file is left as it is, its other limits included,
 // and a file in the template's already is returned unchanged. The one builder of a project
 // made before the steps agent is left as it is: no prompt of the template's
@@ -111,6 +114,9 @@ func ApplyInstructions(file []byte, app string) (out []byte, changed bool, err e
 			return nil, false, err
 		}
 		if err := e.setMCPTools(b.agent, t.agent, what); err != nil {
+			return nil, false, err
+		}
+		if err := e.setCache(b.agent, t.agent, what); err != nil {
 			return nil, false, err
 		}
 		if err := e.setPrompt(b.agent, te, t.agent, what); err != nil {
@@ -248,6 +254,32 @@ func (e *editor) setCompactAt(agent *yaml.Node, te *editor, tAgent *yaml.Node, w
 	return e.replaceToken(c, tc.Value, name+"' "+compactAtKey)
 }
 
+// setCache makes the agent's cache: the template's (false: its runs have no
+// cache disk of Inframan's), written over the one there or added after its
+// repository: line (its run: line where it has none). A template agent that
+// says nothing of its cache leaves the agent's as it is.
+func (e *editor) setCache(agent, tAgent *yaml.Node, what string) error {
+	_, tc := pairOf(tAgent, cacheKey)
+	if tc == nil {
+		return nil
+	}
+	k, c := pairOf(agent, cacheKey)
+	if k == nil {
+		after := []string{repoKey}
+		if rk, _ := pairOf(agent, repoKey); rk == nil {
+			after = []string{"run"}
+		}
+		return e.insert(agent, after, cacheKey+": "+tc.Value+e.nl, what, cacheKey)
+	}
+	if c.Kind == yaml.ScalarNode && c.Value == tc.Value {
+		return nil
+	}
+	if c.Kind != yaml.ScalarNode || c.Anchor != "" {
+		return fmt.Errorf("template: cannot rewrite inframan.yaml: %s's %s is not written as one value on its line", what, cacheKey)
+	}
+	return e.replaceToken(c, tc.Value, what+"'s "+cacheKey)
+}
+
 // rakTools is the tools: value of the rak entry of an agent's mcp: list,
 // and that entry; nil where it has none.
 func rakTools(agent *yaml.Node) (entry, tools *yaml.Node) {
@@ -330,6 +362,9 @@ func checkInstructions(file, out []byte, app string, before, want located) error
 			if c, tc := valueOf(valueOf(b.agent, limitsKey), compactAtKey), valueOf(valueOf(t.agent, limitsKey), compactAtKey); tc != nil && (c == nil || c.Value != tc.Value) {
 				return fmt.Errorf("the agent %s does not compact at %s", b.name, tc.Value)
 			}
+			if c, tc := valueOf(b.agent, cacheKey), valueOf(t.agent, cacheKey); tc != nil && (c == nil || c.Value != tc.Value) {
+				return fmt.Errorf("the agent %s's cache is not the template's", b.name)
+			}
 			if entry, v := rakTools(b.agent); entry != nil {
 				_, tv := rakTools(t.agent)
 				have, _ := toolNames(v)
@@ -353,6 +388,7 @@ func checkInstructions(file, out []byte, app string, before, want located) error
 				continue
 			}
 			drop(doc, b.path, promptKey)
+			drop(doc, b.path, cacheKey)
 			dropRAKTools(doc, b.path)
 			drop(doc, append(append([]string{}, b.path...), limitsKey), compactAtKey)
 			// Limits that held compact_at alone go with it.
