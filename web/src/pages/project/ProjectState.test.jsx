@@ -71,6 +71,32 @@ describe("a project's state", () => {
     expect(within(state).getByText('Live · updating')).toBeInTheDocument();
   });
 
+  it('a change that adds an app says which, before it is accepted', async () => {
+    const change = {
+      id: 'c1',
+      project_id: 'p1',
+      description: 'A partner app for the shopkeepers.',
+      status: 'proposed',
+      apps: [{ name: 'partner', title: 'Partner app', for: 'Shopkeepers list their stock and prices.' }],
+    };
+    mockFetch(
+      routes({
+        project: project({ status: 'live', live_url: LIVE }),
+        spec: spec({ status: 'accepted' }),
+        change,
+        builds: [build({ id: 'b1', status: 'succeeded', stage: 'done' })],
+      }),
+    );
+    renderApp('/projects/p1');
+
+    const state = await screen.findByRole('complementary', { name: 'Your app' });
+    const apps = await within(state).findByRole('list', { name: 'The apps it adds' });
+    expect(within(apps).getByText('Partner app')).toBeInTheDocument();
+    expect(within(apps).getByText('partner')).toBeInTheDocument();
+    expect(within(apps).getByText('Shopkeepers list their stock and prices.')).toBeInTheDocument();
+    expect(within(apps).queryByRole('link')).not.toBeInTheDocument();
+  });
+
   it("a failed build: what went wrong, in the backend's words", async () => {
     const failed = build({
       status: 'failed',

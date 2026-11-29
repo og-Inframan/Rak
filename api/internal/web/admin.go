@@ -475,6 +475,9 @@ type adminProjectRow struct {
 	// newest move onto the engine (admin_migrations.go).
 	Backend string     `json:"backend"`
 	Move    *adminMove `json:"move,omitempty"`
+	// Apps are the project's apps besides its main one, each with its
+	// address once a release gave it one (docs/plans/several-apps.md).
+	Apps []store.App `json:"apps"`
 }
 
 // adminOwner is a project's owner, with their plan now.
@@ -495,7 +498,17 @@ func adminProjectRowOf(p store.Project) adminProjectRow {
 	return adminProjectRow{
 		ID: p.ID, Name: p.Name, Slug: p.Slug, Status: p.Status, State: store.StateOf(p.Status),
 		LiveURL: p.LiveURL, RepoURL: repoURL(p.RepoFullName), Error: p.Error, CreatedAt: p.CreatedAt,
+		Apps: appsOrNone(p.Apps),
 	}
+}
+
+// appsOrNone is apps, an empty list where there are none, so a reader
+// never meets a null.
+func appsOrNone(apps []store.App) []store.App {
+	if apps == nil {
+		return []store.App{}
+	}
+	return apps
 }
 
 func adminOwnerOf(a store.AdminProject) *adminOwner {
