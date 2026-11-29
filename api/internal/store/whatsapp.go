@@ -24,6 +24,12 @@ type WhatsApp interface {
 	SetWhatsAppProject(ctx context.Context, phone, projectID string) error
 	// SetWhatsAppOptOut turns the number's updates off (out) or on.
 	SetWhatsAppOptOut(ctx context.Context, phone string, out bool) error
+	// HoldWhatsAppText keeps a message of the number's while RAK asks what
+	// it is for (a new app, or the current one), replacing one held before.
+	HoldWhatsAppText(ctx context.Context, phone, text string, now time.Time) error
+	// TakeWhatsAppHeld is the message held for the number since since, and
+	// forgets whatever is held; "" where none was held since.
+	TakeWhatsAppHeld(ctx context.Context, phone string, since time.Time) (string, error)
 	// WarnWhatsAppCredits notes that the number is told its credits are low,
 	// at now; false where it was told within the day before, and is not to
 	// be told again yet.

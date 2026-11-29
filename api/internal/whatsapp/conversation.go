@@ -100,6 +100,10 @@ func (b *Bot) text(ctx context.Context, p person, text string) string {
 	if !ok {
 		return "no project"
 	}
+	// Another app altogether: a new one, or this one? (newapp.go)
+	if b.askWhichApp(ctx, p, pr, text) {
+		return "asked which app"
+	}
 	// Letters for the planner's questions ("1a 2b") are the card's answers.
 	if body, ok := b.answersOf(ctx, p, pr.ID, text); ok {
 		if note, refused := b.chat(ctx, p, pr, body, true); !refused {
@@ -138,6 +142,8 @@ func (b *Bot) reply(ctx context.Context, p person, m store.WhatsAppInbound) stri
 		return "tap " + parts[1]
 	case len(parts) == 2 && parts[0] == "p":
 		return b.switchProject(ctx, p, parts[1])
+	case m.ReplyID == replyNewApp || (len(parts) == 3 && parts[0] == "n" && parts[1] == "keep"):
+		return b.whichAppTapped(ctx, p, m.ReplyID)
 	case len(parts) == 4 && parts[0] == "pal":
 		card, err1 := strconv.ParseInt(parts[2], 10, 64)
 		i, err2 := strconv.Atoi(parts[3])
