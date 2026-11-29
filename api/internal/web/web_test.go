@@ -181,6 +181,8 @@ type options struct {
 	ownOrg       string
 	// logger is the web API's logger, where a test reads what it logs.
 	logger *slog.Logger
+	// android is how the web API makes Android apps (android_routes_test.go).
+	android AndroidConfig
 }
 
 // capOf is a cap of Pro previews, for options.previews.
@@ -197,7 +199,7 @@ func newRig(t *testing.T, o options) *rig {
 	cfg := Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
 		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise,
 		Notify: o.notify, FullDesignsForLite: o.fullDesigns, References: o.references, ProjectFiles: o.projectFiles,
-		OwnGitHubOrg: o.ownOrg, Logger: o.logger}
+		OwnGitHubOrg: o.ownOrg, Logger: o.logger, Android: o.android}
 	var lite *fakePlanner
 	if o.lite {
 		lite = &fakePlanner{prefix: "LITE"}

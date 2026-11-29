@@ -25,6 +25,7 @@ import (
 	sdk "github.com/inframan-tech/inframan-go"
 
 	"github.com/og-inframan/rak/api/cmd/internal/serve"
+	"github.com/og-inframan/rak/api/internal/android"
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/billing"
 	"github.com/og-inframan/rak/api/internal/config"
@@ -101,7 +102,9 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		log.Warn("RAK_PRO_PREVIEW_PROJECTS is 0: no project is made Pro previews")
 	}
 	wc.ProPreviews = pro
-	references(&wc, cfg, log)
+	gh := projectGitHub(cfg, log)
+	references(&wc, cfg, gh, log)
+	androidApps(&wc, cfg, gh, log)
 	h := web.New(wc, st, full, au)
 	// RAK on WhatsApp asks the web API as each person who writes; its own
 	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the
@@ -193,18 +196,14 @@ func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 	return wc
 }
 
-// references is what the web API reads repositories with, as a customer
-// attaches an existing app to adapt (docs/plans/adapt-existing-app.md):
-// public repositories, asked of GitHub's API with RAK's GitHub App's
-// installation token where the App is configured (its rate limit), else
-// anonymously; private ones with the customer's own token alone; and,
-// through the App, a project's own repository.
-func references(wc *web.Config, cfg config.Config, log *slog.Logger) {
-	reader := &reference.Reader{}
-	wc.References, wc.OwnGitHubOrg = reader, cfg.GitHub.Org
+// projectGitHub is RAK's GitHub App, through which the web API reads a
+// project's own repository and writes an Android app's assetlinks.json to
+// it; nil where it is not configured, or cannot be made.
+func projectGitHub(cfg config.Config, log *slog.Logger) githubapp.GitHub {
 	if cfg.GitHub.AppID == 0 || cfg.GitHub.InstallationID == 0 || len(cfg.GitHub.PrivateKeyPEM) == 0 || cfg.GitHub.Org == "" {
-		log.Warn("RAK's GitHub App is not configured: attached repositories are read anonymously, and a project's own app is not read")
-		return
+		log.Warn("RAK's GitHub App is not configured: attached repositories are read anonymously, a project's own app is not read, " +
+			"and no Android app's assetlinks.json is written")
+		return nil
 	}
 	gh, err := githubapp.NewApp(githubapp.Config{
 		AppID:          cfg.GitHub.AppID,
@@ -213,12 +212,56 @@ func references(wc *web.Config, cfg config.Config, log *slog.Logger) {
 		Org:            cfg.GitHub.Org,
 	})
 	if err != nil {
-		log.Warn("attached repositories are read anonymously: RAK's GitHub App could not be made", "error", err.Error())
+		log.Warn("attached repositories are read anonymously, and no Android app's assetlinks.json is written: "+
+			"RAK's GitHub App could not be made", "error", err.Error())
+		return nil
+	}
+	return gh
+}
+
+// references is what the web API reads repositories with, as a customer
+// attaches an existing app to adapt (docs/plans/adapt-existing-app.md):
+// public repositories, asked of GitHub's API with RAK's GitHub App's
+// installation token where the App is configured (its rate limit), else
+// anonymously; private ones with the customer's own token alone; and,
+// through the App (gh, nil for none), a project's own repository.
+func references(wc *web.Config, cfg config.Config, gh githubapp.GitHub, log *slog.Logger) {
+	reader := &reference.Reader{}
+	wc.References, wc.OwnGitHubOrg = reader, cfg.GitHub.Org
+	if gh == nil {
 		return
 	}
 	wc.ProjectFiles = gh
 	if app, ok := gh.(*githubapp.App); ok {
 		reader.Token = app.Token
+	}
+}
+
+// androidApps is how the web API makes an Android app of a live app
+// (docs/plans/android-app.md): RAK's Android service (ANDROID_URL), the
+// upload keys sealed with a key made from the session secret, and each
+// app's assetlinks.json written through RAK's GitHub App (gh) to the
+// repository's default branch. Without the service or the secret it makes
+// none.
+func androidApps(wc *web.Config, cfg config.Config, gh githubapp.GitHub, log *slog.Logger) {
+	if cfg.AndroidURL == "" {
+		log.Warn("ANDROID_URL is not set: the site makes no Android apps")
+		return
+	}
+	if len(cfg.SessionSecret) == 0 {
+		log.Warn("RAK_SESSION_SECRET is not set: the site makes no Android apps, whose upload keys are sealed with it")
+		return
+	}
+	client, err := android.NewClient(cfg.AndroidURL, nil)
+	if err != nil {
+		log.Warn("the site makes no Android apps: " + err.Error())
+		return
+	}
+	wc.Android = web.AndroidConfig{Service: client, Secret: cfg.SessionSecret, Branch: "main"}
+	if gh != nil {
+		// Set only where there is one: an interface holding a nil App is not
+		// nil.
+		wc.Android.GitHub = gh
 	}
 }
 

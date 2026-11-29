@@ -132,6 +132,9 @@ services:
       # RAK's picture taker, which draws each design as the picture the
       # WhatsApp bot sends it as (docs/plans/whatsapp.md).
       SHOTS_URL: service/rak/shots
+      # RAK's Android service, which packages a live app as an Android app
+      # (docs/plans/android-app.md).
+      ANDROID_URL: service/rak/android
     secrets:
       RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
@@ -226,6 +229,27 @@ services:
       readiness_probe: {path: /healthz}   # ready once Chromium runs
       liveness_probe: {path: /healthz}
     build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [shots]}
+
+  # RAK's Android service (docs/plans/android-app.md): it makes each app's
+  # upload key, and packages a live app as an Android app, a Trusted Web
+  # Activity of its address, with Gradle. No domain: only the api calls it.
+  # It keeps nothing, so it scales to zero while no one downloads an app
+  # (Prod runs Knative: RAK_KNATIVE_READY), to one copy at most, which builds
+  # one app at a time (a second is told it is busy). No rollout strategy: a
+  # release of it holds no pods but the one Knative starts to see it ready.
+  android:
+    type: web
+    path: android
+    port: 8080
+    scaling: {type: concurrency, min_replicas: 0, max_replicas: 1, target: 1}
+    # Gradle and the Android build tools. CPU is requested low next to what
+    # a build uses (no limit): it is idle CPU most of the time.
+    resources: {cpu_request: "500m", memory_request: "1536Mi", memory_limit: "3Gi"}
+    network:
+      readiness_probe: {path: /healthz}
+      liveness_probe: {path: /healthz}
+    # Built from android/ alone, so only a push there releases it.
+    build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [android]}
 
   # RAK Kit (docs/plans/kit.md): Google sign-in, one-time codes by SMS and
   # image uploads, run once for every app RAK builds. Public, at

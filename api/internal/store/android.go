@@ -1,0 +1,116 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// An Android app of a live app (docs/plans/android-app.md): the web app
+// opened full screen by Chrome, a Trusted Web Activity, packaged by RAK's
+// Android service. A project has one at most, kept from the first time its
+// owner saves its settings or downloads a file of it, and deleted with the
+// project.
+//
+// AndroidApps is not part of Store, as WhatsApp is not: the stores only for
+// tests of other things need none of it. Postgres has it.
+type AndroidApps interface {
+	// AndroidApp is the project's Android app; ErrNotFound before one is
+	// kept.
+	AndroidApp(ctx context.Context, projectID string) (AndroidApp, error)
+	// CreateAndroidApp keeps the project's Android app with a's package,
+	// names and version (1 and "1.0.0" where they are zero), where it has
+	// none: the one it has already is returned where it has, and made false.
+	// A package another project's app has is ErrPackageTaken.
+	CreateAndroidApp(ctx context.Context, a AndroidApp) (app AndroidApp, made bool, err error)
+	// UpdateAndroidApp writes what e sets of the project's app. A package
+	// other than the one it has once it is locked is ErrPackageLocked, and
+	// one another project's app has ErrPackageTaken. A Play fingerprint
+	// that changes clears AssetLinksSHA: the file committed no longer says
+	// what RAK has.
+	UpdateAndroidApp(ctx context.Context, projectID string, e AndroidEdit) (AndroidApp, error)
+	// BumpAndroidVersion raises the app's version: next is given the
+	// version it has and says the one it is to have, in one transaction.
+	BumpAndroidVersion(ctx context.Context, projectID string, next func(code int, name string) (int, string, error)) (AndroidApp, error)
+	// SetAndroidKeystore keeps the upload key (sealed) and its certificate's
+	// fingerprint, where the app has none yet; the app as it is is returned
+	// either way, and set says whether these were kept (false where another
+	// key was kept first, which the app returned has).
+	SetAndroidKeystore(ctx context.Context, projectID string, keystore, password []byte, sha256 string) (app AndroidApp, set bool, err error)
+	// LockAndroidPackage fixes the app's package from at, where it is not
+	// fixed already.
+	LockAndroidPackage(ctx context.Context, projectID string, at time.Time) (AndroidApp, error)
+	// SetAndroidAssetLinks keeps the commit that wrote assetlinks.json, for
+	// the fingerprints the app has: where those changed since forKey was
+	// read (a Play fingerprint pasted meanwhile), it is not kept and false
+	// is returned.
+	SetAndroidAssetLinks(ctx context.Context, projectID, sha, forKey string) (bool, error)
+}
+
+// ErrPackageLocked is a package changed once a file of the app has been
+// downloaded: Play never takes another package for an app.
+var ErrPackageLocked = errors.New("store: the Android app's package is fixed")
+
+// ErrPackageTaken is a package another project's Android app has.
+var ErrPackageTaken = errors.New("store: another app has the Android package")
+
+// AndroidApp is a project's Android app, as kept.
+type AndroidApp struct {
+	ProjectID string
+	// PackageID is its Play Store package (live.inframan.apnidukaan).
+	PackageID string
+	// AppName is the store's and the system's name (50 characters at most),
+	// LauncherName the one under its icon (30).
+	AppName      string
+	LauncherName string
+	VersionCode  int
+	VersionName  string
+	// Keystore and KeystorePassword are the upload key, sealed; nil before
+	// the first download. UploadSHA256 is its certificate's fingerprint.
+	Keystore         []byte
+	KeystorePassword []byte
+	UploadSHA256     string
+	// PlaySHA256 is Play's app signing key's fingerprint, once pasted.
+	PlaySHA256 string
+	// LockedAt is when the first file was downloaded; nil before.
+	LockedAt *time.Time
+	// AssetLinksSHA is the commit that last wrote assetlinks.json naming the
+	// fingerprints the app has; "" where none has since they changed.
+	AssetLinksSHA string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// Locked says the package is fixed.
+func (a AndroidApp) Locked() bool { return a.LockedAt != nil }
+
+// Fingerprints are the certificates' SHA-256 the app's site names: the
+// upload key's and Play's, each once, in that order.
+func (a AndroidApp) Fingerprints() []string {
+	var out []string
+	for _, f := range []string{a.UploadSHA256, a.PlaySHA256} {
+		if f != "" && (len(out) == 0 || out[0] != f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// AssetLinksKey is what the app's assetlinks.json says, in short: its
+// package and fingerprints.
+func (a AndroidApp) AssetLinksKey() string {
+	key := a.PackageID
+	for _, f := range a.Fingerprints() {
+		key += " " + f
+	}
+	return key
+}
+
+// AndroidEdit is what UpdateAndroidApp writes: each field set is written,
+// each nil left.
+type AndroidEdit struct {
+	PackageID    *string
+	AppName      *string
+	LauncherName *string
+	PlaySHA256   *string
+}

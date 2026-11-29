@@ -96,7 +96,8 @@ func TestThePlansArePublic(t *testing.T) {
 		t.Fatalf("plans %d", status)
 	}
 	if len(out.Plans) != 3 || out.Plans[0].ID != plans.Free || out.Plans[1].ID != plans.GoLive || out.Plans[2].ID != plans.Pro ||
-		out.Plans[0].MonthlyCredits != 8 || out.Plans[2].MaxSteps != 6 || out.Plans[0].PhoneCodes {
+		out.Plans[0].MonthlyCredits != 8 || out.Plans[2].MaxSteps != 6 || out.Plans[0].PhoneCodes ||
+		out.Plans[0].Android || !out.Plans[1].Android || !out.Plans[2].Android {
 		t.Fatalf("plans %+v", out.Plans)
 	}
 	if out.GST != 18 || out.Ready {

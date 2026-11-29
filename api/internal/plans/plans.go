@@ -99,6 +99,10 @@ type Plan struct {
 	// listed on the pricing page or sold, never upgraded to, and not bound by
 	// RAK's own bound on projects (RAK_MAX_PROJECTS).
 	Internal bool `json:"internal,omitempty"`
+	// Android is whether a live app of the plan can be downloaded as an
+	// Android app, to try and to publish on Google Play
+	// (docs/plans/android-app.md).
+	Android bool `json:"android"`
 }
 
 var plans = map[ID]Plan{
@@ -111,18 +115,18 @@ var plans = map[ID]Plan{
 	GoLive: {
 		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxProjects: 1,
 		Agents: AgentsLite, Hosting: HostingAlwaysOn,
-		Designs: 1, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10,
+		Designs: 1, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
 	},
 	Pro: {
 		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxProjects: 3,
 		Agents: AgentsFull, Hosting: HostingAlwaysOn,
-		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10,
+		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
 	},
 	Showcase: {
 		ID: Showcase, Name: "Showcase", MonthlyCredits: 100, MaxProjects: 30,
 		Agents: AgentsFull, Hosting: HostingScaleToZero,
 		Designs: 3, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
-		SharedDatabase: true, Internal: true,
+		SharedDatabase: true, Internal: true, Android: true,
 	},
 }
 
@@ -149,6 +153,17 @@ func All() []Plan {
 // internal ones.
 func Given() []Plan {
 	return append(All(), plans[Showcase])
+}
+
+// CheapestWith is the cheapest plan of which has says true; ok false where
+// none is.
+func CheapestWith(has func(Plan) bool) (Plan, bool) {
+	for _, p := range All() {
+		if has(p) {
+			return p, true
+		}
+	}
+	return Plan{}, false
 }
 
 // Shape is what a project's repository is rendered with: which agents build
