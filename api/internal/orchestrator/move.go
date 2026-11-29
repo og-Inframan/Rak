@@ -452,6 +452,32 @@ func (w *work) movePullRequest(ctx context.Context, head string) error {
 		"backend/import.sql (%d count checks) and the engine's Dockerfile.", w.b.PRNumber, len(collections), len(facts.Checks))
 }
 
+// refusedMovePR is the pull request of the project's move before this one
+// where that move ended at RAK's checks of it (its stage pull_request,
+// nothing merged) and the pull request is still open: its number and
+// address. Anything else, or what cannot be read now, is none.
+func (w *work) refusedMovePR(ctx context.Context) (int, string, bool) {
+	bs, err := w.e.store.BuildsOf(ctx, w.b.ProjectID)
+	if err != nil {
+		return 0, "", false
+	}
+	for _, b := range bs {
+		if b.ID == w.b.ID || b.Kind != store.BuildMoveToEngine {
+			continue
+		}
+		// The newest move before this one alone.
+		if b.Status != store.BuildFailed || b.Stage != store.StagePullRequest || b.PRNumber == 0 || b.MergedSHA != "" {
+			return 0, "", false
+		}
+		pr, err := w.e.github.PullRequest(ctx, w.p.RepoFullName, b.PRNumber)
+		if err != nil || pr.Merged || pr.State != "open" {
+			return 0, "", false
+		}
+		return b.PRNumber, b.PRURL, true
+	}
+	return 0, "", false
+}
+
 // moveCounts is the move's check of its rows, as lines of its report; a
 // failure where a collection holds fewer rows than its old tables did. With
 // no RowCounter, the import's own checks stand for it: the engine ran them
@@ -503,10 +529,7 @@ func (w *work) moveCounts(ctx context.Context) ([]string, error) {
 	}
 	var short []string
 	for _, c := range facts.Checks {
-		var want int64
-		for _, t := range c.Tables {
-			want += old[t]
-		}
+		want := c.Want(old)
 		got := moved[c.Collection]
 		lines = append(lines, fmt.Sprintf("%s: %d rows → app.%s: %d rows", publicTables(c.Tables), want, c.Collection, got))
 		// People may have added rows since the engine started; none may be

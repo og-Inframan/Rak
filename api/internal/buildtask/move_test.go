@@ -146,3 +146,53 @@ END $$;`
 		t.Fatalf("writes %v", got)
 	}
 }
+
+// A check written with the collection first is read as one written with
+// the old table first, and an old table whose rows become one row
+// (`least(count(*), 1)`) is wanted as one row at most: how Sidhpura's move
+// wrote its import, which RAK refused as counting nothing.
+func TestAnImportsChecksAreReadEitherWayRound(t *testing.T) {
+	sql := `INSERT INTO app.business (id, name) SELECT 'business', max(value) FROM public.business WHERE key = 'name';
+DO $$ BEGIN
+  IF (SELECT count(*) FROM app.categories) <> (SELECT count(*) FROM public.categories) THEN
+    RAISE EXCEPTION 'import: app.categories has % rows, public.categories has %', (SELECT count(*) FROM app.categories), (SELECT count(*) FROM public.categories);
+  END IF;
+END $$;
+DO $$ BEGIN
+  IF (SELECT count(*) FROM app.business) <> (SELECT least(count(*), 1) FROM public.business) THEN
+    RAISE EXCEPTION 'import: app.business has % rows, public.business has key/value rows', (SELECT count(*) FROM app.business);
+  END IF;
+END $$;
+DO $$ BEGIN
+  IF (SELECT count(*) FROM app.orders) <> (SELECT count(*) FROM public.orders) + (SELECT count(*) FROM public.old_orders) THEN
+    RAISE EXCEPTION 'import: orders';
+  END IF;
+END $$;`
+	f := ReadImport(sql)
+	want := []ImportCheck{
+		{Tables: []string{"categories"}, Collection: "categories"},
+		{Tables: []string{"business"}, Collection: "business", Single: []string{"business"}},
+		{Tables: []string{"orders", "old_orders"}, Collection: "orders"},
+	}
+	if !reflect.DeepEqual(f.Checks, want) {
+		t.Fatalf("the checks %+v", f.Checks)
+	}
+	if got := f.Uncovered([]string{"categories", "business", "orders", "old_orders"}); len(got) != 0 {
+		t.Fatalf("uncovered %v", got)
+	}
+	old := map[string]int64{"business": 7, "orders": 3, "old_orders": 2}
+	if got := f.Checks[1].Want(old); got != 1 {
+		t.Errorf("business's key/value rows are wanted as %d rows", got)
+	}
+	if got := f.Checks[2].Want(old); got != 5 {
+		t.Errorf("orders are wanted as %d rows", got)
+	}
+	if got := f.Checks[1].Want(map[string]int64{}); got != 0 {
+		t.Errorf("an empty key/value table is wanted as %d rows", got)
+	}
+	// Two counts of the old tables, or of the collection, are no check.
+	if none := ReadImport(`DO $$ BEGIN IF (SELECT count(*) FROM app.a) <> (SELECT count(*) FROM app.b) THEN RAISE EXCEPTION 'x'; END IF; END $$;
+DO $$ BEGIN IF (SELECT count(*) FROM public.a) <> (SELECT count(*) FROM public.b) THEN RAISE EXCEPTION 'x'; END IF; END $$;`); len(none.Checks) != 0 {
+		t.Fatalf("%+v read as checks", none.Checks)
+	}
+}
