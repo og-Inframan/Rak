@@ -16,7 +16,10 @@ import (
 // are told on WhatsApp too, to a number linked whose updates are on: inside
 // the 24 hours after the person's last message as RAK's own words with a
 // button, outside them by an approved template (Templates), which is all
-// WhatsApp lets a business send then.
+// WhatsApp lets a business send then. Inside them, the planner waiting
+// (designs ready, a look to pick, its questions) is told with the thing
+// itself, so it is done here: the designs' pictures with their Build
+// buttons, the palettes' buttons, the questions to answer (waits.go).
 
 var _ notify.WhatsApp = (*Bot)(nil)
 
@@ -153,8 +156,17 @@ func (b *Bot) tell(ctx context.Context, m notify.WhatsAppMoment) (bool, string) 
 	moves := m.ProjectID != "" && n.ProjectID != m.ProjectID && !busy
 	var msg Message
 	how := "session"
+	move := chatMove{moved: moves && elsewhere, stays: busy}
+	if open && m.Kind == store.MomentWaits {
+		if sent, note, handled := b.tellWaits(ctx, m, n, name, move, moves); handled {
+			if sent {
+				b.log.Info("whatsapp: a moment told", "message", m.MessageID, "kind", m.Kind, "how", note, "number", maskNumber(n.Phone))
+			}
+			return sent, note
+		}
+	}
 	if open {
-		msg = b.momentMessage(ctx, m, name, chatMove{moved: moves && elsewhere, stays: busy})
+		msg = b.momentMessage(ctx, m, name, move)
 	} else {
 		t, ok := templateFor(m.Kind)
 		if !ok {

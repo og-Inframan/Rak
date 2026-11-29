@@ -176,6 +176,10 @@ type WhatsApp struct {
 	// TemplateLanguage is the language RAK's templates were approved in
 	// (RAK_WHATSAPP_TEMPLATE_LANGUAGE, "en").
 	TemplateLanguage string
+	// ShotsURL is RAK's picture taker (SHOTS_URL, its connection: the shots
+	// service), which draws each design as a picture for WhatsApp. Empty, or
+	// not an address, a design is sent in words.
+	ShotsURL string
 }
 
 // WhatsAppReady says RAK can be on WhatsApp: its key and its webhook's
@@ -435,6 +439,15 @@ func whatsapp(getenv Getenv) (WhatsApp, []string) {
 			off(fmt.Sprintf("RAK_WHATSAPP_NUMBER is %q: it must be the number's digits, its country's code first (919876543210)", raw))
 		}
 		w.Number = digits
+	}
+	if raw := strings.TrimSpace(getenv("SHOTS_URL")); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			// The pictures alone are off: a design is sent in words.
+			problems = append(problems, fmt.Sprintf("SHOTS_URL is %q: it must be the shots service's address, http or https with a host: designs are sent on WhatsApp in words", raw))
+		} else {
+			w.ShotsURL = strings.TrimRight(raw, "/")
+		}
 	}
 	if w.PhoneNumberID != "" && !whatsappNumberID.MatchString(w.PhoneNumberID) {
 		off(fmt.Sprintf("RAK_WHATSAPP_PHONE_NUMBER_ID is %q: it is the number's ID, digits alone", w.PhoneNumberID))

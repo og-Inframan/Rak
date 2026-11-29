@@ -517,8 +517,90 @@ func (b *Bot) sendPalettes(ctx context.Context, p person, projectID string, card
 	b.sendText(ctx, p.phone, body+"\n\nReply with the palette's name.", "palettes")
 }
 
-// sendDesigns sends the designs made, and a Build it button for each.
+// sendDesigns sends the designs made: each its own message, its picture
+// above its name and idea and a Build with this button under them, then a
+// line of what to do. A design whose picture cannot be taken is sent in
+// words, with its button; where no picture can be (RAK has no picture
+// taker, or none was taken), the designs are sent in words as one message,
+// a button each.
 func (b *Bot) sendDesigns(ctx context.Context, p person, projectID, specID string, designs []store.Message) {
+	if len(designs) > MaxButtons {
+		// The newest: what Build it builds with now, as the web shows it.
+		designs = designs[len(designs)-MaxButtons:]
+	}
+	pictures := b.designPictures(ctx, projectID, designs)
+	drawn := 0
+	for _, link := range pictures {
+		if link != "" {
+			drawn++
+		}
+	}
+	if drawn == 0 {
+		b.sendDesignWords(ctx, p, projectID, specID, designs)
+		return
+	}
+	for i, d := range designs {
+		card, _ := decodeData[store.DesignCard](d.Data)
+		body := "*" + oneLine(card.Name, 60) + "*"
+		if idea := strings.TrimSpace(card.Idea); idea != "" {
+			body += "\n" + cutRunes(idea, MaxButtonsBody-80)
+		}
+		buttons := []Button{{ID: fmt.Sprintf("b:%s:%s:%d", projectID, specID, d.ID), Title: "Build with this"}}
+		if link := pictures[i]; link != "" {
+			if _, err := b.send(ctx, p.phone, ImageButtonsMessage(link, body, "", buttons), "designs"); err == nil {
+				continue
+			}
+		}
+		if !b.sendButtons(ctx, p.phone, body, "", buttons, "designs") {
+			b.sendText(ctx, p.phone, body+"\n\nOr open the page to build: "+b.projectPage(projectID), "designs")
+		}
+	}
+	if len(designs) == 1 {
+		b.sendText(ctx, p.phone, "Tap *Build with this* to start building, or tell me what to change.", "designs")
+		return
+	}
+	b.sendText(ctx, p.phone, "Tap *Build with this* under the one you like, or tell me what to change.", "designs")
+}
+
+// PicturesWithin is how long a message's designs' pictures may take.
+const PicturesWithin = time.Minute
+
+// designPictures is each design's picture's address, "" for one whose
+// picture could not be taken: taken first, two at a time, so WhatsApp's
+// fetch of each finds it at once.
+func (b *Bot) designPictures(ctx context.Context, projectID string, designs []store.Message) []string {
+	links := make([]string, len(designs))
+	if !b.picturesOn() {
+		return links
+	}
+	// A minute for them all, the picture taker's start from zero among it:
+	// past it, a design is sent in words rather than kept waiting for.
+	ctx, cancel := context.WithTimeout(ctx, PicturesWithin)
+	defer cancel()
+	sem := make(chan struct{}, 2)
+	var wg sync.WaitGroup
+	for i, d := range designs {
+		link, ok := b.pictureLink(projectID, d.ID)
+		if !ok {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if _, err := b.picture(ctx, projectID, d.ID); err == nil {
+				links[i] = link
+			}
+		}()
+	}
+	wg.Wait()
+	return links
+}
+
+// sendDesignWords sends the designs in words, one message with a button
+// each: where no picture of them could be taken.
+func (b *Bot) sendDesignWords(ctx context.Context, p person, projectID, specID string, designs []store.Message) {
 	var w strings.Builder
 	if len(designs) == 1 {
 		w.WriteString("✨ Your home screen is ready:\n")
@@ -539,14 +621,10 @@ func (b *Bot) sendDesigns(ctx context.Context, p person, projectID, specID strin
 		}
 		buttons = append(buttons, Button{ID: fmt.Sprintf("b:%s:%s:%d", projectID, specID, d.ID), Title: title})
 	}
-	fmt.Fprintf(&w, "\n\nSee them on your phone: %s", b.signInLink(ctx, p.u.ID, "/projects/"+url.PathEscape(projectID)))
 	if len(designs) > 1 {
 		w.WriteString("\n\nTap one to start building, or tell me what to change.")
 	} else {
 		w.WriteString("\n\nTap *Build it* to start building, or tell me what to change.")
-	}
-	if len(buttons) > MaxButtons {
-		buttons = buttons[len(buttons)-MaxButtons:]
 	}
 	if !b.sendButtons(ctx, p.phone, w.String(), "", buttons, "designs") {
 		b.sendText(ctx, p.phone, w.String()+"\n\nOr open the page to build: "+b.projectPage(projectID), "designs")

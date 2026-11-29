@@ -51,7 +51,11 @@ type WhatsAppMoment struct {
 	Kind      store.MomentKind
 	Words     Words
 	// Card is the notice's, where the moment is one.
-	Card        *store.NoticeCard
+	Card *store.NoticeCard
+	// Cards are the kinds of the planner's cards a MomentWaits ends its
+	// turn with, in order (its questions, palettes or designs): what waits
+	// for the customer, which WhatsApp sends itself.
+	Cards       []store.MessageKind
 	ProjectName string
 }
 
@@ -236,7 +240,7 @@ func (n *Notifier) moment(ctx context.Context, src store.MomentSource, now time.
 		return err
 	}
 	told := WhatsAppMoment{MessageID: src.MessageID, ProjectID: src.ProjectID, UserID: src.UserID, Kind: kind,
-		Words: words, Card: card, ProjectName: pr.Name}
+		Words: words, Card: card, Cards: src.Cards, ProjectName: pr.Name}
 	if chatting {
 		// The planner's answer reached them on WhatsApp as they chatted.
 		if kind != store.MomentWaits {

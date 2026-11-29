@@ -24,9 +24,10 @@ a service account with its cloud identity and no stored key.
 
 | Path | What |
 |---|---|
-| `inframan.yaml` | RAK on Inframan: `web`, `api`, `mcp`, `kit`, the `planner`, `planner-lite` and `designer` agents, the `builder` agent and Postgres |
+| `inframan.yaml` | RAK on Inframan: `web`, `api`, `mcp`, `kit`, `shots`, the `planner`, `planner-lite` and `designer` agents, the `builder` agent and Postgres |
 | `web/` | the web app (React and Vite, served by nginx, which proxies `/api/` to the api) |
 | `api/` | the backend (Go): sign-in, projects, the chat relay to the planner, and the orchestrator that turns an accepted spec into a running app; `cmd/mcp` is the MCP server the planner calls; `internal/reference` reads a repository a customer attaches to adapt; `internal/whatsapp` is RAK on WhatsApp, through Fast2SMS |
+| `shots/` | RAK's picture taker (Go, its own module): a design's HTML in, a JPEG of its first screen at a phone's width out, from headless Chromium whose pages reach public addresses alone; the WhatsApp bot sends each design as one |
 | `api/internal/template/files/` | what every customer repository starts with: an `inframan.yaml` of two applications (the app, and the builder agent alone, released without waiting for the app), the starter app the builder extends (a Vite and React frontend, a Go and Postgres backend, RAK Kit's client) and the design skills it follows (`.rak/skills/`: Impeccable and frontend-design) |
 | `planner/AGENT.md` | the planner's instructions, and the designer's: the planner on Opus, which answers the design turns (`docs/plans/opus-for-designs.md`) |
 | `evals/` | 16 briefs and a runner that builds each one for real (about $3 a brief: approve before running) |
@@ -44,6 +45,7 @@ customer ─▶ web ─/api─▶ api ─▶ planner (agent) ─MCP─▶ mcp
 
 ```sh
 cd api && go test ./...            # with RAK_TEST_DATABASE_URL for the store and web tests
+cd shots && GOWORK=off go test ./...   # its picture tests run where a Chromium is found (SHOTS_TEST_CHROME)
 cd web && npm ci && npm test && npm run build
 cd evals && go run . --dry-run      # checks the briefs; spends nothing
 ```

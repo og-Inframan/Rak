@@ -109,3 +109,29 @@ func TestOnThePageNothingGoesToWhatsApp(t *testing.T) {
 		t.Fatal("told on WhatsApp while on the page")
 	}
 }
+
+// The planner waiting is told on WhatsApp with the kinds of the cards that
+// wait, so WhatsApp can send them themselves.
+func TestAWaitsMomentCarriesItsCardsToWhatsApp(t *testing.T) {
+	r, wa := whatsAppRig(t, false, false)
+	ctx := context.Background()
+	if _, err := r.st.AddMessage(ctx, store.Message{ProjectID: r.project.ID, Role: store.RoleUser, Text: "a bakery"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.AddMessage(ctx, store.Message{ProjectID: r.project.ID, Role: store.RoleAssistant, Kind: store.KindPalettes,
+		Text: "Palettes", Data: []byte(`{"palettes":[]}`)}); err != nil {
+		t.Fatal(err)
+	}
+	waits, err := r.st.AddMessage(ctx, store.Message{ProjectID: r.project.ID, Role: store.RoleAssistant, Text: "Pick the colours you like."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	if len(wa.told) != 1 {
+		t.Fatalf("told %d", len(wa.told))
+	}
+	got := wa.told[0]
+	if got.MessageID != waits.ID || got.Kind != store.MomentWaits || len(got.Cards) != 1 || got.Cards[0] != store.KindPalettes {
+		t.Fatalf("%+v", got)
+	}
+}

@@ -129,6 +129,9 @@ services:
       # the format from them and checks the app.yaml it is given
       # (docs/plans/engine-switch.md).
       ENGINE_TOOLS_URL: service/rak/engine
+      # RAK's picture taker, which draws each design as the picture the
+      # WhatsApp bot sends it as (docs/plans/whatsapp.md).
+      SHOTS_URL: service/rak/shots
     secrets:
       RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
@@ -203,6 +206,26 @@ services:
     # has no shell, and a start command runs through /bin/sh. Each app's
     # Dockerfile says its own command, serve.
     build: {method: docker, dockerfile: ./Dockerfile.tools}
+
+  # RAK's picture taker (shots/, docs/plans/whatsapp.md): a design's HTML
+  # in, a JPEG of its first screen at a phone's width out, from one headless
+  # Chromium, which the WhatsApp bot sends each design as. No address: only
+  # the api calls it. Its pages reach public addresses alone (Google Fonts,
+  # Unsplash), never the cluster. Knative's, at zero between pictures: the
+  # api waits the few seconds it takes to start, and its picture is taken
+  # before the message that shows it is sent. Two pictures at once, as its
+  # one replica takes them.
+  shots:
+    type: web
+    path: shots
+    port: 8080
+    scaling: {type: concurrency, min_replicas: 0, max_replicas: 1, target: 2}
+    # Chromium: about 170Mi waiting, 250Mi taking two pictures (measured).
+    resources: {cpu_request: "100m", memory_request: "256Mi", memory_limit: "1Gi"}
+    network:
+      readiness_probe: {path: /healthz}   # ready once Chromium runs
+      liveness_probe: {path: /healthz}
+    build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [shots]}
 
   # RAK Kit (docs/plans/kit.md): Google sign-in, one-time codes by SMS and
   # image uploads, run once for every app RAK builds. Public, at

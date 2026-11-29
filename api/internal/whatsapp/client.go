@@ -130,12 +130,15 @@ type Message struct {
 	Template    *Template    `json:"template,omitempty"`
 }
 
-// Kind is the message's kind as RAK keeps it: text, buttons, list, cta or
-// template.
+// Kind is the message's kind as RAK keeps it: text, buttons, picture (a
+// picture with buttons under it), list, cta or template.
 func (m Message) Kind() string {
 	if m.Interactive != nil {
 		switch m.Interactive.Type {
 		case "button":
+			if h := m.Interactive.Header; h != nil && h.Type == "image" {
+				return "picture"
+			}
 			return "buttons"
 		case "cta_url":
 			return "cta"
@@ -158,9 +161,20 @@ type Interactive struct {
 	Action ActionBody `json:"action"`
 }
 
+// Header is an interactive message's header: words (type text) or a
+// picture WhatsApp fetches from its link (type image, Meta's "header":
+// {"type": "image", "image": {"link": "https://..."}}): a JPEG or a PNG of 5
+// MB at most, at a public HTTPS address.
 type Header struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type  string `json:"type"`
+	Text  string `json:"text,omitempty"`
+	Image *Media `json:"image,omitempty"`
+}
+
+// Media is a picture (or a document, a video) by the address WhatsApp
+// fetches it from.
+type Media struct {
+	Link string `json:"link"`
 }
 
 type TextOnly struct {
@@ -248,6 +262,14 @@ func ButtonsMessage(body, footer string, buttons []Button) Message {
 			Reply: Reply{ID: cutRunes(b.ID, MaxButtonID), Title: cutWord(b.Title, MaxButtonTitle)}})
 	}
 	return Message{Type: "interactive", Interactive: in}
+}
+
+// ImageButtonsMessage is a picture, words under it and up to three reply
+// buttons: ButtonsMessage with the picture at link as its header.
+func ImageButtonsMessage(link, body, footer string, buttons []Button) Message {
+	m := ButtonsMessage(body, footer, buttons)
+	m.Interactive.Header = &Header{Type: "image", Image: &Media{Link: link}}
+	return m
 }
 
 // ListMessage is words with a button that opens a list of up to ten rows.
