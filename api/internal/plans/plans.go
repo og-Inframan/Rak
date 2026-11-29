@@ -30,9 +30,9 @@ const (
 	// and up to three projects.
 	Pro ID = "pro"
 	// Showcase is RAK's own, for the apps it builds to show what it builds:
-	// Pro's agents and designs, on Free's hosting (asleep when nobody visits,
-	// a database of its own on the Postgres every Free app shares, so an app
-	// needs no disk of its own), shown in the gallery, and room for many
+	// Pro's planner and designs with Haiku builders (AgentsHaiku), on
+	// Free's hosting (asleep when nobody visits, a database of its own on the
+	// Postgres every Free app shares, so an app needs no disk of its own), shown in the gallery, and room for many
 	// apps. RAK's staff give it from the admin; it is never sold or listed.
 	Showcase ID = "showcase"
 )
@@ -49,6 +49,11 @@ const (
 	// since 2026-11-27, with the designer, Opus, for the designs
 	// (docs/plans/opus-for-designs.md).
 	AgentsFull Agents = "full"
+	// AgentsHaiku is AgentsFull's planner (Sonnet) and designer (Opus) with both
+	// builders on Haiku, about a twentieth of Sonnet's price
+	// (docs/plans/haiku-builders.md). Showcase's alone, RAK's own apps, while
+	// RAK learns whether Haiku builds them as well.
+	AgentsHaiku Agents = "haiku"
 )
 
 // Hosting is how a project's app runs.
@@ -124,7 +129,7 @@ var plans = map[ID]Plan{
 	},
 	Showcase: {
 		ID: Showcase, Name: "Showcase", MonthlyCredits: 100, MaxApps: 30,
-		Agents: AgentsFull, Hosting: HostingScaleToZero,
+		Agents: AgentsHaiku, Hosting: HostingScaleToZero,
 		Designs: 3, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
 		Internal: true, Android: true,
 	},
@@ -188,7 +193,7 @@ func (s Shape) String() string {
 func ParseShape(v string) (Shape, bool) {
 	a, h, found := strings.Cut(v, "/")
 	s := Shape{Agents: Agents(a), Hosting: Hosting(h)}
-	if !found || (s.Agents != AgentsLite && s.Agents != AgentsFull) ||
+	if !found || (s.Agents != AgentsLite && s.Agents != AgentsFull && s.Agents != AgentsHaiku) ||
 		(s.Hosting != HostingScaleToZero && s.Hosting != HostingAlwaysOn) {
 		return Shape{}, false
 	}
@@ -338,7 +343,8 @@ const (
 	MinToBuildFull int64 = 10 * MilliPerCredit
 )
 
-// MinToBuild is what a build needs on the plan.
+// MinToBuild is what a build needs on the plan. A Haiku build needs a light one's: its runs
+// cost less than a light run's budget.
 func (p Plan) MinToBuild() int64 {
 	if p.Agents == AgentsFull {
 		return MinToBuildFull
@@ -349,11 +355,15 @@ func (p Plan) MinToBuild() int64 {
 // StepCredits is about what one step's build costs on agents, in whole
 // credits, low to high: one run of the builder, and now and then its fix.
 // A light run usually costs about twice MinToBuildLite, and a full one about
-// two and a half times MinToBuildFull. It is an estimate the customer reads
-// as "about": what is charged is what each run really cost.
+// two and a half times MinToBuildFull; a Haiku run, a few cents, under a
+// credit. It is an estimate the customer reads as "about": what is charged
+// is what each run really cost.
 func StepCredits(a Agents) (low, high int64) {
 	if a == AgentsFull {
 		return 10, 30
+	}
+	if a == AgentsHaiku {
+		return 1, 3
 	}
 	return 2, 6
 }

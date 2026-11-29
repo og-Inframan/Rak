@@ -65,6 +65,12 @@ func TestPlansAndShapes(t *testing.T) {
 	if _, ok := ParseShape(""); ok {
 		t.Fatal("an empty shape read")
 	}
+	if s, ok := ParseShape("haiku/scale_to_zero"); !ok || s != (Shape{AgentsHaiku, HostingScaleToZero}) {
+		t.Fatal("the Haiku shape does not read back")
+	}
+	if low, high := StepCredits(AgentsHaiku); low != 1 || high != 3 {
+		t.Fatalf("a Haiku step's estimate %d to %d", low, high)
+	}
 	if Of(Pro).MinToBuild() != MinToBuildFull || Of(Free).MinToBuild() != MinToBuildLite {
 		t.Fatal("gates")
 	}
@@ -73,14 +79,15 @@ func TestPlansAndShapes(t *testing.T) {
 	}
 }
 
-// Showcase is RAK's own: Pro's agents and designs on Free's hosting and
-// shared database, given from the admin alone, never listed or sold.
+// Showcase is RAK's own: Pro's planner and designs, its builders on Haiku,
+// on Free's hosting and shared database, given from the admin alone, never
+// listed or sold.
 func TestShowcaseIsProsAgentsOnFreesHosting(t *testing.T) {
 	s := Of(Showcase)
 	if !Known(Showcase) || s.ID != Showcase || !s.Internal {
 		t.Fatalf("%+v", s)
 	}
-	if s.Shape() != (Shape{AgentsFull, HostingScaleToZero}) || s.Designs != Of(Pro).Designs || s.MinToBuild() != MinToBuildFull {
+	if s.Shape() != (Shape{AgentsHaiku, HostingScaleToZero}) || s.Designs != Of(Pro).Designs || s.MinToBuild() != MinToBuildLite {
 		t.Fatalf("its shape %v, designs %d", s.Shape(), s.Designs)
 	}
 	if !s.Gallery || s.MaxApps <= Of(Pro).MaxApps {

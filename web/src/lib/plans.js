@@ -60,11 +60,9 @@ export function monthlyCredits(plan) {
 export function planFeatures(plan) {
   if (!plan) return [];
   const out = [];
-  out.push(
-    plan.agents === 'full'
-      ? { key: 'ai-full', text: 'The best AI, to plan and build it' }
-      : { key: 'ai-lite', text: 'A first working version, made with lighter AI' },
-  );
+  if (plan.agents === 'full') out.push({ key: 'ai-full', text: 'The best AI, to plan and build it' });
+  else if (plan.agents === 'haiku') out.push({ key: 'ai-haiku', text: 'The best AI to plan and design it, a faster one to build it' });
+  else out.push({ key: 'ai-lite', text: 'A first working version, made with lighter AI' });
   // Every plan builds the whole plan, and every change, step by step: only the credits limit it.
   out.push({ key: 'every-step', text: 'Every step of your plan built, as far as your credits go' });
   const designs = Number(plan.designs) || 1;
