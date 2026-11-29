@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -80,9 +81,9 @@ type App struct {
 }
 
 // AppDirectory says where an app is served, and on which plan. The Postgres
-// one reads the project's live address and owner from RAK's own database
-// (projects.live_url, projects.user_id), and the owner's plan through RAK's
-// billing, kept a minute.
+// one reads the project's live addresses and owner from RAK's own database
+// (projects.live_url and projects.apps, projects.user_id), and the owner's
+// plan through RAK's billing, kept a minute.
 type AppDirectory interface {
 	App(ctx context.Context, slug string) (App, error)
 }
@@ -203,8 +204,11 @@ func (m *MemoryApps) App(_ context.Context, slug string) (App, error) {
 }
 
 // PostgresApps is the AppDirectory of RAK's own database: an app is a
-// project, found by its slug, and its origin is its live address
-// (projects.live_url), which it has once it is live. Its plan is its owner's
+// project, found by its slug, and its origins are its live address
+// (projects.live_url), which it has once it is live, and the address of each
+// of its apps besides its main one (projects.apps' url,
+// docs/plans/several-apps.md), once a release gave it one: every app of the
+// project signs in with the kit. Its plan is its owner's
 // (Accounts), kept a minute; the project itself is read each time, so an app
 // that has just gone live is served from its address at once. A plan that
 // cannot be read is the app's PlanError, not the directory's: it holds back
@@ -223,8 +227,9 @@ func NewPostgresApps(pool *pgxpool.Pool, accounts Accounts, now func() time.Time
 
 func (p *PostgresApps) App(ctx context.Context, slug string) (App, error) {
 	var liveURL, projectID, owner string
-	err := p.pool.QueryRow(ctx, "SELECT id::text, user_id::text, live_url FROM projects WHERE slug = $1", slug).
-		Scan(&projectID, &owner, &liveURL)
+	var apps []byte
+	err := p.pool.QueryRow(ctx, "SELECT id::text, user_id::text, live_url, apps FROM projects WHERE slug = $1", slug).
+		Scan(&projectID, &owner, &liveURL, &apps)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return App{}, ErrUnknownApp
 	}
@@ -235,8 +240,35 @@ func (p *PostgresApps) App(ctx context.Context, slug string) (App, error) {
 	if app.Plan, err = p.plans.planOf(ctx, owner); err != nil {
 		app.Plan, app.PlanError = plans.Plan{}, fmt.Errorf("kit: the plan of %q: %w", slug, err)
 	}
-	if o := originOf(liveURL); o != "" {
-		app.Origins = []string{o}
-	}
+	app.Origins = originsOf(liveURL, apps)
 	return app, nil
+}
+
+// originsOf are a project's origins: its live address's, then each of its
+// apps' (projects.apps, [{name, title, for, url}]) in their order, each
+// once. A list that does not read gives the live address's alone.
+func originsOf(liveURL string, apps []byte) []string {
+	var out []string
+	add := func(u string) {
+		o := originOf(u)
+		if o == "" {
+			return
+		}
+		for _, have := range out {
+			if have == o {
+				return
+			}
+		}
+		out = append(out, o)
+	}
+	add(liveURL)
+	var list []struct {
+		URL string `json:"url"`
+	}
+	if len(apps) > 0 && json.Unmarshal(apps, &list) == nil {
+		for _, a := range list {
+			add(a.URL)
+		}
+	}
+	return out
 }

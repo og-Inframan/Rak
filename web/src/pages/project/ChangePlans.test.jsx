@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { listChanges, resumeChange } from '../../api/rak.js';
 import {
@@ -13,6 +13,7 @@ import {
 import { MOMENT, momentOfNotice, momentWords } from '../../lib/notify.js';
 import { buildTitle, liveMomentWords } from '../../lib/words.js';
 import { USER, build, json, message, mockFetch, project, renderApp, spec } from '../../test/helpers.jsx';
+import { PlanApps, moreAppsWords } from './ChangePlans.jsx';
 import { proposedWords } from './Chat.jsx';
 import { noticeLook } from './Notice.jsx';
 
@@ -435,6 +436,45 @@ describe('what you have built since the app went live', () => {
     expect(history.getByText('It broke.')).toHaveClass('plan-step-error');
   });
 
+  it('a change that gave the project apps shows them under its steps, and on the line of a change of one step', async () => {
+    const SELLER = { name: 'seller', title: 'Seller app', for: 'Sellers list their products and see their orders.' };
+    const portal = plan({
+      id: 'c2',
+      status: 'done',
+      apps: [SELLER],
+      progress: PORTAL_STEPS.map(() => ({ state: 'live', live_at: '2026-11-25T10:00:00Z' })),
+    });
+    const oneStep = {
+      id: 'c1',
+      project_id: 'p1',
+      description: 'A rider app for the delivery riders.',
+      status: 'done',
+      created_at: '2026-11-21T09:00:00Z',
+      apps: [{ name: 'rider', title: 'Rider app', for: 'Riders take the orders to deliver.' }],
+    };
+    mockFetch(
+      routes(
+        { project: live(), spec: spec({ status: 'accepted' }), change: null, builds: [DONE] },
+        { 'GET /api/projects/p1/changes': json({ changes: [portal, oneStep] }) },
+      ),
+    );
+    renderApp('/projects/p1');
+    const history = within(await within(await stateOf()).findByRole('region', { name: 'Your changes' }));
+    const [first, second] = history
+      .getAllByRole('listitem')
+      .filter((li) => li.classList.contains('change-plan'))
+      .map((li) => within(li));
+    // The newest is open: its steps, then its apps.
+    const apps = first.getByRole('list', { name: 'Its apps' });
+    expect(within(apps).getByText('Seller app')).toBeInTheDocument();
+    expect(within(apps).getByText('seller')).toHaveClass('plan-app-name');
+    expect(within(apps).getByText('Sellers list their products and see their orders.')).toBeInTheDocument();
+    const steps = first.getByRole('list', { name: 'Seller portal: its steps' });
+    expect(steps.compareDocumentPosition(apps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // A change of one step has no steps to open, so its apps are on its line.
+    expect(within(second.getByRole('list', { name: 'Its apps' })).getByText('Rider app')).toBeInTheDocument();
+  });
+
   it('nothing built since, or a project not live: no card', async () => {
     const { calls } = mockFetch(routes({ project: project({ status: 'spec_proposed' }), spec: spec(), builds: [] }));
     renderApp('/projects/p1');
@@ -443,6 +483,39 @@ describe('what you have built since the app went live', () => {
     expect(within(state).queryByRole('region', { name: 'Your changes' })).not.toBeInTheDocument();
     // Not live, no change: nothing to read.
     expect(calls.some((c) => c.url === '/api/projects/p1/changes')).toBe(false);
+  });
+});
+
+describe("a plan's apps", () => {
+  it('lists each app with its title, its word and who it is for, and opens one with an address', () => {
+    render(
+      <PlanApps
+        apps={[
+          { name: 'partner', title: 'Partner app', for: 'Shopkeepers list their stock.', url: 'https://partner-shops.example' },
+          { name: 'rider', title: 'Rider app', for: 'Riders deliver.', url: 'javascript:alert(1)' },
+        ]}
+        note="They share your app’s data."
+      />,
+    );
+    expect(screen.getByRole('heading', { name: '2 more apps' })).toBeInTheDocument();
+    const items = within(screen.getByRole('list', { name: '2 more apps' })).getAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('.plan-app-title').textContent)).toEqual(['Partner app partner', 'Rider app rider']);
+    expect(within(items[0]).getByRole('link', { name: /Open Partner app/ })).toHaveAttribute('href', 'https://partner-shops.example/');
+    // An address that is not a web page's is not a link.
+    expect(within(items[1]).queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByText('They share your app’s data.')).toBeInTheDocument();
+  });
+
+  it('says nothing for a plan of none, and its heading in words', () => {
+    for (const apps of [undefined, null, [], [{ title: 'No name' }]]) {
+      const { container, unmount } = render(<PlanApps apps={apps} />);
+      expect(container).toBeEmptyDOMElement();
+      unmount();
+    }
+    expect(moreAppsWords(1)).toBe('One more app');
+    expect(moreAppsWords(3)).toBe('3 more apps');
+    render(<PlanApps apps={[{ name: 'staff', title: 'Staff', for: 'The staff.' }]} title="Its apps" />);
+    expect(screen.getByRole('heading', { name: 'Its apps' })).toBeInTheDocument();
   });
 });
 

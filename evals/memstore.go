@@ -265,6 +265,39 @@ func (s *memStore) SetProjectBackend(_ context.Context, projectID string, b stor
 	return nil
 }
 
+// SetSpecApps sets the apps of the project's newest spec, proposed; they
+// are merged into the project's as the spec is accepted (mergeApps).
+func (s *memStore) SetSpecApps(_ context.Context, specID string, apps []store.App) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp, err := s.newestProposed(specID)
+	if err != nil {
+		return store.Spec{}, err
+	}
+	sp.Apps = append([]store.App{}, apps...)
+	s.specs[specID] = sp
+	return sp, nil
+}
+
+// SetProjectAppURLs sets the addresses of the project's apps named in urls.
+func (s *memStore) SetProjectAppURLs(_ context.Context, projectID string, urls map[string]string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.Project{}, store.ErrNotFound
+	}
+	apps := append([]store.App{}, p.Apps...)
+	for i := range apps {
+		if u, ok := urls[apps[i].Name]; ok {
+			apps[i].URL = u
+		}
+	}
+	p.Apps, p.UpdatedAt = apps, s.now()
+	s.projects[projectID] = p
+	return p, nil
+}
+
 // ProjectBySlug is the project of a slug.
 func (s *memStore) ProjectBySlug(_ context.Context, slug string) (store.Project, error) {
 	s.mu.Lock()
@@ -573,6 +606,7 @@ func (s *memStore) QueueDesignBuild(_ context.Context, specID string, d store.Ch
 	chosen := d
 	sp.Design, sp.Status = &chosen, store.SpecAccepted
 	s.specs[sp.ID] = sp
+	s.mergeApps(sp.ProjectID, sp.Apps)
 	if p, ok := s.projects[sp.ProjectID]; ok {
 		p.Status, p.Error, p.UpdatedAt = store.ProjectBuilding, "", s.now()
 		s.projects[p.ID] = p
@@ -607,7 +641,20 @@ func (s *memStore) AcceptSpec(_ context.Context, id string) (store.Spec, error) 
 	}
 	sp.Status = store.SpecAccepted
 	s.specs[id] = sp
+	s.mergeApps(sp.ProjectID, sp.Apps)
 	return sp, nil
+}
+
+// mergeApps merges more into the project's apps, as accepting a spec or a
+// change does (store.MergeApps); under the lock.
+func (s *memStore) mergeApps(projectID string, more []store.App) {
+	if len(more) == 0 {
+		return
+	}
+	if p, ok := s.projects[projectID]; ok {
+		p.Apps = store.MergeApps(p.Apps, more)
+		s.projects[projectID] = p
+	}
 }
 
 // Change requests: each a plan of steps, read with its progress
@@ -728,6 +775,7 @@ func (s *memStore) AcceptChange(_ context.Context, id string) (store.ChangeReque
 			s.changes[plan.ID] = plan
 			c.Status, c.AcceptedAt = store.ChangeDone, &at
 			s.changes[id] = c
+			s.mergeApps(c.ProjectID, c.Apps)
 			return s.read(plan), nil
 		}
 		c.Amends = ""
@@ -735,6 +783,7 @@ func (s *memStore) AcceptChange(_ context.Context, id string) (store.ChangeReque
 	at := s.now()
 	c.Status, c.AcceptedAt = store.ChangeAccepted, &at
 	s.changes[id] = c
+	s.mergeApps(c.ProjectID, c.Apps)
 	return s.read(c), nil
 }
 

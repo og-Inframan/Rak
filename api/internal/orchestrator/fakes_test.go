@@ -18,6 +18,7 @@ import (
 	"time"
 
 	sdk "github.com/inframan-tech/inframan-go"
+	"gopkg.in/yaml.v3"
 
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/githubapp"
@@ -516,6 +517,7 @@ func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 		web := inframan.Service{ID: "svc-" + app.Name + "-web", Name: "web", Type: "web"}
 		if f.servedLocked(a) {
 			web.AutoDomainHost = f.hostOf(app.Name)
+			web.AutoDomainHosts = f.moreHostsOf(a.repo, app.Name)
 		}
 		if file := f.gh.file(a.repo, "inframan.yaml"); file == "" || strings.Contains(file, "\n      api:\n") {
 			app.Services = append(app.Services, inframan.Service{ID: "svc-" + app.Name + "-api", Name: "api", Type: "web"})
@@ -523,6 +525,43 @@ func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 		app.Services = append(app.Services, web)
 	}
 	return app
+}
+
+// moreHostsOf are the more addresses Inframan gives the app's web service,
+// by name, as its repository's inframan.yaml names them (auto_domain_names):
+// <name>-<app>.prod-1234abcd.inframan.live each; nil for none.
+func (f *fakePlatform) moreHostsOf(repo, app string) map[string]string {
+	var doc map[string]any
+	if yaml.Unmarshal([]byte(f.gh.file(repo, "inframan.yaml")), &doc) != nil {
+		return nil
+	}
+	web, _ := dig(doc, "applications", app, "services", "web").(map[string]any)
+	if web == nil {
+		web, _ = dig(doc, "services", "web").(map[string]any)
+	}
+	names, _ := web["auto_domain_names"].([]any)
+	var out map[string]string
+	for _, n := range names {
+		if s, ok := n.(string); ok {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[s] = s + "-" + app + ".prod-1234abcd.inframan.live"
+		}
+	}
+	return out
+}
+
+// dig is the value at path of a decoded document.
+func dig(doc any, path ...string) any {
+	for _, p := range path {
+		m, ok := doc.(map[string]any)
+		if !ok {
+			return nil
+		}
+		doc = m[p]
+	}
+	return doc
 }
 
 func (f *fakePlatform) hostOf(name string) string {

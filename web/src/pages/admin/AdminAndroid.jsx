@@ -3,7 +3,8 @@ import { getAdminAndroid, startAdminAndroidBuild } from '../../api/admin.js';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import { Badge, Button, ButtonLink, Card, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { saveURL } from '../../lib/download.js';
-import { BUILD_POLL_MS, KIND_WORDS, keptWords, sizeWords } from '../project/AndroidApp.jsx';
+import { displayURL, safeHref } from '../../lib/format.js';
+import { AppPicker, BUILD_POLL_MS, KIND_WORDS, appWords, keptWords, sizeWords } from '../project/AndroidApp.jsx';
 
 /** A failed build is said while it is news: a day. */
 const FAILURE_SAID_MS = 24 * 60 * 60 * 1000;
@@ -11,10 +12,20 @@ const FAILURE_SAID_MS = 24 * 60 * 60 * 1000;
 /**
  * A live app's Android app, for an admin: its APK or AAB built for its owner,
  * whatever the owner's plan, and the file to download and send them. Each
- * build and download is kept in the audit log. Shown only for a live app.
+ * build and download is kept in the audit log. Shown only for a live app. A
+ * project of several apps has an Android app of each
+ * (docs/plans/several-apps.md): the card picks which it shows.
  */
 export default function AdminAndroid({ projectId }) {
-  const [app, setApp] = useState(null);
+  // The app whose Android app the card shows: '' the project's main app.
+  const [which, setWhich] = useState('');
+  // The app shown now: an answer of another (asked before a switch) is not shown.
+  const shownApp = useRef('');
+  // The api's last answer: while another app's is read, it stays, for the
+  // apps to pick from, and app is null.
+  const [answer, setAnswer] = useState(null);
+  const app = answer && answer.app === which ? answer : null;
+  const apps = answer?.apps ?? [];
   const [gone, setGone] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState('');
@@ -24,41 +35,61 @@ export default function AdminAndroid({ projectId }) {
   // page is still here then.
   const wanted = useRef(new Set());
 
+  /** Shows an answer of the app shown. */
+  const show = useCallback((next) => {
+    if ((next?.app ?? '') === shownApp.current) setAnswer(next);
+  }, []);
+
+  const pick = useCallback((name) => {
+    shownApp.current = name;
+    setWhich(name);
+  }, []);
+
+  useEffect(() => {
+    shownApp.current = '';
+    setWhich('');
+    setAnswer(null);
+  }, [projectId]);
+
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      setApp(await getAdminAndroid(projectId));
+      show(await getAdminAndroid(projectId, { app: which }));
     } catch (err) {
-      // An api from before admin Android builds has no such route.
-      if (err?.status === 404) setGone(true);
+      if (shownApp.current !== which) return;
+      // An api from before admin Android builds has no such route; an app
+      // the project no longer has, its main app's instead.
+      if (err?.status === 404 && which) pick('');
+      else if (err?.status === 404) setGone(true);
       else setLoadError(err);
     }
-  }, [projectId]);
+  }, [projectId, which, show, pick]);
 
   useEffect(() => {
-    setApp(null);
     setGone(false);
     setSaved('');
+    setBuildError(null);
     load();
   }, [load]);
 
-  const underWay = app?.builds?.some((b) => b.status === 'building') ?? false;
+  const underWay =
+    (app?.builds?.some((b) => b.status === 'building') ?? false) || app?.otherBuild?.status === 'building';
   useEffect(() => {
     if (!underWay) return undefined;
     let stopped = false;
     const timer = setInterval(() => {
-      getAdminAndroid(projectId)
-        .then((next) => !stopped && setApp(next))
+      getAdminAndroid(projectId, { app: which })
+        .then((next) => !stopped && show(next))
         .catch(() => {});
     }, BUILD_POLL_MS);
     return () => {
       stopped = true;
       clearInterval(timer);
     };
-  }, [projectId, underWay]);
+  }, [projectId, which, underWay, show]);
 
   useEffect(() => {
-    for (const b of app?.builds ?? []) {
+    for (const b of answer?.builds ?? []) {
       if (!wanted.current.has(b.id) || b.status === 'building') continue;
       wanted.current.delete(b.id);
       if (b.status === 'ready' && b.downloadUrl) {
@@ -66,16 +97,16 @@ export default function AdminAndroid({ projectId }) {
         setSaved(b.filename);
       }
     }
-  }, [app]);
+  }, [answer]);
 
   const build = async (kind) => {
     setBusy(kind);
     setBuildError(null);
     setSaved('');
     try {
-      const out = await startAdminAndroidBuild(projectId, kind);
-      if (out.build.id) wanted.current.add(out.build.id);
-      setApp(out.app);
+      const out = await startAdminAndroidBuild(projectId, kind, { app: which });
+      if (out.build.id && out.build.app === which) wanted.current.add(out.build.id);
+      show(out.app);
     } catch (err) {
       setBuildError(err);
       load();
@@ -84,11 +115,15 @@ export default function AdminAndroid({ projectId }) {
     }
   };
 
+  const picker = <AppPicker apps={apps} value={which} onChange={pick} disabled={busy !== ''} />;
+  const title = which ? appWords(apps, which) : '';
+
   if (gone) return null;
   if (loadError) {
     return (
       <Card aria-label="Android app">
         <h2 className="card-title">Android app</h2>
+        {picker}
         <ErrorNote error={loadError} title="The Android app didn't load." onRetry={load} compact />
       </Card>
     );
@@ -96,27 +131,38 @@ export default function AdminAndroid({ projectId }) {
   if (!app) {
     return (
       <Card aria-label="Android app" aria-busy="true">
-        <Skeleton width="40%" height={20} />
+        {apps.length > 1 ? (
+          <>
+            <h2 className="card-title">Android app</h2>
+            {picker}
+          </>
+        ) : (
+          <Skeleton width="40%" height={20} />
+        )}
         <Skeleton width="90%" height={14} />
         <Skeleton width="60%" height={40} radius={999} />
       </Card>
     );
   }
   if (!app.available) {
+    let words = 'Its Android app can be built once the app is live.';
+    if (app.reason === 'not_set_up') words = 'Android apps aren’t set up on this RAK.';
+    else if (which) words = `${title}’s Android app can be built once it is live at its address, after the app’s next release.`;
     return (
       <Card aria-label="Android app">
         <h2 className="card-title">Android app</h2>
-        <p className="muted small">
-          {app.reason === 'not_set_up'
-            ? 'Android apps aren’t set up on this RAK.'
-            : 'Its Android app can be built once the app is live.'}
-        </p>
+        {picker}
+        <p className="muted small">{words}</p>
       </Card>
     );
   }
 
   const builds = app.builds ?? [];
   const buildingNow = builds.find((b) => b.status === 'building') ?? null;
+  // The project builds one Android app at a time: this one waits for another's.
+  const otherBuilding = app.otherBuild?.status === 'building' ? app.otherBuild : null;
+  const address = apps.find((a) => a.name === which)?.url ?? '';
+  const addressHref = safeHref(address);
   const files = builds.filter((b) => b.status === 'ready' && b.downloadUrl);
   const failures = builds.filter(
     (b) => b.status === 'failed' && b.error && Date.now() - new Date(b.finishedAt || b.createdAt).getTime() < FAILURE_SAID_MS,
@@ -126,7 +172,18 @@ export default function AdminAndroid({ projectId }) {
   return (
     <Card aria-label="Android app">
       <h2 className="card-title">Android app</h2>
+      {picker}
       <dl className="admin-facts admin-facts-stack">
+        {which && addressHref ? (
+          <div>
+            <dt>Address</dt>
+            <dd>
+              <a className="admin-address" href={addressHref} target="_blank" rel="noopener noreferrer">
+                {displayURL(address)}
+              </a>
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt>Package</dt>
           <dd className="admin-mono">{app.packageId}</dd>
@@ -157,7 +214,7 @@ export default function AdminAndroid({ projectId }) {
           size="sm"
           icon="download"
           busy={busy === 'apk' || buildingNow?.kind === 'apk'}
-          disabled={others && busy !== 'apk'}
+          disabled={(others && busy !== 'apk') || otherBuilding !== null}
           onClick={() => build('apk')}
         >
           Build APK
@@ -167,12 +224,21 @@ export default function AdminAndroid({ projectId }) {
           size="sm"
           icon="download"
           busy={busy === 'aab' || buildingNow?.kind === 'aab'}
-          disabled={others && busy !== 'aab'}
+          disabled={(others && busy !== 'aab') || otherBuilding !== null}
           onClick={() => build('aab')}
         >
           Build AAB
         </Button>
       </div>
+      {otherBuilding && !buildingNow ? (
+        <p className="android-building" role="status">
+          <Spinner size={14} />
+          <span>
+            Building the Android app of {otherBuilding.app ? appWords(apps, otherBuilding.app) : 'the main app'} first: this
+            one can be built once that’s done.
+          </span>
+        </p>
+      ) : null}
       {buildingNow ? (
         <p className="android-building" role="status">
           <Spinner size={14} />

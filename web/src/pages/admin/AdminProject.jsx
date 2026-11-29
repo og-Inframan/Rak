@@ -394,6 +394,9 @@ export default function AdminProject() {
   const p = data.project;
   const state = stateOf(p.state);
   const live = safeHref(p.live_url);
+  // The project's apps besides its main one (docs/plans/several-apps.md), each
+  // at its own address once a release gives it one.
+  const otherApps = Array.isArray(p.apps) ? p.apps.filter((a) => a && typeof a.name === 'string' && a.name) : [];
   const repo = safeHref(p.repo_url);
   const gallery = galleryWords(data.gallery);
   const convo = data.conversation ?? {};
@@ -436,6 +439,23 @@ export default function AdminProject() {
                 )}
               </dd>
             </div>
+            {otherApps.map((a) => {
+              const href = safeHref(a.url);
+              return (
+                <div key={a.name}>
+                  <dt>{a.title || a.name}</dt>
+                  <dd>
+                    {href ? (
+                      <a className="admin-address" href={href} target="_blank" rel="noopener noreferrer">
+                        {displayURL(a.url)}
+                      </a>
+                    ) : (
+                      <span className="admin-dim">Live with the next release</span>
+                    )}
+                  </dd>
+                </div>
+              );
+            })}
             <div>
               <dt>Repository</dt>
               <dd>

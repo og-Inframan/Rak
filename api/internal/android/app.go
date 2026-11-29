@@ -113,6 +113,30 @@ func DefaultPackage(slug string) string {
 	return PackagePrefix + seg
 }
 
+// AppPackage is the package RAK names the Android app of one of a project's
+// apps besides its main one (docs/plans/several-apps.md): the main app's
+// package and the app's name after it (live.inframan.apnidukaan.partner),
+// the name given "app" after it where it is one of Java's words, and the
+// main app's package cut where the two together are longer than Play takes.
+// An app's name is lower-case letters and digits, a letter first.
+func AppPackage(mainPackage, app string) string {
+	seg := strings.ToLower(app)
+	if javaWords[seg] {
+		seg += "app"
+	}
+	base := mainPackage
+	if max := MaxPackage - len(seg) - 1; len(base) > max {
+		base = strings.TrimRight(base[:max], ".")
+	}
+	pkg := base + "." + seg
+	if PackageProblem(pkg) != "" {
+		// What the main app's was cut to is no package (it ends in a word of
+		// Java's): RAK's own, of the app alone.
+		return DefaultPackage(seg)
+	}
+	return pkg
+}
+
 // Name is s as an app's name: its whitespace one space, no control
 // character, cut to max characters.
 func Name(s string, max int) string {
@@ -206,12 +230,31 @@ const handleAllURLs = "delegate_permission/common.handle_all_urls"
 // AssetLinks is the site's assetlinks.json: the app of packageID, signed by
 // any of fingerprints, is the site's own.
 func AssetLinks(packageID string, fingerprints []string) []byte {
-	var st statement
-	st.Relation = []string{handleAllURLs}
-	st.Target.Namespace = "android_app"
-	st.Target.PackageName = packageID
-	st.Target.Fingerprints = append([]string{}, fingerprints...)
-	raw, err := json.MarshalIndent([]statement{st}, "", "  ")
+	return AssetLinksOf([]AssetLinksApp{{PackageID: packageID, Fingerprints: fingerprints}})
+}
+
+// AssetLinksApp is an Android app a site's assetlinks.json names: its
+// package, and the certificates it is signed by.
+type AssetLinksApp struct {
+	PackageID    string
+	Fingerprints []string
+}
+
+// AssetLinksOf is the site's assetlinks.json naming each of apps as the
+// site's own, in their order: every Android app of a project of several
+// apps, whose addresses all serve the same frontend
+// (docs/plans/several-apps.md). Of one app it is AssetLinks.
+func AssetLinksOf(apps []AssetLinksApp) []byte {
+	sts := make([]statement, 0, len(apps))
+	for _, a := range apps {
+		var st statement
+		st.Relation = []string{handleAllURLs}
+		st.Target.Namespace = "android_app"
+		st.Target.PackageName = a.PackageID
+		st.Target.Fingerprints = append([]string{}, a.Fingerprints...)
+		sts = append(sts, st)
+	}
+	raw, err := json.MarshalIndent(sts, "", "  ")
 	if err != nil {
 		panic(err)
 	}

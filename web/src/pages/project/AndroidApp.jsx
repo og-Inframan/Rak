@@ -324,14 +324,64 @@ export function keptWords(expiresAt, now = new Date()) {
 /** A failure is said while it is news: a day. */
 const FAILURE_SAID_MS = 24 * 60 * 60 * 1000;
 
+// --- Several apps in one project ---------------------------------------------------
+
+/** What the picker calls one of the project's apps: the main app "Main app", another its title. */
+export function appLabel(choice) {
+  if (!choice?.name) return 'Main app';
+  return choice.title || choice.name;
+}
+
+/** One of the project's apps as a sentence names it: "your main app", or its title. */
+export function appWords(apps, name) {
+  if (!name) return 'your main app';
+  return apps.find((a) => a.name === name)?.title || name;
+}
+
+/**
+ * Which of the project's apps the card shows the Android app of: its main
+ * app and each of its others (docs/plans/several-apps.md). Shown only where
+ * the project has more than one.
+ */
+export function AppPicker({ apps, value, onChange, disabled = false }) {
+  if (apps.length < 2) return null;
+  return (
+    <div className="android-apps" role="group" aria-label="Which app">
+      {apps.map((a) => (
+        <button
+          key={a.name || 'main'}
+          type="button"
+          className="seg"
+          aria-pressed={a.name === value}
+          disabled={disabled && a.name !== value}
+          onClick={() => a.name !== value && onChange(a.name)}
+        >
+          {appLabel(a)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The Android app card (docs/plans/android-app.md): a live app packaged as an
  * Android app, the web app opened full screen, to try from an APK or to put on
- * Google Play from an AAB. Nothing shows before the app is live.
+ * Google Play from an AAB. Nothing shows before the app is live. A project of
+ * several apps has an Android app of each (docs/plans/several-apps.md): the
+ * card picks which it shows.
  */
 export default function AndroidApp({ projectId }) {
   const titleId = useId();
-  const [app, setApp] = useState(null);
+  // The app whose Android app the card shows: '' the project's main app.
+  const [which, setWhich] = useState('');
+  // The app shown now, for the answers that come back: one of another app's
+  // (asked before the card was switched) is not shown.
+  const shownApp = useRef('');
+  // The api's last answer: while another app's is read, it stays, for the
+  // apps to pick from, and app is null.
+  const [answer, setAnswer] = useState(null);
+  const app = answer && answer.app === which ? answer : null;
+  const apps = answer?.apps ?? [];
   const [gone, setGone] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(''); // package, play, version, apk or aab
@@ -353,45 +403,70 @@ export default function AndroidApp({ projectId }) {
     setPackageError(null);
   }, [savedPackage]);
 
+  /** Shows an answer of the app shown; answers whether it was. */
+  const show = useCallback((next) => {
+    if ((next?.app ?? '') !== shownApp.current) return false;
+    setAnswer(next);
+    return true;
+  }, []);
+
+  const pick = useCallback((name) => {
+    shownApp.current = name;
+    setWhich(name);
+  }, []);
+
+  // Another project's card starts at its main app.
+  useEffect(() => {
+    shownApp.current = '';
+    setWhich('');
+    setAnswer(null);
+  }, [projectId]);
+
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      setApp(await getAndroid(projectId));
+      show(await getAndroid(projectId, { app: which }));
     } catch (err) {
-      if (err?.status === 401) return;
+      if (err?.status === 401 || shownApp.current !== which) return;
       // An api from before Android apps has no such route: nothing to show.
-      if (err?.status === 404) setGone(true);
+      // An app the project no longer has: its main app's instead.
+      if (err?.status === 404 && which) pick('');
+      else if (err?.status === 404) setGone(true);
       else setLoadError(err);
     }
-  }, [projectId]);
+  }, [projectId, which, show, pick]);
 
   useEffect(() => {
-    setApp(null);
     setGone(false);
     setSaved('');
     setRaised('');
+    setBuildError(null);
+    setVersionError(null);
+    setSaveError(null);
     load();
   }, [load]);
 
-  // While a build is under way, the card reads the app again, until it ends.
-  const underWay = app?.builds?.some((b) => b.status === 'building') ?? false;
+  // While a build is under way (this app's, or another's it waits for), the
+  // card reads the app again, until it ends.
+  const underWay =
+    (app?.builds?.some((b) => b.status === 'building') ?? false) || app?.otherBuild?.status === 'building';
   useEffect(() => {
     if (!underWay) return undefined;
     let stopped = false;
     const timer = setInterval(() => {
-      getAndroid(projectId)
-        .then((next) => !stopped && setApp(next))
+      getAndroid(projectId, { app: which })
+        .then((next) => !stopped && show(next))
         .catch(() => {});
     }, BUILD_POLL_MS);
     return () => {
       stopped = true;
       clearInterval(timer);
     };
-  }, [projectId, underWay]);
+  }, [projectId, which, underWay, show]);
 
   // A build this page started is saved once it is ready.
   useEffect(() => {
-    for (const b of app?.builds ?? []) {
+    for (const b of answer?.builds ?? []) {
       if (!wanted.current.has(b.id) || b.status === 'building') continue;
       wanted.current.delete(b.id);
       if (b.status === 'ready' && b.downloadUrl) {
@@ -399,7 +474,7 @@ export default function AndroidApp({ projectId }) {
         setSaved(b.filename);
       }
     }
-  }, [app]);
+  }, [answer]);
 
   /** Saves fields; answers a refusal's sentence for its field, or null. */
   const save = useCallback(
@@ -407,7 +482,7 @@ export default function AndroidApp({ projectId }) {
       setBusy(kind);
       setSaveError(null);
       try {
-        setApp(await updateAndroid(projectId, fields));
+        show(await updateAndroid(projectId, fields, { app: which }));
         return null;
       } catch (err) {
         if (err?.code === 'package_locked') {
@@ -421,8 +496,11 @@ export default function AndroidApp({ projectId }) {
         setBusy('');
       }
     },
-    [load, projectId],
+    [load, projectId, which, show],
   );
+
+  const picker = <AppPicker apps={apps} value={which} onChange={pick} disabled={busy !== ''} />;
+  const title = appWords(apps, which);
 
   if (gone) return null;
   if (loadError) {
@@ -432,11 +510,28 @@ export default function AndroidApp({ projectId }) {
         <h2 id={titleId} className="card-title">
           Android app
         </h2>
+        {picker}
         <ErrorNote error={loadError} title="Your Android app didn't load." onRetry={load} compact />
       </Card>
     );
   }
   if (!app) {
+    if (apps.length > 1) {
+      // Another of the project's apps is being read: the picker stays.
+      return (
+        <Card className="android-card" aria-labelledby={titleId}>
+          <Kicker />
+          <h2 id={titleId} className="card-title">
+            Android app
+          </h2>
+          {picker}
+          <div className="android-loading" aria-busy="true" aria-label={`Loading the Android app of ${title}`}>
+            <Skeleton width="88%" height={14} />
+            <Skeleton width="100%" height={48} radius={999} />
+          </div>
+        </Card>
+      );
+    }
     return (
       <Card className="android-card" aria-busy="true" aria-label="Loading your Android app">
         <Skeleton width="34%" height={14} />
@@ -459,11 +554,28 @@ export default function AndroidApp({ projectId }) {
         </Card>
       );
     }
+    if (which) {
+      // One of the project's apps not live at its address yet.
+      return (
+        <Card className="android-card" aria-labelledby={titleId}>
+          <Kicker />
+          <h2 id={titleId} className="card-title">
+            Android app
+          </h2>
+          {picker}
+          <p className="muted small">
+            {title} gets an Android app of its own once it is live at its address. It goes live with your app’s next
+            release.
+          </p>
+        </Card>
+      );
+    }
     return null;
   }
 
   const builds = app.builds ?? [];
   const buildingNow = builds.find((b) => b.status === 'building') ?? null;
+  const otherBuilding = app.otherBuild?.status === 'building' ? app.otherBuild : null;
   const files = builds.filter((b) => b.status === 'ready' && b.downloadUrl);
   const failures = builds.filter(
     (b) => b.status === 'failed' && b.error && Date.now() - new Date(b.finishedAt || b.createdAt).getTime() < FAILURE_SAID_MS,
@@ -474,9 +586,9 @@ export default function AndroidApp({ projectId }) {
     setBuildError(null);
     setSaved('');
     try {
-      const started = await startAndroidBuild(projectId, kind);
-      if (started.build.id) wanted.current.add(started.build.id);
-      setApp(started.app);
+      const started = await startAndroidBuild(projectId, kind, { app: which });
+      if (started.build.id && started.build.app === which) wanted.current.add(started.build.id);
+      show(started.app);
     } catch (err) {
       setBuildError(err);
     } finally {
@@ -489,9 +601,8 @@ export default function AndroidApp({ projectId }) {
     setVersionError(null);
     setRaised('');
     try {
-      const next = await newAndroidVersion(projectId);
-      setApp(next);
-      setRaised(next.versionName);
+      const next = await newAndroidVersion(projectId, { app: which });
+      if (show(next)) setRaised(next.versionName);
     } catch (err) {
       setVersionError(err);
     } finally {
@@ -511,6 +622,8 @@ export default function AndroidApp({ projectId }) {
   const others = busy !== '' || buildingNow !== null;
   // A download builds with the saved package name: what is typed waits for Save.
   const unsaved = !app.locked && packageDraft.trim() !== app.packageId;
+  // The project builds one Android app at a time: this one waits for another's.
+  const waits = otherBuilding !== null;
   const fullName = app.appName && app.appName !== app.launcherName ? app.appName : '';
 
   return (
@@ -519,10 +632,18 @@ export default function AndroidApp({ projectId }) {
       <h2 id={titleId} className="card-title">
         Android app
       </h2>
-      <p className="muted small">
-        Your app, opened full screen on Android phones. It shows your live app, so every change RAK makes is in it
-        as soon as it is live.
-      </p>
+      {picker}
+      {which ? (
+        <p className="muted small">
+          {title} as an Android app of its own, opened full screen on Android phones. It shows {title} as it is live,
+          so every change RAK makes is in it as soon as it is live.
+        </p>
+      ) : (
+        <p className="muted small">
+          Your app, opened full screen on Android phones. It shows your live app, so every change RAK makes is in it
+          as soon as it is live.
+        </p>
+      )}
 
       <div className="android-identity">
         <span className="android-icon" aria-hidden="true">
@@ -565,7 +686,7 @@ export default function AndroidApp({ projectId }) {
             variant="primary"
             icon="download"
             busy={busy === 'apk' || buildingNow?.kind === 'apk'}
-            disabled={(others && busy !== 'apk') || unsaved}
+            disabled={(others && busy !== 'apk') || unsaved || waits}
             onClick={() => build('apk')}
           >
             Build to try (APK)
@@ -574,13 +695,22 @@ export default function AndroidApp({ projectId }) {
             variant="secondary"
             icon="download"
             busy={busy === 'aab' || buildingNow?.kind === 'aab'}
-            disabled={(others && busy !== 'aab') || unsaved}
+            disabled={(others && busy !== 'aab') || unsaved || waits}
             onClick={() => build('aab')}
           >
             Build for Google Play (AAB)
           </Button>
         </div>
         {unsaved ? <p className="field-hint">Save the package name, or put it back, to build.</p> : null}
+        {otherBuilding && !buildingNow ? (
+          <p className="android-building" role="status">
+            <Spinner size={14} />
+            <span>
+              RAK is building the Android app of {appWords(apps, otherBuilding.app)} just now. This one can be built once
+              that’s done.
+            </span>
+          </p>
+        ) : null}
         {buildingNow ? (
           <p className="android-building" role="status">
             <Spinner size={14} />

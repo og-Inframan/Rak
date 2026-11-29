@@ -9,7 +9,7 @@ import { changeName, estimateWords, failedStep, liveCount, planProgress, planSte
 import { displayURL, safeHref } from '../../lib/format.js';
 import { buildsChange, stepOfBuild } from '../../lib/words.js';
 import { GALLERY_PATH } from '../gallery/GalleryNotice.jsx';
-import { PlanSteps } from './ChangePlans.jsx';
+import { PlanApps, PlanSteps } from './ChangePlans.jsx';
 
 const STEP_STATE = {
   live: { words: 'Live', icon: 'check' },
@@ -279,6 +279,7 @@ export const ChangeCard = forwardRef(function ChangeCard(
           />
         </div>
       ) : null}
+      <PlanApps apps={change.apps} title={proposed ? 'The apps it adds' : 'Its apps'} />
 
       {failed ? (
         <div className="change-failed">

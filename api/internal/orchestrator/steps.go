@@ -64,8 +64,10 @@ func (w *work) buildSpec(ctx context.Context) (*store.Spec, error) {
 // goStage waits for the customer's Build with this design, then commits
 // what they chose: a background build (no spec yet) is handed back, so it
 // holds no worker, and cancelled after DesignWait; a first build with its
-// spec commits SPEC.md with its steps, the design and the product brief, in
-// one commit that releases nothing. Every other build has nothing to wait for.
+// spec commits SPEC.md with its steps, the design and the product brief, and
+// the project's apps where its template was committed before its spec gave
+// them (apps.go), in one commit that releases nothing. Every other build has
+// nothing to wait for.
 func (w *work) goStage(ctx context.Context) error {
 	if w.b.Kind != store.BuildInitial {
 		return w.advance(ctx, store.StageRun)
@@ -86,6 +88,15 @@ func (w *work) goStage(ctx context.Context) error {
 		return err
 	}
 	files := goFiles(sp)
+	// The project's apps, where the repository does not have them: its
+	// template was committed before its spec gave them.
+	more, apps, err := w.goAppsFiles(ctx)
+	if err != nil {
+		return err
+	}
+	for name, raw := range more {
+		files[name] = raw
+	}
 	refused, err := w.try(ctx, func() error {
 		_, err := w.e.github.PutFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch, files, goCommitMessage)
 		return err
@@ -107,6 +118,11 @@ func (w *work) goStage(ctx context.Context) error {
 	}
 	if err := w.event(ctx, "Wrote %s to %s.", what, w.p.RepoFullName); err != nil {
 		return err
+	}
+	if len(more) > 0 {
+		if err := w.appsEvent(ctx, apps); err != nil {
+			return err
+		}
 	}
 	return w.advance(ctx, store.StageRun)
 }

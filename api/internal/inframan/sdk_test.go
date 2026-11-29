@@ -730,3 +730,28 @@ func TestCreateApplicationInANamespaceNamesIt(t *testing.T) {
 		}
 	}
 }
+
+// A web service served at more addresses (auto_domain_names) says each, by
+// name, beside its own; one with none says nothing of them.
+func TestAnApplicationsServiceSaysItsMoreAddresses(t *testing.T) {
+	f, p := newPlatform(t)
+	app := fullApp("app-1")
+	web := app["services"].([]map[string]any)[1]
+	web["auto_domain_hosts"] = map[string]any{
+		"partner": "partner-bakery.prod-1234abcd.inframan.live",
+		"admin":   "admin-bakery.prod-1234abcd.inframan.live",
+		"ghost":   "",
+	}
+	f.answer("GET", "/v1/capabilities/applications/app-1", 200, app)
+	got, err := p.Application(context.Background(), "app-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"partner": "partner-bakery.prod-1234abcd.inframan.live", "admin": "admin-bakery.prod-1234abcd.inframan.live"}
+	if s := got.Services[1]; s.Name != "web" || s.AutoDomainHost != "web-bakery.prod-1234abcd.inframan.live" || !reflect.DeepEqual(s.AutoDomainHosts, want) {
+		t.Fatalf("web is %+v", s)
+	}
+	if got.Services[0].AutoDomainHosts != nil {
+		t.Fatalf("the builder says more addresses: %+v", got.Services[0])
+	}
+}

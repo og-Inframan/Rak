@@ -676,6 +676,7 @@ func (w *work) moveDone(ctx context.Context) error {
 			return err
 		}
 	}
+	w.recordAppURLs(ctx, app)
 	if err := w.event(ctx, "The app is live on rak-engine at %s.", live); err != nil {
 		return err
 	}

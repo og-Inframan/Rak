@@ -195,6 +195,8 @@ describe('the Android app card', () => {
     expect(c.getByText(/Setup → App signing/)).toBeInTheDocument();
     expect(c.getByText('Not published')).toBeInTheDocument();
     expect(c.getByText('RAK publishes it with your first download.')).toBeInTheDocument();
+    // A project of one app picks none.
+    expect(c.queryByRole('group', { name: 'Which app' })).not.toBeInTheDocument();
   });
 
   it('once downloaded, the package name is fixed, and says why', async () => {
@@ -538,6 +540,167 @@ describe('the Android app card', () => {
     expect(steps.getByText(/Send it to Production/)).toBeInTheDocument();
     const phone = within(c.getByRole('list', { name: 'Trying it on a phone' }));
     expect(phone.getByText(/allow installing unknown apps/)).toBeInTheDocument();
+  });
+});
+
+describe('a project of several apps', () => {
+  const PARTNER_HOST = 'partner-rosies-bakery.example.live';
+  const APPS = [
+    { name: '', title: "Rosie's Bakery", url: `https://${HOST}` },
+    { name: 'partner', title: 'Partner app', url: `https://${PARTNER_HOST}` },
+    { name: 'staff', title: 'Staff app', url: '' },
+  ];
+  const main = (overrides = {}) => android({ app: '', apps: APPS, ...overrides });
+  const partner = (overrides = {}) =>
+    android({
+      app: 'partner',
+      apps: APPS,
+      package_id: 'live.inframan.rosiesbakery.partner',
+      app_name: "Rosie's Bakery Partner app",
+      launcher_name: 'Partner app',
+      host: PARTNER_HOST,
+      asset_links: { url: `https://${PARTNER_HOST}/.well-known/assetlinks.json` },
+      ...overrides,
+    });
+  const staff = { android: { app: 'staff', apps: APPS, available: false, reason: 'not_live', builds: [] } };
+
+  it('picks the app whose Android app the card shows, each with its own', async () => {
+    const wait = held();
+    const { calls } = mockFetch(
+      routes({
+        'GET /api/projects/p1/android': json(main()),
+        'GET /api/projects/p1/android?app=partner': wait.handler,
+        'GET /api/projects/p1/android?app=staff': json(staff),
+        'POST /api/projects/p1/android/builds?app=partner': () => {
+          const building = { id: 'b7', app: 'partner', kind: 'apk', status: 'building', version_code: 1, version_name: '1.0.0', created_at: new Date().toISOString() };
+          return json({ android: partner({ builds: [building] }).android, build: building, started: true }, { status: 202 });
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    const c = await card();
+    const which = await c.findByRole('group', { name: 'Which app' });
+    const mainButton = within(which).getByRole('button', { name: 'Main app' });
+    const partnerButton = within(which).getByRole('button', { name: 'Partner app' });
+    expect(mainButton).toHaveAttribute('aria-pressed', 'true');
+    expect(partnerButton).toHaveAttribute('aria-pressed', 'false');
+    expect(within(which).getByRole('button', { name: 'Staff app' })).toBeInTheDocument();
+    expect(c.getByLabelText('Package name')).toHaveValue('live.inframan.rosiesbakery');
+    expect(c.getByText(/Your app, opened full screen on Android phones/)).toBeInTheDocument();
+
+    // The partner app's is read, the picker staying while it is.
+    await user.click(partnerButton);
+    expect(partnerButton).toHaveAttribute('aria-pressed', 'true');
+    expect(c.getByLabelText('Loading the Android app of Partner app')).toHaveAttribute('aria-busy', 'true');
+    expect(c.queryByLabelText('Package name')).not.toBeInTheDocument();
+    wait.release(json(partner()));
+    expect(await c.findByText(/Partner app as an Android app of its own/)).toBeInTheDocument();
+    expect(c.getByLabelText('Package name')).toHaveValue('live.inframan.rosiesbakery.partner');
+    expect(c.getByText("Rosie's Bakery Partner app")).toBeInTheDocument();
+
+    // A build of it is the partner app's.
+    await user.click(c.getByRole('button', { name: 'Build to try (APK)' }));
+    expect(await c.findByRole('status')).toHaveTextContent('Building your APK…');
+    const post = calls.find((x) => x.method === 'POST');
+    expect(post.url).toBe('/api/projects/p1/android/builds?app=partner');
+    expect(post.body).toEqual({ kind: 'apk' });
+
+    // An app not live at its address yet has none yet.
+    await user.click(within(which).getByRole('button', { name: 'Staff app' }));
+    expect(
+      await c.findByText('Staff app gets an Android app of its own once it is live at its address. It goes live with your app’s next release.'),
+    ).toBeInTheDocument();
+    expect(c.queryByRole('button', { name: /Build/ })).not.toBeInTheDocument();
+    expect(within(c.getByRole('group', { name: 'Which app' })).getByRole('button', { name: 'Staff app' })).toHaveAttribute('aria-pressed', 'true');
+
+    // And back.
+    await user.click(within(c.getByRole('group', { name: 'Which app' })).getByRole('button', { name: 'Main app' }));
+    await waitFor(() => expect(c.getByLabelText('Package name')).toHaveValue('live.inframan.rosiesbakery'));
+    expect(calls.filter((x) => x.method === 'GET' && x.url.startsWith('/api/projects/p1/android')).map((x) => x.url)).toEqual([
+      '/api/projects/p1/android',
+      '/api/projects/p1/android?app=partner',
+      '/api/projects/p1/android?app=staff',
+      '/api/projects/p1/android',
+    ]);
+  });
+
+  it('an answer for an app the card has been switched from is not shown', async () => {
+    const wait = held();
+    mockFetch(
+      routes({
+        'GET /api/projects/p1/android': json(main()),
+        'GET /api/projects/p1/android?app=partner': wait.handler,
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    const c = await card();
+    const which = await c.findByRole('group', { name: 'Which app' });
+    await user.click(within(which).getByRole('button', { name: 'Partner app' }));
+    await user.click(within(which).getByRole('button', { name: 'Main app' }));
+    await waitFor(() => expect(c.getByLabelText('Package name')).toHaveValue('live.inframan.rosiesbakery'));
+    wait.release(json(partner()));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(c.getByLabelText('Package name')).toHaveValue('live.inframan.rosiesbakery');
+    expect(within(which).getByRole('button', { name: 'Main app' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('while another app’s Android app builds, this one waits for it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const other = { id: 'b8', app: 'partner', kind: 'aab', status: 'building', version_code: 1, version_name: '1.0.0', created_at: new Date().toISOString() };
+      let gets = 0;
+      const { calls } = mockFetch(
+        routes({ 'GET /api/projects/p1/android': () => json(gets++ === 0 ? main({ other_build: other }) : main()) }),
+      );
+      renderApp('/projects/p1');
+      const c = await card();
+      expect(await c.findByRole('status')).toHaveTextContent(
+        'RAK is building the Android app of Partner app just now. This one can be built once that’s done.',
+      );
+      expect(c.getByRole('button', { name: 'Build to try (APK)' })).toBeDisabled();
+      expect(c.getByRole('button', { name: 'Build for Google Play (AAB)' })).toBeDisabled();
+      expect(c.getByRole('button', { name: 'New version' })).toBeEnabled();
+      // It reads the card again until that build ends.
+      await vi.advanceTimersByTimeAsync(BUILD_POLL_MS);
+      await waitFor(() => expect(c.getByRole('button', { name: 'Build to try (APK)' })).toBeEnabled());
+      expect(c.queryByRole('status')).not.toBeInTheDocument();
+      const reads = calls.filter((x) => x.url === '/api/projects/p1/android').length;
+      await vi.advanceTimersByTimeAsync(BUILD_POLL_MS * 2);
+      expect(calls.filter((x) => x.url === '/api/projects/p1/android')).toHaveLength(reads);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('the project’s other apps beside its live address', () => {
+  const page = (apps) =>
+    routes({ 'GET /api/projects/p1': json({ project: { ...LIVE, apps }, builds: [] }) });
+
+  it('links each live one by its title, and says when one that is not yet goes live', async () => {
+    mockFetch(
+      page([
+        { name: 'partner', title: 'Partner app', for: 'Shopkeepers', url: 'https://partner-rosies-bakery.example.live' },
+        { name: 'staff', title: 'Staff app', for: 'Staff', url: '' },
+      ]),
+    );
+    renderApp('/projects/p1');
+    const list = within(await screen.findByRole('list', { name: 'Your other apps' }));
+    const link = list.getByRole('link', { name: /Partner app/ });
+    expect(link).toHaveAttribute('href', 'https://partner-rosies-bakery.example.live/');
+    expect(link).toHaveTextContent('partner-rosies-bakery.example.live');
+    expect(list.getByText('Staff app')).toBeInTheDocument();
+    expect(list.getByText('goes live with the next release')).toBeInTheDocument();
+    expect(list.queryByRole('link', { name: /Staff app/ })).not.toBeInTheDocument();
+  });
+
+  it('shows nothing for a project of one app', async () => {
+    mockFetch(page([]));
+    renderApp('/projects/p1');
+    await screen.findByRole('heading', { name: 'Your app is live' });
+    expect(screen.queryByRole('list', { name: 'Your other apps' })).not.toBeInTheDocument();
   });
 });
 

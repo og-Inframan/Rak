@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,11 @@ import (
 // upload key (sealed), writes the site's assetlinks.json to the app's
 // repository, and packages each build on its own, keeping its file a day
 // for its owner to download (android_builds.go).
+//
+// A project of several apps (docs/plans/several-apps.md) has an Android app
+// of each that is live at its address: every route takes ?app=<name> (none,
+// or empty, for the main app), and the site's assetlinks.json, which every
+// address serves, names them all.
 
 // AndroidConfig is how the web API makes Android apps; its zero value makes
 // none, and the card says Android apps are not set up here.
@@ -160,17 +166,83 @@ func (k *androidKit) setUp() bool {
 
 func (s *Server) androidRoutes(m *http.ServeMux) {
 	user := s.auth.RequireUser
-	m.Handle("GET /api/projects/{id}/android", user(s.ownProject(s.handleGetAndroid)))
-	m.Handle("PUT /api/projects/{id}/android", user(s.ownProject(s.handlePutAndroid)))
-	m.Handle("POST /api/projects/{id}/android/version", user(s.ownProject(s.handleAndroidVersion)))
-	m.Handle("POST /api/projects/{id}/android/build", user(s.ownProject(s.handleAndroidBuild)))
-	m.Handle("POST /api/projects/{id}/android/builds", user(s.ownProject(s.handleAndroidBuildStart)))
-	m.Handle("GET /api/projects/{id}/android/builds/{build}/file", user(s.ownProject(s.handleAndroidBuildFile)))
+	of := s.androidOfApp
+	m.Handle("GET /api/projects/{id}/android", user(s.ownProject(of(s.handleGetAndroid))))
+	m.Handle("PUT /api/projects/{id}/android", user(s.ownProject(of(s.handlePutAndroid))))
+	m.Handle("POST /api/projects/{id}/android/version", user(s.ownProject(of(s.handleAndroidVersion))))
+	m.Handle("POST /api/projects/{id}/android/build", user(s.ownProject(of(s.handleAndroidBuild))))
+	m.Handle("POST /api/projects/{id}/android/builds", user(s.ownProject(of(s.handleAndroidBuildStart))))
+	m.Handle("GET /api/projects/{id}/android/builds/{build}/file", user(s.ownProject(of(s.handleAndroidBuildFile))))
+}
+
+// androidTarget is the app of the project an Android route is about: its
+// main app (Name ""), at the project's own address, or one of its apps, at
+// the app's (docs/plans/several-apps.md).
+type androidTarget struct {
+	// Name is the app's name, "" for the main app.
+	Name string
+	// Title is how people read its name: the project's for the main app.
+	Title string
+	// URL is where it is live; "" before a release gives it an address.
+	URL string
+}
+
+// main says the target is the project's main app.
+func (t androidTarget) main() bool { return t.Name == "" }
+
+type androidTargetKey struct{}
+
+// androidTargetsOf are the project's apps an Android app can be of: its main
+// app, then each of its apps, in their order.
+func androidTargetsOf(pr store.Project) []androidTarget {
+	out := []androidTarget{{Title: pr.Name, URL: pr.LiveURL}}
+	for _, a := range pr.Apps {
+		out = append(out, androidTarget{Name: a.Name, Title: a.Title, URL: a.URL})
+	}
+	return out
+}
+
+// androidOfApp reads which of the request's project's apps an Android route
+// is about from ?app=: none, or empty, is its main app, a name one of its
+// apps; any other name is not there.
+func (s *Server) androidOfApp(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Query().Get("app")
+		for _, t := range androidTargetsOf(projectOf(r)) {
+			if t.Name == name {
+				next(w, r.WithContext(context.WithValue(r.Context(), androidTargetKey{}, t)))
+				return
+			}
+		}
+		writeError(w, http.StatusNotFound, "not_found", "This project has no app of that name.")
+	}
+}
+
+// targetOf is the app the request's Android route is about.
+func targetOf(r *http.Request) androidTarget {
+	t, _ := r.Context().Value(androidTargetKey{}).(androidTarget)
+	return t
+}
+
+// sealedFor is what an app's upload key is sealed for: the project's ID for
+// its main app (as every key was before a project had more than one), and
+// the project's and the app's for another, so one app's key never opens as
+// another's.
+func sealedFor(projectID, app string) string {
+	if app == "" {
+		return projectID
+	}
+	return projectID + "/" + app
 }
 
 // androidView is the card: GET's answer, and every change's.
 type androidView struct {
-	Available bool `json:"available"`
+	// App is the app whose Android app it is: "" for the project's main app.
+	// Apps are the project's apps the card can show the Android app of: its
+	// main app first, then each of its others.
+	App       string             `json:"app"`
+	Apps      []androidAppChoice `json:"apps"`
+	Available bool               `json:"available"`
 	// Reason is why it is not: androidNotLive, androidNotSetUp or
 	// androidPlan; "" where it is. Plan is, for androidPlan, the cheapest
 	// plan that has Android apps.
@@ -187,8 +259,21 @@ type androidView struct {
 	PlaySHA256   string         `json:"play_sha256"`
 	AssetLinks   assetLinksView `json:"asset_links"`
 	// Builds are its newest build of each kind (android_builds.go): one
-	// under way, the file of one ready, or why one failed.
-	Builds []androidBuildView `json:"builds"`
+	// under way, the file of one ready, or why one failed. OtherBuild is
+	// the project's build under way of another of its apps, while one is:
+	// the project builds one at a time.
+	Builds     []androidBuildView `json:"builds"`
+	OtherBuild *androidBuildView  `json:"other_build,omitempty"`
+}
+
+// androidAppChoice is one of the project's apps the card can show the
+// Android app of: Name "" is the main app, its title the project's name.
+// URL is where it is live; "" before a release gives it an address, and
+// it has no Android app until then.
+type androidAppChoice struct {
+	Name  string `json:"name"`
+	Title string `json:"title"`
+	URL   string `json:"url"`
 }
 
 // assetLinksView is the site's assetlinks.json: none (RAK has committed no
@@ -202,24 +287,31 @@ type assetLinksView struct {
 	Error string `json:"error,omitempty"`
 }
 
-// liveBase is the project's live app's origin, and its host as the build
-// is given it; nil and "" for an app not live.
-func liveBase(pr store.Project) (*url.URL, string) {
-	if pr.LiveURL == "" {
+// liveBase is the origin of an app live at liveURL, and its host as the
+// build is given it; nil and "" for an app not live.
+func liveBase(liveURL string) (*url.URL, string) {
+	if liveURL == "" {
 		return nil, ""
 	}
-	u, err := url.Parse(pr.LiveURL)
+	u, err := url.Parse(liveURL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, ""
 	}
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}, u.Host
 }
 
-// androidReason is why the project's Android app cannot be made now, ""
-// where it can: an app not live has no card at all, one where RAK makes none
-// says so, and one on a plan without it says what has it.
-func (s *Server) androidReason(ctx context.Context, pr store.Project) (string, error) {
-	if base, _ := liveBase(pr); base == nil || (pr.Status != store.ProjectLive && pr.Status != store.ProjectChanging) {
+// projectLive says the project's main app is live at its address.
+func projectLive(pr store.Project) bool {
+	base, _ := liveBase(pr.LiveURL)
+	return base != nil && (pr.Status == store.ProjectLive || pr.Status == store.ProjectChanging)
+}
+
+// androidReason is why the Android app of the project's app t cannot be
+// made now, "" where it can: an app not live (the project, or the app at
+// its address) has no card at all, one where RAK makes none says so, and
+// one on a plan without it says what has it.
+func (s *Server) androidReason(ctx context.Context, pr store.Project, t androidTarget) (string, error) {
+	if base, _ := liveBase(t.URL); base == nil || !projectLive(pr) {
 		return androidNotLive, nil
 	}
 	if !s.android.setUp() {
@@ -239,10 +331,10 @@ func (s *Server) androidReason(ctx context.Context, pr store.Project) (string, e
 	return "", nil
 }
 
-// refuseAndroid answers why the project's Android app cannot be made or
-// changed now, and says whether it did.
-func (s *Server) refuseAndroid(ctx context.Context, w http.ResponseWriter, pr store.Project) bool {
-	reason, err := s.androidReason(ctx, pr)
+// refuseAndroid answers why the Android app of the project's app t cannot
+// be made or changed now, and says whether it did.
+func (s *Server) refuseAndroid(ctx context.Context, w http.ResponseWriter, pr store.Project, t androidTarget) bool {
+	reason, err := s.androidReason(ctx, pr, t)
 	if err != nil {
 		s.failed(w, "the customer's plan could not be read", err)
 		return true
@@ -251,6 +343,11 @@ func (s *Server) refuseAndroid(ctx context.Context, w http.ResponseWriter, pr st
 	case "":
 		return false
 	case androidNotLive:
+		if !t.main() && projectLive(pr) {
+			writeError(w, http.StatusConflict, androidNotLive, fmt.Sprintf("%s is not live at its address yet: "+
+				"its Android app can be made once it is, after your app's next release.", t.Title))
+			break
+		}
 		writeError(w, http.StatusConflict, androidNotLive, "Your app is not live yet: its Android app can be made once it is.")
 	case androidNotSetUp:
 		writeError(w, http.StatusServiceUnavailable, androidNotSetUp, "Android apps are not set up here yet.")
@@ -272,13 +369,13 @@ func androidPlanOf() plans.Plan {
 
 func (s *Server) handleGetAndroid(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	pr := projectOf(r)
-	reason, err := s.androidReason(ctx, pr)
+	pr, t := projectOf(r), targetOf(r)
+	reason, err := s.androidReason(ctx, pr, t)
 	if err != nil {
 		s.failed(w, "the customer's plan could not be read", err)
 		return
 	}
-	app, saved, err := s.androidAppOf(ctx, pr)
+	app, saved, err := s.androidAppOf(ctx, pr, t.Name)
 	if err != nil {
 		s.failed(w, "a project's Android app could not be read", err)
 		return
@@ -286,19 +383,27 @@ func (s *Server) handleGetAndroid(w http.ResponseWriter, r *http.Request) {
 	if !saved {
 		// What a first download would keep; the live app is asked only where
 		// one can be made.
-		base, _ := liveBase(pr)
+		base, _ := liveBase(t.URL)
 		if reason != "" {
 			base = nil
 		}
-		app = s.androidDefaults(ctx, pr, base)
+		if app, err = s.androidDefaults(ctx, pr, t, base); err != nil {
+			s.failed(w, "a project's Android app could not be read", err)
+			return
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"android": s.androidAnswer(ctx, pr, reason, app, "")})
+	writeJSON(w, http.StatusOK, map[string]any{"android": s.androidAnswer(ctx, pr, t, reason, app, "")})
 }
 
-// androidAnswer is the card of the project's app.
-func (s *Server) androidAnswer(ctx context.Context, pr store.Project, reason string, app store.AndroidApp, assetErr string) androidView {
-	base, host := liveBase(pr)
+// androidAnswer is the card of the Android app of the project's app t.
+func (s *Server) androidAnswer(ctx context.Context, pr store.Project, t androidTarget, reason string, app store.AndroidApp, assetErr string) androidView {
+	base, host := liveBase(t.URL)
+	choices := []androidAppChoice{}
+	for _, c := range androidTargetsOf(pr) {
+		choices = append(choices, androidAppChoice{Name: c.Name, Title: c.Title, URL: c.URL})
+	}
 	v := androidView{
+		App: t.Name, Apps: choices,
 		Available: reason == "", Reason: reason,
 		PackageID: app.PackageID, AppName: app.AppName, LauncherName: app.LauncherName,
 		VersionCode: app.VersionCode, VersionName: app.VersionName, Host: host, Locked: app.Locked(),
@@ -307,7 +412,8 @@ func (s *Server) androidAnswer(ctx context.Context, pr store.Project, reason str
 		Builds:     []androidBuildView{},
 	}
 	if reason == "" {
-		v.Builds = s.androidBuildsOf(ctx, pr)
+		v.Builds = s.androidBuildsOf(ctx, pr, t)
+		v.OtherBuild = s.androidOtherBuildOf(ctx, pr, t)
 	}
 	if reason == androidPlan {
 		v.Plan = androidPlanOf().ID
@@ -324,13 +430,13 @@ func (s *Server) androidAnswer(ctx context.Context, pr store.Project, reason str
 	return v
 }
 
-// androidAppOf is the project's Android app as kept; saved false where none
-// is.
-func (s *Server) androidAppOf(ctx context.Context, pr store.Project) (store.AndroidApp, bool, error) {
+// androidAppOf is the Android app of the project's app ("" its main app)
+// as kept; saved false where none is.
+func (s *Server) androidAppOf(ctx context.Context, pr store.Project, name string) (store.AndroidApp, bool, error) {
 	if s.android.store == nil {
 		return store.AndroidApp{}, false, nil
 	}
-	app, err := s.android.store.AndroidApp(ctx, pr.ID)
+	app, err := s.android.store.AndroidApp(ctx, pr.ID, name)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return store.AndroidApp{}, false, nil
@@ -340,10 +446,17 @@ func (s *Server) androidAppOf(ctx context.Context, pr store.Project) (store.Andr
 	return app, true, nil
 }
 
-// androidDefaults is the project's Android app before anything is kept: its
-// package from its slug, and its names from the live app's manifest at base
-// (nil reads none), else the project's name.
-func (s *Server) androidDefaults(ctx context.Context, pr store.Project, base *url.URL) store.AndroidApp {
+// androidDefaults is the Android app of the project's app t before anything
+// is kept. The main app's: its package from the project's slug, and its
+// names from the live app's manifest at base (nil reads none), else the
+// project's name. Another app's: the main app's package (as kept, or as it
+// would be kept) with the app's name after it, and its names the project's
+// with the app's title, and the title under its icon; not its manifest's,
+// which every address of the project serves alike.
+func (s *Server) androidDefaults(ctx context.Context, pr store.Project, t androidTarget, base *url.URL) (store.AndroidApp, error) {
+	if !t.main() {
+		return s.appAndroidDefaults(ctx, pr, t)
+	}
 	a := store.AndroidApp{
 		ProjectID: pr.ID, PackageID: android.DefaultPackage(pr.Slug),
 		AppName: android.Name(pr.Name, android.MaxAppName), LauncherName: android.Name(pr.Name, android.MaxLauncherName),
@@ -365,19 +478,56 @@ func (s *Server) androidDefaults(ctx context.Context, pr store.Project, base *ur
 	if a.LauncherName == "" {
 		a.LauncherName = a.AppName
 	}
-	return a
+	return a, nil
 }
 
-// androidAppMade is the project's Android app, kept now with its defaults
-// where none is: a default package another project's app has is given a
-// number after it.
-func (s *Server) androidAppMade(ctx context.Context, pr store.Project) (store.AndroidApp, error) {
-	app, saved, err := s.androidAppOf(ctx, pr)
+// appAndroidDefaults is androidDefaults of one of the project's apps besides
+// its main one.
+func (s *Server) appAndroidDefaults(ctx context.Context, pr store.Project, t androidTarget) (store.AndroidApp, error) {
+	mainPackage := android.DefaultPackage(pr.Slug)
+	main, saved, err := s.androidAppOf(ctx, pr, "")
+	if err != nil {
+		return store.AndroidApp{}, err
+	}
+	if saved {
+		mainPackage = main.PackageID
+	}
+	title := android.Name(t.Title, android.MaxAppName)
+	name := pr.Name + " " + title
+	if strings.Contains(strings.ToLower(title), strings.ToLower(strings.TrimSpace(pr.Name))) {
+		// The title says the project's name already ("Apni Dukaan Partner").
+		name = title
+	}
+	a := store.AndroidApp{
+		ProjectID: pr.ID, App: t.Name, PackageID: android.AppPackage(mainPackage, t.Name),
+		AppName: android.Name(name, android.MaxAppName), LauncherName: android.Name(t.Title, android.MaxLauncherName),
+		VersionCode: 1, VersionName: android.FirstVersionName,
+	}
+	if a.AppName == "" {
+		a.AppName = android.Name(pr.Name, android.MaxAppName)
+	}
+	if a.AppName == "" {
+		a.AppName = "My app"
+	}
+	if a.LauncherName == "" {
+		a.LauncherName = android.Name(a.AppName, android.MaxLauncherName)
+	}
+	return a, nil
+}
+
+// androidAppMade is the Android app of the project's app t, kept now with
+// its defaults where none is: a default package another Android app has is
+// given a number after it.
+func (s *Server) androidAppMade(ctx context.Context, pr store.Project, t androidTarget) (store.AndroidApp, error) {
+	app, saved, err := s.androidAppOf(ctx, pr, t.Name)
 	if err != nil || saved {
 		return app, err
 	}
-	base, _ := liveBase(pr)
-	d := s.androidDefaults(ctx, pr, base)
+	base, _ := liveBase(t.URL)
+	d, err := s.androidDefaults(ctx, pr, t, base)
+	if err != nil {
+		return store.AndroidApp{}, err
+	}
 	pkg := d.PackageID
 	for n := 2; ; n++ {
 		app, _, err = s.android.store.CreateAndroidApp(ctx, d)
@@ -391,7 +541,7 @@ func (s *Server) androidAppMade(ctx context.Context, pr store.Project) (store.An
 
 func (s *Server) handlePutAndroid(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	pr := projectOf(r)
+	pr, t := projectOf(r), targetOf(r)
 	var body struct {
 		PackageID    *string `json:"package_id"`
 		AppName      *string `json:"app_name"`
@@ -401,7 +551,7 @@ func (s *Server) handlePutAndroid(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	if s.refuseAndroid(ctx, w, pr) {
+	if s.refuseAndroid(ctx, w, pr, t) {
 		return
 	}
 	var e store.AndroidEdit
@@ -442,11 +592,11 @@ func (s *Server) handlePutAndroid(w http.ResponseWriter, r *http.Request) {
 		}
 		e.PlaySHA256 = &f
 	}
-	if _, err := s.androidAppMade(ctx, pr); err != nil {
+	if _, err := s.androidAppMade(ctx, pr, t); err != nil {
 		s.failed(w, "a project's Android app could not be kept", err)
 		return
 	}
-	app, err := s.android.store.UpdateAndroidApp(ctx, pr.ID, e)
+	app, err := s.android.store.UpdateAndroidApp(ctx, pr.ID, t.Name, e)
 	switch {
 	case errors.Is(err, store.ErrPackageLocked):
 		writeError(w, http.StatusConflict, "package_locked", "The package name is fixed once the app has been downloaded: "+
@@ -464,26 +614,26 @@ func (s *Server) handlePutAndroid(w http.ResponseWriter, r *http.Request) {
 	var assetErr string
 	if app.Locked() && app.AssetLinksSHA == "" {
 		if app, err = s.writeAssetLinks(ctx, pr, app); err != nil {
-			s.log.Warn("an Android app's assetlinks.json could not be written", "project", pr.ID, "error", err.Error())
+			s.log.Warn("an Android app's assetlinks.json could not be written", "project", pr.ID, "app", t.Name, "error", err.Error())
 			assetErr = "RAK could not write your site's assetlinks.json just now: it tries again at the next download."
 		}
 	}
-	s.log.Info("android app saved", "project", pr.ID, "package", app.PackageID)
-	writeJSON(w, http.StatusOK, map[string]any{"android": s.androidAnswer(ctx, pr, "", app, assetErr)})
+	s.log.Info("android app saved", "project", pr.ID, "app", t.Name, "package", app.PackageID)
+	writeJSON(w, http.StatusOK, map[string]any{"android": s.androidAnswer(ctx, pr, t, "", app, assetErr)})
 }
 
 func (s *Server) handleAndroidVersion(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	pr := projectOf(r)
-	if s.refuseAndroid(ctx, w, pr) {
+	pr, t := projectOf(r), targetOf(r)
+	if s.refuseAndroid(ctx, w, pr, t) {
 		return
 	}
-	if _, err := s.androidAppMade(ctx, pr); err != nil {
+	if _, err := s.androidAppMade(ctx, pr, t); err != nil {
 		s.failed(w, "a project's Android app could not be kept", err)
 		return
 	}
 	var limit error
-	app, err := s.android.store.BumpAndroidVersion(ctx, pr.ID, func(code int, name string) (int, string, error) {
+	app, err := s.android.store.BumpAndroidVersion(ctx, pr.ID, t.Name, func(code int, name string) (int, string, error) {
 		c, n, err := android.NextVersion(code, name)
 		limit = err
 		return c, n, err
@@ -496,8 +646,8 @@ func (s *Server) handleAndroidVersion(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, "a project's Android app's version could not be raised", err)
 		return
 	}
-	s.log.Info("android version raised", "project", pr.ID, "version_code", app.VersionCode, "version_name", app.VersionName)
-	writeJSON(w, http.StatusOK, map[string]any{"android": s.androidAnswer(ctx, pr, "", app, "")})
+	s.log.Info("android version raised", "project", pr.ID, "app", t.Name, "version_code", app.VersionCode, "version_name", app.VersionName)
+	writeJSON(w, http.StatusOK, map[string]any{"android": s.androidAnswer(ctx, pr, t, "", app, "")})
 }
 
 // versionFileRe is what of a version's name may be in a file's name.
@@ -509,7 +659,7 @@ var versionFileRe = regexp.MustCompile(`[^0-9A-Za-z._-]+`)
 // a kept build instead.
 func (s *Server) handleAndroidBuild(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	pr := projectOf(r)
+	pr, t := projectOf(r), targetOf(r)
 	var body struct {
 		Kind android.Kind `json:"kind"`
 	}
@@ -520,11 +670,11 @@ func (s *Server) handleAndroidBuild(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_kind", "kind is apk, to try the app on a phone, or aab, for Google Play.")
 		return
 	}
-	if s.refuseAndroid(ctx, w, pr) {
+	if s.refuseAndroid(ctx, w, pr, t) {
 		return
 	}
 	started := s.cfg.Now()
-	out, err := s.packageAndroid(ctx, pr, body.Kind)
+	out, err := s.packageAndroid(ctx, pr, t, body.Kind)
 	if err != nil {
 		s.androidFailed(w, err)
 		return
@@ -535,11 +685,11 @@ func (s *Server) handleAndroidBuild(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(out.file.Data)))
 	w.WriteHeader(http.StatusOK)
 	if _, err := w.Write(out.file.Data); err != nil {
-		s.log.Warn("an Android app's file was cut off", "project", pr.ID, "kind", body.Kind, "error", err.Error())
+		s.log.Warn("an Android app's file was cut off", "project", pr.ID, "app", t.Name, "kind", body.Kind, "error", err.Error())
 		return
 	}
 	u, _ := auth.UserFrom(ctx)
-	s.log.Info("android app built", "project", pr.ID, "user", u.ID, "kind", body.Kind, "package", out.app.PackageID,
+	s.log.Info("android app built", "project", pr.ID, "app", t.Name, "user", u.ID, "kind", body.Kind, "package", out.app.PackageID,
 		"version_code", out.app.VersionCode, "bytes", len(out.file.Data), "took", s.cfg.Now().Sub(started).String())
 }
 
@@ -553,12 +703,12 @@ type androidOutput struct {
 // Trusted Web Activity's APK or AAB is a few megabytes.
 const maxAndroidFile = 64 << 20
 
-// packageAndroid builds the project's Android app of kind and reads its
-// file whole. The first build makes the app's upload key; every one fixes
-// the package and writes the site's assetlinks.json where it says
+// packageAndroid builds the Android app of the project's app t of kind and
+// reads its file whole. The first build makes the app's upload key; every
+// one fixes the package and writes the site's assetlinks.json where it says
 // otherwise. A refusal its owner reads is an *androidProblem.
-func (s *Server) packageAndroid(ctx context.Context, pr store.Project, kind android.Kind) (androidOutput, error) {
-	app, err := s.androidAppMade(ctx, pr)
+func (s *Server) packageAndroid(ctx context.Context, pr store.Project, t androidTarget, kind android.Kind) (androidOutput, error) {
+	app, err := s.androidAppMade(ctx, pr, t)
 	if err != nil {
 		return androidOutput{}, fmt.Errorf("a project's Android app could not be kept: %w", err)
 	}
@@ -567,15 +717,15 @@ func (s *Server) packageAndroid(ctx context.Context, pr store.Project, kind andr
 			return androidOutput{}, s.androidProblemOf(pr, "The app's signing key could not be made", err)
 		}
 	}
-	p12, err := s.android.sealer.Open(pr.ID, app.Keystore)
+	p12, err := s.android.sealer.Open(sealedFor(pr.ID, app.App), app.Keystore)
 	if err != nil {
 		return androidOutput{}, fmt.Errorf("a project's Android upload key does not open: %w", err)
 	}
-	password, err := s.android.sealer.Open(pr.ID, app.KeystorePassword)
+	password, err := s.android.sealer.Open(sealedFor(pr.ID, app.App), app.KeystorePassword)
 	if err != nil {
 		return androidOutput{}, fmt.Errorf("a project's Android upload key's password does not open: %w", err)
 	}
-	base, host := liveBase(pr)
+	base, host := liveBase(t.URL)
 	theme, background := s.androidColors(ctx, pr, base)
 	req := android.BuildRequest{
 		Kind: kind, PackageID: app.PackageID, AppName: app.AppName, LauncherName: app.LauncherName,
@@ -599,17 +749,21 @@ func (s *Server) packageAndroid(ctx context.Context, pr store.Project, kind andr
 	}
 	if got, err := android.NormalizeFingerprint(file.UploadSHA256); err == nil && got != "" && got != app.UploadSHA256 {
 		s.log.Warn("an Android build was signed with another certificate than the app's upload key", "project", pr.ID,
-			"said", got, "kept", app.UploadSHA256)
+			"app", app.App, "said", got, "kept", app.UploadSHA256)
 	}
-	if app, err = s.android.store.LockAndroidPackage(ctx, pr.ID, s.cfg.Now()); err != nil {
+	if app, err = s.android.store.LockAndroidPackage(ctx, pr.ID, app.App, s.cfg.Now()); err != nil {
 		return androidOutput{}, fmt.Errorf("a project's Android package could not be fixed: %w", err)
 	}
 	if app, err = s.writeAssetLinks(ctx, pr, app); err != nil {
 		// The file is good: the site says it is its app at the next
 		// download, or when Play's fingerprint is pasted.
-		s.log.Warn("an Android app's assetlinks.json could not be written", "project", pr.ID, "error", err.Error())
+		s.log.Warn("an Android app's assetlinks.json could not be written", "project", pr.ID, "app", app.App, "error", err.Error())
 	}
-	name := fmt.Sprintf("%s-%s.%s", pr.Slug, versionFileRe.ReplaceAllString(app.VersionName, "-"), kind)
+	stem := pr.Slug
+	if app.App != "" {
+		stem += "-" + app.App
+	}
+	name := fmt.Sprintf("%s-%s.%s", stem, versionFileRe.ReplaceAllString(app.VersionName, "-"), kind)
 	return androidOutput{file: store.AndroidFile{Name: name, ContentType: file.ContentType, Data: data}, app: app}, nil
 }
 
@@ -620,14 +774,14 @@ func (s *Server) makeUploadKey(ctx context.Context, pr store.Project, app store.
 	if err != nil {
 		return app, err
 	}
-	sealedKey := s.android.sealer.Seal(pr.ID, ks.P12)
-	sealedPassword := s.android.sealer.Seal(pr.ID, []byte(ks.Password))
-	app, set, err := s.android.store.SetAndroidKeystore(ctx, pr.ID, sealedKey, sealedPassword, ks.SHA256)
+	sealedKey := s.android.sealer.Seal(sealedFor(pr.ID, app.App), ks.P12)
+	sealedPassword := s.android.sealer.Seal(sealedFor(pr.ID, app.App), []byte(ks.Password))
+	app, set, err := s.android.store.SetAndroidKeystore(ctx, pr.ID, app.App, sealedKey, sealedPassword, ks.SHA256)
 	if err != nil {
 		return app, err
 	}
 	if set {
-		s.log.Info("android upload key made", "project", pr.ID, "sha256", ks.SHA256)
+		s.log.Info("android upload key made", "project", pr.ID, "app", app.App, "sha256", ks.SHA256)
 	}
 	return app, nil
 }
@@ -683,9 +837,12 @@ func (s *Server) androidFailed(w http.ResponseWriter, err error) {
 	writeError(w, p.status, p.code, p.message)
 }
 
-// writeAssetLinks writes the site's assetlinks.json for the app's package
-// and fingerprints to its repository, and keeps the commit: a file that
-// says the same already is not committed again.
+// writeAssetLinks writes the site's assetlinks.json to its repository, and
+// keeps the commit: a file that says the same already is not committed
+// again. It names every Android app of the project with fingerprints (every
+// address of the project serves the same frontend, so the one file is each
+// app's site's), app as it is now; of a project of one Android app, the
+// app's package and fingerprints alone.
 func (s *Server) writeAssetLinks(ctx context.Context, pr store.Project, app store.AndroidApp) (store.AndroidApp, error) {
 	gh := s.android.cfg.GitHub
 	switch {
@@ -696,9 +853,19 @@ func (s *Server) writeAssetLinks(ctx context.Context, pr store.Project, app stor
 	case len(app.Fingerprints()) == 0:
 		return app, nil
 	}
-	want := android.AssetLinks(app.PackageID, app.Fingerprints())
+	apps, err := s.assetLinksApps(ctx, pr, app)
+	if err != nil {
+		return app, err
+	}
+	named := make([]android.AssetLinksApp, len(apps))
+	kept := true
+	for i, a := range apps {
+		named[i] = android.AssetLinksApp{PackageID: a.PackageID, Fingerprints: a.Fingerprints()}
+		kept = kept && a.AssetLinksSHA != ""
+	}
+	want := android.AssetLinksOf(named)
 	branch := s.android.cfg.Branch
-	if have, err := gh.File(ctx, pr.RepoFullName, branch, android.AssetLinksPath); err == nil && bytes.Equal(have, want) && app.AssetLinksSHA != "" {
+	if have, err := gh.File(ctx, pr.RepoFullName, branch, android.AssetLinksPath); err == nil && bytes.Equal(have, want) && kept {
 		return app, nil
 	}
 	// PutFiles leaves a file that says the same, and answers the branch's
@@ -707,15 +874,61 @@ func (s *Server) writeAssetLinks(ctx context.Context, pr store.Project, app stor
 	if err != nil {
 		return app, fmt.Errorf("commit %s: %w", android.AssetLinksPath, err)
 	}
-	kept, err := s.android.store.SetAndroidAssetLinks(ctx, pr.ID, sha, app.AssetLinksKey())
-	if err != nil {
-		return app, err
-	}
-	if kept {
-		app.AssetLinksSHA = sha
-		s.log.Info("android assetlinks.json written", "project", pr.ID, "commit", sha, "package", app.PackageID)
+	for _, a := range apps {
+		ok, err := s.android.store.SetAndroidAssetLinks(ctx, pr.ID, a.App, sha, a.AssetLinksKey())
+		switch {
+		case err != nil && a.App == app.App:
+			return app, err
+		case err != nil:
+			// Another app's: its card says so until its next download.
+			s.log.Warn("an Android app's assetlinks.json commit could not be kept", "project", pr.ID, "app", a.App, "error", err.Error())
+		case ok && a.App == app.App:
+			app.AssetLinksSHA = sha
+			s.log.Info("android assetlinks.json written", "project", pr.ID, "app", app.App, "commit", sha, "package", app.PackageID,
+				"apps", len(apps))
+		}
 	}
 	return app, nil
+}
+
+// assetLinksApps are the project's Android apps its assetlinks.json names:
+// each with fingerprints, app as given in place of its kept self; the main
+// app's first, then its others in the project's order, then any the project
+// no longer has an app of, by name.
+func (s *Server) assetLinksApps(ctx context.Context, pr store.Project, app store.AndroidApp) ([]store.AndroidApp, error) {
+	all, err := s.android.store.AndroidAppsOf(ctx, pr.ID)
+	if err != nil {
+		return nil, err
+	}
+	rank := map[string]int{"": 0}
+	for i, a := range pr.Apps {
+		rank[a.Name] = i + 1
+	}
+	var out []store.AndroidApp
+	given := false
+	for _, a := range all {
+		if a.App == app.App {
+			a, given = app, true
+		}
+		if len(a.Fingerprints()) > 0 {
+			out = append(out, a)
+		}
+	}
+	if !given {
+		out = append(out, app)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ri, iKnown := rank[out[i].App]
+		rj, jKnown := rank[out[j].App]
+		switch {
+		case iKnown && jKnown:
+			return ri < rj
+		case iKnown != jKnown:
+			return iKnown
+		}
+		return out[i].App < out[j].App
+	})
+	return out, nil
 }
 
 // androidColors are the app's theme and splash colours: its manifest's,

@@ -3,7 +3,7 @@
 // {<rows>, page, limit, has_more, total?}.
 
 import { request } from './client.js';
-import { androidBuildOf, androidOf } from './android.js';
+import { androidBuildOf, androidOf, appQuery } from './android.js';
 
 const p = (id) => encodeURIComponent(id);
 
@@ -116,10 +116,11 @@ export function getMove(moveId, { signal } = {}) {
 /**
  * A live app's Android app as an admin builds it: what its owner's card
  * shows, whatever the owner's plan (`reason` not_live or not_set_up where it
- * cannot be made), its builds' files at the admin console's address.
+ * cannot be made), its builds' files at the admin console's address. `app`
+ * is one of the project's apps ('' its main app).
  */
-export async function getAdminAndroid(projectId, { signal } = {}) {
-  return androidOf(await request(`/api/admin/projects/${p(projectId)}/android`, { signal }));
+export async function getAdminAndroid(projectId, { app = '', signal } = {}) {
+  return androidOf(await request(`/api/admin/projects/${p(projectId)}/android${appQuery(app)}`, { signal }));
 }
 
 /**
@@ -127,7 +128,10 @@ export async function getAdminAndroid(projectId, { signal } = {}) {
  * first build of an app makes its signing key and fixes its package name.
  * @param {'apk' | 'aab'} kind
  */
-export async function startAdminAndroidBuild(projectId, kind) {
-  const body = await request(`/api/admin/projects/${p(projectId)}/android/builds`, { method: 'POST', body: { kind } });
+export async function startAdminAndroidBuild(projectId, kind, { app = '' } = {}) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/android/builds${appQuery(app)}`, {
+    method: 'POST',
+    body: { kind },
+  });
   return { app: androidOf(body), build: androidBuildOf(body?.build), started: body?.started === true };
 }

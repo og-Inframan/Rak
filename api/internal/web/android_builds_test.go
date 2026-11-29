@@ -165,7 +165,7 @@ func TestABuildWhoseProcessWentFailsAsStale(t *testing.T) {
 	c := r.customer("rosa@example.com")
 	pr := r.liveProject(c, "Apni Dukaan")
 	// A build an api that stopped had under way: no job beats for it.
-	if _, err := r.server.androidAppMade(context.Background(), pr); err != nil {
+	if _, err := r.server.androidAppMade(context.Background(), pr, androidTarget{Title: pr.Name, URL: pr.LiveURL}); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := r.pg.StartAndroidBuild(context.Background(), store.AndroidBuild{ProjectID: pr.ID, Kind: "apk", VersionCode: 1, VersionName: "1.0.0"},

@@ -5,6 +5,7 @@ import Markdown from '../../components/Markdown.jsx';
 import { Badge, Card } from '../../components/ui.jsx';
 import { buildsChange, isActiveBuild, isBackgroundBuild, specKindLabel, specSteps, stepOfBuild } from '../../lib/words.js';
 import { PaletteStrip } from './cards/palette.jsx';
+import { PlanApps } from './ChangePlans.jsx';
 
 const SPEC_STATUS = {
   proposed: { label: 'Proposed', tone: 'accent' },
@@ -56,10 +57,18 @@ export function nextStep(spec, build, seen = {}, plan = null) {
 }
 
 /**
- * The planner's plan: what the app is, and the steps it is built in. There
- * is no Build it here: the customer picks a palette and then a design in the
- * chat, and building with a design starts the app. The card says which of
- * those comes next, and jumps to it.
+ * What the spec card says under a plan's apps: the main app is the one most
+ * people use, and the others share its data and sign-in.
+ */
+export const SPEC_APPS_NOTE =
+  'Your main app is the one most people use. Each of these opens at its own address, and they all share its data and sign-in.';
+
+/**
+ * The planner's plan: what the app is, the steps it is built in, and the
+ * apps it gives the project besides its main one. There is no Build it here:
+ * the customer picks a palette and then a design in the chat, and building
+ * with a design starts the app. The card says which of those comes next,
+ * and jumps to it.
  */
 const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, seen, onShow }, headingRef) {
   const bodyId = useId();
@@ -128,6 +137,8 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
           </div>
         </div>
       ) : null}
+
+      <PlanApps apps={spec.apps} note={SPEC_APPS_NOTE} />
 
       <dl className="spec-look">
         <div>

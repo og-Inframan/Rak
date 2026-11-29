@@ -570,6 +570,9 @@ func (w *work) repo(ctx context.Context) error {
 		err = w.event(ctx, "Wrote the change request to CHANGES.md in %s.", w.p.RepoFullName)
 	} else {
 		err = w.event(ctx, "Wrote the app's template and its starter app to %s.", w.p.RepoFullName)
+		if err == nil && len(w.p.Apps) > 0 {
+			err = w.appsEvent(ctx, w.p.Apps)
+		}
 	}
 	if err != nil {
 		return err
@@ -641,10 +644,11 @@ func (w *work) planTitle(ctx context.Context) (string, error) {
 
 // repoFiles is what the build commits: a first build the template with its
 // starter app (SPEC.md and the design come at go), in the shape of its
-// owner's plan, which shape is; a change CHANGES.md with every change made
-// so far and this one, dated. Both are worked out from the store, so a
-// commit made again is the same commit, which PutFiles leaves. A first build
-// after one that made an application commits nothing.
+// owner's plan, which shape is, and with the project's apps; a change
+// CHANGES.md with every change made so far and this one, dated. Both are
+// worked out from the store, so a commit made again is the same commit,
+// which PutFiles leaves. A first build after one that made an application
+// commits nothing.
 func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message string, shape plans.Shape, err error) {
 	if w.b.Kind == store.BuildChange {
 		changes, err := w.changesSoFar(ctx)
@@ -684,6 +688,15 @@ func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message 
 	files, err = renderTemplate(w.p.Slug, vars, shape)
 	if err != nil {
 		return nil, "", plans.Shape{}, fmt.Errorf("orchestrator: the template: %w", err)
+	}
+	// The project's apps, which its spec gave it as it was accepted: web
+	// served at their addresses too, and the frontend's list of them.
+	apps, err := w.projectApps(ctx)
+	if err != nil {
+		return nil, "", plans.Shape{}, err
+	}
+	if err := withApps(files, w.p.Slug, apps); err != nil {
+		return nil, "", plans.Shape{}, fmt.Errorf("orchestrator: the template's apps: %w", err)
 	}
 	return files, "RAK: the app's template and its starter app", shape, nil
 }
@@ -1498,6 +1511,8 @@ func (w *work) done(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	// And each of its apps' address, as the release gave it.
+	w.recordAppURLs(ctx, app)
 	if w.b.Kind == store.BuildSteps {
 		return w.stepsDone(ctx, next)
 	}

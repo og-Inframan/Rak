@@ -111,4 +111,65 @@ describe("the admin's Android card", () => {
     const { container } = render(<AdminAndroid projectId="p1" />);
     await waitFor(() => expect(container).toBeEmptyDOMElement());
   });
+
+  it("picks one of the project's apps, and builds its Android app at ?app=", async () => {
+    const apps = [
+      { name: '', title: "Rosie's Bakery", url: 'https://web-rosies-bakery.inframan.live' },
+      { name: 'partner', title: 'Partner app', url: 'https://partner-rosies-bakery.inframan.live' },
+      { name: 'staff', title: 'Staff app', url: '' },
+    ];
+    const building = { id: 'b2', app: 'partner', kind: 'aab', status: 'building', version_code: 1, version_name: '1.0.0', created_at: new Date().toISOString() };
+    const { calls } = mockFetch({
+      'GET /api/admin/projects/p1/android': () => json(android({ app: '', apps })),
+      'GET /api/admin/projects/p1/android?app=partner': () =>
+        json(android({ app: 'partner', apps, package_id: 'live.inframan.rosiesbakery.partner', launcher_name: 'Partner app' })),
+      'GET /api/admin/projects/p1/android?app=staff': () => json(android({ app: 'staff', apps, available: false, reason: 'not_live' })),
+      'POST /api/admin/projects/p1/android/builds?app=partner': () =>
+        json(
+          { android: android({ app: 'partner', apps, builds: [building] }).android, build: building, started: true },
+          { status: 202 },
+        ),
+    });
+    const user = userEvent.setup();
+    render(<AdminAndroid projectId="p1" />);
+    const c = await card();
+    const which = await c.findByRole('group', { name: 'Which app' });
+    expect(within(which).getByRole('button', { name: 'Main app' })).toHaveAttribute('aria-pressed', 'true');
+    expect(c.queryByText('Address')).not.toBeInTheDocument();
+
+    await user.click(within(which).getByRole('button', { name: 'Partner app' }));
+    expect(await c.findByText('live.inframan.rosiesbakery.partner')).toBeInTheDocument();
+    expect(c.getByRole('link', { name: 'partner-rosies-bakery.inframan.live' })).toHaveAttribute(
+      'href',
+      'https://partner-rosies-bakery.inframan.live/',
+    );
+    await user.click(c.getByRole('button', { name: 'Build AAB' }));
+    expect(await c.findByRole('status')).toHaveTextContent('Building its AAB…');
+    expect(calls.find((x) => x.method === 'POST').url).toBe('/api/admin/projects/p1/android/builds?app=partner');
+
+    await user.click(within(c.getByRole('group', { name: 'Which app' })).getByRole('button', { name: 'Staff app' }));
+    expect(
+      await c.findByText('Staff app’s Android app can be built once it is live at its address, after the app’s next release.'),
+    ).toBeInTheDocument();
+  });
+
+  it("holds its builds while another of the project's apps builds", async () => {
+    const apps = [
+      { name: '', title: "Rosie's Bakery", url: 'https://web-rosies-bakery.inframan.live' },
+      { name: 'partner', title: 'Partner app', url: 'https://partner-rosies-bakery.inframan.live' },
+    ];
+    mockFetch({
+      'GET /api/admin/projects/p1/android?app=partner': () =>
+        json(android({ app: 'partner', apps, other_build: { id: 'b3', app: '', kind: 'apk', status: 'building' } })),
+      'GET /api/admin/projects/p1/android': () =>
+        json(android({ app: '', apps, other_build: { id: 'b4', app: 'partner', kind: 'apk', status: 'building' } })),
+    });
+    render(<AdminAndroid projectId="p1" />);
+    const c = await card();
+    expect(await c.findByRole('status')).toHaveTextContent(
+      'Building the Android app of Partner app first: this one can be built once that’s done.',
+    );
+    expect(c.getByRole('button', { name: 'Build APK' })).toBeDisabled();
+    expect(c.getByRole('button', { name: 'Build AAB' })).toBeDisabled();
+  });
 });

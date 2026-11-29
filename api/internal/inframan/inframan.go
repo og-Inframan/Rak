@@ -40,6 +40,10 @@ type Service struct {
 	// AutoDomainHost is the service's automatic HTTPS address's host, once
 	// given.
 	AutoDomainHost string `json:"auto_domain_host,omitempty"`
+	// AutoDomainHosts are its more automatic addresses' hosts, by name, once
+	// given: a web service whose inframan.yaml names auto_domain_names is
+	// served at each too (https://<name>-<slug>.…). Nil where it has none.
+	AutoDomainHosts map[string]string `json:"auto_domain_hosts,omitempty"`
 }
 
 type Application struct {

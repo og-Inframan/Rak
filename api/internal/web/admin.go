@@ -43,10 +43,11 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	m.Handle("GET /api/admin/projects/{projectId}/builds", s.admin(s.handleAdminProjectBuilds))
 	m.Handle("GET /api/admin/projects/{projectId}/builds/{buildId}/events", s.admin(s.handleAdminBuildEvents))
 	m.Handle("POST /api/admin/projects/{projectId}/conversation", s.admin(s.handleAdminConversation))
-	// A live app's Android app, as its owner builds it (admin_android.go).
-	m.Handle("GET /api/admin/projects/{projectId}/android", s.admin(s.adminProject(s.handleGetAndroid)))
-	m.Handle("POST /api/admin/projects/{projectId}/android/builds", s.admin(s.adminProject(s.handleAndroidBuildStart)))
-	m.Handle("GET /api/admin/projects/{projectId}/android/builds/{build}/file", s.admin(s.adminProject(s.handleAndroidBuildFile)))
+	// A live app's Android app, as its owner builds it (android_admin.go):
+	// of the app ?app= names, its main app's where none.
+	m.Handle("GET /api/admin/projects/{projectId}/android", s.admin(s.adminProject(s.androidOfApp(s.handleGetAndroid))))
+	m.Handle("POST /api/admin/projects/{projectId}/android/builds", s.admin(s.adminProject(s.androidOfApp(s.handleAndroidBuildStart))))
+	m.Handle("GET /api/admin/projects/{projectId}/android/builds/{build}/file", s.admin(s.adminProject(s.androidOfApp(s.handleAndroidBuildFile))))
 	m.Handle("GET /api/admin/builds", s.admin(s.handleAdminBuilds))
 	m.Handle("GET /api/admin/payments", s.admin(s.handleAdminPayments))
 	m.Handle("GET /api/admin/audit", s.admin(s.handleAdminAudit))
@@ -474,6 +475,9 @@ type adminProjectRow struct {
 	// newest move onto the engine (admin_migrations.go).
 	Backend string     `json:"backend"`
 	Move    *adminMove `json:"move,omitempty"`
+	// Apps are the project's apps besides its main one, each with its
+	// address once a release gave it one (docs/plans/several-apps.md).
+	Apps []store.App `json:"apps"`
 }
 
 // adminOwner is a project's owner, with their plan now.
@@ -494,7 +498,17 @@ func adminProjectRowOf(p store.Project) adminProjectRow {
 	return adminProjectRow{
 		ID: p.ID, Name: p.Name, Slug: p.Slug, Status: p.Status, State: store.StateOf(p.Status),
 		LiveURL: p.LiveURL, RepoURL: repoURL(p.RepoFullName), Error: p.Error, CreatedAt: p.CreatedAt,
+		Apps: appsOrNone(p.Apps),
 	}
+}
+
+// appsOrNone is apps, an empty list where there are none, so a reader
+// never meets a null.
+func appsOrNone(apps []store.App) []store.App {
+	if apps == nil {
+		return []store.App{}
+	}
+	return apps
 }
 
 func adminOwnerOf(a store.AdminProject) *adminOwner {
