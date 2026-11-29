@@ -120,3 +120,36 @@ func TestTheMemoryAppDirectory(t *testing.T) {
 		t.Fatalf("%+v %v", a, err)
 	}
 }
+
+// An app's origins are its live address's and each of its project's apps'
+// (projects.apps' url), each once, in their order; an app with no address
+// yet adds none, and a list that does not read leaves the live address's.
+func TestAnAppsOriginsAreEveryAppsAddress(t *testing.T) {
+	apps := `[{"name":"partner","title":"Partner app","for":"Shops.","url":"https://Partner-shop.prod.example/x"},` +
+		`{"name":"rider","title":"Riders","for":"Riders.","url":""},` +
+		`{"name":"admin","title":"Owner","for":"The owner.","url":"https://admin-shop.prod.example"},` +
+		`{"name":"again","title":"Again","for":"Again.","url":"https://web-shop.prod.example/"}]`
+	got := originsOf("https://web-shop.prod.example", []byte(apps))
+	want := []string{"https://web-shop.prod.example", "https://partner-shop.prod.example", "https://admin-shop.prod.example"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("origins %v, want %v", got, want)
+	}
+	for name, c := range map[string]struct {
+		live, apps string
+		want       []string
+	}{
+		"one app":            {"https://web-shop.prod.example", "[]", []string{"https://web-shop.prod.example"}},
+		"not live":           {"", "[]", nil},
+		"apps not read":      {"https://web-shop.prod.example", "{", []string{"https://web-shop.prod.example"}},
+		"an app before main": {"", `[{"name":"partner","url":"https://partner-shop.prod.example"}]`, []string{"https://partner-shop.prod.example"}},
+		"no list":            {"https://web-shop.prod.example", "", []string{"https://web-shop.prod.example"}},
+	} {
+		if got := originsOf(c.live, []byte(c.apps)); strings.Join(got, " ") != strings.Join(c.want, " ") {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+	a := App{Slug: "shop", Origins: got}
+	if !a.Allows("https://admin-shop.prod.example/api/auth/google/callback") || a.Allows("https://rider-shop.prod.example/") {
+		t.Fatal("the apps' addresses are not what the app allows")
+	}
+}

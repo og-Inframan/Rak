@@ -128,6 +128,8 @@ type appService struct {
 	Name           string `json:"name"`
 	ServiceType    string `json:"service_type"`
 	AutoDomainHost string `json:"auto_domain_host"`
+	// AutoDomainHosts is name → host, absent where the service has none.
+	AutoDomainHosts map[string]string `json:"auto_domain_hosts"`
 }
 
 type appAnswer struct {
@@ -158,7 +160,7 @@ func (a appAnswer) infra() string {
 func (a appAnswer) application() Application {
 	out := Application{ID: a.ID, Name: a.Name, Namespace: a.Namespace, Status: a.Status, Services: []Service{}}
 	for _, s := range a.Services {
-		out.Services = append(out.Services, Service{ID: s.ID, Name: s.Name, Type: s.ServiceType, AutoDomainHost: s.AutoDomainHost})
+		out.Services = append(out.Services, Service{ID: s.ID, Name: s.Name, Type: s.ServiceType, AutoDomainHost: s.AutoDomainHost, AutoDomainHosts: hostsOf(s.AutoDomainHosts)})
 	}
 	return out
 }
@@ -908,4 +910,20 @@ func tail(s string, n int) string {
 // record and its data (keep_data true, as an agent's surface must).
 func (p *sdkPlatform) Deactivate(ctx context.Context, appID string) error {
 	return p.c.Call(ctx, "deactivate_application", map[string]any{"application_id": appID, "keep_data": true}, nil)
+}
+
+// hostsOf is a service's more automatic addresses as RAK keeps them: nil for
+// none, and each name's host as Inframan gave it, an empty one left out.
+func hostsOf(hosts map[string]string) map[string]string {
+	var out map[string]string
+	for name, host := range hosts {
+		if name == "" || host == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[name] = host
+	}
+	return out
 }

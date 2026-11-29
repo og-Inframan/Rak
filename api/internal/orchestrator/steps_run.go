@@ -140,7 +140,11 @@ func (w *work) task(ctx context.Context) (buildtask.Answer, error) {
 		}
 		change = &c
 	}
-	return buildtask.OfBuild(w.b, &sp, change).ForBackend(w.p.Backend), nil
+	// A project of several apps is told of them, as rak_next_task tells it.
+	if _, err := w.projectApps(ctx); err != nil {
+		return buildtask.Answer{}, err
+	}
+	return buildtask.OfBuild(w.b, &sp, change).ForBackend(w.p.Backend).ForApps(buildtask.AppsOf(w.p)), nil
 }
 
 // stepsRunInput is what a steps build's run is asked: the steps it builds,
@@ -431,6 +435,9 @@ func (w *work) taskLive(ctx context.Context) error {
 	if host := webHost(app); host != "" {
 		live = "https://" + host
 	}
+	// Each of the project's apps' address too, as the release gave it, before
+	// the customer is told.
+	w.recordAppURLs(ctx, app)
 	sp, err := w.spec(ctx)
 	if err != nil {
 		return err

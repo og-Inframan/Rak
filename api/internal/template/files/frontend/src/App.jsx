@@ -5,6 +5,15 @@ import NotFound from './pages/NotFound.jsx';
 
 // Every page of the app is a route here, at its path. The admin page is
 // inside components/AdminGate.jsx, which says how.
+//
+// A project of several apps serves each at an address of its own from these
+// same pages (rak/apps.js, which RAK writes): build each app's pages behind
+// a component of its own and pick it here, keeping the main app's as they
+// are:
+//
+//   const app = currentApp();
+//   if (app?.name === 'partner') return <PartnerApp />;
+//   return <MainApp />; // the main app, and an app not built yet
 export default function App() {
   return (
     <Routes>

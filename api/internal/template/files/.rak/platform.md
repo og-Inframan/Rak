@@ -64,3 +64,30 @@ aside). DATABASE_URL is the app's database: use it and nothing else.
 - The servers' clocks are UTC: show times in SPEC.md's time zone.
 - A process keeps nothing on disk across a release or a restart: what lasts
   is in Postgres, and photos are RAK Kit's.
+
+## Several apps
+
+A project may be more than one app: its main app and, as its spec or a change
+gives them, others for other people (a shop's partners, its riders, its
+staff). Each is served at an address of its own, `https://<name>-…`, the
+first word of the address its name; every address reaches these same pages
+and this same server. RAK writes which apps there are, and their addresses,
+in frontend/src/rak/apps.json, and web's `auto_domain_names` in
+inframan.yaml: never edit either, nor frontend/src/rak/apps.js.
+
+- `currentApp()` of frontend/src/rak/apps.js is the app a page is in, from
+  its address, or null for the main app; `?app=<name>` picks one on any
+  address (the main app's too, before an app has its own), kept for the
+  tab, and `?app=main` goes back. `appURL(name)` is an app's address, null
+  before it has one.
+- Each app's pages are a component of their own, picked in App.jsx from
+  `currentApp()`; the main app's stay as they are, and an app not built yet
+  shows the main app. A page or a section is a route of the app it belongs
+  to, never an app.
+- Every app calls the same backend, at `/api/` on its own address: the same
+  data, rules and database. What an app may do is the server's to check
+  (who is signed in, and what they may see), never the address's.
+- Each address is its own origin: a person signs in to each app on its own,
+  RAK Kit's sign-in allows every app's address, and the page's policy is the
+  same on all of them. Leave web's APP_PUBLIC_URL unset: the server reads
+  each request's own address, so each app signs in at its own.
