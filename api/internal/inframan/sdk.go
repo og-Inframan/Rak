@@ -57,6 +57,12 @@ var routes = map[string]sdk.Route{
 		In: map[string]string{"application_id": "path", "limit": "query", "cursor": "query"}},
 	"get_deployment_pipeline": {Method: http.MethodGet, Path: "/v1/capabilities/deployments/:deployment_id/pipeline",
 		In: map[string]string{"deployment_id": "path"}},
+	"replay_release": {Method: http.MethodPost, Path: "/v1/capabilities/applications/:application_id/replay-release",
+		In: map[string]string{"application_id": "path", "deployment_id": "body", "commit": "body"}},
+	// logs.go
+	"get_logs": {Method: http.MethodGet, Path: "/v1/capabilities/logs",
+		In: map[string]string{"application": "query", "infrastructure_id": "query", "service": "query", "version": "query",
+			"contains": "query", "minutes": "query", "around": "query", "limit": "query"}},
 }
 
 var registerOnce sync.Once
@@ -790,17 +796,9 @@ func (p *sdkPlatform) ReleaseFailure(ctx context.Context, appID string, revision
 	if rev == nil {
 		return "", fmt.Errorf("inframan: the application has no release %d", revision)
 	}
-	type deployment struct {
-		ID         string  `json:"id"`
-		Status     string  `json:"status"`
-		RevisionID *string `json:"revision_id"`
-		Service    *struct {
-			Name string `json:"name"`
-		} `json:"service"`
-	}
 	// Newest first: the release's runs are together, and once runs of an
 	// older release follow them there are no more.
-	var failed []deployment
+	var failed []deploymentAnswer
 	cursor, seen, past := "", false, false
 	for page := 0; page < 5 && !past; page++ {
 		args := map[string]any{"application_id": appID, "limit": 100}
@@ -808,8 +806,8 @@ func (p *sdkPlatform) ReleaseFailure(ctx context.Context, appID string, revision
 			args["cursor"] = cursor
 		}
 		var out struct {
-			Deployments []deployment `json:"deployments"`
-			NextCursor  string       `json:"next_cursor"`
+			Deployments []deploymentAnswer `json:"deployments"`
+			NextCursor  string             `json:"next_cursor"`
 		}
 		if err := p.c.Call(ctx, "list_application_deployments", args, &out); err != nil {
 			return "", err
@@ -837,6 +835,7 @@ func (p *sdkPlatform) ReleaseFailure(ctx context.Context, appID string, revision
 		b.WriteString("Inframan recorded no failed step for it.\n")
 		return b.String(), nil
 	}
+	app := &appOf{p: p, id: appID}
 	for i, d := range failed {
 		if i == 3 {
 			fmt.Fprintf(&b, "\nAnd %d more services failed.\n", len(failed)-3)
@@ -846,7 +845,7 @@ func (p *sdkPlatform) ReleaseFailure(ctx context.Context, appID string, revision
 		if d.Service != nil && d.Service.Name != "" {
 			name = d.Service.Name
 		}
-		b.WriteString(p.failedStep(ctx, d.ID, name, (maxFailure-b.Len())/(len(failed)-i)))
+		b.WriteString(p.failedStep(ctx, app, d, name, (maxFailure-b.Len())/(len(failed)-i)))
 	}
 	out := b.String()
 	if len(out) > maxFailure+200 {
@@ -856,18 +855,31 @@ func (p *sdkPlatform) ReleaseFailure(ctx context.Context, appID string, revision
 }
 
 // failedStep is a run's failing step and the tail of its log, in about room
-// bytes.
-func (p *sdkPlatform) failedStep(ctx context.Context, deploymentID, service string, room int) string {
+// bytes. Where the step that failed is the server's start (it crashed, or
+// never became ready), what the server printed as it started is added from
+// its own log: Inframan's step says only that it crashed, and why is in the
+// server's log alone. A run that failed before any of its steps ran (a
+// database inframan.yaml declares that did not install) is said by the run's
+// own log, which is where Inframan writes why.
+func (p *sdkPlatform) failedStep(ctx context.Context, app *appOf, d deploymentAnswer, service string, room int) string {
+	if room < 400 {
+		room = 400
+	}
 	var run struct {
 		Steps []struct {
-			Name      string  `json:"name"`
-			StepType  string  `json:"step_type"`
-			Status    string  `json:"status"`
-			SystemLog *string `json:"system_log"`
-			Logs      *string `json:"logs"`
+			Name       string     `json:"name"`
+			StepType   string     `json:"step_type"`
+			Status     string     `json:"status"`
+			SystemLog  *string    `json:"system_log"`
+			Logs       *string    `json:"logs"`
+			FinishedAt *time.Time `json:"finished_at"`
 		} `json:"steps"`
 	}
-	if err := p.c.Call(ctx, "get_deployment_pipeline", map[string]any{"deployment_id": deploymentID}, &run); err != nil {
+	if err := p.c.Call(ctx, "get_deployment_pipeline", map[string]any{"deployment_id": d.ID}, &run); err != nil {
+		if own := d.log(); own != "" {
+			head := fmt.Sprintf("\nService %s failed; its steps could not be read (%v). Inframan's log of it:\n", service, err)
+			return head + tail(own, room-len(head)) + "\n"
+		}
 		return fmt.Sprintf("\nService %s failed; its steps could not be read: %v\n", service, err)
 	}
 	for _, s := range run.Steps {
@@ -885,10 +897,24 @@ func (p *sdkPlatform) failedStep(ctx context.Context, deploymentID, service stri
 			log += *s.SystemLog
 		}
 		head := fmt.Sprintf("\nService %s: step %q (%s) failed.\n", service, s.Name, s.StepType)
-		if room < 400 {
-			room = 400
+		if startFailed(s.Name, log) && d.VersionName != "" {
+			at := d.UpdatedAt
+			if s.FinishedAt != nil {
+				at = *s.FinishedAt
+			}
+			if printed := p.startLines(ctx, app, service, d.VersionName, at); printed != "" {
+				// The step says that the server did not start; the room is
+				// for what the server said, which says why.
+				said := tail(log, min(startStepRoom, room/3))
+				printedHead := fmt.Sprintf("What %s printed as it started (its own log, oldest first):\n", d.VersionName)
+				return head + said + "\n" + printedHead + tail(printed, room-len(head)-len(said)-len(printedHead)) + "\n"
+			}
 		}
 		return head + tail(log, room-len(head)) + "\n"
+	}
+	if own := d.log(); own != "" {
+		head := fmt.Sprintf("\nService %s failed before any of its steps ran. Inframan's log of it:\n", service)
+		return head + tail(own, room-len(head)) + "\n"
 	}
 	return fmt.Sprintf("\nService %s failed, with no step marked failed.\n", service)
 }
