@@ -260,10 +260,15 @@ func (w *work) taskLiveNotice(ctx context.Context, live string, next store.Build
 	return n, nil
 }
 
+// androidUpdatedWords is what a live notice adds where the owner has an
+// Android app of the project in hand (androidAppInHand).
+const androidUpdatedWords = "Your Android app is updated too, on the fly: it opens your live app, so there is nothing new to download."
+
 // liveNotice is the notice of a build that went live at live: "Step 1 of 4,
 // See our work and book a cut, is live: <url>.", "All 4 steps are live:
 // <url>.", "Your change is live: <url>.", or "Your app is live: <url>." for an
-// app built in one.
+// app built in one; with androidUpdatedWords after it where the owner has an
+// Android app of the project.
 func (w *work) liveNotice(ctx context.Context, live string, next *store.Build) (*noticeDraft, error) {
 	d := &noticeDraft{afterChange: w.changes()}
 	d.card = store.NoticeCard{BuildID: w.b.ID, BuildKind: w.b.Kind, URL: live}
@@ -313,11 +318,44 @@ func (w *work) liveNotice(ctx context.Context, live string, next *store.Build) (
 			d.said = fmt.Sprintf("Your app is live: %s.", live)
 		}
 	}
+	if w.androidAppInHand(ctx) {
+		d.said += " " + androidUpdatedWords
+	}
 	var err error
 	if d.nextSpec, err = w.nextSpecOf(ctx, next); err != nil {
 		return nil, err
 	}
 	return d, nil
+}
+
+// androidAppsOf is the store's read of a project's Android apps
+// (store.AndroidApps, which Postgres has and a store for other tests may
+// not).
+type androidAppsOf interface {
+	AndroidAppsOf(ctx context.Context, projectID string) ([]store.AndroidApp, error)
+}
+
+// androidAppInHand says the project's owner has an Android app of it in
+// hand: one whose file they downloaded (AndroidApp.LockedAt), of any of the
+// project's apps. It opens the live app, so what goes live is in it at once,
+// with nothing to download. A store that keeps none, or a read that fails,
+// says no: the notice is told without it.
+func (w *work) androidAppInHand(ctx context.Context) bool {
+	as, ok := w.e.store.(androidAppsOf)
+	if !ok {
+		return false
+	}
+	apps, err := as.AndroidAppsOf(ctx, w.b.ProjectID)
+	if err != nil {
+		w.e.cfg.Log.Warn("orchestrator: could not read the project's Android apps for its notice", "build", w.b.ID, "err", err)
+		return false
+	}
+	for _, a := range apps {
+		if a.LockedAt != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // failedNotice is the notice of a build that failed for good, with sentence:
