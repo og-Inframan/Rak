@@ -36,5 +36,7 @@ describe('RefreshBuildersDialog', () => {
       /build is under way/,
     );
     expect(refreshWords({ state: 'up_to_date', files: [] })).toBe('Already up to date: nothing was committed.');
+    expect(refreshWords({ state: 'committed', files: ['.rak/map.sh'] })).toMatch(/Nothing is released/);
+    expect(refreshWords({ state: 'committed', files: ['inframan.yaml'] })).toMatch(/builder app releases/);
   });
 });
