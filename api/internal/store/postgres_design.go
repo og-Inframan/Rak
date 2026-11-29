@@ -142,6 +142,9 @@ func (p *Postgres) QueueDesignBuild(ctx context.Context, specID string, d Chosen
 		WHERE id = $1`, s.ProjectID); err != nil {
 		return Spec{}, Build{}, err
 	}
+	if err := mergeProjectApps(ctx, tx, s.ProjectID, s.Apps); err != nil {
+		return Spec{}, Build{}, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Spec{}, Build{}, mapErr(err)
 	}

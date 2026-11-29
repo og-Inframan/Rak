@@ -59,7 +59,7 @@ func (p *Postgres) CreateAndroidApp(ctx context.Context, a AndroidApp) (AndroidA
 	made, err := scanAndroidApp(p.pool.QueryRow(ctx, `
 		INSERT INTO android_apps (project_id, package_id, app_name, launcher_name, version_code, version_name)
 		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (project_id) DO NOTHING
+		ON CONFLICT (project_id, app) DO NOTHING
 		RETURNING `+androidCols, a.ProjectID, a.PackageID, a.AppName, a.LauncherName, a.VersionCode, a.VersionName))
 	if err == nil {
 		return made, true, nil
