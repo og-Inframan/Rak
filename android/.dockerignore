@@ -1,0 +1,4 @@
+# The image is built from android/ alone; nothing here is ignored but the
+# local build outputs a person might leave behind.
+**/build/
+**/.gradle/
