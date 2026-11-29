@@ -234,6 +234,12 @@ Each is marked `UNCONFIRMED` in the code where it is relied on.
   answers it where it is asked with the secret.
 - **Rate limits.** Fast2SMS documents none for WhatsApp; RAK sends one message
   at a time a number and four numbers at once an api process.
+- **A picture in a message's header.** Meta's interactive reply-buttons
+  message takes an image header by its link (`"header": {"type": "image",
+  "image": {"link": …}}`), which WhatsApp fetches from RAK; unconfirmed that
+  Fast2SMS passes it on as it does the rest of Meta's body, and how long
+  WhatsApp's fetcher waits for RAK's answer (the picture is taken before the
+  message is sent, so it is answered from the api's cache).
 - **Media.** A photo, a voice note or a document is answered that RAK reads words
   and taps for now. Fast2SMS can host incoming media (META DIRECT's
   `media_url`), which a later change could use.
