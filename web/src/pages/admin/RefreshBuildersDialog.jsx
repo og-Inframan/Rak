@@ -10,7 +10,9 @@ export const MIN_REFRESH_REASON = 3;
 export function refreshWords(r) {
   switch (r?.state) {
     case 'committed':
-      return `Committed ${r.files.join(', ')}. The builders release with them before their next run.`;
+      return r.files.includes('inframan.yaml')
+        ? `Committed ${r.files.join(', ')}. The builder app releases with them before the builders' next run.`
+        : `Committed ${r.files.join(', ')}. Nothing is released: the builders read .rak/ as they run.`;
     case 'up_to_date':
       return 'Already up to date: nothing was committed.';
     case 'skipped':
