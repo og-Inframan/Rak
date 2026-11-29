@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 
+	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
@@ -142,40 +144,9 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 	if instructions || shaped || (appsChanged && !bytes.Equal(yaml, file)) {
 		files[shapeFile] = yaml
 	}
-	want, err := builderFiles(w.p.Slug)
-	if err != nil {
-		log.Warn("orchestrator: the builders' tools", "err", err)
-		want = nil
-	}
-	if w.p.Backend == store.BackendEngine {
-		// An engine app's builders read the app.yaml format as the engine
-		// has it now.
-		format, err := engineFiles()
-		if err != nil {
-			log.Warn("orchestrator: the engine's format", "err", err)
-		}
-		for name, raw := range format {
-			if want == nil {
-				want = map[string][]byte{}
-			}
-			want[name] = raw
-		}
-	}
-	names := make([]string, 0, len(want))
-	for name := range want {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	tools := false
-	for _, name := range names {
-		cur, err := w.e.github.File(ctx, repo, branch, name)
-		if err != nil && !isNotFound(err) {
-			log.Warn("orchestrator: could not read a builder's tool", "file", name, "err", err)
-			continue
-		}
-		if !bytes.Equal(cur, want[name]) {
-			files[name], tools = want[name], true
-		}
+	for name, raw := range staleBuilderTools(ctx, w.e.github, repo, branch, w.p, log) {
+		files[name], tools = raw, true
 	}
 	if len(files) == 0 {
 		// Up to date. (Where a process before this one committed them and
@@ -242,6 +213,108 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 		return nil
 	}
 	return w.waitBuilderRelease(ctx, sha)
+}
+
+// staleBuilderTools are the builders' tools under .rak/ (and an engine app's
+// copy of the engine's format) the repository does not have as the
+// template has them now: path → what to write. One that cannot be read is
+// logged and left.
+func staleBuilderTools(ctx context.Context, gh githubapp.GitHub, repo, branch string, p store.Project, log *slog.Logger) map[string][]byte {
+	want, err := builderFiles(p.Slug)
+	if err != nil {
+		log.Warn("orchestrator: the builders' tools", "err", err)
+		want = nil
+	}
+	if p.Backend == store.BackendEngine {
+		// An engine app's builders read the app.yaml format as the engine
+		// has it now.
+		format, err := engineFiles()
+		if err != nil {
+			log.Warn("orchestrator: the engine's format", "err", err)
+		}
+		for name, raw := range format {
+			if want == nil {
+				want = map[string][]byte{}
+			}
+			want[name] = raw
+		}
+	}
+	names := make([]string, 0, len(want))
+	for name := range want {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	stale := map[string][]byte{}
+	for _, name := range names {
+		cur, err := gh.File(ctx, repo, branch, name)
+		if err != nil && !isNotFound(err) {
+			log.Warn("orchestrator: could not read a builder's tool", "file", name, "err", err)
+			continue
+		}
+		if !bytes.Equal(cur, want[name]) {
+			stale[name] = want[name]
+		}
+	}
+	return stale
+}
+
+// BuilderRefresh is what RefreshBuilderFiles committed: its commit, "" where
+// the repository had them already, and the files it wrote.
+type BuilderRefresh struct {
+	Commit string
+	Files  []string
+}
+
+// ErrNoBuilderApp is a project with no repository, or whose builders are
+// no application of their own: its builders' instructions are its app's,
+// and nothing refreshes them.
+var ErrNoBuilderApp = errors.New("orchestrator: the project has no builder application of its own")
+
+// RefreshBuilderFiles brings a project's builder instructions and tools to
+// the template's outside a build, as the admin console asks for it: the
+// commit refreshBuilders makes before a build (the builder's section of
+// inframan.yaml, template.ApplyInstructions, and .rak/'s tools), on the
+// default branch, and nothing of the project's apps or plan. Its push
+// releases the builder's application where the section changed; it is not
+// waited for. The caller sees that no build of the project is under way: a
+// build makes this commit itself.
+func RefreshBuilderFiles(ctx context.Context, gh githubapp.GitHub, branch string, p store.Project, log *slog.Logger) (BuilderRefresh, error) {
+	if p.RepoFullName == "" || p.BuilderAppID == "" {
+		return BuilderRefresh{}, ErrNoBuilderApp
+	}
+	log = log.With("project", p.ID, "repository", p.RepoFullName)
+	file, err := gh.File(ctx, p.RepoFullName, branch, shapeFile)
+	if err != nil {
+		return BuilderRefresh{}, fmt.Errorf("read %s: %w", shapeFile, err)
+	}
+	files := map[string][]byte{}
+	out, changed, err := applyInstructions(file, p.Slug)
+	if err != nil {
+		return BuilderRefresh{}, err
+	}
+	if changed {
+		files[shapeFile] = out
+	}
+	for name, raw := range staleBuilderTools(ctx, gh, p.RepoFullName, branch, p, log) {
+		files[name] = raw
+	}
+	if len(files) == 0 {
+		return BuilderRefresh{}, nil
+	}
+	message := instructionsMessage
+	if !changed {
+		message += skipCI
+	}
+	sha, err := gh.PutFiles(ctx, p.RepoFullName, branch, files, message)
+	if err != nil {
+		return BuilderRefresh{}, fmt.Errorf("commit the builders' instructions: %w", err)
+	}
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return BuilderRefresh{Commit: sha, Files: names}, nil
 }
 
 // recordShape records that the project's repository is in shape, its

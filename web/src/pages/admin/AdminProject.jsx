@@ -14,6 +14,7 @@ import { AdminError, useAdminRead } from './AdminBits.jsx';
 import { backendOf, buildStatus, dollars, moveEnded, moveState, secondsWords, stateOf, when } from './adminWords.js';
 import { MoveReport, moveWhen } from './AdminMoves.jsx';
 import MoveDialog from './MoveDialog.jsx';
+import RefreshBuildersDialog from './RefreshBuildersDialog.jsx';
 
 function ProjectSkeleton() {
   return (
@@ -373,6 +374,7 @@ export default function AdminProject() {
   const { projectId } = useParams();
   const [reading, setReading] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [showSpec, setShowSpec] = useState(false);
   const { data, error, loading, reload } = useAdminRead((signal) => getAdminProject(projectId, { signal }), [projectId]);
 
@@ -505,6 +507,20 @@ export default function AdminProject() {
       </div>
 
       <EngineCard project={p} onMove={() => setMoving(true)} />
+      {p.repo_url ? (
+        <Card aria-label="Its builders">
+          <h2 className="card-title">Its builders</h2>
+          <p className="muted small">
+            RAK brings the builders’ instructions and tools to the template’s before each build. Refresh them here for a project that
+            isn’t building.
+          </p>
+          <div className="admin-actions">
+            <Button variant="secondary" size="sm" icon="tool" onClick={() => setRefreshing(true)}>
+              Refresh builders
+            </Button>
+          </div>
+        </Card>
+      ) : null}
 
       {live ? <AdminAndroid projectId={p.id} /> : null}
 
@@ -561,6 +577,7 @@ export default function AdminProject() {
       </Card>
 
       <ConversationDialog open={reading} project={p} onClose={() => setReading(false)} onRead={reload} />
+      <RefreshBuildersDialog open={refreshing} project={p} onClose={() => setRefreshing(false)} onRefreshed={reload} />
       <MoveDialog
         open={moving}
         project={p}

@@ -105,6 +105,11 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	gh := projectGitHub(cfg, log)
 	references(&wc, cfg, gh, log)
 	androidApps(&wc, cfg, gh, log)
+	if gh != nil {
+		// Set only where there is one: an interface holding a nil App is not
+		// nil.
+		wc.BuilderGitHub = gh
+	}
 	h := web.New(wc, st, full, au)
 	// RAK on WhatsApp asks the web API as each person who writes; its own
 	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the

@@ -75,6 +75,8 @@ func TestEveryAdminRouteIsAnAdminsAlone(t *testing.T) {
 	}{
 		{"POST", "/api/admin/projects/" + pr.ID + "/android/builds", map[string]any{"kind": "apk"}},
 		{"GET", "/api/admin/projects/" + pr.ID + "/android/builds/" + b.ID + "/file", nil},
+		// Without RAK's GitHub App here it writes nothing: admin_builders_test.go.
+		{"POST", "/api/admin/builders/refresh", map[string]any{"project_ids": []string{pr.ID}, "reason": "Refresh them"}},
 	}
 	// To a customer, and to no one signed in, every route is not there: it
 	// says nothing of what is behind it, and does nothing.

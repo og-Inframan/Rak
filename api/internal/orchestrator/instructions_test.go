@@ -3,6 +3,9 @@ package orchestrator
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -216,3 +219,74 @@ func TestAPlanChangedWhileAChangeIsBuiltReachesItsNextStep(t *testing.T) {
 		t.Fatalf("the shape was committed %d times", n)
 	}
 }
+
+// An admin brings a project built before to the builders' instructions and
+// tools without a build: the commit a build would make, on main, and
+// nothing a second time. A project with no builder application of its own
+// is refused.
+func TestBuilderFilesAreRefreshedWithoutABuild(t *testing.T) {
+	e := newEnv(t)
+	e.builtBefore()
+	ctx := context.Background()
+	p, _ := e.reload()
+	calls := len(e.pf.calls)
+	got, err := RefreshBuilderFiles(ctx, e.gh, "main", p, discardLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Commit == "" || !slices.Equal(got.Files, []string{".rak/guide.md", ".rak/map.sh", ".rak/tc.sh", "inframan.yaml"}) {
+		t.Fatalf("refresh %+v", got)
+	}
+	if last := e.gh.messages[len(e.gh.messages)-1]; last != instructionsMessage {
+		t.Fatalf("the commit says %q", last)
+	}
+	if _, changed, err := template.ApplyInstructions([]byte(e.gh.file(bakeryRepo, "inframan.yaml")), "bakery"); err != nil || changed {
+		t.Fatalf("the builders' instructions are not the template's: changed %v, %v", changed, err)
+	}
+	want, _ := template.BuilderFiles("bakery")
+	for name, content := range want {
+		if e.gh.file(bakeryRepo, name) != string(content) {
+			t.Errorf("%s is not the template's", name)
+		}
+	}
+	// Nothing of the build's: no event, no platform call.
+	if after := e.pf.calls[calls:]; len(after) != 0 {
+		t.Fatalf("the platform was asked %q", after)
+	}
+	// Again: up to date, nothing committed.
+	commits := len(e.gh.messages)
+	if got, err := RefreshBuilderFiles(ctx, e.gh, "main", p, discardLog()); err != nil || got.Commit != "" || len(e.gh.messages) != commits {
+		t.Fatalf("a second refresh %+v, %v, commits %q", got, err, e.gh.messages[commits:])
+	}
+	// The build after it has nothing to bring.
+	e.runAll(e.engine("w1"))
+	if n := strings.Count(strings.Join(e.gh.messages, "\n"), instructionsMessage); n != 1 {
+		t.Fatalf("the instructions were committed %d times: %q", n, e.gh.messages)
+	}
+
+	p.BuilderAppID = ""
+	if _, err := RefreshBuilderFiles(ctx, e.gh, "main", p, discardLog()); !errors.Is(err, ErrNoBuilderApp) {
+		t.Fatalf("a project with no builder app: %v", err)
+	}
+}
+
+// Tools alone out of date are committed with [skip ci]: nothing of the
+// builder's section changed, so nothing is released.
+func TestBuilderToolsAloneAreRefreshedWithSkipCI(t *testing.T) {
+	e := newEnv(t)
+	e.runAll(e.engine("w0"))
+	e.gh.mu.Lock()
+	delete(e.gh.repos[bakeryRepo].files, ".rak/map.sh")
+	e.gh.mu.Unlock()
+	p, _ := e.reload()
+	got, err := RefreshBuilderFiles(context.Background(), e.gh, "main", p, discardLog())
+	if err != nil || !slices.Equal(got.Files, []string{".rak/map.sh"}) {
+		t.Fatalf("refresh %+v, %v", got, err)
+	}
+	if last := e.gh.messages[len(e.gh.messages)-1]; last != instructionsMessage+skipCI {
+		t.Fatalf("the commit says %q", last)
+	}
+}
+
+// discardLog is a logger that writes nothing.
+func discardLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
