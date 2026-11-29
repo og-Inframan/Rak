@@ -20,9 +20,9 @@ import (
 // (store.Step.Backend). Before the builder builds the first that does, RAK
 // commits the backend's declaration to the app's inframan.yaml
 // (template.ApplyBackend): web becomes the app's one server, with RAK Kit's
-// settings and its database, its own on a paid plan, and on Free a
-// database of its own on the Postgres every Free app shares
-// (Config.FreeDBInstall), or no server at all while that is not set. A
+// settings and its database: on every plan a database of its own on the
+// Postgres every app shares (Config.FreeDBInstall), or no server at all
+// while that is not set. A
 // project made before has its api already, and is given nothing.
 //
 // The server RAK gives now is rak-engine (docs/plans/engine-switch.md;
@@ -61,15 +61,9 @@ const (
 // backend is what the app's server is given on its owner's plan; ok is false
 // where the plan gives no server.
 func (w *work) backend(ctx context.Context) (b template.Backend, ok bool, err error) {
-	plan, err := w.plan(ctx)
-	if err != nil {
-		return template.Backend{}, false, err
-	}
-	shared := ""
-	if plan.SharedDatabase {
-		if shared = w.e.cfg.FreeDBInstall; shared == "" {
-			return template.Backend{}, false, nil
-		}
+	shared := w.e.cfg.FreeDBInstall
+	if shared == "" {
+		return template.Backend{}, false, nil
 	}
 	vars, err := w.templateVars()
 	if err != nil {

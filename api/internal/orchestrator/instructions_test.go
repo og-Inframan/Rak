@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
 )
@@ -156,5 +157,62 @@ func TestAnInframanYAMLOfItsOwnIsLeft(t *testing.T) {
 	}
 	if e.gh.file(bakeryRepo, ".rak/guide.md") == "" {
 		t.Fatal("the tools did not come")
+	}
+}
+
+// An account moved to another plan while its project's change is built (the
+// plan sync passes a building project over) gets the plan's builders and
+// hosting from the change's next step: that step's build commits the
+// plan's shape, records it, and its run waits for the builder's release of
+// the plan's agents. The next build has nothing to give.
+func TestAPlanChangedWhileAChangeIsBuiltReachesItsNextStep(t *testing.T) {
+	e := newEnv(t)
+	e.onPlan(plans.Free, 8*plans.MilliPerCredit)
+	e.runAll(e.engine("w0"))
+	if p, _ := e.reload(); p.Status != store.ProjectLive || !strings.HasPrefix(p.AppliedShape, "lite/") {
+		t.Fatalf("the first build: %+v", p)
+	}
+	// Moved to Pro, with a change's next step queued.
+	e.onPlan(plans.Pro, 100*plans.MilliPerCredit)
+	ctx := context.Background()
+	ch, _ := e.st.ProposeChange(ctx, e.project.ID, "Show prices in rupees.")
+	ch, _ = e.st.AcceptChange(ctx, ch.ID)
+	b, err := e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildChange, ChangeID: ch.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.build = b
+	commits, calls := e.gh.commits, len(e.pf.calls)
+	e.runAll(e.engine("w1"))
+	p, b := e.reload()
+	if b.Status != store.BuildSucceeded || p.AppliedShape != "full/always_on" {
+		t.Fatalf("build %+v, shape %q", b, p.AppliedShape)
+	}
+	i := slices.Index(e.gh.messages, "RAK: the Pro plan's agents and hosting")
+	if i < commits || !slices.Equal(e.gh.committed[i], []string{"inframan.yaml"}) {
+		t.Fatalf("commits %q, of %q", e.gh.messages[commits:], e.gh.committed[commits:])
+	}
+	full, _ := plans.ParseShape("full/always_on")
+	if _, changed, err := template.ApplyShape([]byte(e.gh.file(bakeryRepo, "inframan.yaml")), "bakery", full); err != nil || changed {
+		t.Fatalf("the file is not in Pro's shape: changed %v, %v", changed, err)
+	}
+	// The builder's release of Pro's agents was waited for before the run.
+	after := e.pf.calls[calls:]
+	released := slices.Index(after, "Releases app-bakery-builder")
+	run := slices.IndexFunc(after, func(c string) bool { return strings.HasPrefix(c, "RunAgent ") })
+	if released < 0 || run < released {
+		t.Fatalf("the calls after the commit: %q", after)
+	}
+	if !hasLine(e.messages(b.ID), "builder: Gave the app its Pro plan's builders and hosting.") {
+		t.Fatalf("events %v", e.messages(b.ID))
+	}
+
+	// The next build has nothing to give.
+	ch, _ = e.st.ProposeChange(ctx, e.project.ID, "Show the prices in bold.")
+	ch, _ = e.st.AcceptChange(ctx, ch.ID)
+	e.build, _ = e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildChange, ChangeID: ch.ID})
+	e.runAll(e.engine("w1"))
+	if n := strings.Count(strings.Join(e.gh.messages, "\n"), "RAK: the Pro plan's agents and hosting"); n != 1 {
+		t.Fatalf("the shape was committed %d times", n)
 	}
 }

@@ -231,9 +231,9 @@ func TestRunPlanSyncLooksEveryPeriod(t *testing.T) {
 	}
 }
 
-// A Free app with a database of its own is moved to the shared one, once;
-// a paid plan's app, and every app while no shared install is set, is not.
-func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
+// An app with a database of its own is moved to the shared one, once, on
+// every plan; while no shared install is set, none is.
+func TestThePlanSyncMovesEveryAppToTheSharedDatabase(t *testing.T) {
 	e := newBareEnv(t)
 	ctx := context.Background()
 	own := func(slug string) string {
@@ -248,14 +248,18 @@ func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The Free app has served: its own database is kept declared.
-	free.Status, free.LiveURL = store.ProjectLive, "https://web-florist.example"
-	if err := e.st.UpdateProject(ctx, free); err != nil {
-		t.Fatal(err)
+	// The Free and Pro apps have served: their own databases are kept
+	// declared.
+	for _, p := range []*store.Project{&free, &pro} {
+		p.Status, p.LiveURL = store.ProjectLive, "https://web-"+p.Slug+".example"
+		if err := e.st.UpdateProject(ctx, *p); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	done := map[string]bool{}
-	if n, err := e.engine("w1").MoveFreeDatabases(ctx, done); err != nil || n != 0 {
+	e.freeDB = ""
+	if n, err := e.engine("w1").MoveToSharedDatabase(ctx, done); err != nil || n != 0 {
 		t.Fatalf("with no shared install: %d %v", n, err)
 	}
 
@@ -263,25 +267,24 @@ func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
 	c.FreeDBInstall = "rak-free-db"
 	eng := New(c, e.st, e.pf, e.gh)
 	commits := e.gh.commits
-	if n, err := eng.MoveFreeDatabases(ctx, done); err != nil || n != 2 {
+	if n, err := eng.MoveToSharedDatabase(ctx, done); err != nil || n != 3 {
 		t.Fatalf("moved %d, %v", n, err)
 	}
-	want := strings.Replace(own(free.Slug), "postgres/"+free.Slug+"-db   #", "postgres/rak-free-db   #", 1)
-	if got := e.gh.file(free.RepoFullName, "inframan.yaml"); got != want {
-		t.Fatalf("Free's file:\n%s", got)
-	}
-	if got := e.gh.file(pro.RepoFullName, "inframan.yaml"); got != own(pro.Slug) {
-		t.Fatalf("Pro's file was changed:\n%s", got)
+	for _, p := range []store.Project{free, pro} {
+		want := strings.Replace(own(p.Slug), "postgres/"+p.Slug+"-db   #", "postgres/rak-free-db   #", 1)
+		if got := e.gh.file(p.RepoFullName, "inframan.yaml"); got != want {
+			t.Fatalf("%s's file:\n%s", p.Name, got)
+		}
 	}
 	wantShowcase := "version: v1\napplication: " + showcase.Slug + "\nservices:\n  api:\n    type: web\n    connections:\n      DATABASE_URL: postgres/rak-free-db   # its own\n"
 	if got := e.gh.file(showcase.RepoFullName, "inframan.yaml"); got != wantShowcase {
 		t.Fatalf("Showcase's file:\n%s", got)
 	}
-	if e.gh.commits != commits+2 {
+	if e.gh.commits != commits+3 {
 		t.Fatalf("%d commits", e.gh.commits-commits)
 	}
 	var plain, dropped int
-	for _, m := range e.gh.messages[len(e.gh.messages)-2:] {
+	for _, m := range e.gh.messages[len(e.gh.messages)-3:] {
 		switch {
 		case m == "RAK: the shared database":
 			plain++
@@ -289,10 +292,10 @@ func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
 			dropped++
 		}
 	}
-	if plain != 1 || dropped != 1 {
-		t.Fatalf("the messages: %q", e.gh.messages[len(e.gh.messages)-2:])
+	if plain != 2 || dropped != 1 {
+		t.Fatalf("the messages: %q", e.gh.messages[len(e.gh.messages)-3:])
 	}
-	if n, err := eng.MoveFreeDatabases(ctx, map[string]bool{}); err != nil || n != 0 {
+	if n, err := eng.MoveToSharedDatabase(ctx, map[string]bool{}); err != nil || n != 0 {
 		t.Fatalf("again: %d %v", n, err)
 	}
 }
@@ -382,7 +385,7 @@ func TestThePlanSyncTurnsTheEnginesImportOffOnTheSharedDatabase(t *testing.T) {
 	c.FreeDBInstall = "rak-free-db"
 	eng := New(c, e.st, e.pf, e.gh)
 	commits, messages := e.gh.commits, len(e.gh.messages)
-	if n, err := eng.MoveFreeDatabases(ctx, map[string]bool{}); err != nil || n != 3 {
+	if n, err := eng.MoveToSharedDatabase(ctx, map[string]bool{}); err != nil || n != 3 {
 		t.Fatalf("committed %d, %v", n, err)
 	}
 	noImport := "    env:\n      ENGINE_IMPORT_SQL: none\n"
@@ -417,7 +420,7 @@ func TestThePlanSyncTurnsTheEnginesImportOffOnTheSharedDatabase(t *testing.T) {
 		}
 	}
 	// Looked at again, nothing more is committed.
-	if n, err := eng.MoveFreeDatabases(ctx, map[string]bool{}); err != nil || n != 0 {
+	if n, err := eng.MoveToSharedDatabase(ctx, map[string]bool{}); err != nil || n != 0 {
 		t.Fatalf("again: %d %v", n, err)
 	}
 }

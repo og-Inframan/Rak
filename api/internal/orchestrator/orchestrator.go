@@ -124,10 +124,10 @@ type Config struct {
 	// docs/plans/engine-switch.md). An error that is engine.ErrNotReleased
 	// says the service serves none yet. Nil, an app is given no engine.
 	EngineImage func(ctx context.Context) (string, error)
-	// FreeDBInstall is the Postgres install every Free app's server shares,
-	// each with a database of its own (RAK_FREE_DB_INSTALL): a Free app given
-	// a server connects to it. Empty, a Free app is given no server, and a
-	// step that needs one is built as the frontend alone (server.go).
+	// FreeDBInstall is the Postgres install every app's server shares, on
+	// every plan, each with a database of its own (RAK_FREE_DB_INSTALL): an
+	// app given a server connects to it. Empty, an app is given no server,
+	// and a step that needs one is built as the frontend alone (server.go).
 	FreeDBInstall string
 
 	// Moves onto rak-engine (move.go; docs/plans/engine-switch.md, part M).

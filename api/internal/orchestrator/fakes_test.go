@@ -1021,7 +1021,8 @@ type env struct {
 	real    bool
 	// stepsInOneRun is Config.StepsInOneRun.
 	stepsInOneRun bool
-	// freeDB is Config.FreeDBInstall.
+	// freeDB is Config.FreeDBInstall: the shared Postgres every app's
+	// server uses, testSharedDB as on Prod; "" for a RAK with none.
 	freeDB string
 	// engineImage is what Config.EngineImage answers (testEngineImage
 	// where ""), and engineErr its error where set.
@@ -1029,6 +1030,10 @@ type env struct {
 	engineErr   error
 	engineReads atomic.Int32
 }
+
+// testSharedDB is the shared Postgres install every app's server uses, as
+// RAK_FREE_DB_INSTALL names it on Prod.
+const testSharedDB = "rak-free-apps"
 
 // testEngineImage is RAK's engine's image as its engine service serves it.
 const testEngineImage = "asia-south1-docker.pkg.dev/og-inframan/prod-f498af8b-registry/engine:019c91af658d45cc@sha256:" +
@@ -1055,7 +1060,7 @@ func newEnv(t *testing.T) *env {
 // newBareEnv is a project, chatting, and everything a build reaches.
 func newBareEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, clock: newClock()}
+	e := &env{t: t, clock: newClock(), freeDB: testSharedDB}
 	e.health.Store(200)
 	e.page.Store(200)
 	e.st = storefake.New(e.clock.Now)

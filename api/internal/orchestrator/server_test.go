@@ -65,8 +65,9 @@ func (e *env) askedPaths() []string {
 
 // On Pro, step 1 is built as the frontend alone; before the first step that
 // needs the server is built, RAK commits its declaration, once: web the
-// app's one server, connected to a database of its own. The smoke stage
-// asks its API once it has one.
+// app's one server, connected to a database of its own on the Postgres
+// every app shares, as on every plan, and no Postgres of its own. The smoke
+// stage asks its API once it has one.
 func TestTheServerIsDeclaredBeforeTheFirstStepThatNeedsIt(t *testing.T) {
 	e := stepsEnv(t, pagesThenServer, false, true)
 	e.runAll(e.engine("w1"))
@@ -77,8 +78,8 @@ func TestTheServerIsDeclaredBeforeTheFirstStepThatNeedsIt(t *testing.T) {
 		t.Fatalf("step 1 was built on a server:\n%s", yaml)
 	}
 	has, yaml := e.checkout(1)
-	if !has || !strings.Contains(yaml, "        path: .\n") || !strings.Contains(yaml, "DATABASE_URL: postgres/bakery-db") ||
-		!strings.Contains(yaml, "      bakery-db:\n        app: postgres\n") || strings.Contains(yaml, "\n      api:\n") {
+	if !has || !strings.Contains(yaml, "        path: .\n") || !strings.Contains(yaml, "DATABASE_URL: postgres/"+testSharedDB) ||
+		strings.Contains(yaml, "bakery-db") || strings.Contains(yaml, "\n    appstore:\n") || strings.Contains(yaml, "\n      api:\n") {
 		t.Fatalf("step 2's checkout has no server, or not one service:\n%s", yaml)
 	}
 	if has, _ := e.checkout(2); !has {
@@ -148,8 +149,8 @@ func TestTheServerIsDeclaredOnceWhateverIsTriedAgain(t *testing.T) {
 	if n := e.serverCommits(); n != 1 {
 		t.Fatalf("the server was committed %d times", n)
 	}
-	// Go Live is paid: a database of its own.
-	if _, yaml := e.checkout(len(e.pf.runs) - 1); !strings.Contains(yaml, "DATABASE_URL: postgres/bakery-db") || !strings.Contains(yaml, "\n    appstore:\n") {
+	// Go Live is paid, and shares the Postgres as every plan does.
+	if _, yaml := e.checkout(len(e.pf.runs) - 1); !strings.Contains(yaml, "DATABASE_URL: postgres/"+testSharedDB) || strings.Contains(yaml, "\n    appstore:\n") {
 		t.Fatalf("the checkout:\n%s", yaml)
 	}
 }
@@ -199,6 +200,7 @@ func TestAShowcaseAppThatMustSaveUsesTheSharedDatabase(t *testing.T) {
 func TestAFreeAppWithNoSharedDatabaseIsItsPagesAlone(t *testing.T) {
 	e := stepsEnv(t, mustSave, false, true)
 	e.onPlan(plans.Free, 8*plans.MilliPerCredit)
+	e.freeDB = ""
 	e.runAll(e.engine("w1"))
 	if got := e.kinds(); got != "initial:1:succeeded step:2:queued" {
 		t.Fatalf("the builds ran as %s", got)

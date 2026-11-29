@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
 )
@@ -23,6 +25,14 @@ import (
 // the run does not wait for. Nothing of it fails a build: what cannot be
 // read, written or released is logged, and the build goes on with what the
 // repository has.
+//
+// The same commit gives the project its owner's plan's shape where it has
+// another (applyShape): the plan sync (plansync.go) passes a project over
+// while a build of it is under way, and a change's steps are builds one
+// after another, so an account moved to another plan while a change is
+// built would otherwise keep the old plan's builders to its last step. Here
+// it gets the new plan's from the next step, and the run waits for the
+// builder's release of them where the plan's agents changed.
 
 // applyInstructions and builderFiles are the template's, which the tests
 // replace.
@@ -63,9 +73,25 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 			return err
 		}
 	}
+	// The owner's plan's shape, where the project was last written in
+	// another. A move's builds keep the shape they began with: its commit
+	// gave the app's section the engine's settings.
+	var plan plans.Plan
+	var shape plans.Shape
+	reshape := false
+	if !w.moving() {
+		var err error
+		switch plan, err = w.plan(ctx); {
+		case err != nil:
+			log.Warn("orchestrator: could not read the owner's plan to give the project its shape", "err", err)
+		default:
+			shape = plan.ShapeOn(w.e.cfg.KnativeReady)
+			reshape = shape.String() != "" && w.p.AppliedShape != shape.String()
+		}
+	}
 	// The repository's inframan.yaml, and the file as the commit writes it.
 	var file, yaml []byte
-	if w.p.BuilderAppID != "" || len(apps) > 0 {
+	if w.p.BuilderAppID != "" || len(apps) > 0 || reshape {
 		var err error
 		file, err = w.e.github.File(ctx, repo, branch, shapeFile)
 		if err != nil {
@@ -86,6 +112,20 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 			yaml, instructions = out, true
 		}
 	}
+	// shaped is a commit of the plan's shape; recordShape that the project is
+	// in it once nothing more is to be written, or the commit is made.
+	shaped, recordShape := false, false
+	if reshape {
+		out, changed, err := applyShape(yaml, w.p.Slug, shape)
+		switch {
+		case err != nil:
+			log.Warn("orchestrator: could not give the project its plan's shape", "shape", shape.String(), "err", err)
+		case changed:
+			yaml, shaped, recordShape = out, true, true
+		default:
+			recordShape = true
+		}
+	}
 	appsChanged := false
 	if withApps {
 		out, changed, front, err := w.appsFiles(ctx, yaml, apps)
@@ -99,7 +139,7 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 			files[name], appsChanged = raw, true
 		}
 	}
-	if instructions || (appsChanged && !bytes.Equal(yaml, file)) {
+	if instructions || shaped || (appsChanged && !bytes.Equal(yaml, file)) {
 		files[shapeFile] = yaml
 	}
 	want, err := builderFiles(w.p.Slug)
@@ -141,10 +181,17 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 		// Up to date. (Where a process before this one committed them and
 		// stopped, their release is not waited for: the builder stage's
 		// wait for the builder to be ready is all.)
+		if recordShape {
+			return w.recordShape(ctx, shape)
+		}
 		return nil
 	}
 	message := instructionsMessage
-	if !instructions && !tools {
+	switch {
+	case instructions || tools:
+	case shaped:
+		message = fmt.Sprintf("RAK: the %s plan's agents and hosting", plan.Name)
+	default:
 		message = appsMessage
 	}
 	if _, ok := files[shapeFile]; !ok {
@@ -173,12 +220,43 @@ func (w *work) refreshBuilders(ctx context.Context) error {
 			return err
 		}
 	}
-	if !instructions {
-		// Only new instructions release the builder's application: the
-		// app's section, where its apps changed it, releases the app.
+	// The builder's agents are new where the plan's agents are not the ones
+	// the project was last written with.
+	newAgents := false
+	if recordShape {
+		was, _ := plans.ParseShape(w.p.AppliedShape)
+		newAgents = shaped && was.Agents != shape.Agents
+		if err := w.recordShape(ctx, shape); err != nil {
+			return err
+		}
+		if shaped {
+			if err := w.event(ctx, "Gave the app its %s plan's builders and hosting.", plan.Name); err != nil {
+				return err
+			}
+		}
+	}
+	if !instructions && !newAgents {
+		// Only new instructions, or the plan's new agents, release the
+		// builder's application: the app's section, where its apps or its
+		// plan's hosting changed it, releases the app.
 		return nil
 	}
 	return w.waitBuilderRelease(ctx, sha)
+}
+
+// recordShape records that the project's repository is in shape, its
+// owner's plan's, as the plan sync records it (syncShape).
+func (w *work) recordShape(ctx context.Context, shape plans.Shape) error {
+	cur, err := w.e.store.Project(ctx, w.p.ID)
+	if err != nil {
+		return err
+	}
+	cur.AppliedShape = shape.String()
+	if err := w.e.store.UpdateProject(ctx, cur); err != nil {
+		return err
+	}
+	w.p.AppliedShape = cur.AppliedShape
+	return nil
 }
 
 // isNotFound says err is GitHub's 404.

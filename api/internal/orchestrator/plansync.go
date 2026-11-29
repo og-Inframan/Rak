@@ -31,8 +31,8 @@ func (e *Engine) RunPlanSync(ctx context.Context) error {
 		if _, err := e.SyncShapes(ctx); err != nil && ctx.Err() == nil {
 			e.cfg.Log.Error("orchestrator: the plan sync could not look at the projects", "err", err)
 		}
-		if _, err := e.MoveFreeDatabases(ctx, moved); err != nil && ctx.Err() == nil {
-			e.cfg.Log.Error("orchestrator: the plan sync could not move the Free apps' databases", "err", err)
+		if _, err := e.MoveToSharedDatabase(ctx, moved); err != nil && ctx.Err() == nil {
+			e.cfg.Log.Error("orchestrator: the plan sync could not move the apps' databases", "err", err)
 		}
 		if e.cfg.Sleep(ctx, e.cfg.PlanSyncEvery) != nil {
 			return nil
@@ -141,17 +141,17 @@ func neverServed(p store.Project) bool {
 	return p.Status != store.ProjectLive && p.Status != store.ProjectChanging && p.LiveURL == ""
 }
 
-// MoveFreeDatabases moves the app of each project on a plan of the shared
-// database (Free, Showcase: plans.Plan.SharedDatabase) from a database of its
-// own to the Postgres every such app shares (Config.FreeDBInstall), where it
-// has one: its inframan.yaml's DATABASE_URL pointed there and committed to
+// MoveToSharedDatabase moves the app of each project, on every plan, from a
+// database of its own to the Postgres every app shares
+// (Config.FreeDBInstall), where it has one: its inframan.yaml's
+// DATABASE_URL pointed there and committed to
 // the default branch, which releases the app on a new, empty database of its
 // own there; its data is not copied, and its old database stays declared
 // until a person deletes it. An app that never served has its own database
 // taken out of the file too, as it holds nothing (moveFreeDatabase). A project is looked at once a process (done records it),
 // but for one whose build is under way, taken at a later look. It returns how
 // many it committed; one that fails is logged, and taken again later.
-func (e *Engine) MoveFreeDatabases(ctx context.Context, done map[string]bool) (int, error) {
+func (e *Engine) MoveToSharedDatabase(ctx context.Context, done map[string]bool) (int, error) {
 	install := e.cfg.FreeDBInstall
 	if install == "" {
 		return 0, nil
@@ -162,7 +162,7 @@ func (e *Engine) MoveFreeDatabases(ctx context.Context, done map[string]bool) (i
 	}
 	committed := 0
 	for _, a := range accounts {
-		if a.Projects == 0 || !plans.Of(a.Account.Plan).SharedDatabase {
+		if a.Projects == 0 {
 			continue
 		}
 		projects, err := e.store.ProjectsOf(ctx, a.User.ID)

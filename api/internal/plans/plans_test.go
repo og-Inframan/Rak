@@ -83,7 +83,7 @@ func TestShowcaseIsProsAgentsOnFreesHosting(t *testing.T) {
 	if s.Shape() != (Shape{AgentsFull, HostingScaleToZero}) || s.Designs != Of(Pro).Designs || s.MinToBuild() != MinToBuildFull {
 		t.Fatalf("its shape %v, designs %d", s.Shape(), s.Designs)
 	}
-	if !s.SharedDatabase || !s.Gallery || s.MaxProjects <= Of(Pro).MaxProjects {
+	if !s.Gallery || s.MaxProjects <= Of(Pro).MaxProjects {
 		t.Fatalf("%+v", s)
 	}
 	for _, p := range All() {
@@ -99,9 +99,6 @@ func TestShowcaseIsProsAgentsOnFreesHosting(t *testing.T) {
 		if p.Plan == Showcase {
 			t.Fatal("Showcase is sold")
 		}
-	}
-	if !Of(Free).SharedDatabase || Of(GoLive).SharedDatabase || Of(Pro).SharedDatabase {
-		t.Fatal("which plans share the database")
 	}
 }
 
