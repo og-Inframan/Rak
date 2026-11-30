@@ -206,9 +206,18 @@ func (w *work) startRun(ctx context.Context) error {
 	if err := w.commitAssets(ctx); err != nil {
 		return err
 	}
+	// The builders' tools of RAK's MCP server, as the template has them
+	// now (builder_tools.go), released before the run starts.
+	lacking, err := w.builderTools(ctx)
+	if err != nil {
+		return err
+	}
 	input, err := w.runInput(ctx)
 	if err != nil {
 		return err
+	}
+	if note := w.engineNote(input, lacking); note != "" {
+		input = strings.TrimSpace(input) + "\n\n" + note
 	}
 	// Its task's id, and what to do first after a restart: Inframan begins a
 	// run again from its input when its pod is replaced, and RAK may have

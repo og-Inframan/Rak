@@ -162,7 +162,7 @@ func (g *fakeGitHub) CommitFiles(_ context.Context, repo, branch string, files m
 	g.committed = append(g.committed, paths)
 	g.commits++
 	r.head = g.newSHA()
-	if message == instructionsMessage || message == checkerMessage {
+	if message == instructionsMessage || message == checkerMessage || message == builderToolsMessage {
 		r.instructions = append(r.instructions, r.head)
 	}
 	return r.head, nil
