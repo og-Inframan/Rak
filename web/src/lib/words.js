@@ -120,16 +120,27 @@ export function stepLabel(build, spec) {
  * builds them task by task, each live as it goes. `task` is what it is at:
  * a step (`step`), a change the owner accepted meanwhile (`change`, with
  * `task_change_id`), or a fix of a release that failed (`fix`); none once
- * nothing is left.
+ * nothing is left. A steps build with a `change_id` is a change's steps run
+ * instead (isChangeRun), which builds no step of the spec.
  */
 export function isStepsRun(build) {
-  return Boolean(build) && build.kind === 'steps';
+  return Boolean(build) && build.kind === 'steps' && !build.change_id;
 }
 
-/** Whether a build makes a change: a change build, a fix of one, or a steps run at one. */
+/**
+ * A change's steps run (kind steps, with a `change_id`): one run builds the
+ * steps of the change's plan after its first, from `change_step`, each its
+ * own pull request, live as it goes; it is told as a change build of the
+ * step it is at.
+ */
+export function isChangeRun(build) {
+  return Boolean(build) && build.kind === 'steps' && Boolean(build.change_id);
+}
+
+/** Whether a build makes a change: a change build, a fix of one, a change's steps run, or a steps run at a change. */
 export function buildsChange(build) {
   if (!build) return false;
-  if (build.kind === 'change' || (build.kind === 'fix' && build.change_id)) return true;
+  if (build.kind === 'change' || (build.kind === 'fix' && build.change_id) || isChangeRun(build)) return true;
   return isStepsRun(build) && (build.task === 'change' || (build.task === 'fix' && Boolean(build.task_change_id)));
 }
 
@@ -147,9 +158,9 @@ export function waitsForCredits(build) {
   );
 }
 
-/** Whether a build fixes a release that failed: a fix build, or a steps run at a fix. */
+/** Whether a build fixes a release that failed: a fix build, or a steps run (or a change's) at a fix. */
 export function buildsFix(build) {
-  return Boolean(build) && (build.kind === 'fix' || (isStepsRun(build) && build.task === 'fix'));
+  return Boolean(build) && (build.kind === 'fix' || ((isStepsRun(build) || isChangeRun(build)) && build.task === 'fix'));
 }
 
 /** How many of the plan's steps a steps run has put live, with those before its first. */
@@ -194,7 +205,7 @@ export function buildTitle(build, spec, change = null) {
   const step = stepLabel(build, spec);
   const fixing = (s) => `Fixing ${s.charAt(0).toLowerCase()}${s.slice(1)}`;
   const plan = changeStepLabel(build, change);
-  if (plan && build?.kind !== 'steps') return buildsFix(build) ? `Fixing ${plan}` : plan;
+  if (plan && !isStepsRun(build)) return buildsFix(build) ? `Fixing ${plan}` : plan;
   switch (build?.kind) {
     case 'change':
       return 'Making your change';

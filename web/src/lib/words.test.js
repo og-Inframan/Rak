@@ -7,7 +7,10 @@ import {
   timeLeftWords,
   buildTitle,
   buildsChange,
+  buildsFix,
   isBackgroundBuild,
+  isChangeRun,
+  isStepsRun,
   liveStepsOf,
   stepLabel,
   stepOfStage,
@@ -136,6 +139,38 @@ describe('the steps after the first in one run', () => {
     expect(stepsProgress(stepped, [ended, first], null).map((s) => s.state)).toEqual(['live', 'live', 'failed']);
     const short = run({ live_through: 2, step: 3, status: 'succeeded', stage: 'done', created_at: '2026-11-25T09:00:00Z' });
     expect(stepsProgress(stepped, [short, first], null).map((s) => s.state)).toEqual(['live', 'live', 'later']);
+  });
+});
+
+// One run builds a change's steps after its first (kind steps, with the
+// change's change_id): it is told as a change build of the step it is at,
+// and builds no step of the spec.
+describe("a change's steps in one run", () => {
+  const plan = { id: 'c1', title: 'Seller portal', steps: [{ title: 'Sign in' }, { title: 'Products' }, { title: 'Orders' }] };
+  const run = (o = {}) =>
+    build({ id: 'b3', kind: 'steps', change_id: 'c1', task_change_id: 'c1', change_step: 2, step: 0, first_step: 0, task: 'change', status: 'running', stage: 'run', ...o });
+  const first = build({ id: 'b1', step: 1, status: 'succeeded', stage: 'done' });
+
+  it('is a change, not a run of the spec’s steps', () => {
+    expect(isChangeRun(run())).toBe(true);
+    expect(isStepsRun(run())).toBe(false);
+    expect(buildsChange(run())).toBe(true);
+    expect(buildsChange(run({ task: '', task_change_id: '' }))).toBe(true);
+    expect(buildsFix(run({ task: 'fix' }))).toBe(true);
+    expect(buildsFix(run())).toBe(false);
+  });
+
+  it('names the step of the change it is at', () => {
+    expect(buildTitle(run(), stepped, plan)).toBe('Seller portal: step 2 of 3');
+    expect(buildTitle(run({ change_step: 3 }), stepped, plan)).toBe('Seller portal: step 3 of 3');
+    expect(buildTitle(run({ task: 'fix' }), stepped, plan)).toBe('Fixing Seller portal: step 2 of 3');
+  });
+
+  it('says nothing of the spec’s steps', () => {
+    expect(liveStepsOf(run())).toBe(0);
+    expect(stepsRunLine(run(), stepped)).toBe('');
+    expect(buildStepsMeter(run(), stepped)).toBe(null);
+    expect(stepsProgress(stepped, [run(), first], run()).map((s) => s.state)).toEqual(['live', 'later', 'later']);
   });
 });
 

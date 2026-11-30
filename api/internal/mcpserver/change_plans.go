@@ -205,12 +205,14 @@ func upperFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// heldByARun says plan c is built as a task of a steps build that runs or is
-// queued: one run builds it with the app's steps, so it has no steps left
-// to change.
+// heldByARun says plan c is built as a task of a steps build of the spec
+// that runs or is queued: one run builds it with the app's steps, so it has
+// no steps left to change. A change's steps run of c is not: it reads the
+// plan as each of its steps begins, so an amendment's steps are the ones it
+// builds next.
 func heldByARun(builds []store.Build, c store.ChangeRequest) bool {
 	for _, b := range builds {
-		if b.Kind == store.BuildSteps && b.TaskChangeID == c.ID && (b.Status == store.BuildQueued || b.Status == store.BuildRunning) {
+		if b.Kind == store.BuildSteps && !b.ChangeRun() && b.TaskChangeID == c.ID && (b.Status == store.BuildQueued || b.Status == store.BuildRunning) {
 			return true
 		}
 	}
@@ -465,11 +467,12 @@ func amendmentNote(c store.ChangeRequest, n int) string {
 }
 
 // buildPlanOf is the change plan build b builds a step of: a change build's,
-// its fix's, or a steps build's change task's; nil for a build of none.
+// its fix's, a change's steps run's, or a steps build's change task's; nil
+// for a build of none.
 func (s *server) buildPlanOf(ctx context.Context, b store.Build) (*store.ChangeRequest, error) {
 	id := ""
 	switch {
-	case b.ChangeID != "" && (b.Kind == store.BuildChange || b.Kind == store.BuildFix):
+	case b.ChangeID != "" && (b.Kind == store.BuildChange || b.Kind == store.BuildFix || b.ChangeRun()):
 		id = b.ChangeID
 	case b.Kind == store.BuildSteps && b.TaskChangeID != "":
 		id = b.TaskChangeID

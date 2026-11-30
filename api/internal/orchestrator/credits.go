@@ -143,6 +143,18 @@ func (w *work) runNote(ctx context.Context) string {
 		}
 		return "Making a change"
 	case store.BuildSteps:
+		if w.b.ChangeRun() {
+			// The plan's steps its run put live, from its first.
+			n := 0
+			if c, err := w.changeOf(ctx); err == nil {
+				n = c.StepCount()
+			}
+			first, last := w.b.ChangeRunFirst(), w.b.ChangeRunLive()
+			if last > first {
+				return fmt.Sprintf("Making a change, steps %d to %d of %d", first, last, n)
+			}
+			return fmt.Sprintf("Making a change, step %d of %d", first, n)
+		}
 		// The steps its run put live, from its first: not the spec's last,
 		// which a run that ended with steps left never reached.
 		if last := max(w.b.LiveThrough, w.b.FirstStep); last > w.b.FirstStep {

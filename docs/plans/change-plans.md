@@ -25,6 +25,9 @@ live check, next step) until the plan is done.
    release, live check. When it is done, the next step's build is queued, as
    the first build queues its next step. The app stays live throughout, and
    the customer is told as each step goes live, and when the plan is done.
+   Where the steps after the first are built in one run (builder-loop.md),
+   the steps after a plan's first are one run too (a change's steps run),
+   each still its own pull request, released and told live in turn.
 4. **Credits are the only limit, on every plan.** A change plan's steps are
    built as far as the account's credits pay, on Free, Go Live and Pro alike.
    A plan's `MaxSteps` governs only the first build's spec. A step that
@@ -59,8 +62,9 @@ live check, next step) until the plan is done.
 - `changes.status` gains `failed` (a step failed past its fix; the plan
   waits for a resume or an amendment).
 - `builds.change_step int NOT NULL DEFAULT 0`: the change step a `change`
-  build (and its `fix`) builds; 0 for every other build and for a change
-  build made before plans (read as step 1).
+  build (and its `fix`) builds, and the step a change's steps run (a `steps`
+  build with a `change_id`, builder-loop.md) is at; 0 for every other build
+  and for a change build made before plans (read as step 1).
 
 `store.ChangeRequest` gains `Title`, `Steps []ChangeStep`, `Amends`, and,
 read with it, `Progress []ChangeStepState` (one per step: `state`, `live_at`,

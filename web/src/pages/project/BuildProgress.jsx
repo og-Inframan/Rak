@@ -14,6 +14,7 @@ import {
   changeStepLabel,
   buildsFix,
   isActiveBuild,
+  isChangeRun,
   isStepsRun,
   liveMomentWords,
   liveStepsOf,
@@ -180,12 +181,15 @@ export default function BuildProgress({
             if (!WENT_LIVE.test(said)) continue;
             if (/^The change\b/.test(said) || (!isStepsRun(next) && buildsChange(next))) {
               // A step of a change plan is told as its step: "Step 2 of 4 is live".
+              // A change's steps run may be at its next step by the time its
+              // line is read: the line says which went live.
               const plan = changeStepLabel(next, changeRef.current) ? changeRef.current : null;
+              const named = /\bstep (\d+) of (\d+)\b/.exec(said);
               wentLive(
                 `change-${e.id}`,
                 liveMomentWords({
                   change: true,
-                  changeStep: plan ? changeStepOfBuild(next) : 0,
+                  changeStep: plan ? (isChangeRun(next) && named ? Number(named[1]) : changeStepOfBuild(next)) : 0,
                   changeSteps: plan ? changeSteps(plan).length : 0,
                 }),
               );

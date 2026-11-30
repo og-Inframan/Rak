@@ -330,3 +330,37 @@ func TestProjectNowGivesThePlansSteps(t *testing.T) {
 		t.Fatalf("%q", text)
 	}
 }
+
+// A change's steps run (one run builds a plan's steps after its first) is
+// told as the plan's step it is at, and an amendment of the plan's steps not
+// started is taken while it builds: it reads the plan as each step begins.
+func TestAChangesStepsRunIsToldAsItsStepAndTakesAnAmendment(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	plan, b := queuedPlan(t, f)
+	ended(t, f, b, store.BuildSucceeded, "")
+	if _, err := f.st.CreateBuild(ctx, store.Build{ProjectID: f.project.ID, Kind: store.BuildSteps, ChangeID: plan.ID, ChangeStep: 2,
+		Task: store.TaskChange, TaskChangeID: plan.ID, Status: store.BuildRunning, Stage: store.StageRun}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, status := toolResult(t, f.post(t, call("get_build_status", nil), nil))
+	if status["step"] != "step 2 of 3 of the change Seller portal: List your products (one run builds its steps from step 2)" {
+		t.Fatalf("get_build_status's step %v", status["step"])
+	}
+	if _, ok := status["live_steps"]; ok && status["live_steps"] != float64(0) {
+		t.Fatalf("get_build_status's live steps %v", status["live_steps"])
+	}
+	cv := status["change"].(map[string]any)
+	steps := cv["steps"].([]any)
+	if cv["id"] != plan.ID || cv["step_now"] != float64(2) || steps[0].(map[string]any)["state"] != "live" ||
+		steps[1].(map[string]any)["state"] != "building" || steps[2].(map[string]any)["state"] != "pending" {
+		t.Fatalf("get_build_status's change %v", cv)
+	}
+	amend := map[string]any{"description": "Payouts in place of orders.", "amends": plan.ID, "steps": []any{
+		map[string]any{"title": "Payouts", "description": "What each seller is owed (/sell/payouts)."},
+	}}
+	text, isErr, res := toolResult(t, f.post(t, call("propose_change", amend), nil))
+	if isErr || !strings.Contains(res["note"].(string), "they replace the change Seller portal's steps from step 3 on, those not started") {
+		t.Fatalf("an amendment while the run builds: %v %q %v", isErr, text, res)
+	}
+}

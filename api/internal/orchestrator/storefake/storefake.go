@@ -774,17 +774,30 @@ func checkBuild(b *store.Build) error {
 		return fmt.Errorf("storefake: a change build builds no step, not step %d", b.Step)
 	case b.Kind == store.BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
 		return errors.New("storefake: a move to the engine builds no step, spec or change")
-	case b.Kind == store.BuildSteps && b.Step < 2:
+	case b.Kind == store.BuildSteps && b.ChangeID == "" && b.Step < 2:
 		return fmt.Errorf("storefake: a steps build begins at step 2 or later, not step %d", b.Step)
+	case b.ChangeRun() && (b.Step != 0 || b.SpecID != "" || b.FirstStep != 0 || b.LiveThrough != 0):
+		return errors.New("storefake: a change's steps run builds steps of its change, none of the spec")
 	case b.ChangeStep < 0 || b.ChangeStep > store.MaxChangeSteps:
 		return fmt.Errorf("storefake: a change's step is 1 to %d, not %d", store.MaxChangeSteps, b.ChangeStep)
-	case b.ChangeStep > 0 && (b.ChangeID == "" || (b.Kind != store.BuildChange && b.Kind != store.BuildFix)):
-		return errors.New("storefake: only a change build, or its fix, builds a step of a change")
+	case b.ChangeStep > 0 && (b.ChangeID == "" || (b.Kind != store.BuildChange && b.Kind != store.BuildFix && b.Kind != store.BuildSteps)):
+		return errors.New("storefake: only a change build, its fix, or a change's steps run builds a step of a change")
 	}
-	if b.Kind == store.BuildChange && b.ChangeStep == 0 && b.ChangeID != "" {
+	if (b.Kind == store.BuildChange || b.Kind == store.BuildSteps) && b.ChangeStep == 0 && b.ChangeID != "" {
 		b.ChangeStep = 1
 	}
-	if b.Kind == store.BuildSteps {
+	switch {
+	case b.ChangeRun():
+		if b.Task == "" {
+			b.Task = store.TaskChange
+		}
+		if b.TaskChangeID == "" {
+			b.TaskChangeID = b.ChangeID
+		}
+		if b.TaskSeq == 0 {
+			b.TaskSeq = 1
+		}
+	case b.Kind == store.BuildSteps:
 		if b.FirstStep == 0 {
 			b.FirstStep = b.Step
 		}
@@ -848,7 +861,16 @@ func (s *Store) written(l *leased, b store.Build) (store.Build, error) {
 	if err := checkTask(keep.Kind, b); err != nil {
 		return store.Build{}, err
 	}
-	b.ProjectID, b.Kind, b.CreatedAt, b.ChangeStep = keep.ProjectID, keep.Kind, keep.CreatedAt, keep.ChangeStep
+	if b.ChangeStep < 0 || b.ChangeStep > store.MaxChangeSteps {
+		return store.Build{}, fmt.Errorf("storefake: a change's step is 1 to %d, not %d", store.MaxChangeSteps, b.ChangeStep)
+	}
+	changeStep := keep.ChangeStep
+	if keep.ChangeRun() {
+		// A change's steps run moves through its plan's steps; every other
+		// build keeps the step it was made with.
+		changeStep = b.ChangeStep
+	}
+	b.ProjectID, b.Kind, b.CreatedAt, b.ChangeStep = keep.ProjectID, keep.Kind, keep.CreatedAt, changeStep
 	// What the builder said it published is the MCP server's to write
 	// (PublishTask), never a write of the build's.
 	b.PublishedPR, b.PublishedSeq, b.PublishedNone = keep.PublishedPR, keep.PublishedSeq, keep.PublishedNone
@@ -911,7 +933,7 @@ func (s *Store) finishBuild(ctx context.Context, finished store.Build, next stor
 	// The build is written first, as Postgres writes it in its transaction:
 	// a change its end lets go of is free for the next build.
 	l.b = w
-	if next.Kind == store.BuildStep || next.Kind == store.BuildSteps || next.Kind == "" {
+	if (next.Kind == store.BuildStep || next.Kind == store.BuildSteps || next.Kind == "") && !next.ChangeRun() {
 		if c := s.nextAcceptedChange(next.ProjectID); c != nil {
 			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID, ChangeStep: 1}
 		}

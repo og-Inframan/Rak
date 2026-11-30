@@ -231,15 +231,22 @@ func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answe
 		if change == nil {
 			return Answer{Task: KindChange, WhatToDo: "Make the change the run's input asks for. " + NoneLine}
 		}
-		if b.Kind == store.BuildChange {
+		switch {
+		case b.Kind == store.BuildChange:
 			// A step of its plan (the change itself, for one of one step).
 			return ChangeStep(*change, store.StepOfChange(b))
+		case b.ChangeRun():
+			// The step of its plan a change's steps run is at.
+			return ChangeRunStep(*change, store.StepOfChange(b))
 		}
 		return Change(*change)
 	case store.TaskFix:
 		desc := ""
 		if change != nil {
 			desc = change.Description
+		}
+		if b.ChangeRun() && change != nil {
+			return ChangeStepFix(*change, store.StepOfChange(b), b.TaskError)
 		}
 		if change != nil || b.ChangeID != "" {
 			return Fix(nil, 0, desc, b.TaskError)
@@ -290,6 +297,9 @@ func Next(ctx context.Context, st Reader, b store.Build, published int) (Answer,
 		return of(ctx, st, b)
 	}
 	if b.Task == "" {
+		if b.ChangeRun() {
+			return Done("Nothing is left for this run to build"), true, nil
+		}
 		return Done("Every step is live, and nothing else waits"), true, nil
 	}
 	reported := b.PublishedSeq == b.TaskSeq && (b.PublishedPR > b.LastPR || b.PublishedNone != "")

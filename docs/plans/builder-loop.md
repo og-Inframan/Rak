@@ -24,7 +24,11 @@ What the user decided ("option B"):
    DESIGN.md and design/home.html instead of the skills, open a skill's
    reference only when a task needs it, and still run Impeccable's detector
    after UI changes.
-5. A change asked for once the app is done is a run of the second agent.
+5. A change asked for once the app is done is a run of the second agent;
+   since 2026-11-30 a change plan of several steps is two, under the
+   switch's conditions: its first step a run of its own, and every later
+   step one run, as a new project's are (below, "A change's steps after its
+   first").
 6. A fix runs on the second agent, but a fix of step 1 while it is the only
    step built runs on the first.
 
@@ -295,6 +299,98 @@ change build lists it with the rest, in the order they were asked for
 and a fix of step 1; the steps agent for everything else; a project from
 before has one builder for everything.
 
+## A change's steps after its first, in one run
+
+Until 2026-11-30 each step of a change plan (docs/plans/change-plans.md) was
+a change build and a run of its own on the steps agent: a 4-step change on
+Sidhpura's app made run "Change step 1: …", then a new run for step 2, each
+reading the code map and the same files again (about $0.05 to $0.10 a run on
+the Sonnet steps agent).
+
+**When.** Under the switch's conditions (on, the project has a steps agent,
+not on the light builders, a platform that lists a run's pull requests:
+`stepsInOneRun`), a plan's steps after its first are one build of kind
+`steps` with the change's `change_id`: a change's steps run
+(`store.Build.ChangeRun`). `planStep` queues it as the plan's step before
+goes live (a change build's end, its fix build's, a resumed step's), in the
+same write; otherwise each step is a change build of its own, as before. A
+project on the light builders builds each step of a change in a run of its
+own, for the budget reason above (a light run is held to about one step's
+work).
+
+**Why the first step is its own run.** Decided from the code. A plan's first
+build is the store's to make: `QueueChangeBuild` as the customer accepts the
+plan, `ResumeChange` as they resume it, `FinishBuildAndQueue` as a build ends
+with it waiting, each a change build of the plan's step, and the store cannot
+know whether the steps are built in one run (the switch, the owner's plan and
+the platform, which the orchestrator reads from runs). A build's kind never
+changes once made (`UpdateBuild` writes no kind, and refuses a task on any
+build but a steps build), so the orchestrator cannot turn that build into a
+run of several steps. That build also writes the plan to CHANGES.md before
+its run. So step 1 is a run of its own, as a new project's step 1 is, and
+steps 2 on are one run: a 4-step change is two runs where it was four.
+
+**The build.** `change_id` the plan; `change_step` the plan's step its task
+is at (`UpdateBuild` writes it for a change's steps run alone, every other
+build keeping the step it was made with), and once it has no task the last
+step it put live; `task` `change` (`task_change_id` the plan) or `fix`;
+`spec_id`, `step`, `first_step` and `live_through` empty, as it builds no step
+of the spec, so nothing that counts the spec's steps (`LiveSteps`,
+`nextBuild`, the web's progress) reads it as one. `ChangeRunLive` (the last
+step of the plan it put live, with those before its first) and
+`ChangeRunFirst` (that less `tasks_live`, plus one) are read from them;
+`ChangeProgress` counts the plan's steps through `ChangeRunLive` live,
+whatever the run's end, and the step it is at building while it has a task
+(waiting for credits or failed, as a change build's step reads). No
+migration: every column is there (`change_step` since 0023), and the rows of
+before read as they did.
+
+**The run.** Its input: "This run builds steps 2 to 4 of a change the owner
+asked for, "Seller portal", one task at a time, …", then its first step in
+the words `rak_next_task` gives every later one (`buildtask.ChangeRunStep`):
+the plan, each step marked built and live, this step, or later; this step's
+description; build only it, the later steps the run's next tasks; reuse what
+the app has (`ReuseLine`, which a change build's step is told too: "Where the
+app already has a page or feature this step names (a route, a component),
+reuse it as it is: route to it or import it, and never write it again."); its
+pull request titled "Change step N: …", then call rak_next_task with it. A
+step goes live through the stages a spec step's does (`planTaskLive`), and
+is told as a change build's step is ("Seller portal: step 2 of 4, …, is
+live: <url>. Now building step 3 of 4: …"; "Seller portal is done: all 4
+steps are live: <url>." at the last, which marks the change done).
+CHANGES.md is written again before the run moves on (every step's build
+wrote it before its run; an amendment since is listed, and the same file is
+no commit). The run is given the plan's next step only while the credits
+cover it (`creditsForNextTask`); a step the builder says needs no change is
+counted live (`planTaskUnchanged`). After the plan's last step it is given
+none and ends: what comes after the change (another change, the spec's next
+step) is a build of its own, as after a change build, so a change accepted
+meanwhile is written to CHANGES.md by its own build.
+
+**Failures and ends**, as a spec's steps run: a release that fails while the
+run goes on is its next task, a fix (`buildtask.ChangeStepFix`, "Fix: …"),
+and its fixes spent the build fails for good, the plan failed at that step
+(resumable, as a change build's step is) and the run stopped; a release that
+fails after the run ended, or a run that ends before its fix, queues a fix
+build of the step on the steps agent, and the steps after it go on as it
+goes live; a run that ends with a step left (its time, its budget, its step
+left unfinished as a draft, never merged) with a step live is followed by a
+new change's steps run from that step (`endWithWorkLeft` through
+`planNext`), and with none live is run once more, then fails. Short of
+credits for its next step it ends and is charged, and that step's build (a
+new change's steps run) waits for them.
+
+**Amendments** are taken while a change's steps run builds: the run reads the
+plan as each of its steps begins, so the step it is at stays and the steps
+it moves on to are the amendment's (`ChangeProgress` counts the run building
+them, though it was made before the amendment). Only a spec's steps run
+holding a change of one step refuses one (`heldByARun`).
+
+**Built as queued.** A step queued as a change build of its own before this
+release (or with the switch off) is built as it was queued; as it goes live,
+the steps after it are one run, from the step after the last live: no step
+is built twice, or lost.
+
 ## The switch, and the platform
 
 `RAK_STEPS_IN_ONE_RUN` (the api's environment; off unless `true`; **on** in
@@ -311,7 +407,8 @@ RAK's `inframan.yaml` since 2026-11-29):
   step's work (a light step's run costs about $0.45), so one run of several
   steps would reach its budget partway through its second, and that step
   would be built again from the start (`stepsInOneRun`). A plan that cannot be
-  read is planned a run a step too.
+  read is planned a run a step too. On the same terms a change plan's steps
+  after its first are one change's steps run (above).
 
 **Detection.** A platform that does lists a run's pull requests: its
 `get_agent_run` answer has `pull_requests` (`[]` for none) beside
@@ -334,8 +431,9 @@ and the next later step planned is a run of its own.
   run builds the task from main. Inframan's `run_agent` takes `resume_from`
   (the next run clones the draft's branch and finishes it), which would keep
   that work; RAK does not pass it yet, nor close the draft.
-- A change made in a steps run is in CHANGES.md only once a change build
-  writes it, not as it goes live.
+- A change of one step made as a task of a spec's steps run is in
+  CHANGES.md only once a change build writes it, not as it goes live. (A
+  change plan's steps run writes its plan, as its steps' builds did.)
 - A steps build holds one of the api's build slots (`Config.Builds`, 4 a
   process, one api replica) for its whole run, an hour or more, where a step
   build gave its slot back between steps: the same work, but other projects'
@@ -359,7 +457,12 @@ step and fix builds' tasks are what they were.
 `get_project` and `get_build_status` (MCP) say a steps build's step as the
 task its run is at and how many are live ("step 3 of 4: Book a cut (one run
 builds steps 2 to 4, and steps 1 to 2 are live)", "a change the customer
-accepted, before …", "fixing the release of …"), with `live_steps`. The web
+accepted, before …", "fixing the release of …"), with `live_steps`; a
+change's steps run as its plan's step ("step 2 of 3 of the change Seller
+portal: List your products (one run builds its steps from step 2)"), with its
+plan's progress in `change`. The web names a change's steps run as a change
+build of the step it is at ("Seller portal: step 2 of 3", `isChangeRun`), and
+counts none of the spec's steps from it. The web
 API returns the build's fields; the web's progress names the step, change or
 fix the run is at, says how many steps are live, and shows each step live as
 the run puts it live.

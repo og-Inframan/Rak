@@ -51,7 +51,12 @@ func (w *work) what(ctx context.Context) string {
 		return "the change"
 	case store.BuildFix:
 		return "the fix"
-	case store.BuildStep, store.BuildSteps:
+	case store.BuildSteps:
+		if c, err := w.changeOf(ctx); err == nil && c != nil {
+			return planStepWords(*c, store.StepOfChange(w.b))
+		}
+		return fmt.Sprintf("step %d", stepOf(w.b))
+	case store.BuildStep:
 		return fmt.Sprintf("step %d", stepOf(w.b))
 	case store.BuildMoveToEngine:
 		return "the move"
@@ -243,11 +248,19 @@ func (w *work) startRun(ctx context.Context) error {
 	case store.BuildMoveToEngine:
 		return w.event(ctx, "The builder is moving the app's backend onto rak-engine%s.", again)
 	case store.BuildSteps:
-		sp, err := w.spec(ctx)
+		words, err := w.taskWords(ctx)
 		if err != nil {
 			return err
 		}
-		words, err := w.taskWords(ctx)
+		if w.b.ChangeRun() {
+			c, err := w.changeOf(ctx)
+			if err != nil {
+				return err
+			}
+			return w.event(ctx, "The builder is building %s of %s in one run%s, beginning with %s.",
+				changeSpan(*c, store.StepOfChange(w.b)), buildtask.ChangeTitle(*c), again, words)
+		}
+		sp, err := w.spec(ctx)
 		if err != nil {
 			return err
 		}

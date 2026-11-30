@@ -946,6 +946,11 @@ func buildTitle(b store.Build) string {
 	switch {
 	case b.Kind == store.BuildInitial && b.SpecID == "":
 		return "Getting ready (before Build it)"
+	case b.ChangeRun():
+		if first, last := b.ChangeRunFirst(), b.ChangeRunLive(); last > first {
+			return fmt.Sprintf("A change, steps %d–%d", first, last)
+		}
+		return fmt.Sprintf("A change, steps from %d", b.ChangeRunFirst())
 	case b.Kind == store.BuildSteps:
 		if b.LiveThrough > b.FirstStep {
 			return fmt.Sprintf("Steps %d–%d", b.FirstStep, b.LiveThrough)

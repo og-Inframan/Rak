@@ -1485,18 +1485,34 @@ func checkBuild(b *Build) error {
 		return fmt.Errorf("store: a change build builds no step, not step %d", b.Step)
 	case b.Kind == BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
 		return errors.New("store: a move to the engine builds no step, spec or change")
-	case b.Kind == BuildSteps && b.Step < 2:
+	case b.Kind == BuildSteps && b.ChangeID == "" && b.Step < 2:
 		return fmt.Errorf("store: a steps build begins at step 2 or later, not step %d", b.Step)
+	case b.ChangeRun() && (b.Step != 0 || b.SpecID != "" || b.FirstStep != 0 || b.LiveThrough != 0):
+		return errors.New("store: a change's steps run builds steps of its change, none of the spec")
 	case b.ChangeStep < 0 || b.ChangeStep > MaxChangeSteps:
 		return fmt.Errorf("store: a change's step is 1 to %d, not %d", MaxChangeSteps, b.ChangeStep)
-	case b.ChangeStep > 0 && (b.ChangeID == "" || (b.Kind != BuildChange && b.Kind != BuildFix)):
-		return errors.New("store: only a change build, or its fix, builds a step of a change")
+	case b.ChangeStep > 0 && (b.ChangeID == "" || (b.Kind != BuildChange && b.Kind != BuildFix && b.Kind != BuildSteps)):
+		return errors.New("store: only a change build, its fix, or a change's steps run builds a step of a change")
 	}
-	if b.Kind == BuildChange && b.ChangeStep == 0 && b.ChangeID != "" {
-		// A change build builds its plan's first step unless it says.
+	if (b.Kind == BuildChange || b.Kind == BuildSteps) && b.ChangeStep == 0 && b.ChangeID != "" {
+		// A change build builds its plan's first step unless it says, and a
+		// change's steps run begins there.
 		b.ChangeStep = 1
 	}
-	if b.Kind == BuildSteps {
+	switch {
+	case b.ChangeRun():
+		// A change's steps run begins at its step, given to its run as its
+		// first task.
+		if b.Task == "" {
+			b.Task = TaskChange
+		}
+		if b.TaskChangeID == "" {
+			b.TaskChangeID = b.ChangeID
+		}
+		if b.TaskSeq == 0 {
+			b.TaskSeq = 1
+		}
+	case b.Kind == BuildSteps:
 		// A steps build begins at its first step, given to its run as its
 		// first task.
 		if b.FirstStep == 0 {
@@ -1683,6 +1699,11 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 	if b.Step < 0 {
 		return fmt.Errorf("store: a build's step is 1 or later, or 0 for a change; not %d", b.Step)
 	}
+	if b.ChangeStep < 0 || b.ChangeStep > MaxChangeSteps {
+		// Written for a change's steps run alone, as it moves through its
+		// plan's steps; every other build keeps the step it was made with.
+		return fmt.Errorf("store: a change's step is 1 to %d, not %d", MaxChangeSteps, b.ChangeStep)
+	}
 	if !validBuildStatus(b.Status) {
 		return fmt.Errorf("store: %q is no build status", b.Status)
 	}
@@ -1703,6 +1724,7 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 		cost_micros = $12, error = $13, started_at = $14, finished_at = $15, step = $17, not_before = $18,
 		first_step = $19, live_through = $20, task = $21, task_change_id = $22::uuid, task_error = $23,
 		task_seq = $24, tasks_live = $25, last_pr = $26, run_fixes = $27,
+		change_step = CASE WHEN kind = 'steps' AND change_id IS NOT NULL THEN $28 ELSE change_step END,
 		lease_until = CASE WHEN $5 = 'running' THEN clock_timestamp() + lease_for END,
 		lease_owner = CASE WHEN $5 = 'queued' THEN '' ELSE lease_owner END,
 		updated_at = clock_timestamp()
@@ -1712,7 +1734,7 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 		b.ID, nullID(b.SpecID), nullID(b.ChangeID), b.Attempt, string(b.Status), string(b.Stage), b.RunID,
 		b.PRNumber, b.PRURL, b.MergedSHA, b.Revision, b.CostMicros, b.Error, b.StartedAt, b.FinishedAt, holder,
 		b.Step, b.NotBefore, b.FirstStep, b.LiveThrough, string(b.Task), nullID(b.TaskChangeID), b.TaskError,
-		b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes)
+		b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes, b.ChangeStep)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -1798,7 +1820,9 @@ func (p *Postgres) finishBuild(ctx context.Context, finished Build, next Build, 
 	if err := updateBuild(ctx, tx, finished, LeaseHolder(ctx)); err != nil {
 		return Build{}, err
 	}
-	if next.Kind == BuildStep || next.Kind == BuildSteps || next.Kind == "" {
+	if (next.Kind == BuildStep || next.Kind == BuildSteps || next.Kind == "") && !next.ChangeRun() {
+		// A change's steps run is its plan's own next step: it gives way to
+		// no other change.
 		c, err := nextAcceptedChange(ctx, tx, projectID)
 		switch {
 		case err == nil:

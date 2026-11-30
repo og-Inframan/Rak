@@ -144,12 +144,13 @@ const OutOfCreditsPrefix = "out_of_credits: "
 
 // StepOfChange is the step of its change's plan a build builds: a change
 // build's, or its fix's, ChangeStep, and step 1 for one made before plans; a
-// steps build's change task is step 1 (only a change of one step is a task
-// of one). 0 for a build of no change.
+// change's steps run's, the step it is at (Build.ChangeRun); a spec's steps
+// build's change task is step 1 (only a change of one step is a task of
+// one). 0 for a build of no change.
 func StepOfChange(b Build) int {
 	switch {
-	case b.Kind == BuildSteps && b.TaskChangeID != "":
-		return 1
+	case b.Kind == BuildSteps && (b.ChangeID != "" || b.TaskChangeID != ""):
+		return max(b.ChangeStep, 1)
 	case b.ChangeID == "" || (b.Kind != BuildChange && b.Kind != BuildFix):
 		return 0
 	case b.ChangeStep > 0:
@@ -174,7 +175,11 @@ func changeBuilds(id string, builds []Build, replacedFrom int, replacedAt *time.
 			continue
 		}
 		k := StepOfChange(b)
-		if replacedFrom > 0 && k >= replacedFrom && replacedAt != nil && b.CreatedAt.Before(*replacedAt) {
+		// A steps run going on builds the plan as it is now: an amendment
+		// keeps the step it is at, and the steps after it the run moves on
+		// to are the amendment's.
+		goingOn := b.Kind == BuildSteps && (b.Status == BuildQueued || b.Status == BuildRunning)
+		if replacedFrom > 0 && k >= replacedFrom && replacedAt != nil && b.CreatedAt.Before(*replacedAt) && !goingOn {
 			continue
 		}
 		out[k] = append(out[k], b)
@@ -195,10 +200,19 @@ type Replaced struct {
 // has every step live; a step's newest build says where it is: queued or
 // running (waiting for credits where its error says so), succeeded, or
 // failed. A steps build that took c as its task, and has moved on since,
-// leaves the change to say it: done.
+// leaves the change to say it: done. A change's steps run of c says each of
+// the plan's steps it put live is live.
 func ChangeProgress(c ChangeRequest, builds []Build) ([]ChangeStepState, int) {
 	n := c.StepCount()
 	byStep := changeBuilds(c.ID, builds, c.Replaced.From, c.Replaced.At)
+	// A change's steps run puts the plan's steps live in turn, with no build
+	// of each: those through the last it put live are live, whatever its end.
+	runLive := 0
+	for _, b := range builds {
+		if b.ChangeRun() && b.ChangeID == c.ID && b.Status != BuildCancelled {
+			runLive = max(runLive, b.ChangeRunLive())
+		}
+	}
 	out := make([]ChangeStepState, n)
 	for k := 1; k <= n; k++ {
 		st := ChangeStepState{State: StepPending}
@@ -221,7 +235,7 @@ func ChangeProgress(c ChangeRequest, builds []Build) ([]ChangeStepState, int) {
 				}
 			}
 		}
-		if c.Status == ChangeDone {
+		if c.Status == ChangeDone || k <= runLive {
 			st.State, st.Error = StepLive, ""
 		}
 		if st.State == StepLive {
