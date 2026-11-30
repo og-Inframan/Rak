@@ -12,6 +12,7 @@ import AdminAndroid from './AdminAndroid.jsx';
 import { AuditList } from './AdminAccount.jsx';
 import { AdminError, useAdminRead } from './AdminBits.jsx';
 import { backendOf, buildStatus, dollars, moveEnded, moveState, secondsWords, stateOf, when } from './adminWords.js';
+import InvestigationsCard from './Investigations.jsx';
 import { MoveReport, moveWhen } from './AdminMoves.jsx';
 import MoveDialog from './MoveDialog.jsx';
 import RefreshBuildersDialog from './RefreshBuildersDialog.jsx';
@@ -521,6 +522,8 @@ export default function AdminProject() {
           </div>
         </Card>
       ) : null}
+
+      {p.repo_url ? <InvestigationsCard project={p} /> : null}
 
       {live ? <AdminAndroid projectId={p.id} /> : null}
 

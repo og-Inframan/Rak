@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"github.com/og-inframan/rak/engine/core"
 	"github.com/og-inframan/rak/engine/expr"
 	"github.com/og-inframan/rak/engine/spec"
+	"github.com/og-inframan/rak/engine/store"
 	"github.com/og-inframan/rak/engine/store/mem"
 )
 
@@ -49,8 +51,12 @@ func checkFile(path string) []string {
 // one line, as `rak-engine check` prints them and the tools' /v1/check
 // answers them: spec.Check's problems (the file's shape, then its
 // structure, every expression checked where it stands by expr.Checker),
-// then the engine's own compile check (core.New) at any place spec.Check
-// named nothing.
+// then what the store's tables refuse (store.Tables: what Migrate refuses
+// of every database, a column two names share), then the engine's own
+// compile check (core.New), each at any place nothing before it named.
+// Tables is the same plan both stores migrate by, so a file this passes
+// is never refused by the engine's boot for its tables' shape; only what
+// rows already there hold can refuse it then.
 func checkData(data []byte) []spec.Problem {
 	var env *expr.Env
 	// A file that does not parse is spec.Check's to say.
@@ -87,6 +93,25 @@ func checkData(data []byte) []spec.Problem {
 	}
 	if app == nil {
 		return out
+	}
+	// The tables the stores make of it: what the boot's migration refuses of
+	// any database, empty or not (a flow's state in a column a field takes).
+	if _, err := store.Tables(app); err != nil {
+		var me *store.MigrateError
+		if !errors.As(err, &me) {
+			add("", strings.TrimPrefix(err.Error(), "store: "))
+		} else {
+			for _, p := range me.Problems {
+				path, what, found := strings.Cut(p, ": ")
+				if !found {
+					path, what = "", p
+				}
+				if path != "" && places[normPath(path)] {
+					continue
+				}
+				add(path, what) // as the boot's migration says it
+			}
+		}
 	}
 	// The engine's own checks: it lists each problem as "\n  path: what".
 	if _, err := core.New(app, mem.New(), core.Options{}); err != nil {

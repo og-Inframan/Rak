@@ -690,6 +690,13 @@ pages it adds or changes by name and path, what each shows and does, what it
 keeps, how the admin page changes), each a slice the customer can see and
 released on its own, the most useful first.
 
+When the change fixes something the customer says is broken ("I registered
+as a delivery partner but it never reached the owner"), send their report
+as `bug_report`, in their own words: who they were, what they did, what
+happened and what should have. RAK's investigator reproduces it in the app
+before the builder fixes it, and hands the builder the cause and the fix;
+tell the customer that RAK reproduces it first.
+
 Before you propose one, see what the app has already: `rak_get_project`'s
 `spec` and the `changes` made since, and `project_now`'s routes where
 `rak_get_reference` gives them. For each thing they ask for, decide whether

@@ -60,7 +60,7 @@ func (s *Store) ProposeChangePlan(_ context.Context, projectID string, plan stor
 	s.order++
 	c := &store.ChangeRequest{ID: newID(), ProjectID: projectID, Title: plan.Title, Description: plan.Description,
 		Steps: append([]store.ChangeStep(nil), steps...), Amends: plan.Amends, Status: store.ChangeProposed,
-		Apps:      append([]store.App{}, plan.Apps...),
+		Apps: append([]store.App{}, plan.Apps...), BugReport: plan.BugReport,
 		CreatedAt: s.now().Add(time.Duration(s.order))}
 	s.changes[c.ID] = c
 	return s.read(c), nil

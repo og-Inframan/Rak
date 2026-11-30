@@ -399,8 +399,12 @@ type ChangeRequest struct {
 	// Apps are the apps the change adds to the project, or whose title or
 	// sentence it changes (docs/plans/several-apps.md); merged into the
 	// project's (MergeApps) when the change is accepted.
-	Apps   []App        `json:"apps"`
-	Status ChangeStatus `json:"status"`
+	Apps []App `json:"apps"`
+	// BugReport is what the customer reported broken, in their words, where
+	// the change fixes it (ChangePlan.BugReport): its first build waits for
+	// RAK's investigator, and its builder is given what that found.
+	BugReport string       `json:"bug_report,omitempty"`
+	Status    ChangeStatus `json:"status"`
 	// Amends is the plan whose steps not started yet this change replaces
 	// once accepted; "" for a plan of its own.
 	Amends    string    `json:"amends"`

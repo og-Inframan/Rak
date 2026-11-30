@@ -48,6 +48,22 @@ The person reviews it and merges it, and Inframan then releases RAK.
    sizes, file lists. Read narrowly: grep, or read part of a long file.
    Never read `node_modules`, `.toolchain`, a lock file or build output.
 
+## After a restart
+
+Inframan begins a run again from its input when its pod is replaced. Before
+you start, see what is done already: an open pull request of this run, and
+what your branch and `main` hold. Go on from the task as it stands now, and
+never redo or reopen one that is done.
+
+## A reported bug
+
+Reproduce it first, then fix it, then show the reproduction passes, and say
+in the pull request what you reproduced and checked. A test that fails
+before the fix is the best reproduction. For an engine app's behaviour, run
+the engine on the app's file on loopback with its test people signed in
+(`ENGINE_LOCAL_SIGNIN=1`, then `GET /api/_local/signin?persona=owner`; the
+engine's README says how), as the template's `.rak/engine.sh` does.
+
 ## Making the change
 
 - Make the smallest change that does what the input asks, in the

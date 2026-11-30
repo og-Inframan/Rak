@@ -339,6 +339,9 @@ steps one after another, each live before the next, as far as their credits
 pay, and tells them as each goes live. One plan is made at a time: while
 one is (`rak_get_project`'s `change`), wait for it, or send `amends` with its
 `id` and the steps that replace those not started.
+A change that fixes something the customer says is broken sends their
+report as `bug_report`, in their words: RAK reproduces it before the
+builder fixes it.
 
 Before you propose one, see what the app has: `rak_get_project`'s `spec`
 and `changes`, and `project_now`'s routes where `rak_get_reference` gives

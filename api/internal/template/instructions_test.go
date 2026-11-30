@@ -72,12 +72,12 @@ func TestApplyInstructionsBringsABuilderFromBefore(t *testing.T) {
 			t.Errorf("%s compacts at %d", agent, c)
 		}
 		// The tools of RAK's MCP server are the template's: the engine's
-		// check and client beside rak_next_task, on the line they were.
-		if tools := ag.MCP[0].Tools; strings.Join(tools, " ") != "next_task check_app_yaml engine_client" {
+		// check, client and binary beside rak_next_task, on the line they were.
+		if tools := ag.MCP[0].Tools; strings.Join(tools, " ") != "next_task check_app_yaml engine_client engine_binary" {
 			t.Errorf("%s calls %v of RAK's MCP server", agent, tools)
 		}
 	}
-	if strings.Count(string(out), "              tools: [next_task, check_app_yaml, engine_client]\n") != 2 {
+	if strings.Count(string(out), "              tools: [next_task, check_app_yaml, engine_client, engine_binary]\n") != 2 {
 		t.Errorf("the builders' tools are not written on their line:\n%s", out)
 	}
 	// Neither builder has a cache disk of Inframan's: cache: false, on the
@@ -167,12 +167,12 @@ func TestBuilderFilesAreTheTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := rendered(t)
-	for _, name := range []string{".rak/tc.sh", ".rak/map.sh", ".rak/client.sh", ".rak/guide.md", ".rak/platform.md"} {
+	for _, name := range []string{".rak/tc.sh", ".rak/map.sh", ".rak/client.sh", ".rak/engine.sh", ".rak/guide.md", ".rak/platform.md"} {
 		if !bytes.Equal(got[name], out[name]) || len(got[name]) == 0 {
 			t.Errorf("%s is not the template's", name)
 		}
 	}
-	if len(got) != 5 {
+	if len(got) != 6 {
 		t.Errorf("BuilderFiles keeps %d files", len(got))
 	}
 	if _, err := BuilderFiles("Not A Slug"); err == nil {

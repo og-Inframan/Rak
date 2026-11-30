@@ -86,7 +86,7 @@ func changePlanOf(c store.ChangeRequest, full bool, max int) changePlanView {
 // or why it is refused. The apps are held to the project's own by
 // proposeChange.
 func proposedPlanOf(args map[string]any) (store.ChangePlan, string) {
-	if why := unexpected(args, "title", "description", "steps", "amends", "apps"); why != "" {
+	if why := unexpected(args, "title", "description", "steps", "amends", "apps", "bug_report"); why != "" {
 		return store.ChangePlan{}, why
 	}
 	description, why := text(args, "description", MaxDescription)
@@ -105,7 +105,11 @@ func proposedPlanOf(args map[string]any) (store.ChangePlan, string) {
 	if why != "" {
 		return store.ChangePlan{}, why
 	}
-	plan := store.ChangePlan{Title: title, Description: description, Amends: amends, Apps: apps}
+	report, why := field(args, "bug_report", "bug_report", store.MaxBugReport, false)
+	if why != "" {
+		return store.ChangePlan{}, why
+	}
+	plan := store.ChangePlan{Title: title, Description: description, Amends: amends, Apps: apps, BugReport: report}
 	if v, ok := args["steps"]; !ok || v == nil {
 		return plan, ""
 	}

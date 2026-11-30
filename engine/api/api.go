@@ -61,6 +61,9 @@ type Options struct {
 	FrontendDir string // the app's built frontend, served at /
 	TestAuth    bool   // ENGINE_TEST_AUTH=1: X-Test-User signs a request in (conformance only)
 	TestTimers  bool   // ENGINE_TEST_TIMERS=1: POST /api/_timers runs the timers as at a later time
+	// LocalSignIn is ENGINE_LOCAL_SIGNIN=1: /api/_local/signin signs in the
+	// named test people (local.go), on loopback alone.
+	LocalSignIn bool
 
 	// The rest are the api agent's, added to the contract.
 
@@ -68,6 +71,10 @@ type Options struct {
 	// while it starts, which /api answers 503 "starting". The binary listens
 	// first and boots the engine behind it.
 	Engine func() *core.Engine
+	// Boot is how the boot stands while Engine answers nil: /api/health
+	// says "failed" and why once it has stopped for good. Nil, a boot not
+	// done is "starting".
+	Boot func() BootState
 	// Kit is RAK Kit: sign-in, sessions and upload tickets. Nil, the routes
 	// answer that they are not set up and no one is signed in.
 	Kit *kit.Kit
@@ -87,6 +94,21 @@ type Options struct {
 	// Log is where the server logs (slog.Default where nil).
 	Log *slog.Logger
 }
+
+// BootState is how the engine's boot stands before it has booted.
+type BootState struct {
+	// Failed says the boot has stopped and will not try again: the app.yaml,
+	// or the rows already there, refuse it (the tables cannot be made to
+	// match the app, a seed row is refused). Only a new release mends it.
+	Failed bool
+	// Error is why, in the engine's words, for a boot that failed: it names
+	// the app's own collections and fields, never the database's address
+	// or its user. "" while the boot is still trying.
+	Error string
+}
+
+// maxBootError is the most of a failed boot's error /api/health says.
+const maxBootError = 4000
 
 // DefaultBodyLimit is a JSON body's most.
 const DefaultBodyLimit = 1 << 20
@@ -209,6 +231,10 @@ func (s *server) routes(app *fiber.App) {
 	if s.opt.TestTimers {
 		app.Post("/api/_timers", s.with(s.timers))
 	}
+	if s.opt.LocalSignIn {
+		app.Get("/api/_local/signin", s.localSignIn)
+		app.Post("/api/_local/signin", s.localSignIn)
+	}
 
 	// Every other /api path is the API's own 404, never the frontend's page.
 	app.All("/api", s.nothing)
@@ -237,19 +263,32 @@ func (s *server) healthz(c fiber.Ctx) error {
 }
 
 // health answers 200 whether or not the engine has booted (a release waits
-// for it, and the database may still be starting), saying how it stands.
+// for it, and the database may still be starting), saying how it stands:
+// "ready", "starting" while the boot tries, or "failed" with its "error"
+// once the boot has stopped for good (RAK fails the release then, and gives
+// its builder the error).
 func (s *server) health(c fiber.Ctx) error {
 	state := "starting"
-	app := ""
+	app, why := "", ""
 	if e := s.engine(); e != nil {
 		state = "ready"
 		if a := e.Spec(); a != nil {
 			app = a.Name
 		}
+	} else if s.opt.Boot != nil {
+		if b := s.opt.Boot(); b.Failed {
+			state, why = "failed", b.Error
+		}
 	}
 	body := fiber.Map{"status": "ok", "database": state}
 	if app != "" {
 		body["app"] = app
+	}
+	if why != "" {
+		if r := []rune(why); len(r) > maxBootError {
+			why = string(r[:maxBootError]) + "…"
+		}
+		body["error"] = why
 	}
 	return s.json(c, fiber.StatusOK, body)
 }

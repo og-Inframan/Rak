@@ -359,15 +359,16 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 			t.Fatalf("%s names %d MCP servers", a.name, len(ag.MCP))
 		}
 		mcp := ag.MCP[0]
-		if mcp.Name != "rak" || mcp.Target != "service/rak/mcp" || !slices.Equal(mcp.Tools, []string{"next_task", "check_app_yaml", "engine_client"}) ||
+		if mcp.Name != "rak" || mcp.Target != "service/rak/mcp" || !slices.Equal(mcp.Tools, []string{"next_task", "check_app_yaml", "engine_client", "engine_binary"}) ||
 			mcp.Secret != "rak-mcp-token" || mcp.TimeoutSeconds < 300 || mcp.TimeoutSeconds > 1800 {
 			t.Errorf("%s's MCP server is %+v", a.name, mcp)
 		}
-		// Every model call of a run carries the prompt, so it is 7,000
+		// Every model call of a run carries the prompt, so it is 7,300
 		// bytes at most, what only some tasks need in .rak/guide.md (an
-		// agent's inline prompt may be 16 KiB).
-		if n := len(ag.Prompt); n > 7000 {
-			t.Errorf("%s's prompt is %d bytes, over 7,000: move what only some tasks need to .rak/guide.md", a.name, n)
+		// agent's inline prompt may be 16 KiB): 7,000 before a restart's rule,
+		// the task's id and the engine in the run (docs/plans/haiku-checker.md).
+		if n := len(ag.Prompt); n > 7300 {
+			t.Errorf("%s's prompt is %d bytes, over 7,300: move what only some tasks need to .rak/guide.md", a.name, n)
 		}
 		// It compacts later than Inframan's 64,000 tokens, which a builder
 		// paid for in files read again.
@@ -381,7 +382,10 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		"Overview", "Users", "Rules for the whole app", "Pages", "Data", "Admin", "Look and feel", "Sample content",
 		"Out of scope (build none of it)", "Kind and Steps",
 		"/workspace/SPEC.md", "Never delete, move or rewrite SPEC.md or CHANGES.md", "## What changed", "open_pull_request",
-		"rak_next_task with {\"published\": {\"pr\": <its number>",
+		"rak_next_task with {\"published\": {\"task_id\": \"<its id>\", \"pr\": <its number>",
+		// A fix or a reported bug reproduced in the run, on the engine.
+		"`sh .rak/engine.sh` runs the app in your run, signed in as test people",
+		"reproduce a fix or a reported bug there first, show it passes after",
 		// The starter, extended.
 		"never start over or replace its structure", "components/States.jsx holds the loading, empty and error states",
 		// The detector after UI changes, through the toolchain, which says
@@ -457,7 +461,8 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		{steps, []string{"You are RAK's steps builder", "## Your run: a loop", "This run builds steps 2 to 4",
 			`"Step N: <what it built>"`, `"Change: <what>"`, `"Fix step N: <what>"`,
 			// Several steps in one pull request, and a task that needed none.
-			`"Steps 3-5: <what>": RAK marks them live`, `{"published": {"none": "<why, in a line>"}}`,
+			`"Steps 3-5: <what>": RAK marks them live`, `{"published": {"task_id": "<its id>", "none": "<why, in a line>"}}`,
+			"After any restart, first call rak_next_task with {}: it answers the task RAK is at",
 			"A fix always has a pull request",
 			"`step`, `change`, `fix`", "`wait`", "`done`", "Repeat until it answers done",
 			// The notes, in place of the skills.

@@ -39,6 +39,7 @@ export function adminRoutes(extra = {}) {
     'GET /api/me': json({ user: USER }),
     'GET /api/account': json(accountBody({ admin: true })),
     'GET /api/plans': json(plansBody()),
+    'GET /api/admin/projects/p1/investigations': json({ investigations: [] }),
     ...extra,
   };
 }

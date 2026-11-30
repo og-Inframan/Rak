@@ -45,7 +45,15 @@ type ChangePlan struct {
 	// Apps are the apps the change adds to the project, held to
 	// AppsProblem with the project's own by the caller.
 	Apps []App
+	// BugReport is what the customer reported broken, in their words, where
+	// the change fixes it: RAK's investigator reproduces it before the
+	// builder fixes it (docs/plans/haiku-checker.md). "" for a change that
+	// fixes nothing reported.
+	BugReport string
 }
+
+// MaxBugReport is the most of a change's bug report.
+const MaxBugReport = 2000
 
 // Problem is why the plan is not one RAK keeps, in a sentence the planner
 // can act on; "" for a plan it keeps.
@@ -58,6 +66,9 @@ func (p ChangePlan) Problem() string {
 	}
 	if n := utf8.RuneCountInString(p.Description); n > MaxChangeOverview {
 		return fmt.Sprintf("A change's description is at most %d characters; this one is %d.", MaxChangeOverview, n)
+	}
+	if n := utf8.RuneCountInString(p.BugReport); n > MaxBugReport {
+		return fmt.Sprintf("A change's bug_report is at most %d characters; this one is %d.", MaxBugReport, n)
 	}
 	if len(p.Steps) > MaxChangeSteps {
 		return fmt.Sprintf("A change is at most %d steps; this one has %d. Propose the first %d now, and the rest as the next "+
@@ -83,7 +94,8 @@ func (p ChangePlan) Problem() string {
 // Clean is the plan with its words trimmed, and its steps none where they
 // are none.
 func (p ChangePlan) Clean() ChangePlan {
-	out := ChangePlan{Title: strings.TrimSpace(p.Title), Description: strings.TrimSpace(p.Description), Amends: p.Amends}
+	out := ChangePlan{Title: strings.TrimSpace(p.Title), Description: strings.TrimSpace(p.Description), Amends: p.Amends,
+		BugReport: strings.TrimSpace(p.BugReport)}
 	for _, a := range p.Apps {
 		out.Apps = append(out.Apps, App{Name: strings.TrimSpace(a.Name), Title: strings.TrimSpace(a.Title), For: strings.TrimSpace(a.For)})
 	}

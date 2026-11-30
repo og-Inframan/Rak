@@ -1101,14 +1101,14 @@ func newestProposedSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error)
 // ---- Change requests ----
 
 const changeCols = `id::text, project_id::text, title, description, steps, status, COALESCE(amends::text, ''), created_at,
-	replaced_from, replaced_at, accepted_at, apps`
+	replaced_from, replaced_at, accepted_at, apps, bug_report`
 
 func scanChange(row pgx.Row) (ChangeRequest, error) {
 	var c ChangeRequest
 	var status string
 	var steps, apps []byte
 	err := row.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Description, &steps, &status, &c.Amends, &c.CreatedAt,
-		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps)
+		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps, &c.BugReport)
 	if err != nil {
 		return ChangeRequest{}, mapErr(err)
 	}
@@ -1210,9 +1210,9 @@ func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status, apps)
-		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed', $7::jsonb FROM changes WHERE project_id = $2
-		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends), apps))
+	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status, apps, bug_report)
+		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed', $7::jsonb, $8 FROM changes WHERE project_id = $2
+		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends), apps, plan.BugReport))
 	if err != nil {
 		return ChangeRequest{}, err
 	}
