@@ -398,8 +398,10 @@ var tools = []tool{
 			"first (changes: each its steps' titles and states), so you can say what is built and what is left, and RAK's " +
 			"investigations of the app's reported bugs, newest first, the customer's and RAK's own alike (investigations: " +
 			"each its id, when, who asked, what was reported, its status, the cause and fix it found, and used_by, the " +
-			"changes whose builder was given it). Call it first in a conversation, and whenever the customer asks how " +
-			"things stand.",
+			"changes whose builder was given it), and the app's walkthrough where it has one (walkthrough: its sections, " +
+			"and each screen's id, section, title, how to reach it from its section's start, what it does and its path), " +
+			"which is where every screen of the app is: when the customer asks where something is, give its path from " +
+			"there. Call it first in a conversation, and whenever the customer asks how things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -589,7 +591,10 @@ var builderTools = []tool{
 			"task_id: name it in what you publish of that task, as RAK takes a publish only of the task it is at. After a " +
 			"restart (a run begins again from its input when its pod is replaced) call it with {} first, for your current " +
 			"task, before you do anything your input says. A pull request that built several steps of SPEC.md " +
-			"is titled for them: \"Steps 3-5: …\". It answers task: step (a step of SPEC.md to " +
+			"is titled for them: \"Steps 3-5: …\". With a pull request, say where the owner finds its change " +
+			"(published.where, a line) and the walkthrough's screens on the way to it (published.screens, their ids in " +
+			"order), as .rak/walkthrough.md says: RAK shows them the way, screen by screen, once it is live. " +
+			"It answers task: step (a step of SPEC.md to " +
 			"build), change (a change the owner asked for), fix (a release failed: its error is quoted), wait (RAK is still " +
 			"putting your last pull request live: call it again with {}), or done (end the run with your summary), and " +
 			"what_to_do, the task in words. It can take a few minutes: RAK puts the last task live before it gives the next.",
@@ -602,7 +607,9 @@ const nextTaskSchema = `{"type":"object","properties":{
 "task_id":{"type":"string","maxLength":40,"description":"The task's id, as rak_next_task (or your run's input) gave it: RAK takes what you publish only of the task it is at now."},
 "pr":{"type":"integer","minimum":1,"description":"Its number."},
 "summary":{"type":"string","maxLength":600,"description":"What it did, in a line."},
-"none":{"type":"string","minLength":1,"maxLength":600,"description":"Instead of pr: why the task needed no change, in a line (what it asks is in the app already)."}},
+"none":{"type":"string","minLength":1,"maxLength":600,"description":"Instead of pr: why the task needed no change, in a line (what it asks is in the app already)."},
+"where":{"type":"string","maxLength":300,"description":"Where the owner finds what the pull request changed, in a line: \"/admin → Partner accounts → Pending\". An admin path is /admin and the tile to press, or /admin/c/<collection>: never /admin/<page>."},
+"screens":{"type":"array","maxItems":6,"items":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]*$","maxLength":48},"description":"The ids of the screens of .rak/walkthrough.json on the way to what changed, in order, the first its part of the app's start: the steps the owner follows, each with its picture."}},
 "additionalProperties":false}},
 "additionalProperties":false}`
 
@@ -916,6 +923,9 @@ func (s *server) projectLive(ctx context.Context, projectID string, b *store.Bui
 func (s *server) newestBuild(ctx context.Context, projectID string) (b store.Build, ok bool, move *store.Build, err error) {
 	active, err := s.store.ActiveBuild(ctx, projectID)
 	switch {
+	case err == nil && active.Kind == store.BuildWalkthrough:
+		// RAK's walkthrough of the app: its own work, never the customer's
+		// build, and nothing the planner tells of.
 	case err == nil && active.Kind != store.BuildMoveToEngine:
 		return active, true, nil, nil
 	case err == nil:
@@ -929,7 +939,7 @@ func (s *server) newestBuild(ctx context.Context, projectID string) (b store.Bui
 	}
 	var newest *store.Build
 	for i := range builds {
-		if builds[i].Kind == store.BuildMoveToEngine {
+		if builds[i].Kind == store.BuildMoveToEngine || builds[i].Kind == store.BuildWalkthrough {
 			continue
 		}
 		if newest == nil || builds[i].CreatedAt.After(newest.CreatedAt) {
@@ -1051,7 +1061,69 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 	if ref != nil {
 		out["reference"] = briefOf(*ref)
 	}
+	if wt := s.walkthroughOf(ctx, p.ID); wt != nil {
+		out["walkthrough"] = wt
+	}
 	return result(out)
+}
+
+// walkthroughView is the app's walkthrough as the planner reads it: its
+// words alone, no picture.
+type walkthroughView struct {
+	Version  int                      `json:"version"`
+	Sections []walkthroughSectionView `json:"sections"`
+	Screens  []walkthroughScreenView  `json:"screens"`
+	Note     string                   `json:"note"`
+}
+
+type walkthroughSectionView struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	App   string `json:"app,omitempty"`
+	Start string `json:"start,omitempty"`
+}
+
+type walkthroughScreenView struct {
+	ID      string   `json:"id"`
+	Section string   `json:"section"`
+	Title   string   `json:"title"`
+	How     []string `json:"how"`
+	Say     string   `json:"say"`
+	URLPath string   `json:"url_path,omitempty"`
+	Role    string   `json:"role,omitempty"`
+}
+
+// walkthroughNote is what the planner is told of the walkthrough.
+const walkthroughNote = "Every screen of the app as it is live, how to reach it from its section's start and what it does. " +
+	"Give the customer a path from here, as it says it; never make one up. An admin path is /admin and the tile to " +
+	"press, or /admin/c/<collection>: there is no /admin/<page>."
+
+// walkthroughOf is the project's walkthrough as the planner reads it; nil
+// for none, or a store that keeps none (a read that fails is logged: the
+// rest of the project is read without it).
+func (s *server) walkthroughOf(ctx context.Context, projectID string) *walkthroughView {
+	ws, ok := s.store.(store.Walkthroughs)
+	if !ok {
+		return nil
+	}
+	w, err := ws.LatestWalkthrough(ctx, projectID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			s.log.Warn("mcp: get_project: the walkthrough could not be read", "project", projectID, "err", err)
+		}
+		return nil
+	}
+	v := &walkthroughView{Version: w.Version, Note: walkthroughNote,
+		Sections: make([]walkthroughSectionView, 0, len(w.Manifest.Sections)),
+		Screens:  make([]walkthroughScreenView, 0, len(w.Manifest.Screens))}
+	for _, sec := range w.Manifest.Sections {
+		v.Sections = append(v.Sections, walkthroughSectionView{ID: sec.ID, Title: sec.Title, App: sec.App, Start: sec.Start})
+	}
+	for _, sc := range w.Manifest.Screens {
+		v.Screens = append(v.Screens, walkthroughScreenView{ID: sc.ID, Section: sc.Section, Title: sc.Title, How: sc.How,
+			Say: sc.Say, URLPath: sc.URLPath, Role: sc.Role})
+	}
+	return v
 }
 
 // stepWords is what a build builds, as the customer reads it: "step 2 of 4:

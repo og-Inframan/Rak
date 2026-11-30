@@ -11,6 +11,7 @@ import { stageLabel } from '../../lib/words.js';
 import AdminAndroid from './AdminAndroid.jsx';
 import AdminDataImport from './AdminDataImport.jsx';
 import AdminPendingChange from './AdminPendingChange.jsx';
+import AdminWalkthrough from './AdminWalkthrough.jsx';
 import { AuditList } from './AdminAccount.jsx';
 import { AdminError, useAdminRead } from './AdminBits.jsx';
 import { backendOf, buildStatus, dollars, moveEnded, moveState, retryWords, secondsWords, stateOf, when } from './adminWords.js';
@@ -632,6 +633,7 @@ export default function AdminProject() {
       ) : null}
 
       {p.repo_url ? <InvestigationsCard project={p} /> : null}
+      {p.repo_url ? <AdminWalkthrough project={p} /> : null}
 
       {live ? <AdminAndroid projectId={p.id} /> : null}
       {live && p.backend === 'engine' ? <AdminDataImport projectId={p.id} /> : null}

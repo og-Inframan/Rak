@@ -293,9 +293,10 @@ func (w *work) firstBuild(ctx context.Context) (bool, error) {
 // projectStarted puts the project in the status of the build it is having. A
 // background build leaves it as it is: the customer has not built yet.
 func (w *work) projectStarted(ctx context.Context) error {
-	if w.background() || w.moving() || w.waitingForCredits() {
-		// A move is RAK's own: the app reads as live while it runs. A build
-		// waiting for credits leaves the project saying so.
+	if w.background() || w.moving() || w.shooting() || w.waitingForCredits() {
+		// A move, and a walkthrough, are RAK's own: the app reads as live
+		// while they run. A build waiting for credits leaves the project
+		// saying so.
 		return nil
 	}
 	first, err := w.firstBuild(ctx)
@@ -321,6 +322,11 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 	if w.moving() {
 		// A move that did not make it leaves the app as it was.
 		return w.moveFailed(ctx, sentence)
+	}
+	if w.shooting() {
+		// A walkthrough that did not make it leaves the app, and the last
+		// walkthrough, as they were.
+		return w.walkthroughFailed(ctx, sentence)
 	}
 	if err := w.refreshSpec(ctx); err != nil {
 		return err
@@ -400,7 +406,7 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 // would build on for nothing. Best effort: a run that cannot be stopped ends
 // within its own time and budget.
 func (w *work) stopRun(ctx context.Context) {
-	if (w.b.Kind != store.BuildSteps && !w.moving()) || w.b.RunID == "" {
+	if (w.b.Kind != store.BuildSteps && !w.moving() && !w.shooting()) || w.b.RunID == "" {
 		return
 	}
 	if o, ok := w.e.infra.(runOwner); ok {
@@ -417,7 +423,7 @@ func (w *work) stopRun(ctx context.Context) {
 		w.e.cfg.Log.Warn("orchestrator: could not stop the steps build's run", "build", w.b.ID, "run", w.b.RunID, "err", err)
 		return
 	}
-	if !w.moving() {
+	if !w.moving() && !w.shooting() {
 		w.chargeStopped(ctx)
 	}
 }
@@ -539,6 +545,13 @@ func sentence(s string) string {
 func (w *work) repo(ctx context.Context) error {
 	if w.moving() {
 		return w.moveRepo(ctx)
+	}
+	if w.shooting() {
+		// The builder shoots the app as its repository has it.
+		if w.p.RepoFullName == "" || w.p.LiveURL == "" {
+			return fail("The app has no repository, or is not live: there is nothing to walk through.")
+		}
+		return w.advance(ctx, store.StageApp)
 	}
 	if w.b.Kind == store.BuildFix || w.b.Kind == store.BuildStep || (w.b.Kind == store.BuildSteps && !w.b.ChangeRun()) {
 		// The fix, and the steps after the first, are the builder's: the
@@ -1031,6 +1044,14 @@ func (w *work) pullRequest(ctx context.Context) error {
 		if err := w.movePullRequest(ctx, pr.HeadSHA); err != nil {
 			return err
 		}
+	case w.shooting():
+		if err := walkthroughPullRequest(pr.Files); err != nil {
+			return err
+		}
+		if err := w.event(ctx, "The builder's walkthrough pull request #%d changes %d files of %s.", w.b.PRNumber,
+			len(pr.Files), store.WalkthroughDir); err != nil {
+			return err
+		}
 	default:
 		n := "files"
 		if len(pr.Files) == 1 {
@@ -1048,7 +1069,7 @@ const merges = 6
 
 func (w *work) merge(ctx context.Context) error {
 	if w.b.MergedSHA != "" {
-		return w.advance(ctx, store.StageRelease)
+		return w.advance(ctx, w.afterMerge())
 	}
 	var lastErr error
 	for i := 0; i < merges; i++ {
@@ -1109,7 +1130,17 @@ func (w *work) merged(ctx context.Context, sha string) error {
 	if err := w.event(ctx, "Merged the builder's pull request #%d.", w.b.PRNumber); err != nil {
 		return err
 	}
-	return w.advance(ctx, store.StageRelease)
+	return w.advance(ctx, w.afterMerge())
+}
+
+// afterMerge is the stage after a merge: the release of it, but for a
+// walkthrough's, which changes .rak/walkthrough alone, a file no service
+// builds from, and so releases nothing: it is done once merged.
+func (w *work) afterMerge() store.BuildStage {
+	if w.shooting() {
+		return store.StageDone
+	}
+	return store.StageRelease
 }
 
 // titleSteps is the last step of the spec a pull request's title says it
@@ -1653,6 +1684,9 @@ const healthPath = "/api/health"
 func (w *work) done(ctx context.Context) error {
 	if w.moving() {
 		return w.moveDone(ctx)
+	}
+	if w.shooting() {
+		return w.walkthroughDone(ctx)
 	}
 	var app inframan.Application
 	refused, err := w.try(ctx, func() error {

@@ -458,6 +458,11 @@ func (s *server) newPlanNote(ctx context.Context, p store.Project, plan store.Ch
 	// change is made, the next one is proposed once it is done.
 	var waitsFor string
 	b, err := s.store.ActiveBuild(ctx, p.ID)
+	if err == nil && b.Kind == store.BuildWalkthrough {
+		// RAK's walkthrough of the app, a few minutes of its own: a change
+		// accepted meanwhile runs once it is done.
+		err = store.ErrNotFound
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		if p.Status == store.ProjectChanging {

@@ -134,6 +134,29 @@ collections:
 	if me["signed_in"] != true || !strings.Contains(strings.Join(anyStrings(me["roles"]), ","), "owner") {
 		t.Fatalf("the owner signed in is %v", me)
 	}
+	// The same sign-in as name=value, for inframan-browser's -cookie.
+	if bare, err := run("cookie", "owner"); err != nil || !strings.HasPrefix(strings.TrimSpace(bare), "__Host-rak_session=") {
+		t.Fatalf("cookie: %v %q", err, bare)
+	}
+	// A test person's header, for inframan-browser's -header: the engine,
+	// on loopback, signs them in by it (ENGINE_TEST_AUTH).
+	header, err := run("header", "owner")
+	name, value, _ := strings.Cut(strings.TrimSpace(header), ": ")
+	if err != nil || name != "X-Test-User" || !strings.Contains(value, `"phone"`) {
+		t.Fatalf("header: %v %q", err, header)
+	}
+	req, _ = http.NewRequest("GET", "http://127.0.0.1:"+port+"/api/me", nil)
+	req.Header.Set(name, value)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	me = nil
+	_ = json.NewDecoder(resp.Body).Decode(&me)
+	resp.Body.Close()
+	if me["signed_in"] != true || !strings.Contains(strings.Join(anyStrings(me["roles"]), ","), "owner") {
+		t.Fatalf("the owner signed in by the header is %v", me)
+	}
 	if out, err := run("stop"); err != nil || !strings.Contains(out, "stopped") {
 		t.Fatalf("stop: %v %s", err, out)
 	}

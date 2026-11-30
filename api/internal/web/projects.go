@@ -116,13 +116,19 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, "builds could not be read", err)
 		return
 	}
-	if builds == nil {
-		builds = []store.Build{}
+	// An admin's walkthrough of the app is RAK's own work, never a build of
+	// the customer's: it is not shown as one.
+	shown := make([]store.Build, 0, len(builds))
+	for _, b := range builds {
+		if b.Kind != store.BuildWalkthrough {
+			shown = append(shown, b)
+		}
 	}
-	out["builds"] = builds // newest first
+	out["builds"] = shown // newest first
 	// The build is the one queued or running; with none, there is none.
 	active, err := s.store.ActiveBuild(ctx, pr.ID)
 	switch {
+	case err == nil && active.Kind == store.BuildWalkthrough:
 	case err == nil:
 		out["build"] = active
 	case !errors.Is(err, store.ErrNotFound):

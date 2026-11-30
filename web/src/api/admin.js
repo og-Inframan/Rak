@@ -212,3 +212,22 @@ export function listInvestigations(projectId, { signal } = {}) {
 export function getInvestigation(investigationId, { signal } = {}) {
   return request(`/api/admin/investigations/${p(investigationId)}`, { signal });
 }
+
+/**
+ * A project's walkthrough as the admin console reads it: {walkthrough} (null
+ * for none; its pictures at the console's routes), {run}, the newest run that
+ * makes it (null for none: state running, done or failed with error), and
+ * {refusal}, {code, message} where a run cannot start now (null where it can).
+ */
+export function getAdminWalkthrough(projectId, { signal } = {}) {
+  return request(`/api/admin/projects/${p(projectId)}/walkthrough`, { signal });
+}
+
+/**
+ * Starts a run of the project's builder that shoots every screen of every app
+ * and makes the whole walkthrough, or makes it again, with why (kept in the
+ * audit log). RAK pays. The answer is {run}, running.
+ */
+export function startWalkthrough(projectId, reason) {
+  return request(`/api/admin/projects/${p(projectId)}/walkthrough`, { method: 'POST', body: { reason } });
+}

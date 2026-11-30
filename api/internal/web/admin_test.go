@@ -66,6 +66,7 @@ func TestEveryAdminRouteIsAnAdminsAlone(t *testing.T) {
 		{"GET", "/api/admin/audit", nil},
 		{"GET", "/api/admin/migrations/engine", nil},
 		{"GET", "/api/admin/projects/" + pr.ID + "/android", nil},
+		{"GET", "/api/admin/projects/" + pr.ID + "/walkthrough", nil},
 	}
 	// Routes whose answer to the admin is tried elsewhere (an app not live
 	// has no Android build: android_admin_test.go), refused all the same.
@@ -79,6 +80,9 @@ func TestEveryAdminRouteIsAnAdminsAlone(t *testing.T) {
 		{"POST", "/api/admin/builders/refresh", map[string]any{"project_ids": []string{pr.ID}, "reason": "Refresh them"}},
 		// With nothing said, nothing to ask again: retry_test.go.
 		{"POST", "/api/admin/projects/" + pr.ID + "/conversation/retry", map[string]any{"message_id": 1, "reason": "To try"}},
+		// An app not live has no walkthrough to make: walkthrough_test.go.
+		{"POST", "/api/admin/projects/" + pr.ID + "/walkthrough", map[string]any{"reason": "To make it"}},
+		{"GET", "/api/admin/projects/" + pr.ID + "/walkthrough/images/1", nil},
 	}
 	// To a customer, and to no one signed in, every route is not there: it
 	// says nothing of what is behind it, and does nothing.

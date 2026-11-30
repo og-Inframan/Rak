@@ -792,7 +792,7 @@ export default function Chat({
 
   const renderItem = (item) => {
     if (item.designs) return renderDesigns(item);
-    if (isNotice(item)) return <Notice key={item.key} item={item} />;
+    if (isNotice(item)) return <Notice key={item.key} item={item} projectId={projectId} />;
     if (isCard(item)) return renderCard(item);
     if (item.role === 'user') {
       const footer = retryPlace === 'message' && item.id === retryOn.message_id ? retryLine('end') : null;

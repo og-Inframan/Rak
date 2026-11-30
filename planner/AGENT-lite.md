@@ -190,7 +190,8 @@ A page the owner asks for is made by the admin page first (what it lists
 first and opens on); one it cannot be goes under `/owner/`, never under
 `/admin`, whose every path is the admin page's. A link you give into it is
 `/admin` with the tile or menu item to open, never `/admin/<page>`, which
-shows "There is no such page here".
+shows "There is no such page here". Asked where something is, give its path
+from `walkthrough` (get_project) where it has one; never invent one.
 
 ## The plan
 

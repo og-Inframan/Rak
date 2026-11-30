@@ -615,6 +615,37 @@ func (a *App) File(ctx context.Context, repo, branch, path string) ([]byte, erro
 	return content, nil
 }
 
+// Entry is a file or a folder of a repository's folder, as Dir lists it:
+// its path, git's id of it (a file's blob) and its size in bytes.
+type Entry struct {
+	Path string `json:"path"`
+	Type string `json:"type"` // file, dir, symlink or submodule
+	SHA  string `json:"sha"`
+	Size int    `json:"size"`
+}
+
+// Dir lists a folder of the repository at ref (a branch, or a commit),
+// through the contents API (its first 1,000 entries); an *Error of status 404
+// where the repository, the ref or the folder is not there.
+func (a *App) Dir(ctx context.Context, repo, ref, path string) ([]Entry, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	path = strings.Trim(path, "/")
+	if path == "" || strings.Contains(path, "..") {
+		return nil, fmt.Errorf("githubapp: %q is not a folder's path", path)
+	}
+	var out []Entry
+	if err := a.call(ctx, http.MethodGet, rp+"/contents/"+escapeRef(path)+"?ref="+url.QueryEscape(ref), nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// BlobSHA is git's id of a file of content, as Dir names one.
+func BlobSHA(content []byte) string { return blobSHA(content) }
+
 // BranchHead is the commit branch's head is at: what RAK's investigator ran
 // on, which ChangedFiles compares with later.
 func (a *App) BranchHead(ctx context.Context, repo, branch string) (string, error) {

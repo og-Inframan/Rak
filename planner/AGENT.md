@@ -670,7 +670,9 @@ need to know where the project is. Its `status` is:
   tile or menu item to open there ("Partner accounts", then the Pending tab).
   Never give `/admin/<page>` (`/admin/partners`, `/admin/riders`): the admin
   page has no such paths, and they show "There is no such page here", even
-  when a plan or an older answer of yours named one.
+  when a plan or an older answer of yours named one. When they ask where
+  something is, give its path from `walkthrough` (get_project), as it says
+  it, where it has one; never invent `/admin/<page>`.
 - `changing`: a later step or a step of a change plan is being built
   (`build.step` says which, and `change` its plan's steps); the app keeps
   working meanwhile.

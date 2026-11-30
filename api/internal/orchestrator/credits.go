@@ -48,8 +48,9 @@ func (w *work) shape(ctx context.Context) (plans.Shape, error) {
 // creditsToRun says whether the project's owner has what a run of their
 // plan's builders needs to start (Plan.MinToBuild): nil, or outOfCredits.
 func (w *work) creditsToRun(ctx context.Context) error {
-	if w.moving() {
-		// A move is RAK's: it needs none of the owner's credits.
+	if w.moving() || w.shooting() {
+		// A move, and an admin's walkthrough, are RAK's: they need none of
+		// the owner's credits.
 		return nil
 	}
 	plan, err := w.plan(ctx)
@@ -115,7 +116,8 @@ func wholeCredits(milli int64) string {
 // not charged. A move's run is RAK's, never its owner's: its cost is kept on
 // the build and the move (move.go), and charged to no one.
 func (w *work) chargeRun(ctx context.Context, run inframan.Run) error {
-	if w.moving() {
+	if w.moving() || w.shooting() {
+		// RAK's own: kept as the build's cost alone.
 		return nil
 	}
 	id := run.ID

@@ -416,6 +416,22 @@ export function imageURL(projectId, imageId, { thumb = false } = {}) {
   return `/api/projects/${p(projectId)}/images/${p(imageId)}${thumb ? '?size=thumb' : ''}`;
 }
 
+/**
+ * The app's walkthrough: every screen, how to reach it and what it does, with
+ * a picture of each (api/internal/web/walkthrough.go). null before it has one:
+ * it comes with the app's next change. Each screen's image_url and thumb_url
+ * are its picture's, owner's alone.
+ */
+export async function getWalkthrough(projectId, { signal } = {}) {
+  const body = await request(`/api/projects/${p(projectId)}/walkthrough`, { signal });
+  return body?.walkthrough ?? null;
+}
+
+/** A walkthrough picture's address by its ID (a live note's screens carry it), or its thumbnail's. */
+export function walkthroughImageURL(projectId, imageId, { thumb = false } = {}) {
+  return `/api/projects/${p(projectId)}/walkthrough/images/${p(imageId)}${thumb ? '?size=thumb' : ''}`;
+}
+
 /** The project's images that were sent, each with what it is in the app (asset_use, asset_url, in_app). */
 export async function listImages(projectId, { signal } = {}) {
   const body = await request(`/api/projects/${p(projectId)}/images`, { signal });
