@@ -582,6 +582,10 @@ func (w *work) taskLive(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	// What went live, kept as a version before its merge is let go of.
+	if err := w.recordVersion(ctx); err != nil {
+		return err
+	}
 	// The task's end and the next task, in one write: rak_next_task answers
 	// from it.
 	w.b.TasksLive++
@@ -776,6 +780,10 @@ func (w *work) planTaskLive(ctx context.Context, live string) error {
 			p.Status = store.ProjectLive
 		}
 	}); err != nil {
+		return err
+	}
+	// What went live, kept as a version before its merge is let go of.
+	if err := w.recordVersion(ctx); err != nil {
 		return err
 	}
 	// The step's end and the next task, in one write: rak_next_task answers

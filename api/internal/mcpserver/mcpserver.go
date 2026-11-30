@@ -393,7 +393,10 @@ var tools = []tool{
 			"stage, the step it builds as step 2 of 4, pull request, error), the newest change (change: its id, title, " +
 			"overview, status, the apps it adds or renames, its steps each with its state, pending, building, " +
 			"waiting_credits, live or failed, and step_now, the step being built) and the change plans accepted, newest " +
-			"first (changes: each its steps' titles and states), so you can say what is built and what is left. Call it " +
+			"first (changes: each its steps' titles and states; a step a going back undid reads undone), the app's versions, " +
+			"newest first (versions: each step or change that went live, which is live now, and which a going back to an " +
+			"earlier version undid), and going_back while the customer's going back to one is under way, so you can say " +
+			"what is built and what is left. Call it " +
 			"first in a conversation, and whenever the customer asks how things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
@@ -882,6 +885,9 @@ func (s *server) projectLive(ctx context.Context, projectID string, b *store.Bui
 func (s *server) newestBuild(ctx context.Context, projectID string) (b store.Build, ok bool, move *store.Build, err error) {
 	active, err := s.store.ActiveBuild(ctx, projectID)
 	switch {
+	case err == nil && active.Kind == store.BuildRestore:
+		// Going back to an earlier version is no build of the app:
+		// get_project's going_back says it.
 	case err == nil && active.Kind != store.BuildMoveToEngine:
 		return active, true, nil, nil
 	case err == nil:
@@ -895,7 +901,7 @@ func (s *server) newestBuild(ctx context.Context, projectID string) (b store.Bui
 	}
 	var newest *store.Build
 	for i := range builds {
-		if builds[i].Kind == store.BuildMoveToEngine {
+		if builds[i].Kind == store.BuildMoveToEngine || builds[i].Kind == store.BuildRestore {
 			continue
 		}
 		if newest == nil || builds[i].CreatedAt.After(newest.CreatedAt) {
@@ -1009,6 +1015,9 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 	}
 	if ref != nil {
 		out["reference"] = briefOf(*ref)
+	}
+	if !s.addVersions(ctx, p.ID, out) {
+		return refusal(unreadable)
 	}
 	return result(out)
 }

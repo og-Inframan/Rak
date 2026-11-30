@@ -1,0 +1,106 @@
+/* Versions on the project's page: each step and change of the app that went
+   live, newest first, and Go back to this version. One column on a phone
+   and in the page's narrow side column, the button under its version;
+   beside it where the card itself is wide. */
+
+.versions-card {
+  container-type: inline-size;
+}
+
+.versions-card p {
+  margin: 0;
+}
+
+.versions-card .card-title {
+  font-size: 20px;
+}
+
+.versions-state {
+  margin: 0;
+}
+
+.versions-state .spinner {
+  flex: none;
+  margin-top: 2px;
+}
+
+.versions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.version {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.version:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.version-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.version-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.version.is-undone .version-title {
+  color: var(--text-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--border-strong);
+}
+
+.version-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-3);
+}
+
+.version-why {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.version-go {
+  align-self: stretch;
+}
+
+.versions-undone {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  color: var(--text-2);
+}
+
+.versions-confirm p {
+  margin: 0;
+}
+
+@container (min-width: 520px) {
+  .version {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .version-go {
+    align-self: center;
+    flex: none;
+  }
+}

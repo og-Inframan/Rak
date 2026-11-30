@@ -43,6 +43,9 @@ type work struct {
 	// moveLines are a move's checks of its rows, as its smoke stage found
 	// them, for its report (move.go).
 	moveLines []string
+	// pendingBack is the going back a restore build commits now, which
+	// CHANGES.md tells of before it is kept (restore.go).
+	pendingBack *pendingBack
 }
 
 // failure is a build that cannot go on: its sentence is the customer's.
@@ -291,9 +294,10 @@ func (w *work) firstBuild(ctx context.Context) (bool, error) {
 // projectStarted puts the project in the status of the build it is having. A
 // background build leaves it as it is: the customer has not built yet.
 func (w *work) projectStarted(ctx context.Context) error {
-	if w.background() || w.moving() || w.waitingForCredits() {
-		// A move is RAK's own: the app reads as live while it runs. A build
-		// waiting for credits leaves the project saying so.
+	if w.background() || w.moving() || w.restoring() || w.waitingForCredits() {
+		// A move is RAK's own: the app reads as live while it runs, as it
+		// does while it goes back to an earlier version. A build waiting for
+		// credits leaves the project saying so.
 		return nil
 	}
 	first, err := w.firstBuild(ctx)
@@ -319,6 +323,10 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 	if w.moving() {
 		// A move that did not make it leaves the app as it was.
 		return w.moveFailed(ctx, sentence)
+	}
+	if w.restoring() {
+		// So does a going back that did not.
+		return w.restoreFailed(ctx, sentence)
 	}
 	if err := w.refreshSpec(ctx); err != nil {
 		return err
@@ -538,6 +546,9 @@ func (w *work) repo(ctx context.Context) error {
 	if w.moving() {
 		return w.moveRepo(ctx)
 	}
+	if w.restoring() {
+		return w.restorePrepare(ctx)
+	}
 	if w.b.Kind == store.BuildFix || w.b.Kind == store.BuildStep || (w.b.Kind == store.BuildSteps && !w.b.ChangeRun()) {
 		// The fix, and the steps after the first, are the builder's: the
 		// repository is as the last release left it.
@@ -736,8 +747,10 @@ func (w *work) changesFile(ctx context.Context) (map[string][]byte, string, erro
 	md.WriteString("# Changes\n\nWhat the app's owner asked to change since it was first built, oldest first.\n")
 	for _, c := range changes {
 		date := c.CreatedAt.UTC().Format("2006-01-02")
+		c = w.pendingBack.undoneChange(c)
 		if !planned(&c) {
 			fmt.Fprintf(&md, "\n## %s\n\n%s\n", date, strings.TrimSpace(c.Description))
+			md.WriteString(undoneLine(c))
 			continue
 		}
 		// A plan: its title, overview and steps, each built in turn.
@@ -745,7 +758,13 @@ func (w *work) changesFile(ctx context.Context) (map[string][]byte, string, erro
 		for i, st := range c.Steps {
 			fmt.Fprintf(&md, "%d. **%s**: %s\n", i+1, strings.TrimSpace(st.Title), strings.Join(strings.Fields(st.Description), " "))
 		}
+		md.WriteString(undoneLine(c))
 	}
+	back, err := w.goneBackMarkdown(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	md.WriteString(back)
 	return map[string][]byte{"CHANGES.md": []byte(md.String())}, "RAK: a change request", nil
 }
 
@@ -1048,6 +1067,9 @@ func (w *work) merge(ctx context.Context) error {
 	if w.b.MergedSHA != "" {
 		return w.advance(ctx, store.StageRelease)
 	}
+	if w.restoring() {
+		return w.restoreCommit(ctx)
+	}
 	var lastErr error
 	for i := 0; i < merges; i++ {
 		var pr githubapp.PullRequest
@@ -1338,6 +1360,14 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 			return err
 		}
 	}
+	if w.restoring() {
+		// A going back is not fixed by the builder: the app goes back to
+		// what it was (restoreFailed).
+		if why != "" {
+			return fail("The release of the earlier version failed: %s", sentence(why))
+		}
+		return fail("The release of the earlier version failed.")
+	}
 	if w.b.Kind == store.BuildSteps {
 		return w.stepsReleaseFailed(ctx, r.Revision, why, text)
 	}
@@ -1489,6 +1519,12 @@ func (w *work) smoke(ctx context.Context) error {
 	if w.moving() {
 		return w.moveChecks(ctx)
 	}
+	if w.restoring() {
+		// The visitors to the release just made of it, before it is checked.
+		if err := w.restoreServeLatest(ctx); err != nil {
+			return err
+		}
+	}
 	start, err := w.stageStart(ctx, w.stageEntry("Checking that the app answers."))
 	if err != nil {
 		return err
@@ -1561,6 +1597,9 @@ func (w *work) done(ctx context.Context) error {
 	if w.moving() {
 		return w.moveDone(ctx)
 	}
+	if w.restoring() {
+		return w.restoreDone(ctx)
+	}
 	var app inframan.Application
 	refused, err := w.try(ctx, func() error {
 		var err error
@@ -1616,6 +1655,9 @@ func (w *work) done(ctx context.Context) error {
 			return err
 		}
 		return errDone
+	}
+	if err := w.recordVersion(ctx); err != nil {
+		return err
 	}
 	said, err := w.liveWords(ctx, live)
 	if err != nil {

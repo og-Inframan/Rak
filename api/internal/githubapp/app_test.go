@@ -267,6 +267,20 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.json(w, 200, map[string]any{"ref": "refs/heads/" + branch, "object": map[string]string{"sha": sha, "type": "commit"}})
+	case r.Method == http.MethodGet && strings.HasPrefix(rest, "commits/"):
+		// A commit by its SHA, or a short one.
+		short := strings.TrimPrefix(rest, "commits/")
+		var found []string
+		for sha := range repo.commits {
+			if strings.HasPrefix(sha, short) {
+				found = append(found, sha)
+			}
+		}
+		if len(found) != 1 {
+			f.json(w, 422, map[string]string{"message": "No commit found for SHA: " + short})
+			return
+		}
+		f.json(w, 200, map[string]any{"sha": found[0]})
 	case r.Method == http.MethodGet && strings.HasPrefix(rest, "git/commits/"):
 		c, ok := repo.commits[strings.TrimPrefix(rest, "git/commits/")]
 		if !ok {

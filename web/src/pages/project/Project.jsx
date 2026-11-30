@@ -21,6 +21,7 @@ import Moments, { useMoments } from './Moments.jsx';
 import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
+import Versions from './Versions.jsx';
 
 /**
  * The project's apps besides its main one (docs/plans/several-apps.md), each
@@ -58,10 +59,14 @@ export function ProjectApps({ apps }) {
   );
 }
 
-/** The build the page is about: the backend's active one, else the newest. */
+/**
+ * The build the page is about: the backend's active one, else the newest. A
+ * going back to an earlier version is no build of the app: the Versions card
+ * says it.
+ */
 export function currentBuild(data) {
-  if (data?.build) return data.build;
-  const builds = [...(data?.builds ?? [])];
+  if (data?.build && data.build.kind !== 'restore') return data.build;
+  const builds = (data?.builds ?? []).filter((b) => b.kind !== 'restore');
   builds.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
   return builds[0] ?? null;
 }
@@ -492,7 +497,8 @@ export default function ProjectPage() {
   const { project } = data;
   const status = projectStatus(project.status);
   const live = safeHref(project.live_url);
-  const building = currentBuild(data);
+  // A going back tells the chat too as it ends.
+  const building = data.build ?? currentBuild(data);
   const watchNotices = isActiveBuild(building) && !isBackgroundBuild(building);
 
   return (
@@ -551,6 +557,10 @@ export default function ProjectPage() {
             onPaid={onPaid}
             history={history}
           />
+          {/* Its versions, to go back to an earlier one: nothing before it is live. */}
+          {project.live_url ? (
+            <Versions key={`versions-${project.id}`} projectId={project.id} refreshKey={historyKey(data)} onChanged={onBuildFinished} />
+          ) : null}
           {/* A live app's Android app: nothing before it is live. */}
           {project.live_url ? <AndroidApp key={project.id} projectId={project.id} /> : null}
           {account?.plan && account.plan.phone_codes === false ? (

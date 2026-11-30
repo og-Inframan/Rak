@@ -59,6 +59,10 @@ var routes = map[string]sdk.Route{
 		In: map[string]string{"deployment_id": "path"}},
 	"replay_release": {Method: http.MethodPost, Path: "/v1/capabilities/applications/:application_id/replay-release",
 		In: map[string]string{"application_id": "path", "deployment_id": "body", "commit": "body"}},
+	// deployments.go: which release serves (going back to an earlier
+	// version, and forward again).
+	"update_revision_setting": {Method: http.MethodPatch, Path: "/v1/capabilities/applications/:application_id/revision-setting",
+		In: map[string]string{"application_id": "path", "mode": "body", "revision_id": "body", "splits": "body"}},
 	// logs.go
 	"get_logs": {Method: http.MethodGet, Path: "/v1/capabilities/logs",
 		In: map[string]string{"application": "query", "infrastructure_id": "query", "service": "query", "version": "query",
@@ -688,6 +692,7 @@ type revisionAnswer struct {
 	ID             string    `json:"id"`
 	RevisionNumber int       `json:"revision_number"`
 	Status         string    `json:"status"`
+	TrafficWeight  int       `json:"traffic_weight"`
 	TriggerReason  string    `json:"trigger_reason"`
 	CreatedAt      time.Time `json:"created_at"`
 }

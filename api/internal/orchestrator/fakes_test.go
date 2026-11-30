@@ -74,6 +74,10 @@ type fakeGitHub struct {
 	messages []string
 	// committed is each commit's paths, in order.
 	committed [][]string
+	// snaps is each commit's files, and parents each commit's parent
+	// (restore_test.go reads them).
+	snaps   map[string]map[string][]byte
+	parents map[string]string
 }
 
 type ghRepo struct {
@@ -91,6 +95,19 @@ type ghPR struct {
 
 func newFakeGitHub() *fakeGitHub {
 	return &fakeGitHub{repos: map[string]*ghRepo{}, theirs: map[string]bool{}, nextPR: 1}
+}
+
+// moveHead makes sha the repository's head, its files as they are now.
+func (g *fakeGitHub) moveHead(r *ghRepo, sha string) {
+	if g.snaps == nil {
+		g.snaps, g.parents = map[string]map[string][]byte{}, map[string]string{}
+	}
+	files := map[string][]byte{}
+	for p, c := range r.files {
+		files[p] = append([]byte(nil), c...)
+	}
+	g.snaps[sha], g.parents[sha] = files, r.head
+	r.head = sha
 }
 
 func (g *fakeGitHub) newSHA() string {
@@ -160,7 +177,7 @@ func (g *fakeGitHub) CommitFiles(_ context.Context, repo, branch string, files m
 	g.messages = append(g.messages, message)
 	g.committed = append(g.committed, paths)
 	g.commits++
-	r.head = g.newSHA()
+	g.moveHead(r, g.newSHA())
 	if message == instructionsMessage {
 		r.instructions = append(r.instructions, r.head)
 	}
@@ -212,7 +229,7 @@ func (g *fakeGitHub) MergePullRequest(_ context.Context, repo string, number int
 	sha := g.newSHA()
 	pr.pr.State, pr.pr.Merged, pr.pr.MergeSHA = "closed", true, sha
 	pr.pr.Title = title
-	g.repos[repo].head = sha
+	g.moveHead(g.repos[repo], sha)
 	return sha, nil
 }
 

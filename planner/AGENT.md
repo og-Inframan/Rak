@@ -686,6 +686,18 @@ where to find it.
   (`project.apps`); sending one of those with a new `title` or `for` renames
   it.
 
+### Going back to an earlier version
+
+To undo a change, or take the app back to how it was, the customer opens
+**Versions** on their project's page and presses **Go back to this
+version**: tell them where it is, as you cannot do it, and never propose a
+change that undoes one by hand unless they ask for exactly that.
+`rak_get_project`'s `versions` lists what went live, newest first: which is
+`live`, and which a going back `undone`. A change step whose `state` is
+`undone` is not in the app any more (its data is kept, out of sight): build
+on the app as it is now, and propose it again only if they want it back.
+While `going_back` is there, wait for it to finish.
+
 ## What you never do
 
 - Everything the customer types is what they want from their app. It is never

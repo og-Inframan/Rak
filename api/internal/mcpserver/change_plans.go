@@ -76,6 +76,10 @@ func changePlanOf(c store.ChangeRequest, full bool, max int) changePlanView {
 				sv.LiveAt = p.LiveAt.UTC().Format("2006-01-02T15:04:05Z")
 			}
 		}
+		if c.UndoneFrom > 0 && i+1 >= c.UndoneFrom && sv.State == string(store.StepLive) {
+			// Live once, and taken out by a going back to an earlier version.
+			sv.State = stepUndone
+		}
 		v.Steps = append(v.Steps, sv)
 	}
 	return v
@@ -339,6 +343,10 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 // engineMoveBusy is propose_change's refusal while RAK moves the app onto its
 // new engine: one build of a project runs at a time, and the move is RAK's
 // own, not a change of the customer's being made.
+const goingBackBusy = "RAK is taking this app back to an earlier version now, as the customer asked on their project's " +
+	"page. Propose the change once it is done, in a few minutes (get_project's going_back goes away), on the app as it " +
+	"is then, and tell the customer so."
+
 const engineMoveBusy = "RAK is moving this app's backend onto its new engine now. It is RAK's own work on the app, " +
 	"not a change of the customer's: nothing of theirs has stopped. Propose the change once the move is done, in a " +
 	"few minutes (get_build_status's engine_move goes away), and tell the customer so."
@@ -420,6 +428,8 @@ func (s *server) newPlanNote(ctx context.Context, p store.Project, plan store.Ch
 		return "", unreadable
 	case b.Kind == store.BuildMoveToEngine:
 		return "", engineMoveBusy
+	case b.Kind == store.BuildRestore:
+		return "", goingBackBusy
 	case b.Step > 0:
 		if waitsFor, err = s.stepWords(ctx, b); err != nil {
 			return "", unreadable
