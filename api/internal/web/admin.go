@@ -95,6 +95,16 @@ func (s *Server) admin(next http.HandlerFunc) http.Handler {
 		}
 		mark := &auditMark{}
 		ctx = context.WithValue(ctx, auditKey{}, mark)
+		if isUpload(r) {
+			// An upload (files of a customer's records) is read by its
+			// handler alone, which keeps its own audit row.
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next(rec, r.WithContext(ctx))
+			if !mark.done && rec.status < 300 {
+				s.auditRequest(ctx, r, nil)
+			}
+			return
+		}
 		// The body is read once here and handed on as it was, for the audit
 		// row of a handler that writes none.
 		body, err := io.ReadAll(io.LimitReader(r.Body, 128<<10+1))

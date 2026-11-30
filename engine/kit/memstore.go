@@ -145,6 +145,35 @@ func (s *MemStore) TestUser(_ context.Context, name, email, phone string) (User,
 	return s.add(User{Name: name, Email: email, Phone: phone}), nil
 }
 
+// ImportUser is Store.ImportUser.
+func (s *MemStore) ImportUser(_ context.Context, name, email, phone string) (User, bool, error) {
+	if email == "" && phone == "" {
+		return User{}, false, errors.New("kit: an imported person needs an email or a phone")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var u *User
+	if email != "" {
+		u = s.by(func(x *User) bool { return x.Email == email })
+	}
+	if u == nil && phone != "" {
+		u = s.by(func(x *User) bool { return x.Phone == phone })
+	}
+	if u == nil {
+		return s.add(User{Name: name, Email: email, Phone: phone}), true, nil
+	}
+	if u.Name == "" {
+		u.Name = name
+	}
+	if u.Email == "" && email != "" && s.by(func(x *User) bool { return x.Email == email }) == nil {
+		u.Email = email
+	}
+	if u.Phone == "" && phone != "" && s.by(func(x *User) bool { return x.Phone == phone }) == nil {
+		u.Phone = phone
+	}
+	return *u, false, nil
+}
+
 // NewSession is Store.NewSession.
 func (s *MemStore) NewSession(_ context.Context, userID string, hash []byte, expires, now time.Time) error {
 	s.mu.Lock()

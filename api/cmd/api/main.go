@@ -29,6 +29,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/billing"
 	"github.com/og-inframan/rak/api/internal/config"
+	"github.com/og-inframan/rak/api/internal/dataimport"
 	"github.com/og-inframan/rak/api/internal/engine"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
@@ -114,6 +115,11 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		// A retry's answer to a message sent on WhatsApp is told there too.
 		wc.Answers = bot
 	}
+	// Bring your data: a customer's records sent to their live app, each
+	// import's rows in the background (internal/dataimport).
+	imports := dataimport.NewRunner(dataimport.RunnerConfig{Imports: st, Projects: st, KitSecret: cfg.SessionSecret,
+		Log: log.With("part", "imports")})
+	wc.DataImports = imports
 	h := web.New(wc, st, full, au)
 	// RAK on WhatsApp asks the web API as each person who writes; its own
 	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the
@@ -133,6 +139,11 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	go func() {
 		defer wg.Done()
 		pro.Run(engineCtx)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		imports.Run(engineCtx)
 	}()
 	if notifier != nil {
 		wg.Add(1)

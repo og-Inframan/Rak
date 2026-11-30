@@ -151,7 +151,7 @@ describe('Moving from Rocket?', () => {
     const faq = within(await screen.findByRole('region', { name: 'Questions' }));
     // An answer opens under its question.
     await user.click(faq.getByText('Does my data come too?'));
-    expect(faq.getByText(/Not by itself/)).toBeVisible();
+    expect(faq.getByText(/export it as CSV.*Bring your data.*code sent to their phone, or with Google/)).toBeVisible();
     // The steps link from the hero.
     expect(screen.getByRole('link', { name: /How moving works/ })).toHaveAttribute('href', '#how');
   });

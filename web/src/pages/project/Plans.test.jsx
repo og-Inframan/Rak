@@ -222,6 +222,7 @@ describe('a change refused for credits', () => {
           builds: [build({ status: 'succeeded', stage: 'done' })],
         }),
         'POST /api/projects/p1/changes/c1/accept': json(OUT_OF_CREDITS, { status: 402 }),
+        'GET /api/projects/p1/imports': json({ can_import: true, why: '', import: null }),
       }),
     );
     const user = userEvent.setup();
