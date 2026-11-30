@@ -29,6 +29,10 @@ import (
 // configured with as taking text alone (Inframan names no modalities for
 // it), so OpenCode puts "this model does not support image input" in the
 // image's place. get_image answers it what the image is, in words, instead.
+// What turns it on: Inframan's runtime declaring image input for the
+// endpoint provider's model (agents/internal/opencode/config.go,
+// modalities: {input: [text, image], output: [text]}), released and rolled
+// out; OpenCode then sends the image as an image_url data URL.
 var liteSeesImages = false
 
 // The most images list_images answers, the newest.
