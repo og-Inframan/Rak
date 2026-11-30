@@ -431,7 +431,9 @@ const (
 	// BuildSteps is the steps after the first in one run of the steps agent
 	// (docs/plans/builder-loop.md): from FirstStep on, each published as its
 	// own pull request, merged and released while the run goes on to the
-	// next. Step is the step it is at, LiveThrough the last it put live.
+	// next. Step is the step it is at, LiveThrough the last it put live. One
+	// with a ChangeID is a change's steps run instead (Build.ChangeRun): the
+	// steps of the change's plan from ChangeStep on.
 	BuildSteps BuildKind = "steps"
 	// BuildMoveToEngine moves a live app's Go backend onto rak-engine
 	// (engine_migrations.go, docs/plans/engine-switch.md): one run of the
@@ -490,8 +492,9 @@ type Build struct {
 	SpecID    string    `json:"spec_id,omitempty"` // "" for a background build until Build
 	ChangeID  string    `json:"change_id,omitempty"`
 	// ChangeStep is the step of ChangeID's plan a change build (and its
-	// fix) builds, from 1; 0 for every other build, and for a change build
-	// made before plans, which built its change's one step (StepOfChange).
+	// fix) builds, from 1, and the step a change's steps run (ChangeRun) is
+	// at; 0 for every other build, and for a change build made before plans,
+	// which built its change's one step (StepOfChange).
 	ChangeStep int `json:"change_step,omitempty"`
 	// Step is the spec's step this build builds, from 1; 0 for a change (and
 	// a fix of one). A steps build's is the step it is at: the lowest of its
@@ -545,6 +548,41 @@ type Build struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+// ChangeRun says the build is a change's steps run: a steps build of the
+// steps of change ChangeID's plan from ChangeStep on, in one run of the
+// steps agent (docs/plans/builder-loop.md), each its own pull request. It
+// builds no step of the spec: its SpecID is "", its Step, FirstStep and
+// LiveThrough 0. Its task is the plan's step ChangeStep (TaskChangeID its
+// change), or a fix of that step's release; once it has none, ChangeStep is
+// the last step it put live.
+func (b Build) ChangeRun() bool {
+	return b.Kind == BuildSteps && b.ChangeID != ""
+}
+
+// ChangeRunLive is the last step of its plan a change's steps run has put
+// live, with the plan's steps before its first (live before it began): the
+// step before its task's while it has one, its ChangeStep once it has none.
+// 0 for any other build.
+func (b Build) ChangeRunLive() int {
+	switch {
+	case !b.ChangeRun():
+		return 0
+	case b.Task != "":
+		return max(b.ChangeStep, 1) - 1
+	}
+	return b.ChangeStep
+}
+
+// ChangeRunFirst is the step of its plan a change's steps run began at: each
+// of its tasks that went live (or needed no change) is a step, in turn. 0
+// for any other build.
+func (b Build) ChangeRunFirst() int {
+	if !b.ChangeRun() {
+		return 0
+	}
+	return max(b.ChangeRunLive()-b.TasksLive+1, 1)
 }
 
 // ReportSeq is the task a builder's report (PublishTask, PublishNone) is

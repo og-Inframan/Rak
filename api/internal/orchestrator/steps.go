@@ -304,11 +304,11 @@ func (w *work) finish(ctx context.Context, next *store.Build, notice *noticeDraf
 // when the build that failed for good built a step of a spec with steps:
 // "Step 2 of 4, List your shop, did not go live:"; "" otherwise.
 func (w *work) stepFailed(ctx context.Context) (string, error) {
-	if w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "" {
-		return "Your change did not go live:", nil
-	}
 	if c, err := w.changeOf(ctx); err == nil && many(c) {
 		return planStepName(*c, store.StepOfChange(w.b)) + ", did not go live:", nil
+	}
+	if w.b.Kind == store.BuildSteps && (w.b.TaskChangeID != "" || w.b.ChangeRun()) {
+		return "Your change did not go live:", nil
 	}
 	sp, err := w.buildSpec(ctx)
 	if err != nil || sp == nil {

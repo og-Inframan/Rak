@@ -538,12 +538,12 @@ func (w *work) repo(ctx context.Context) error {
 	if w.moving() {
 		return w.moveRepo(ctx)
 	}
-	if w.b.Kind == store.BuildFix || w.b.Kind == store.BuildStep || w.b.Kind == store.BuildSteps {
+	if w.b.Kind == store.BuildFix || w.b.Kind == store.BuildStep || (w.b.Kind == store.BuildSteps && !w.b.ChangeRun()) {
 		// The fix, and the steps after the first, are the builder's: the
 		// repository is as the last release left it.
 		return w.advance(ctx, store.StageApp)
 	}
-	if w.p.RepoFullName == "" && w.b.Kind == store.BuildChange {
+	if w.p.RepoFullName == "" && w.changeBuild() {
 		return fail("The app has no repository to change.")
 	}
 	if w.p.RepoFullName == "" {
@@ -599,7 +599,7 @@ func (w *work) repo(ctx context.Context) error {
 			return err
 		}
 	}
-	if w.b.Kind == store.BuildChange {
+	if w.changeBuild() {
 		err = w.event(ctx, "Wrote the change request to CHANGES.md in %s.", w.p.RepoFullName)
 	} else {
 		err = w.event(ctx, "Wrote the app's template and its starter app to %s.", w.p.RepoFullName)
@@ -683,26 +683,9 @@ func (w *work) planTitle(ctx context.Context) (string, error) {
 // which PutFiles leaves. A first build after one that made an application
 // commits nothing.
 func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message string, shape plans.Shape, err error) {
-	if w.b.Kind == store.BuildChange {
-		changes, err := w.changesSoFar(ctx)
-		if err != nil {
-			return nil, "", plans.Shape{}, err
-		}
-		var md strings.Builder
-		md.WriteString("# Changes\n\nWhat the app's owner asked to change since it was first built, oldest first.\n")
-		for _, c := range changes {
-			date := c.CreatedAt.UTC().Format("2006-01-02")
-			if !planned(&c) {
-				fmt.Fprintf(&md, "\n## %s\n\n%s\n", date, strings.TrimSpace(c.Description))
-				continue
-			}
-			// A plan: its title, overview and steps, each built in turn.
-			fmt.Fprintf(&md, "\n## %s: %s\n\n%s\n\n", date, buildtask.ChangeTitle(c), strings.TrimSpace(c.Description))
-			for i, st := range c.Steps {
-				fmt.Fprintf(&md, "%d. **%s**: %s\n", i+1, strings.TrimSpace(st.Title), strings.Join(strings.Fields(st.Description), " "))
-			}
-		}
-		return map[string][]byte{"CHANGES.md": []byte(md.String())}, "RAK: a change request", plans.Shape{}, nil
+	if w.changeBuild() {
+		files, message, err := w.changesFile(ctx)
+		return files, message, plans.Shape{}, err
 	}
 	if w.p.AppID != "" || w.p.BuilderAppID != "" {
 		// A first build again, after one that failed or a background build
@@ -732,6 +715,38 @@ func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message 
 		return nil, "", plans.Shape{}, fmt.Errorf("orchestrator: the template's apps: %w", err)
 	}
 	return files, "RAK: the app's template and its starter app", shape, nil
+}
+
+// changeBuild says the build writes its change to CHANGES.md before its run,
+// as every build of a change's step does: a change build, and a change's
+// steps run (the plan as it is now, an amendment since its first step's
+// build included).
+func (w *work) changeBuild() bool {
+	return w.b.Kind == store.BuildChange || w.b.ChangeRun()
+}
+
+// changesFile is CHANGES.md with every change made so far and this build's,
+// dated, and the commit's message.
+func (w *work) changesFile(ctx context.Context) (map[string][]byte, string, error) {
+	changes, err := w.changesSoFar(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	var md strings.Builder
+	md.WriteString("# Changes\n\nWhat the app's owner asked to change since it was first built, oldest first.\n")
+	for _, c := range changes {
+		date := c.CreatedAt.UTC().Format("2006-01-02")
+		if !planned(&c) {
+			fmt.Fprintf(&md, "\n## %s\n\n%s\n", date, strings.TrimSpace(c.Description))
+			continue
+		}
+		// A plan: its title, overview and steps, each built in turn.
+		fmt.Fprintf(&md, "\n## %s: %s\n\n%s\n\n", date, buildtask.ChangeTitle(c), strings.TrimSpace(c.Description))
+		for i, st := range c.Steps {
+			fmt.Fprintf(&md, "%d. **%s**: %s\n", i+1, strings.TrimSpace(st.Title), strings.Join(strings.Fields(st.Description), " "))
+		}
+	}
+	return map[string][]byte{"CHANGES.md": []byte(md.String())}, "RAK: a change request", nil
 }
 
 // templateVars are what a new repository's template is filled with: RAK
@@ -764,8 +779,8 @@ func (w *work) spec(ctx context.Context) (store.Spec, error) {
 	return sp, err
 }
 
-// changesSoFar is the change requests of the project's change builds up to
-// this one, in the order they were made.
+// changesSoFar is the change requests of the project's change builds (and
+// changes' steps runs) up to this one, in the order they were made.
 func (w *work) changesSoFar(ctx context.Context) ([]store.ChangeRequest, error) {
 	bs, err := w.before(ctx)
 	if err != nil {
@@ -775,7 +790,7 @@ func (w *work) changesSoFar(ctx context.Context) ([]store.ChangeRequest, error) 
 	seen := map[string]bool{}
 	var out []store.ChangeRequest
 	for _, b := range bs {
-		if b.Kind != store.BuildChange || b.ChangeID == "" || seen[b.ChangeID] {
+		if (b.Kind != store.BuildChange && !b.ChangeRun()) || b.ChangeID == "" || seen[b.ChangeID] {
 			continue
 		}
 		seen[b.ChangeID] = true
@@ -1368,7 +1383,9 @@ func (w *work) queueFix(ctx context.Context, revision int, msg string) error {
 		fix.ChangeStep = w.b.ChangeStep
 	}
 	if w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "" {
-		fix.ChangeID, fix.Step, fix.ChangeStep = w.b.TaskChangeID, 0, 1
+		// The change's step the run was at: a change's steps run's, or the
+		// one step of a change a spec's run made.
+		fix.ChangeID, fix.Step, fix.ChangeStep = w.b.TaskChangeID, 0, store.StepOfChange(w.b)
 	}
 	refused, err := w.try(ctx, func() error {
 		_, err := w.e.store.FinishBuildAndQueue(ctx, w.b, fix)
@@ -1622,6 +1639,9 @@ func (w *work) done(ctx context.Context) error {
 // its end tells only what is queued now that was not said (a change
 // accepted as the run ended).
 func (w *work) stepsDone(ctx context.Context, next *store.Build) error {
+	if w.b.ChangeRun() {
+		return w.changeRunDone(ctx, next)
+	}
 	if w.b.LiveThrough > 0 {
 		w.b.Step = w.b.LiveThrough
 	}
@@ -1634,6 +1654,35 @@ func (w *work) stepsDone(ctx context.Context, next *store.Build) error {
 	}
 	notice := &noticeDraft{quiet: true, afterChange: w.b.TaskChangeID != ""}
 	notice.card = store.NoticeCard{BuildID: w.b.ID, BuildKind: w.b.Kind, URL: w.p.LiveURL}
+	if notice.nextSpec, err = w.nextSpecOf(ctx, next); err != nil {
+		return err
+	}
+	if err := w.finish(ctx, next, notice); err != nil {
+		return err
+	}
+	return errDone
+}
+
+// changeRunDone ends a change's steps run whose run has ended with nothing
+// left: each of its plan's steps was told as it went live, so its end tells
+// only what is queued now (the plan's next step, short of credits, as a
+// change build's step tells it; another change; the spec's next step).
+func (w *work) changeRunDone(ctx context.Context, next *store.Build) error {
+	c, err := w.changeOf(ctx)
+	if err != nil {
+		return err
+	}
+	first, last := w.b.ChangeRunFirst(), w.b.ChangeRunLive()
+	span := fmt.Sprintf("step %d of %s is", last, buildtask.ChangeTitle(*c))
+	if last > first {
+		span = fmt.Sprintf("steps %d to %d of %s are", first, last, buildtask.ChangeTitle(*c))
+	}
+	if err := w.event(ctx, "The builder's run has ended: %s live.", span); err != nil {
+		return err
+	}
+	notice := &noticeDraft{quiet: true, afterChange: true}
+	notice.card = store.NoticeCard{BuildID: w.b.ID, BuildKind: w.b.Kind, URL: w.p.LiveURL}
+	w.planCard(&notice.card, *c, last)
 	if notice.nextSpec, err = w.nextSpecOf(ctx, next); err != nil {
 		return err
 	}

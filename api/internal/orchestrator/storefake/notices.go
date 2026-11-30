@@ -56,7 +56,7 @@ func (s *Store) keepNoticeOf(projectID string, made store.Build, notice store.No
 		return nil
 	}
 	var change *store.ChangeRequest
-	if made.Kind == store.BuildChange {
+	if made.Kind == store.BuildChange || made.ChangeRun() {
 		if c, ok := s.changes[made.ChangeID]; ok {
 			cc := *c
 			change = &cc

@@ -826,9 +826,10 @@ type buildView struct {
 }
 
 // liveSteps is how many steps a steps build has put live, with the steps
-// before its first.
+// before its first; 0 for a change's steps run, which builds none of the
+// spec's.
 func liveSteps(b store.Build) int {
-	if b.Kind != store.BuildSteps {
+	if b.Kind != store.BuildSteps || b.ChangeRun() {
 		return 0
 	}
 	return max(b.LiveThrough, b.FirstStep-1)
@@ -1020,14 +1021,19 @@ func (s *server) stepWords(ctx context.Context, b store.Build) (string, error) {
 	switch {
 	case b.Kind == store.BuildInitial && b.SpecID == "":
 		return "getting the app's home ready (its repository and its builder) while the customer chooses a design", nil
-	case b.Step <= 0 && (b.Kind == store.BuildChange || b.Kind == store.BuildFix) && b.ChangeID != "":
+	case b.Step <= 0 && (b.Kind == store.BuildChange || b.Kind == store.BuildFix || b.ChangeRun()) && b.ChangeID != "":
 		c, err := s.buildPlanOf(ctx, b)
 		if err != nil || c == nil {
 			return "", err
 		}
 		words := changeStepWords(*c, store.StepOfChange(b))
-		if words != "" && b.Kind == store.BuildFix {
+		if words != "" && (b.Kind == store.BuildFix || (b.ChangeRun() && b.Task == store.TaskFix)) {
 			words = "fixing the release of " + words
+		}
+		if words != "" && b.ChangeRun() {
+			// One run builds the plan's steps from its first, each live as it
+			// goes.
+			words += fmt.Sprintf(" (one run builds its steps from step %d)", b.ChangeRunFirst())
 		}
 		return words, nil
 	case b.Step <= 0:

@@ -53,7 +53,7 @@ func keepNoticeOf(ctx context.Context, tx pgx.Tx, projectID string, made Build, 
 		return nil
 	}
 	var change *ChangeRequest
-	if made.Kind == BuildChange && made.ChangeID != "" {
+	if (made.Kind == BuildChange || made.ChangeRun()) && made.ChangeID != "" {
 		c, err := scanChange(tx.QueryRow(ctx, "SELECT "+changeCols+" FROM changes WHERE id = $1", made.ChangeID))
 		switch {
 		case err == nil:

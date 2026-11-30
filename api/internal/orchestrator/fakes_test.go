@@ -340,6 +340,10 @@ type stepsRun struct {
 	saysPartial   bool
 	finishPartial bool
 	partialDone   bool
+	// noneAt has the builder say its noneAt-th task (from 1) needs no change
+	// (rak_next_task's published.none), opening no pull request, and ask
+	// for the next.
+	noneAt int
 
 	// What the run has done: the tasks it was given, in order, and the
 	// pull requests it opened.
@@ -837,6 +841,10 @@ func (f *fakePlatform) stepLocked(r *fakeRun) {
 		sr.open = &pr
 	}
 	sr.seq = b.TaskSeq
+	if sr.noneAt == len(sr.tasks) {
+		_ = f.st.PublishNone(ctx, b.ID, b.TaskSeq, "The app does it already.")
+		return
+	}
 	sr.working = sr.work
 }
 

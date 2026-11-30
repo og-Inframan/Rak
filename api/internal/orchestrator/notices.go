@@ -81,7 +81,13 @@ func (d *noticeDraft) noticeFunc() store.NoticeFunc {
 // building step 2 of 4: Full gallery of our work." or "Now making your
 // change: …"; nil for none (or a fix, which is the same work going on).
 func (d *noticeDraft) next(made store.Build, change *store.ChangeRequest) (*store.NoticeNext, string) {
-	switch made.Kind {
+	kind := made.Kind
+	if made.ChangeRun() {
+		// A change's steps run is told as its plan's step, as a change
+		// build's is.
+		kind = store.BuildChange
+	}
+	switch kind {
 	case store.BuildStep, store.BuildSteps:
 		n := &store.NoticeNext{BuildID: made.ID, BuildKind: made.Kind, Step: made.Step}
 		if d.nextSpec != nil && d.nextSpec.ID == made.SpecID && made.Step >= 1 && made.Step <= len(d.nextSpec.Steps) {
@@ -229,8 +235,11 @@ func taskNoticeKey(buildID string, seq int) string { return fmt.Sprintf("task:%s
 // what comes next ("Step 2 of 4, …, is live: <url>. Now building step 3 of
 // 4: …."; "Now making your change: …"; nothing after the last). It is kept
 // as it happens, once by its task's key, while the run goes on: next is the
-// next task (a step, nextStep; a change, change; "" for none).
-func (w *work) taskLiveNotice(ctx context.Context, live string, next store.BuildTask, nextStep int, change *store.ChangeRequest) (*store.Notice, error) {
+// next task (a step, nextStep; a change, change, at its plan's step
+// changeStep; "" for none). A change's steps run's task live is its plan's
+// step live, told as a change build's ("Seller portal: step 2 of 3, …, is
+// live: <url>. Now building step 3 of 3: …").
+func (w *work) taskLiveNotice(ctx context.Context, live string, next store.BuildTask, nextStep int, change *store.ChangeRequest, changeStep int) (*store.Notice, error) {
 	d, err := w.liveNotice(ctx, live, nil)
 	if err != nil {
 		return nil, err
@@ -248,7 +257,7 @@ func (w *work) taskLiveNotice(ctx context.Context, live string, next store.Build
 		}
 		// The change is the same run's next task: the notice says it as a
 		// change's, of this build.
-		made = store.Build{ID: w.b.ID, Kind: store.BuildChange, ChangeID: change.ID}
+		made = store.Build{ID: w.b.ID, Kind: store.BuildChange, ChangeID: change.ID, ChangeStep: changeStep}
 		d.nextKind = store.BuildSteps
 	}
 	n := d.notice(made, change)
@@ -449,21 +458,26 @@ func stepsLeftWords(step, steps int) string {
 }
 
 // noticeChange is the change a build's notice names, and its step: a change
-// build's, or its fix's, or a steps build's change task's (a change of one
-// step); nil for a build of no change.
+// build's, or its fix's, a change's steps run's (the step it is at), or a
+// steps build's change task's (a change of one step); nil for a build of no
+// change.
 func (w *work) noticeChange(ctx context.Context) (*store.ChangeRequest, int, error) {
 	if w.b.Kind == store.BuildSteps {
-		if w.b.TaskChangeID == "" {
+		id := w.b.TaskChangeID
+		if w.b.ChangeRun() {
+			id = w.b.ChangeID
+		}
+		if id == "" {
 			return nil, 0, nil
 		}
-		c, err := w.e.store.Change(ctx, w.b.TaskChangeID)
+		c, err := w.e.store.Change(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, 0, nil
 		}
 		if err != nil {
 			return nil, 0, err
 		}
-		return &c, 1, nil
+		return &c, store.StepOfChange(w.b), nil
 	}
 	c, err := w.changeOf(ctx)
 	if err != nil || c == nil {
