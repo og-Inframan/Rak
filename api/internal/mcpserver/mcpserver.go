@@ -689,6 +689,8 @@ func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage
 		return refusal(unreadable)
 	}
 	switch t.Name {
+	case "get_image", "list_images", "mark_asset":
+		return s.imageCall(ctx, c, project, t.Name, args)
 	case "get_build_status":
 		return s.getBuildStatus(ctx, project)
 	case "ask_questions":

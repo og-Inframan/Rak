@@ -473,6 +473,14 @@ func newPullRequest(run inframan.Run, last int) *inframan.PullRequest {
 // its owner's credits do not cover (creditsForNextTask): the run ends, and
 // the next build starts it once they are there, as a run of its own did.
 func (w *work) nextTask(ctx context.Context, sp store.Spec) (store.BuildTask, string, error) {
+	// An image the owner gave meanwhile is put on the repository's main
+	// branch, which the next task's pull request is opened on (assets.go).
+	if err := w.commitAssets(ctx); err != nil {
+		if ctx.Err() != nil {
+			return "", "", err
+		}
+		w.e.cfg.Log.Warn("orchestrator: the owner's images were not put in the repository before the next task", "build", w.b.ID, "err", err)
+	}
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
 	case err == nil && c.StepCount() == 1:

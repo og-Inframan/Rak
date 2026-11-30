@@ -671,6 +671,7 @@ type Store interface {
 	Billing
 	ProPreviews
 	References
+	Images
 
 	// Users and sessions.
 	UpsertGoogleUser(ctx context.Context, email, name, googleSub string) (User, error)

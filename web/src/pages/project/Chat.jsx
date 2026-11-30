@@ -25,6 +25,7 @@ import { AnswersReply, ChoiceReply, ReferenceReply } from './cards/Replies.jsx';
 import Notice from './Notice.jsx';
 import { useSettleIn } from './settle.js';
 import { fromSaved, isCard, isNotice, mergeNotices, newestID, nextKey, orderTurns, readCards } from './transcript.js';
+import { ComposerImages, ImagePicker, MessageImages, useChatImages } from './ChatImages.jsx';
 
 export const MESSAGE_MAX = 4000;
 
@@ -141,14 +142,17 @@ function CardSlot({ children, label = 'The planner', kind }) {
   );
 }
 
-function UserItem({ item, cards }) {
+function UserItem({ item, cards, projectId }) {
   let bubble;
   if (item.kind === 'answers') bubble = <AnswersReply item={item} card={cards.get(item.data?.message_id)?.data} />;
   else if (item.kind === 'choice') bubble = <ChoiceReply item={item} />;
   else if (item.kind === 'reference') bubble = <ReferenceReply item={item} />;
-  else bubble = <div className="msg-bubble">{item.text}</div>;
+  else if (item.text) bubble = <div className="msg-bubble">{item.text}</div>;
+  // The images the customer's words carried (ChatImages.jsx).
+  const images = item.kind === 'text' || !item.kind ? item.data?.images : null;
   return (
     <article className={`msg msg-user${item.pending ? ' is-pending' : ''}`} aria-label="You">
+      <MessageImages projectId={projectId} images={images} />
       {bubble}
       {item.pending ? <span className="msg-status">{item.pendingLabel ?? 'Sending…'}</span> : null}
     </article>
@@ -239,6 +243,8 @@ export default function Chat({
   const [sendError, setSendError] = useState(null);
   // Attach an app: the panel open, what was typed in it, and its refusal.
   const [attaching, setAttaching] = useState(null); // {initial, error} while open
+  // Images attached to the message being written (ChatImages.jsx).
+  const pictures = useChatImages(projectId);
   const [announce, setAnnounce] = useState('');
   const abortRef = useRef(null);
   const logRef = useRef(null);
@@ -467,14 +473,22 @@ export default function Chat({
 
   const send = (value) => {
     const message = value.trim();
-    if (!message || sendingRef.current || message.length > MESSAGE_MAX) return;
+    // Its images, uploaded as they were chosen: a message waits for none.
+    const images = pictures.ready;
+    if ((!message && !images.length) || pictures.uploading || sendingRef.current || message.length > MESSAGE_MAX) return;
     setSendError(null);
     setText('');
+    const attached = pictures.attachments;
+    pictures.clear();
+    const ids = images.map((im) => im.id);
+    const shown = images.map(({ id, name, width, height, content_type: type }) => ({ id, name, width, height, content_type: type }));
     run({
-      local: { text: message },
-      post: (on, opts) => sendMessage(projectId, message, on, opts),
+      local: { text: message, data: shown.length ? { images: shown } : null },
+      post: (on, opts) => sendMessage(projectId, message, on, opts, ids),
       onRefused: (err) => {
         setText(message);
+        // Images RAK no longer has waiting are not offered again.
+        if (err?.code !== 'images_gone') pictures.restore(attached);
         setSendError(err);
       },
     });
@@ -649,7 +663,7 @@ export default function Chat({
     if (item.designs) return renderDesigns(item);
     if (isNotice(item)) return <Notice key={item.key} item={item} />;
     if (isCard(item)) return renderCard(item);
-    if (item.role === 'user') return <UserItem key={item.key} item={item} cards={cardData} />;
+    if (item.role === 'user') return <UserItem key={item.key} item={item} cards={cardData} projectId={projectId} />;
     if (item.role === 'tool') return <Step key={item.key} step={{ type: 'tool', summary: item.text }} />;
     if (item.role === 'system') {
       return (
@@ -795,6 +809,7 @@ export default function Chat({
         }}
       >
         {sendError ? <ErrorNote error={sendError} compact /> : null}
+        <ComposerImages attachments={pictures.attachments} notice={pictures.notice} onRemove={pictures.remove} />
         <div className="composer-box">
           <button
             type="button"
@@ -807,6 +822,7 @@ export default function Chat({
           >
             <Icon name="paperclip" size={18} />
           </button>
+          <ImagePicker onFiles={pictures.add} disabled={!items || sending || pictures.full} />
           <label htmlFor={inputId} className="visually-hidden">
             Message the planner
           </label>
@@ -819,6 +835,14 @@ export default function Chat({
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
+            onPaste={(e) => {
+              // A screenshot pasted is attached, as one chosen is.
+              const files = e.clipboardData?.files;
+              if (files?.length && Array.from(files).some((f) => String(f.type).startsWith('image/'))) {
+                e.preventDefault();
+                pictures.add(files);
+              }
+            }}
             aria-describedby={hintId}
             aria-invalid={tooLong || undefined}
             disabled={!items}
@@ -829,8 +853,8 @@ export default function Chat({
             className="composer-send"
             icon="arrowUp"
             busy={sending}
-            disabled={!text.trim() || tooLong || !items}
-            aria-label="Send"
+            disabled={(!text.trim() && !pictures.ready.length) || pictures.uploading || tooLong || !items}
+            aria-label={pictures.uploading ? 'Send, once your images are uploaded' : 'Send'}
           />
         </div>
         <p id={hintId} className={`composer-hint${tooLong ? ' is-error' : ''}`}>

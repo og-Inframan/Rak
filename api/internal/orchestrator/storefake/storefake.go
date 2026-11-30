@@ -63,6 +63,8 @@ type Store struct {
 	// references are the repositories attached, oldest first
 	// (references.go).
 	references []store.Reference
+	// images are the chat's images, oldest first (images.go).
+	images []store.ChatImage
 
 	// moves are the moves onto the engine and the projects' backends
 	// (engine_migrations.go).

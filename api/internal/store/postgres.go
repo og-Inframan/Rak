@@ -682,8 +682,17 @@ func checkMessage(m *Message) error {
 	var role MessageRole
 	switch m.Kind {
 	case KindText:
-		if len(bytes.TrimSpace(m.Data)) > 0 && string(bytes.TrimSpace(m.Data)) != "null" {
-			return errors.New("store: a text message carries no data")
+		if data := bytes.TrimSpace(m.Data); len(data) > 0 && string(data) != "null" {
+			// The customer's words may carry images (images.go), and nothing
+			// else.
+			if m.Role != RoleUser {
+				return errors.New("store: a text message carries no data")
+			}
+			if err := checkMessageImages(data); err != nil {
+				return err
+			}
+			m.Data = json.RawMessage(data)
+			return nil
 		}
 		m.Data = nil
 		return nil

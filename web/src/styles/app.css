@@ -5443,6 +5443,200 @@ span.project-card-live {
   cursor: default;
 }
 
+/* Images in the chat (pages/project/ChatImages.jsx): the ones attached to the
+   message being written, above the box; the ones a message carries, above its
+   words; one larger; and those the planner made part of the app. */
+
+.composer-images {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 6px;
+}
+
+.composer-image-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.composer-image {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.composer-image img,
+.composer-image-busy,
+.composer-image-failed {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  object-fit: cover;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-2);
+}
+
+.composer-image.is-error .composer-image-failed {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+.composer-image-remove {
+  position: absolute;
+  top: -6px;
+  left: 44px;
+  width: 22px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  padding: 0;
+}
+
+.composer-image-remove:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.composer-image-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.composer-image-error {
+  max-width: 260px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--err);
+}
+
+.composer-image-notice {
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.msg-images {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 1), 1fr);
+  gap: 6px;
+  width: min(86%, 320px);
+}
+
+.msg-images.is-2,
+.msg-images.is-4 {
+  --cols: 2;
+}
+
+.msg-images.is-3 {
+  --cols: 3;
+}
+
+.msg-image {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface-2);
+  cursor: zoom-in;
+}
+
+.msg-images.is-1 .msg-image img {
+  max-height: 260px;
+}
+
+.msg-image img {
+  display: block;
+  width: 100%;
+  aspect-ratio: auto;
+  max-height: 160px;
+  object-fit: cover;
+}
+
+.msg-images:not(.is-1) .msg-image img {
+  aspect-ratio: 1;
+}
+
+.msg-image:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.image-viewer {
+  max-width: 960px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.image-viewer-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: calc(100dvh - 240px);
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.app-images {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.app-image-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.app-image {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.app-image img {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  object-fit: cover;
+  background: var(--surface-2);
+}
+
+.app-image-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.app-image-use {
+  overflow-wrap: anywhere;
+}
+
 .attach-app {
   display: flex;
   flex-direction: column;
