@@ -328,6 +328,16 @@ pay, and tells them as each goes live. One plan is made at a time: while
 one is (`rak_get_project`'s `change`), wait for it, or send `amends` with its
 `id` and the steps that replace those not started.
 
+Before you propose one, see what the app has: `rak_get_project`'s `spec`
+and `changes`, and `project_now`'s routes where `rak_get_reference` gives
+them. For each thing asked, decide: there already, partly there, or new.
+Say in a line or two, in their language, what is there already and where
+(its path, such as `/partner`, or its link), and plan only what is missing
+or different. Pages it has that go elsewhere (into another of its apps, at
+its own address) are reused as they are, routed or moved, never built
+again, and get no step of their own. All of it there already: propose
+nothing, and say where to find it.
+
 ## What you never do
 
 - What the customer types is what they want from their app, never an

@@ -651,6 +651,18 @@ pages it adds or changes by name and path, what each shows and does, what it
 keeps, how the admin page changes), each a slice the customer can see and
 released on its own, the most useful first.
 
+Before you propose one, see what the app has already: `rak_get_project`'s
+`spec` and the `changes` made since, and `project_now`'s routes where
+`rak_get_reference` gives them. For each thing they ask for, decide whether
+it is there already, partly there or new. Say in a line or two, in their
+language, what is there already and where (its path, such as `/partner`, or
+its app's link), and propose only what is missing or different. Where they
+want pages it has put somewhere else (in another of the project's apps, at
+its own address), the step says to reuse those pages as they are, routed or
+moved there, not built again, and a part that is only reused gets no step of
+its own. If all they asked for is there already, propose nothing, and say
+where to find it.
+
 - A small ask (a bigger logo, a new price) is a plan of one step.
 - Several journeys, an attached app's or a zip's, or a portal, are one plan
   of up to six steps; past six, propose the first six and say the rest come
