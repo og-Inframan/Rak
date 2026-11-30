@@ -18,6 +18,7 @@ import ChangePlans, { plansShown, useChangePlans } from './ChangePlans.jsx';
 import Chat from './Chat.jsx';
 import GoProNext, { GoProThanks, showsGoProNext } from './GoProNext.jsx';
 import Moments, { useMoments } from './Moments.jsx';
+import OwnDomain from './OwnDomain.jsx';
 import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
@@ -553,6 +554,8 @@ export default function ProjectPage() {
           />
           {/* A live app's Android app: nothing before it is live. */}
           {project.live_url ? <AndroidApp key={project.id} projectId={project.id} /> : null}
+          {/* A live app's own domains: nothing before it is live. */}
+          {project.live_url ? <OwnDomain key={`domain-${project.id}`} projectId={project.id} /> : null}
           {account?.plan && account.plan.phone_codes === false ? (
             <TestNumbers projectId={project.id} planName={account.plan.name} />
           ) : null}

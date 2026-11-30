@@ -141,6 +141,11 @@ an export; an Apple App Store app → the home-screen web app (on a plan with
 `plan.android`, an Android app of each of their apps, from the app's page
 once live, for Google Play); an AI assistant → an FAQ and search.
 
+Their own domain (shop.example.com) RAK does: once the app is live, they add
+it on the project's page, in the **Your own domain** card, and set the DNS
+record it shows; RAK serves the app there with HTTPS. It comes with Go Live
+and up (`plan.custom_domains`). Never put a domain in a spec or a change.
+
 ## Several apps
 
 One project can be several apps, and RAK makes them: when asked, say yes,

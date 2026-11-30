@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/og-inframan/rak/api/internal/plans"
@@ -241,7 +242,57 @@ func (p *PostgresApps) App(ctx context.Context, slug string) (App, error) {
 		app.Plan, app.PlanError = plans.Plan{}, fmt.Errorf("kit: the plan of %q: %w", slug, err)
 	}
 	app.Origins = originsOf(liveURL, apps)
+	own, err := p.ownDomains(ctx, projectID)
+	if err != nil {
+		return App{}, fmt.Errorf("kit: the own domains of %q could not be read: %w", slug, err)
+	}
+	for _, o := range own {
+		app.Origins = appendOrigin(app.Origins, o)
+	}
 	return app, nil
+}
+
+// ownDomains are the origins of the project's own domains its app is served
+// at, or is to be once its release is out (app_domains, RAK's migration
+// 0034): a sign-in on its own domain returns there. None where RAK's
+// database has no such table yet, while a release from before it serves.
+func (p *PostgresApps) ownDomains(ctx context.Context, projectID string) ([]string, error) {
+	rows, err := p.pool.Query(ctx, `SELECT domain FROM app_domains
+		WHERE project_id = $1 AND state IN ('connecting', 'live') ORDER BY created_at, domain`, projectID)
+	if err != nil {
+		return nil, noTable(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		if o := originOf("https://" + d); o != "" {
+			out = append(out, o)
+		}
+	}
+	return out, noTable(rows.Err())
+}
+
+// noTable is err, but none for a table not there.
+func noTable(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "42P01" { // undefined_table
+		return nil
+	}
+	return err
+}
+
+// appendOrigin is origins with o after them, where they have it not.
+func appendOrigin(origins []string, o string) []string {
+	for _, have := range origins {
+		if have == o {
+			return origins
+		}
+	}
+	return append(origins, o)
 }
 
 // originsOf are a project's origins: its live address's, then each of its
@@ -250,16 +301,9 @@ func (p *PostgresApps) App(ctx context.Context, slug string) (App, error) {
 func originsOf(liveURL string, apps []byte) []string {
 	var out []string
 	add := func(u string) {
-		o := originOf(u)
-		if o == "" {
-			return
+		if o := originOf(u); o != "" {
+			out = appendOrigin(out, o)
 		}
-		for _, have := range out {
-			if have == o {
-				return
-			}
-		}
-		out = append(out, o)
 	}
 	add(liveURL)
 	var list []struct {

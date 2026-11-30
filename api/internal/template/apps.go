@@ -92,9 +92,6 @@ const appNamesComment = "# the project's other apps, each at its own address: RA
 // already. It reads both forms of the file: the app's section under
 // applications:, or one application.
 func ApplyAppNames(file []byte, app string, names []string) (out []byte, changed bool, err error) {
-	if !slugRe.MatchString(app) {
-		return nil, false, fmt.Errorf("template: %q is not an app's slug", app)
-	}
 	seen := map[string]bool{}
 	for _, n := range names {
 		if !appNameRe.MatchString(n) || seen[n] {
@@ -102,8 +99,27 @@ func ApplyAppNames(file []byte, app string, names []string) (out []byte, changed
 		}
 		seen[n] = true
 	}
+	return applyWebList(file, app, webList{key: AppNamesKey, comment: appNamesComment,
+		what: "give the app's web service its apps' addresses"}, names)
+}
+
+// webList is a list RAK writes on the app's web service, one value a word:
+// its key, the comment RAK writes after it, and what writing it is, for a
+// refusal ("give the app's web service its apps' addresses").
+type webList struct {
+	key, comment, what string
+	// refuseBeside are keys of web the list cannot be written beside.
+	refuseBeside []string
+}
+
+// applyWebList makes the app's web service's list l exactly values, as
+// ApplyAppNames says of auto_domain_names.
+func applyWebList(file []byte, app string, l webList, values []string) (out []byte, changed bool, err error) {
+	if !slugRe.MatchString(app) {
+		return nil, false, fmt.Errorf("template: %q is not an app's slug", app)
+	}
 	refuse := func(format string, args ...any) error {
-		return fmt.Errorf("template: cannot give the app's web service its apps' addresses: "+format, args...)
+		return fmt.Errorf("template: cannot "+l.what+": "+format, args...)
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(file, &doc); err != nil {
@@ -124,20 +140,27 @@ func ApplyAppNames(file []byte, app string, names []string) (out []byte, changed
 	}
 	web := valueOf(valueOf(sec, "services"), "web")
 	if web == nil || web.Kind != yaml.MappingNode {
-		if len(names) == 0 {
+		if len(values) == 0 {
 			return file, false, nil
 		}
 		return nil, false, refuse("the app has no service web")
 	}
 	if t := valueOf(web, "type"); t == nil || t.Kind != yaml.ScalarNode || t.Value != "web" {
-		if len(names) == 0 {
+		if len(values) == 0 {
 			return file, false, nil
 		}
 		return nil, false, refuse("the app's service web is not of type web")
 	}
+	if len(values) > 0 {
+		for _, k := range l.refuseBeside {
+			if kk, _ := pairOf(web, k); kk != nil {
+				return nil, false, refuse("the service web has a %s of its own, which %s cannot be written beside", k, l.key)
+			}
+		}
+	}
 	path = append(path, "services", "web")
 	e := newEditor(file)
-	if err := e.setNames(web, names); err != nil {
+	if err := e.setList(web, l, values); err != nil {
 		return nil, false, err
 	}
 	if len(e.edits) == 0 {
@@ -146,7 +169,7 @@ func ApplyAppNames(file []byte, app string, names []string) (out []byte, changed
 	if out, err = e.apply(); err != nil {
 		return nil, false, err
 	}
-	// Read back: the same file, but for the names.
+	// Read back: the same file, but for the list.
 	var before, after any
 	if err := yaml.Unmarshal(file, &before); err != nil {
 		return nil, false, err
@@ -158,30 +181,30 @@ func ApplyAppNames(file []byte, app string, names []string) (out []byte, changed
 	if svc == nil {
 		return nil, false, refuse("the service web is not a mapping")
 	}
-	if len(names) == 0 {
-		delete(svc, AppNamesKey)
+	if len(values) == 0 {
+		delete(svc, l.key)
 	} else {
-		list := make([]any, len(names))
-		for i, n := range names {
+		list := make([]any, len(values))
+		for i, n := range values {
 			list[i] = n
 		}
-		svc[AppNamesKey] = list
+		svc[l.key] = list
 	}
 	if !reflect.DeepEqual(before, after) {
-		return nil, false, refuse("the rewritten file differs from the file in more than web's %s", AppNamesKey)
+		return nil, false, refuse("the rewritten file differs from the file in more than web's %s", l.key)
 	}
 	return out, true, nil
 }
 
-// setNames is ApplyAppNames' edit of the service web.
-func (e *editor) setNames(web *yaml.Node, names []string) error {
+// setList is applyWebList's edit of the service web.
+func (e *editor) setList(web *yaml.Node, l webList, names []string) error {
 	refuse := func(format string, args ...any) error {
-		return fmt.Errorf("template: cannot give the app's web service its apps' addresses: "+format, args...)
+		return fmt.Errorf("template: cannot "+l.what+": "+format, args...)
 	}
 	if web.Style&yaml.FlowStyle != 0 {
-		return refuse("the service web is written on one line; RAK writes its addresses into one written as a block")
+		return refuse("the service web is written on one line; RAK writes its %s into one written as a block", l.key)
 	}
-	k, v := pairOf(web, AppNamesKey)
+	k, v := pairOf(web, l.key)
 	if k == nil {
 		if len(names) == 0 {
 			return nil
@@ -190,12 +213,12 @@ func (e *editor) setNames(web *yaml.Node, names []string) error {
 		if kk, _ := pairOf(web, "auto_domain"); kk == nil {
 			after = []string{"port", "path", "type"}
 		}
-		return e.insert(web, after, AppNamesKey+": "+flowNames(names)+"   "+appNamesComment+e.nl, "the service web", AppNamesKey)
+		return e.insert(web, after, l.key+": "+flowNames(names)+"   "+l.comment+e.nl, "the service web", l.key)
 	}
 	if len(names) > 0 && sameNames(v, names) {
 		return nil
 	}
-	name := "web's " + AppNamesKey
+	name := "web's " + l.key
 	if v.Anchor != "" || v.Kind == yaml.AliasNode {
 		return refuse("%s is an anchor or an alias", name)
 	}
@@ -241,7 +264,7 @@ func (e *editor) setNames(web *yaml.Node, names []string) error {
 	}
 	text := ""
 	if len(names) > 0 {
-		text = strings.Repeat(" ", k.Column-1) + AppNamesKey + ": " + flowNames(names) + "   " + appNamesComment + e.nl
+		text = strings.Repeat(" ", k.Column-1) + l.key + ": " + flowNames(names) + "   " + l.comment + e.nl
 	}
 	e.edits = append(e.edits, edit{start: e.lines[k.Line-1], end: e.lines[last], text: text})
 	return nil

@@ -125,3 +125,16 @@ func TestAndroidAppsAreGoLiveAndPros(t *testing.T) {
 		t.Fatal("a plan of nothing")
 	}
 }
+
+// An app's own domain is Go Live's and Pro's (and Showcase's, RAK's own),
+// never Free's; Go Live is the cheapest plan with it.
+func TestCustomDomainsAreGoLiveAndPros(t *testing.T) {
+	for id, want := range map[ID]bool{Free: false, GoLive: true, Pro: true, Showcase: true} {
+		if got := Of(id).CustomDomains; got != want {
+			t.Errorf("%s's CustomDomains is %v, want %v", id, got, want)
+		}
+	}
+	if p, ok := CheapestWith(func(p Plan) bool { return p.CustomDomains }); !ok || p.ID != GoLive {
+		t.Fatalf("the cheapest plan with own domains is %v %v", p.ID, ok)
+	}
+}

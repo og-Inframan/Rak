@@ -804,6 +804,9 @@ type planView struct {
 	// have (docs/plans/apps-table.md).
 	MaxApps int `json:"max_apps"`
 	Apps    int `json:"apps"`
+	// CustomDomains says the plan's apps can be served at their owner's own
+	// domains, which the owner adds on the project's page (internal/domains).
+	CustomDomains bool `json:"custom_domains"`
 }
 
 type stepView struct {
@@ -928,7 +931,8 @@ func engineMoveOf(b store.Build) engineMoveView {
 func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Plan) map[string]any {
 	out := map[string]any{
 		"project": projectView{Name: p.Name, Status: string(p.Status), LiveURL: p.LiveURL, Error: p.Error, Apps: appViews(p.Apps)},
-		"plan":    planView{ID: plan.ID, Name: plan.Name, Designs: plan.Designs, MaxSteps: plan.MaxSteps, Android: plan.Android, MaxApps: plan.MaxApps},
+		"plan": planView{ID: plan.ID, Name: plan.Name, Designs: plan.Designs, MaxSteps: plan.MaxSteps, Android: plan.Android, MaxApps: plan.MaxApps,
+			CustomDomains: plan.CustomDomains},
 	}
 	if n, err := s.appsOfOwner(ctx, p); err == nil {
 		v := out["plan"].(planView)

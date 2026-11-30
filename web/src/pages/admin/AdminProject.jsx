@@ -9,6 +9,7 @@ import { displayURL, safeHref, timeAgo } from '../../lib/format.js';
 import { creditsWords, dayWords, planName, rupees } from '../../lib/plans.js';
 import { stageLabel } from '../../lib/words.js';
 import AdminAndroid from './AdminAndroid.jsx';
+import AdminDomains from './AdminDomains.jsx';
 import { AuditList } from './AdminAccount.jsx';
 import { AdminError, useAdminRead } from './AdminBits.jsx';
 import { backendOf, buildStatus, dollars, moveEnded, moveState, secondsWords, stateOf, when } from './adminWords.js';
@@ -523,6 +524,7 @@ export default function AdminProject() {
       ) : null}
 
       {live ? <AdminAndroid projectId={p.id} /> : null}
+      <AdminDomains projectId={p.id} />
 
       <Card aria-label="The spec">
         <h2 className="card-title">The spec</h2>

@@ -120,6 +120,10 @@ type Config struct {
 	// build (admin_builders.go); nil refreshes none.
 	BuilderGitHub githubapp.GitHub
 
+	// Domains keeps the projects' own domains (internal/domains); nil, the
+	// card says they are not set up here.
+	Domains DomainKeeper
+
 	Logger *slog.Logger
 	Now    func() time.Time
 }
@@ -210,6 +214,7 @@ func (s *Server) routes() {
 	s.showcaseRoutes(m)
 	s.adminRoutes(m)
 	s.androidRoutes(m)
+	s.domainRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})

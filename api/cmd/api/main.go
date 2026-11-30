@@ -110,6 +110,10 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		// nil.
 		wc.BuilderGitHub = gh
 	}
+	keeper := domainKeeper(cfg, st, gh, log.With("part", "domains"))
+	if keeper != nil {
+		wc.Domains = keeper
+	}
 	h := web.New(wc, st, full, au)
 	// RAK on WhatsApp asks the web API as each person who writes; its own
 	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the
@@ -142,6 +146,13 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		go func() {
 			defer wg.Done()
 			runWhatsApp(engineCtx, bot, log.With("part", "whatsapp"))
+		}()
+	}
+	if keeper != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runDomains(engineCtx, keeper, log.With("part", "domains"))
 		}()
 	}
 
