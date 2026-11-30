@@ -245,6 +245,12 @@ func ofBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answe
 		// The run's input names the app's tables; the brief is the same.
 		return Move(MoveFacts{})
 	}
+	if b.Kind == store.BuildWalkthrough {
+		// The run's input names the project's apps and its server, as
+		// rak_next_task does (WalkthroughOf); most apps' server is the
+		// engine's.
+		return Walkthrough(Apps{}, store.BackendEngine)
+	}
 	kind, step := b.Task, b.Step
 	if b.Kind != store.BuildSteps {
 		switch b.Kind {

@@ -29,6 +29,12 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 	if why := unexpected(args, "published"); why != "" {
 		return refusal(why)
 	}
+	// Where the change is found first: publishedOf takes the fields it
+	// reads out of published.
+	where, screens, why := whereOf(args)
+	if why != "" {
+		return refusal(why)
+	}
 	published, none, taskID, why := publishedOf(args)
 	if why != "" {
 		return refusal(why)
@@ -71,12 +77,16 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			published = 0
 		} else if err := s.store.PublishTask(ctx, b.ID, b.TaskSeq, published); err != nil {
 			s.log.Warn("mcp: next_task: what the builder published could not be kept", "build", b.ID, "err", err)
+		} else {
+			s.publishWhere(ctx, b, b.TaskSeq, where, screens)
 		}
 	case published > 0:
 		// A build of one task: kept for its run, so the run is never handed
 		// the task again.
 		if err := s.store.PublishTask(ctx, b.ID, b.ReportSeq(), published); err != nil {
 			s.log.Warn("mcp: next_task: what the builder published could not be kept", "build", b.ID, "err", err)
+		} else {
+			s.publishWhere(ctx, b, b.ReportSeq(), where, screens)
 		}
 	case none != "":
 		if why := s.publishNone(ctx, &b, none); why != "" {
@@ -94,6 +104,10 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			// A change that fixes a reported bug is given with what RAK's
 			// investigator found of it, once it has ended.
 			a, ready = s.withInvestigation(ctx, b, a)
+		}
+		if ready && a.Task == buildtask.KindWalkthrough {
+			// The whole walkthrough, of the project's apps and its server.
+			a = buildtask.WalkthroughOf(b, p)
 		}
 		if ready {
 			// An engine app's builder is told its server's form, and the
@@ -217,7 +231,7 @@ func publishedOf(args map[string]any) (pr int, none, taskID string, why string) 
 	if !ok {
 		return 0, "", "", "published is an object: {\"task_id\": \"…\", \"pr\": <the pull request's number>, \"summary\": \"…\"}, or {\"task_id\": \"…\", \"none\": \"<why>\"}."
 	}
-	if why := unexpected(m, "task_id", "pr", "summary", "none"); why != "" {
+	if why := unexpected(m, "task_id", "pr", "summary", "none", "where", "screens"); why != "" {
 		return 0, "", "", strings.Replace(why, "The tool takes", "published takes", 1)
 	}
 	if raw, ok := m["task_id"]; ok {
@@ -228,6 +242,8 @@ func publishedOf(args map[string]any) (pr int, none, taskID string, why string) 
 		taskID = strings.TrimSpace(id)
 		delete(m, "task_id")
 	}
+	delete(m, "where")
+	delete(m, "screens")
 	if raw, ok := m["none"]; ok {
 		text, ok := raw.(string)
 		text = strings.TrimSpace(text)
@@ -269,4 +285,52 @@ func waitWords(b store.Build, published int) string {
 		return fmt.Sprintf("Pull request #%d is released, and RAK is checking the app answers", pr)
 	}
 	return fmt.Sprintf("RAK is still checking and merging pull request #%d", pr)
+}
+
+// whereOf is next_task's published.where, where the owner finds the task's
+// change, in a line ("" for none), and published.screens, the
+// walkthrough's screens on the way to it, in order; or why they are
+// refused.
+func whereOf(args map[string]any) (where string, screens []string, why string) {
+	m, ok := args["published"].(map[string]any)
+	if !ok {
+		return "", nil, ""
+	}
+	if raw, ok := m["where"]; ok && raw != nil {
+		text, ok := raw.(string)
+		if !ok {
+			return "", nil, fmt.Sprintf("published.where is a line of text, %d characters at most: where the owner finds the change.", store.MaxWhere)
+		}
+		where = text
+	}
+	if raw, ok := m["screens"]; ok && raw != nil {
+		list, ok := raw.([]any)
+		if !ok {
+			return "", nil, "published.screens is a list of the walkthrough's screen ids, in order: [\"admin-home\", \"partners\"]."
+		}
+		for _, v := range list {
+			id, ok := v.(string)
+			if !ok {
+				return "", nil, "published.screens is a list of the walkthrough's screen ids, in order: [\"admin-home\", \"partners\"]."
+			}
+			screens = append(screens, id)
+		}
+	}
+	where, screens, err := store.WhereOf(where, screens)
+	if err != nil {
+		return "", nil, "published." + err.Error() + "."
+	}
+	return where, screens, ""
+}
+
+// publishWhere keeps where the builder said task seq's change is found, and
+// the screens on the way to it, after its pull request: best effort, as the
+// note of it is the customer's alone.
+func (s *server) publishWhere(ctx context.Context, b store.Build, seq int, where string, screens []string) {
+	if where == "" && len(screens) == 0 {
+		return
+	}
+	if err := s.store.PublishWhere(ctx, b.ID, seq, where, screens); err != nil {
+		s.log.Warn("mcp: next_task: where the builder said the change is could not be kept", "build", b.ID, "err", err)
+	}
 }

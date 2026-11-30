@@ -8,6 +8,8 @@
 #   sh .rak/engine.sh start --frontend  # also serves frontend/dist, built first with the toolchain
 #   sh .rak/engine.sh restart           # after an edit of app.yaml: boots it again (its rows kept on Postgres)
 #   sh .rak/engine.sh signin owner      # prints a Cookie header signing in a test person
+#   sh .rak/engine.sh header owner      # prints an X-Test-User header signing in a test person
+#   sh .rak/engine.sh cookie owner      # prints the same sign-in as name=value (inframan-browser's -cookie)
 #   sh .rak/engine.sh logs [n]          # the engine's last n lines (80)
 #   sh .rak/engine.sh url | stop | status
 #
@@ -17,12 +19,14 @@
 #
 #   C=$(sh .rak/engine.sh signin delivery)
 #   curl -sS -H "$C" -H 'Content-Type: application/json' -d '{"name": "Ravi"}' "$(sh .rak/engine.sh url)/api/c/partner_accounts"
-#   inframan-browser screenshot "$(sh .rak/engine.sh url)/api/_local/signin?persona=owner&next=/admin/partners"
+#   inframan-browser screenshot "$(sh .rak/engine.sh url)/api/_local/signin?persona=owner&next=/admin/c/partners"
+#   inframan-browser screenshot -header "$(sh .rak/engine.sh header owner)" "$(sh .rak/engine.sh url)/admin"
 #
 # The engine is RAK's (rak_engine_binary hands it over the run's own way to
 # its tools, the pod's loopback: no credential is in the workspace), kept
-# outside the workspace, and a test sign-in is served on loopback alone: no
-# released app has one. It prints a line or two, and where the engine does
+# outside the workspace, and a test sign-in (its route, and the X-Test-User
+# header of ENGINE_TEST_AUTH) is served on loopback alone: no released app has
+# one, as the engine refuses either beyond loopback. It prints a line or two, and where the engine does
 # not boot, why (its health's error and its log's tail).
 set -eu
 W=$(cd "$(dirname "$0")/.." && pwd)
@@ -114,7 +118,7 @@ start() {
 	fi
 	[ -f "$W/frontend/dist/index.html" ] && site=$W/frontend/dist
 	# Never a released app's Kit: the test people sign in here.
-	env -u RAK_KIT_URL -u RAK_KIT_KEY PORT="$PORT" ENGINE_HOST=127.0.0.1 ENGINE_LOCAL_SIGNIN=1 \
+	env -u RAK_KIT_URL -u RAK_KIT_KEY PORT="$PORT" ENGINE_HOST=127.0.0.1 ENGINE_LOCAL_SIGNIN=1 ENGINE_TEST_AUTH=1 \
 		DATABASE_URL="$db" ENGINE_FRONTEND_DIR="$site" APP_PUBLIC_URL="$URL" \
 		nohup "$bin" serve "$Y" > "$LOG" 2>&1 &
 	echo $! > "$PID"
@@ -151,7 +155,18 @@ signin() {
 	ans=$(curl -sS --noproxy '*' "$URL/api/_local/signin?persona=$p") || { say "the engine did not answer"; exit 1; }
 	c=$(echo "$ans" | jq -r '.cookie // empty')
 	[ -n "$c" ] || { say "$(echo "$ans" | jq -r '.error // "no sign-in"')"; exit 1; }
-	echo "Cookie: $c"
+	if [ "${2:-}" = bare ]; then echo "$c"; else echo "Cookie: $c"; fi
+}
+
+# header prints an X-Test-User header that signs a test person in, as its
+# sign-in does: for a browser's every request (inframan-browser's -header).
+header() {
+	running || { say "the engine is not running: sh .rak/engine.sh start"; exit 1; }
+	p=${1:-customer}
+	ans=$(curl -sS --noproxy '*' "$URL/api/_local/signin?persona=$p") || { say "the engine did not answer"; exit 1; }
+	phone=$(echo "$ans" | jq -r '.phone // empty')
+	[ -n "$phone" ] || { say "$(echo "$ans" | jq -r '.error // "no sign-in"')"; exit 1; }
+	echo "X-Test-User: $(echo "$ans" | jq -c '{phone: .phone, name: .name}')"
 }
 
 case ${1:-} in
@@ -162,7 +177,9 @@ restart)
 stop) stop; echo "The engine is stopped." ;;
 status) if running; then echo "running at $URL: $(health)"; else echo "not running"; fi ;;
 url) echo "$URL" ;;
-signin) shift; signin "$@" ;;
+signin) shift; signin "${1:-customer}" ;;
+cookie) shift; signin "${1:-customer}" bare ;;
+header) shift; header "$@" ;;
 logs) tail -n "${2:-80}" "$LOG" 2>/dev/null || say "the engine has not run yet" ;;
-*) say "start [--memory] [--frontend], restart, signin <person>, logs [n], url, status or stop"; exit 2 ;;
+*) say "start [--memory] [--frontend], restart, signin <person>, cookie <person>, header <person>, logs [n], url, status or stop"; exit 2 ;;
 esac

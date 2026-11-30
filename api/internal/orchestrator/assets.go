@@ -30,7 +30,7 @@ const assetsMessage = "RAK: the owner's images" + skipCI
 // tries again, and the builder builds without the image. Only a store that
 // cannot be read, or a stopped build, is an error.
 func (w *work) commitAssets(ctx context.Context) error {
-	if w.p.RepoFullName == "" || w.moving() {
+	if w.p.RepoFullName == "" || w.moving() || w.shooting() {
 		return nil
 	}
 	assets, err := w.e.store.ProjectAssets(ctx, w.p.ID)

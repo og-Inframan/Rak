@@ -460,6 +460,13 @@ const (
 	// and RAK's checks after. It builds no step, is RAK's to pay for, and
 	// leaves the project's status as it is.
 	BuildMoveToEngine BuildKind = "move_to_engine"
+	// BuildWalkthrough is one run of the project's builder that shoots the
+	// whole walkthrough of a live app (walkthrough.go), asked for by an
+	// admin: its pull request changes .rak/walkthrough alone, is merged and
+	// read, and releases nothing. It builds no step, is RAK's to pay for,
+	// leaves the project's status as it is, and tells the customer nothing
+	// but a line in the chat once the walkthrough is there.
+	BuildWalkthrough BuildKind = "walkthrough"
 )
 
 // BuildTask is what a steps build's run works on now: a step of the spec, a
@@ -545,12 +552,18 @@ type Build struct {
 	// (PublishTask), never by UpdateBuild. PublishedNone is instead why it
 	// said it changed nothing (PublishNone). PublishedSeq is a steps build's
 	// TaskSeq, and any other build's Attempt (ReportSeq).
-	PublishedPR   int         `json:"published_pr,omitempty"`
-	PublishedSeq  int         `json:"published_seq,omitempty"`
-	PublishedNone string      `json:"published_none,omitempty"`
-	Attempt       int         `json:"attempt"` // 1 for the first try of this build's work
-	Status        BuildStatus `json:"status"`
-	Stage         BuildStage  `json:"stage"`
+	PublishedPR   int    `json:"published_pr,omitempty"`
+	PublishedSeq  int    `json:"published_seq,omitempty"`
+	PublishedNone string `json:"published_none,omitempty"`
+	// PublishedWhere and PublishedScreens are where the builder said the
+	// task's change is found, in a line, and the walkthrough's screens on the
+	// way to it, in order (PublishWhere): for task PublishedSeq, as
+	// PublishedPR is, and cleared by each report.
+	PublishedWhere   string      `json:"published_where,omitempty"`
+	PublishedScreens []string    `json:"published_screens,omitempty"`
+	Attempt          int         `json:"attempt"` // 1 for the first try of this build's work
+	Status           BuildStatus `json:"status"`
+	Stage            BuildStage  `json:"stage"`
 	// RunID is the builder agent's run on Inframan.
 	RunID     string `json:"run_id,omitempty"`
 	PRNumber  int    `json:"pr_number,omitempty"`
@@ -837,6 +850,12 @@ type Store interface {
 	// PublishNone keeps the builder's word that it changed nothing for the
 	// build's task seq, and why, as PublishTask keeps a pull request.
 	PublishNone(ctx context.Context, buildID string, seq int, why string) error
+	// PublishWhere keeps where the builder said the change of the build's
+	// task seq is found (where, a line) and the walkthrough's screens on the
+	// way to it, as PublishTask keeps a pull request: nothing is written
+	// where the build's task is no longer seq. PublishTask and PublishNone
+	// clear them, so a report keeps only what it said.
+	PublishWhere(ctx context.Context, buildID string, seq int, where string, screens []string) error
 	ClaimBuild(ctx context.Context, worker string, lease time.Duration) (b Build, ok bool, err error)
 	// UpdateBuild writes everything but ID, ProjectID, Kind, ChangeStep and CreatedAt, and
 	// renews the caller's lease; a build written queued (a wait handed back)

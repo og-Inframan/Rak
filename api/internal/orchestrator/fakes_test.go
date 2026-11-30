@@ -75,6 +75,8 @@ type fakeGitHub struct {
 	messages []string
 	// committed is each commit's paths, in order.
 	committed [][]string
+	// fileReads is every file read, in order.
+	fileReads []string
 }
 
 type ghRepo struct {
@@ -90,6 +92,8 @@ type ghRepo struct {
 
 type ghPR struct {
 	pr githubapp.PullRequest
+	// put is what its merge puts on main, path → content.
+	put map[string][]byte
 }
 
 type ghCommit struct {
@@ -229,6 +233,9 @@ func (g *fakeGitHub) MergePullRequest(_ context.Context, repo string, number int
 	pr.pr.Title = title
 	g.repos[repo].head = sha
 	g.repos[repo].log = append(g.repos[repo].log, ghCommit{sha: sha, paths: append([]string(nil), pr.pr.Files...)})
+	for path, content := range pr.put {
+		g.repos[repo].files[path] = content
+	}
 	return sha, nil
 }
 
@@ -270,12 +277,14 @@ func (g *fakeGitHub) ChangedFiles(_ context.Context, repo, base, head string) ([
 	return out, nil
 }
 
-// File is a file's content on main.
+// File is a file's content on main (and at a commit's SHA, read as main's
+// files now).
 func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.fileReads = append(g.fileReads, path)
 	r, ok := g.repos[repo]
-	if !ok || branch != "main" {
+	if !ok || (branch != "main" && len(branch) != 40) {
 		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
 	}
 	content, ok := r.files[path]
@@ -339,6 +348,14 @@ type runScript struct {
 	none string
 	// summary is the run's own report, as it ends.
 	summary string
+	// paths are its pull request's files, where set (else files of the
+	// fake's own), and put what its merge puts on main.
+	paths []string
+	put   map[string][]byte
+	// where and screens are what the builder says of its pull request's
+	// change (rak_next_task's published.where and .screens).
+	where   string
+	screens []string
 }
 
 var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true, files: 12, polls: 3,
@@ -804,10 +821,22 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 				}
 			}
 			pr := f.gh.openPR(repo, r.script.files)
+			f.gh.mu.Lock()
 			if r.script.title != "" {
-				f.gh.mu.Lock()
 				f.gh.repos[repo].prs[pr.Number].pr.Title = r.script.title
-				f.gh.mu.Unlock()
+			}
+			if len(r.script.paths) > 0 {
+				f.gh.repos[repo].prs[pr.Number].pr.Files = append([]string(nil), r.script.paths...)
+			}
+			f.gh.repos[repo].prs[pr.Number].put = r.script.put
+			f.gh.mu.Unlock()
+			if r.script.where != "" || len(r.script.screens) > 0 {
+				// The builder tells RAK's MCP server of its pull request.
+				ctx := context.Background()
+				if b, err := f.st.BuildOfRun(ctx, r.id); err == nil {
+					_ = f.st.PublishTask(ctx, b.ID, b.ReportSeq(), pr.Number)
+					_ = f.st.PublishWhere(ctx, b.ID, b.ReportSeq(), r.script.where, r.script.screens)
+				}
 			}
 			r.pr = &pr
 		}

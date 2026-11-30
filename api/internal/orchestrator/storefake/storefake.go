@@ -76,6 +76,10 @@ type Store struct {
 	// investigations are the investigations of reported bugs, oldest first
 	// (investigations.go).
 	investigations []store.Investigation
+
+	// walkthroughs are the projects' walkthroughs and their pictures
+	// (walkthroughs.go).
+	walkthroughs *walkthroughFake
 }
 
 type leased struct {
@@ -765,7 +769,8 @@ func (s *Store) activeBuild(projectID, except string) *leased {
 // step; queued at the repo stage on attempt 1 unless it says otherwise.
 func checkBuild(b *store.Build) error {
 	switch b.Kind {
-	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps, store.BuildMoveToEngine:
+	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps, store.BuildMoveToEngine,
+		store.BuildWalkthrough:
 	default:
 		return fmt.Errorf("storefake: %q is no build kind", b.Kind)
 	}
@@ -783,6 +788,8 @@ func checkBuild(b *store.Build) error {
 		return fmt.Errorf("storefake: a change build builds no step, not step %d", b.Step)
 	case b.Kind == store.BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
 		return errors.New("storefake: a move to the engine builds no step, spec or change")
+	case b.Kind == store.BuildWalkthrough && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("storefake: a walkthrough builds no step, spec or change")
 	case b.Kind == store.BuildSteps && b.ChangeID == "" && b.Step < 2:
 		return fmt.Errorf("storefake: a steps build begins at step 2 or later, not step %d", b.Step)
 	case b.ChangeRun() && (b.Step != 0 || b.SpecID != "" || b.FirstStep != 0 || b.LiveThrough != 0):
@@ -883,6 +890,7 @@ func (s *Store) written(l *leased, b store.Build) (store.Build, error) {
 	// What the builder said it published is the MCP server's to write
 	// (PublishTask), never a write of the build's.
 	b.PublishedPR, b.PublishedSeq, b.PublishedNone = keep.PublishedPR, keep.PublishedSeq, keep.PublishedNone
+	b.PublishedWhere, b.PublishedScreens = keep.PublishedWhere, keep.PublishedScreens
 	if b.SpecID == "" {
 		b.SpecID = keep.SpecID
 	}
@@ -1054,6 +1062,7 @@ func (s *Store) PublishTask(_ context.Context, buildID string, seq, pr int) erro
 	}
 	if l.b.ReportSeq() == seq {
 		l.b.PublishedPR, l.b.PublishedSeq, l.b.PublishedNone = pr, seq, ""
+		l.b.PublishedWhere, l.b.PublishedScreens = "", nil
 	}
 	return nil
 }
@@ -1076,6 +1085,37 @@ func (s *Store) PublishNone(_ context.Context, buildID string, seq int, why stri
 	}
 	if l.b.ReportSeq() == seq {
 		l.b.PublishedPR, l.b.PublishedSeq, l.b.PublishedNone = 0, seq, why
+		l.b.PublishedWhere, l.b.PublishedScreens = "", nil
+	}
+	return nil
+}
+
+// PublishWhere keeps where the builder said task seq's change is found, and
+// the walkthrough's screens on the way to it, while that is the build's
+// task.
+func (s *Store) PublishWhere(_ context.Context, buildID string, seq int, where string, screens []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("PublishWhere"); err != nil {
+		return err
+	}
+	l, ok := s.builds[buildID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if seq <= 0 {
+		return errors.New("storefake: where a task's change is found is a task's")
+	}
+	where, screens, err := store.WhereOf(where, screens)
+	if err != nil {
+		return err
+	}
+	if l.b.ReportSeq() == seq {
+		l.b.PublishedWhere = where
+		l.b.PublishedScreens = nil
+		if len(screens) > 0 {
+			l.b.PublishedScreens = append([]string(nil), screens...)
+		}
 	}
 	return nil
 }

@@ -188,6 +188,10 @@ func (b *Bot) tell(ctx context.Context, m notify.WhatsAppMoment) (bool, string) 
 		return false, "not sent: " + oneLine(err.Error(), 150)
 	}
 	b.moveChat(ctx, n.Phone, m, moves)
+	if how == "session" {
+		// The way to what went live, screen by screen, after it.
+		b.tellWalkthrough(ctx, n.Phone, m)
+	}
 	b.log.Info("whatsapp: a moment told", "message", m.MessageID, "kind", m.Kind, "how", how, "number", maskNumber(n.Phone))
 	return true, how
 }

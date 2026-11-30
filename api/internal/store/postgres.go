@@ -1441,7 +1441,8 @@ const buildCols = `id::text, project_id::text, kind, COALESCE(spec_id::text, '')
 	step, attempt, status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error,
 	not_before, started_at, finished_at, created_at, updated_at,
 	first_step, live_through, task, COALESCE(task_change_id::text, ''), task_error, task_seq, tasks_live,
-	last_pr, run_fixes, published_pr, published_seq, published_none, change_step`
+	last_pr, run_fixes, published_pr, published_seq, published_none, change_step,
+	published_where, published_screens`
 
 func scanBuild(row pgx.Row) (Build, error) {
 	var b Build
@@ -1450,14 +1451,18 @@ func scanBuild(row pgx.Row) (Build, error) {
 		&b.RunID, &b.PRNumber, &b.PRURL, &b.MergedSHA, &b.Revision, &b.CostMicros, &b.Error,
 		&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt,
 		&b.FirstStep, &b.LiveThrough, &task, &b.TaskChangeID, &b.TaskError, &b.TaskSeq, &b.TasksLive,
-		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone, &b.ChangeStep)
+		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone, &b.ChangeStep,
+		&b.PublishedWhere, &b.PublishedScreens)
+	if len(b.PublishedScreens) == 0 {
+		b.PublishedScreens = nil
+	}
 	b.Kind, b.Status, b.Stage, b.Task = BuildKind(kind), BuildStatus(status), BuildStage(stage), BuildTask(task)
 	return b, mapErr(err)
 }
 
 func validKind(k BuildKind) bool {
 	switch k {
-	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps, BuildMoveToEngine:
+	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps, BuildMoveToEngine, BuildWalkthrough:
 		return true
 	}
 	return false
@@ -1527,6 +1532,8 @@ func checkBuild(b *Build) error {
 		return fmt.Errorf("store: a change build builds no step, not step %d", b.Step)
 	case b.Kind == BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
 		return errors.New("store: a move to the engine builds no step, spec or change")
+	case b.Kind == BuildWalkthrough && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("store: a walkthrough builds no step, spec or change")
 	case b.Kind == BuildSteps && b.ChangeID == "" && b.Step < 2:
 		return fmt.Errorf("store: a steps build begins at step 2 or later, not step %d", b.Step)
 	case b.ChangeRun() && (b.Step != 0 || b.SpecID != "" || b.FirstStep != 0 || b.LiveThrough != 0):

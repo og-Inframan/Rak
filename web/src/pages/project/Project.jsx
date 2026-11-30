@@ -22,6 +22,7 @@ import Moments, { useMoments } from './Moments.jsx';
 import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
+import WalkthroughCard from './WalkthroughCard.jsx';
 
 /**
  * The project's apps besides its main one (docs/plans/several-apps.md), each
@@ -469,7 +470,16 @@ export default function ProjectPage() {
   // What the page tells as the build moves on (lib/notify.js).
   const moments = useMoments({ project: name, onOpen: onMoment });
   const { tell } = moments;
-  const onNotices = useCallback((notices) => notices.forEach((n) => tell(momentOfNotice(n))), [tell]);
+  // A live note of a newer walkthrough has the Walkthrough read again.
+  const [walkthroughSeen, setWalkthroughSeen] = useState(0);
+  const onNotices = useCallback(
+    (notices) => {
+      notices.forEach((n) => tell(momentOfNotice(n)));
+      const newest = Math.max(0, ...notices.map((n) => Number(n?.data?.walkthrough) || 0));
+      if (newest) setWalkthroughSeen((v) => Math.max(v, newest));
+    },
+    [tell],
+  );
   const onTurn = useCallback((turn) => tell(momentOfTurn(turn)), [tell]);
 
   if (error) {
@@ -555,6 +565,7 @@ export default function ProjectPage() {
           />
           {/* A live app's Android app: nothing before it is live. */}
           {project.live_url ? <AndroidApp key={project.id} projectId={project.id} /> : null}
+          {project.live_url ? <WalkthroughCard key={`walkthrough-${project.id}`} projectId={project.id} version={walkthroughSeen} /> : null}
           {project.live_url ? <BringYourData key={`data-${project.id}`} projectId={project.id} /> : null}
           {account?.plan && account.plan.phone_codes === false ? (
             <TestNumbers projectId={project.id} planName={account.plan.name} />

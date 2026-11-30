@@ -45,7 +45,8 @@
                --stat <commit>`, then only the files that matter, by range.
             2. Try the live app: `inframan-browser screenshot <url>` (read the PNG it
                prints), `inframan-browser console <url>` and `inframan-browser dom <url>`,
-               a screenshot of each page the step adds or changes; and with curl its
+               a screenshot of each page the step adds or changes (.rak/walkthrough.json,
+               where the app has one, says where each screen is); and with curl its
                `/api/health`, for rak-engine apps `/api/_schema`, and the list and read
                routes the step's pages call. Send no writes but an anonymous visitor's.
                What only a signed-in person sees: for a rak-engine app, boot it in your
@@ -73,6 +74,8 @@
                see the result. A page: `start --frontend` and inframan-browser through
                `/api/_local/signin?persona=<p>&next=<path>`. The live app's own pages
                and the log in the input are evidence too.
+               .rak/walkthrough.json says where each screen is, where the app has one;
+               an admin path is /admin and its tile, or /admin/c/<collection>.
             3. Find the cause: the rule, access, flow, field or code that makes it
                happen, and why. Try the smallest change in your own run to confirm it
                (never commit or publish it).

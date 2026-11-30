@@ -62,6 +62,8 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	m.Handle("GET /api/admin/migrations/engine", s.admin(s.handleAdminMoves))
 	m.Handle("GET /api/admin/migrations/engine/{moveId}", s.admin(s.handleAdminMove))
 	s.adminInvestigationRoutes(m)
+	// The app's walkthrough, read, and made whole or again (walkthrough.go).
+	s.adminWalkthroughRoutes(m)
 }
 
 // ---- Who may, and what is kept of what they do ----
@@ -981,6 +983,8 @@ func buildTitle(b store.Build) string {
 		return "A change"
 	case b.Kind == store.BuildMoveToEngine:
 		return "Moving to rak-engine"
+	case b.Kind == store.BuildWalkthrough:
+		return "Making the walkthrough"
 	case b.Kind == store.BuildFix && b.ChangeID != "":
 		return "Fixing a change"
 	case b.Kind == store.BuildFix:

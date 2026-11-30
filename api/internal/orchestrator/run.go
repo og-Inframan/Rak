@@ -60,6 +60,8 @@ func (w *work) what(ctx context.Context) string {
 		return fmt.Sprintf("step %d", stepOf(w.b))
 	case store.BuildMoveToEngine:
 		return "the move"
+	case store.BuildWalkthrough:
+		return "the walkthrough"
 	}
 	return "the app"
 }
@@ -270,6 +272,8 @@ func (w *work) startRun(ctx context.Context) error {
 		return w.event(ctx, "The builder is fixing the release%s.", again)
 	case store.BuildMoveToEngine:
 		return w.event(ctx, "The builder is moving the app's backend onto rak-engine%s.", again)
+	case store.BuildWalkthrough:
+		return w.event(ctx, "The builder is making the app's walkthrough%s: every screen, with a picture.", again)
 	case store.BuildSteps:
 		words, err := w.taskWords(ctx)
 		if err != nil {
@@ -365,6 +369,9 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 			return "", err
 		}
 		input = text
+	case store.BuildWalkthrough:
+		// Its task names the project's apps itself.
+		input = w.walkthroughInput()
 	default:
 		sp, err := w.spec(ctx)
 		if err != nil {
@@ -382,7 +389,7 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 			input = strings.TrimSpace(input) + "\n\n" + report
 		}
 	}
-	if w.b.Kind != store.BuildSteps && w.b.Kind != store.BuildMoveToEngine {
+	if w.b.Kind != store.BuildSteps && w.b.Kind != store.BuildMoveToEngine && w.b.Kind != store.BuildWalkthrough {
 		// What it builds in a project of several apps, which a steps build's
 		// task says itself.
 		section, err := w.appsSection(ctx)
@@ -391,7 +398,7 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 		}
 		input = withAppsSection(input, section, w.b.Kind == store.BuildFix)
 	}
-	if w.b.Kind != store.BuildMoveToEngine {
+	if w.b.Kind != store.BuildMoveToEngine && w.b.Kind != store.BuildWalkthrough {
 		// The owner's images in the repository (assets.go).
 		input = withAssets(input, w.assetsSection(ctx))
 	}
@@ -528,6 +535,11 @@ func (w *work) followRun(ctx context.Context) (inframan.Run, error) {
 			}
 			if run.Status.Finished() {
 				return run, nil
+			}
+			if why := w.walkthroughOverLimit(run); why != "" {
+				// A walkthrough's run is held to a screenshot pass's limits.
+				w.stopRun(ctx)
+				return inframan.Run{}, fail("%s", why)
 			}
 		}
 		if err := w.watch(ctx); err != nil {
