@@ -32,7 +32,7 @@ export function humanize(word) {
  * The hosting is waited for only at the end, in "Putting it live".
  */
 export const BUILD_STEPS = [
-  { key: 'repository', label: 'Making your repository', stages: ['repo'] },
+  { key: 'repository', label: 'Setting up your project', stages: ['repo'] },
   { key: 'builder', label: 'Getting the builder ready', stages: ['app', 'builder'] },
   { key: 'writing', label: 'Writing your app', stages: ['go', 'run'] },
   { key: 'checking', label: 'Checking it', stages: ['pull_request', 'merge'] },
@@ -340,7 +340,7 @@ export function stageNowWords(build) {
   if (build.status === 'queued' && (!build.stage || build.stage === 'repo')) return 'Waiting for a builder';
   switch (build.stage) {
     case 'repo':
-      return 'Making your repository';
+      return 'Setting up your project';
     case 'app':
     case 'builder':
       return 'Getting the builder ready';
