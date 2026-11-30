@@ -8,6 +8,7 @@ import FlowDemo from './landing/FlowDemo.jsx';
 import GalleryBand from './landing/GalleryBand.jsx';
 import IdeasSection from './landing/IdeasFlow.jsx';
 import PlanCards from './pricing/PlanCards.jsx';
+import RocketBanner from './landing/RocketBanner.jsx';
 import usePlans from './pricing/usePlans.js';
 import SignInOptions from './SignInOptions.jsx';
 import WhatRakDoes from './landing/WhatRakDoes.jsx';
@@ -231,6 +232,7 @@ export default function Landing() {
         <Lights className="hero-lights" />
         <div className="hero-inner">
           <div className="hero-copy">
+            <RocketBanner />
             <h1 id="hero-title" className="hero-title">
               Have an app idea, <em>but don’t know how to build one?</em>
             </h1>
