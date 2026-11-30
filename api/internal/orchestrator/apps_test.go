@@ -92,7 +92,7 @@ func TestAFirstBuildOfAProjectWithApps(t *testing.T) {
 	}
 	in := e.pf.inputs()[0]
 	section := buildtask.AppsOf(store.Project{Apps: bakeryApps}).Section()
-	if !strings.Contains(in, "\n\n"+section+"\n\n(RAK build ") {
+	if !strings.Contains(in, "\n\n"+section+"\n\n"+buildtask.IDLine("t1")) {
 		t.Fatalf("the builder was not told the apps: %q", in)
 	}
 	if p := e.project1(); !slices.Equal(p.Apps, withURLs(bakeryApps)) {
@@ -136,7 +136,7 @@ func TestAChangeThatGivesAProjectAppsWritesThem(t *testing.T) {
 	e.checkRepoApps(bakeryApps[:1])
 	in := e.pf.inputs()[runsBefore]
 	section := buildtask.AppsOf(store.Project{LiveURL: "https://web-bakery.prod-1234abcd.inframan.live", Apps: bakeryApps[:1]}).Section()
-	if !strings.Contains(in, "\n\n"+section+"\n\n(RAK build ") {
+	if !strings.Contains(in, "\n\n"+section+"\n\n"+buildtask.IDLine("t1")) {
 		t.Fatalf("the builder was not told the apps: %q", in)
 	}
 	if p := e.project1(); !slices.Equal(p.Apps, withURLs(bakeryApps[:1])) {
@@ -274,7 +274,7 @@ func TestAStepsRunIsToldTheApps(t *testing.T) {
 		}
 	}
 	section := buildtask.AppsOf(store.Project{LiveURL: "https://web-bakery.prod-1234abcd.inframan.live", Apps: withURLs(bakeryApps)}).Section()
-	if steps == "" || !strings.Contains(steps, "\n\n"+section+"\n\n(RAK build ") {
+	if steps == "" || !strings.Contains(steps, "\n\n"+section+"\n\nThis task's id is ") {
 		t.Fatalf("the steps run was asked %q", steps)
 	}
 	if p := e.project1(); !slices.Equal(p.Apps, withURLs(bakeryApps)) {

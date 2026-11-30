@@ -34,6 +34,13 @@ const (
 // or two the builder acts on (WhatToDo).
 type Answer struct {
 	Task Kind `json:"task"`
+	// ID is the task's id (TaskID), which the builder names as
+	// published.task_id when it says what it published for it: RAK takes
+	// what it says only of the task it is at now.
+	ID string `json:"task_id,omitempty"`
+	// Investigation is RAK's investigator's report of the bug a change
+	// fixes (InvestigationText), where it has one.
+	Investigation string `json:"investigation,omitempty"`
 	// Step and Of are a step's number and the spec's steps, for a step and
 	// a fix of one; Title and Description the step's.
 	Step        int    `json:"step,omitempty"`
@@ -205,9 +212,14 @@ func (a Answer) Input() string {
 }
 
 // OfBuild is a build's current task: a steps build's, or the one task of
-// any other build. spec is the build's spec (nil for a change, or a fix of
-// one), change its change request (or a steps build's change task's).
+// any other build, with its id (TaskID). spec is the build's spec (nil for
+// a change, or a fix of one), change its change request (or a steps build's
+// change task's).
 func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answer {
+	return ofBuild(b, spec, change).WithID(TaskID(b))
+}
+
+func ofBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answer {
 	if b.Kind == store.BuildMoveToEngine {
 		// The run's input names the app's tables; the brief is the same.
 		return Move(MoveFacts{})
@@ -244,6 +256,13 @@ func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answe
 		desc := ""
 		if change != nil {
 			desc = change.Description
+		}
+		if IsCheckIssues(b.TaskError) {
+			// The issues RAK's checker found in the work live now.
+			if change != nil || b.ChangeID != "" || b.ChangeRun() {
+				return CheckFix(nil, 0, b.TaskError)
+			}
+			return CheckFix(spec, step, b.TaskError)
 		}
 		if b.ChangeRun() && change != nil {
 			return ChangeStepFix(*change, store.StepOfChange(b), b.TaskError)

@@ -490,6 +490,10 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 	// for are started one at a time.
 	go runPlanSync(ctx, orch, log)
 	go runEngineMigrations(ctx, orch, log)
+	// The investigations of reported bugs (docs/plans/haiku-checker.md):
+	// a customer's a change fixes, which its build waits for, and an
+	// operator's from the admin console or its API.
+	go runInvestigations(ctx, orch, log)
 
 	wait := time.Minute
 	for {
@@ -522,6 +526,26 @@ func runPlanSync(ctx context.Context, engine *orchestrator.Engine, log *slog.Log
 				}
 			}()
 			_ = engine.RunPlanSync(ctx)
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// runInvestigations runs the investigations queued until ctx ends, started
+// again a minute after it stops.
+func runInvestigations(ctx context.Context, engine *orchestrator.Engine, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("the investigations stopped; starting them again", "error", fmt.Sprint(v))
+				}
+			}()
+			_ = engine.RunInvestigations(ctx)
 		}()
 		select {
 		case <-ctx.Done():

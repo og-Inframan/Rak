@@ -565,6 +565,13 @@ func (w *work) taskLive(ctx context.Context) error {
 			return err
 		}
 		change = &c
+		if strings.TrimSpace(c.BugReport) != "" {
+			// The bug it fixes is investigated first: rak_next_task gives
+			// the run the change with what RAK's investigator found.
+			if _, _, err := w.queueInvestigation(ctx, c); err != nil {
+				return err
+			}
+		}
 	}
 	nextStep := min(w.b.LiveThrough+1, total)
 	notice, err := w.taskLiveNotice(ctx, live, next, nextStep, change, 1)
@@ -642,7 +649,7 @@ func (w *work) stepsReleaseFailed(ctx context.Context, revision int, why, text s
 		}
 	}
 	if !running {
-		return w.queueFix(ctx, revision, msg)
+		return w.queueFix(ctx, revision, msg, strings.TrimSpace(text))
 	}
 	msg += fmt.Sprintf(" RAK asked the builder's run to fix %s (fix %d of %d).", strings.TrimPrefix(words, "the fix of "), w.b.RunFixes+1, w.e.cfg.Fixes)
 	if err := w.event(ctx, "%s", msg); err != nil {
@@ -669,7 +676,9 @@ func (w *work) fixAfterRun(ctx context.Context, why string) error {
 		msg = fmt.Sprintf("The builder's run ended before it fixed the release (%s).", strings.TrimSuffix(why, "."))
 	}
 	w.b.RunID = ""
-	return w.queueFix(ctx, w.b.Revision, msg)
+	// The failure the run was given to fix, its TaskError, is the fix
+	// build's (fixInput).
+	return w.queueFix(ctx, w.b.Revision, msg, "")
 }
 
 // endWithWorkLeft ends a steps build whose run ended with work left, having

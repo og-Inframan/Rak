@@ -146,3 +146,26 @@ export async function startAdminAndroidBuild(projectId, kind, { app = '' } = {})
   });
   return { app: androidOf(body), build: androidBuildOf(body?.build), started: body?.started === true };
 }
+
+/**
+ * Asks RAK's investigator to find why something in a project's app is
+ * broken (docs/plans/haiku-checker.md, mode 2): it runs the app's engine in
+ * its own run with test people signed in, reproduces it, finds its cause and
+ * reports it, changing nothing. RAK pays; the reason, if any, is kept in the
+ * audit log. The answer is {investigation}, queued.
+ */
+export function startInvestigation(projectId, complaint, reason) {
+  const body = { complaint };
+  if (reason) body.reason = reason;
+  return request(`/api/admin/projects/${p(projectId)}/investigations`, { method: 'POST', body });
+}
+
+/** A project's investigations, newest first: {investigations}. */
+export function listInvestigations(projectId, { signal } = {}) {
+  return request(`/api/admin/projects/${p(projectId)}/investigations`, { signal });
+}
+
+/** One investigation, with its report once there is one: {investigation}. */
+export function getInvestigation(investigationId, { signal } = {}) {
+  return request(`/api/admin/investigations/${p(investigationId)}`, { signal });
+}

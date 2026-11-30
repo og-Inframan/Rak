@@ -78,7 +78,7 @@ func TestOnlyAnEngineAppsBuildersAreListedTheEngineTools(t *testing.T) {
 		tools   bool
 		want    string
 	}{
-		{store.BackendEngine, true, "next_task check_app_yaml engine_client"},
+		{store.BackendEngine, true, "next_task check_app_yaml engine_client engine_binary"},
 		{store.BackendGo, true, "next_task"},
 		{store.BackendNone, true, "next_task"},
 		{store.BackendEngine, false, "next_task"},
@@ -265,7 +265,7 @@ func TestAMovingGoAppsBuildersAreGivenTheEngineTools(t *testing.T) {
 		a := f.post(t, rpc("tools/list", nil), map[string]string{AgentHeader: f.agent(template.StepsAgent(f.project.Slug))})
 		return strings.Join(toolNamesOf(t, a), " ")
 	}
-	if got := listed(); got != "next_task check_app_yaml engine_client" {
+	if got := listed(); got != "next_task check_app_yaml engine_client engine_binary" {
 		t.Fatalf("a moving Go app's builder is listed %q", got)
 	}
 	if text, isErr, _ := f.engineCall(t, "check_app_yaml", map[string]any{"app_yaml": bakeryYAML}); isErr {

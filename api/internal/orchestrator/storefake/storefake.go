@@ -69,6 +69,13 @@ type Store struct {
 	// moves are the moves onto the engine and the projects' backends
 	// (engine_migrations.go).
 	moves *moveFake
+
+	// checks are the checks of what builds released, oldest first
+	// (checks.go).
+	checks []store.Check
+	// investigations are the investigations of reported bugs, oldest first
+	// (investigations.go).
+	investigations []store.Investigation
 }
 
 type leased struct {

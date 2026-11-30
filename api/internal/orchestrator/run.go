@@ -190,6 +190,11 @@ func (w *work) startRun(ctx context.Context) error {
 	if err != nil || found {
 		return err
 	}
+	// A change that fixes a reported bug: its investigation first, which
+	// the run's input carries.
+	if err := w.investigateReport(ctx); err != nil {
+		return err
+	}
 	if err := w.creditsToRun(ctx); err != nil {
 		return err
 	}
@@ -205,7 +210,11 @@ func (w *work) startRun(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	input = strings.TrimSpace(input) + "\n\n" + marker
+	// Its task's id, and what to do first after a restart: Inframan begins a
+	// run again from its input when its pod is replaced, and RAK may have
+	// moved past the input's task (buildtask.RestartLine).
+	input = strings.TrimSpace(input) + "\n\n" + buildtask.IDLine(buildtask.TaskID(w.b)) + " " + buildtask.RestartLine +
+		"\n\n" + marker
 	var run inframan.Run
 	for i := 0; ; i++ {
 		if i > 0 {
@@ -352,6 +361,14 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 			return "", err
 		}
 	}
+	if c, err := w.reportChange(ctx); err != nil {
+		return "", err
+	} else if c != nil {
+		// What RAK's investigator found of the bug the change fixes.
+		if report := w.reportOf(ctx, c.ID); report != "" {
+			input = strings.TrimSpace(input) + "\n\n" + report
+		}
+	}
 	if w.b.Kind != store.BuildSteps && w.b.Kind != store.BuildMoveToEngine {
 		// What it builds in a project of several apps, which a steps build's
 		// task says itself.
@@ -391,9 +408,14 @@ func (w *work) fixInput(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var prev *store.Build
 	revision := 0
 	if len(bs) > 0 {
-		revision = bs[len(bs)-1].Revision
+		prev = &bs[len(bs)-1]
+		revision = prev.Revision
+	}
+	if text := handedFailure(prev); text != "" {
+		return w.fixIntro(ctx, text)
 	}
 	if revision == 0 {
 		rels, err := w.e.infra.Releases(ctx, w.p.AppID)
@@ -421,6 +443,30 @@ func (w *work) fixInput(ctx context.Context) (string, error) {
 	if refused != nil || strings.TrimSpace(text) == "" {
 		text = fmt.Sprintf("Release %d failed, and Inframan said nothing of why.", revision)
 	}
+	return w.fixIntro(ctx, text)
+}
+
+// handedFailure is the failure the build before handed its fix (its
+// TaskError), where Inframan's record of its release is not it: a build
+// that ended at the smoke stage, its release out and its app's server never
+// ready, or its checker's issues (check.go); and a steps build whose run
+// ended with a fix to make (fixAfterRun), the failure its run was given.
+// "" for a release that failed, whose record says why.
+func handedFailure(prev *store.Build) string {
+	if prev == nil || strings.TrimSpace(prev.TaskError) == "" {
+		return ""
+	}
+	switch {
+	case prev.Stage == store.StageSmoke:
+	case prev.Kind == store.BuildSteps && prev.Task == store.TaskFix && prev.Stage == store.StageRun:
+	default:
+		return ""
+	}
+	return strings.TrimSpace(prev.TaskError)
+}
+
+// fixIntro is a fix build's input: what it mends, and text, the failure.
+func (w *work) fixIntro(ctx context.Context, text string) (string, error) {
 	intro := "The release of your last change failed. Fix what made it fail, so it releases."
 	sp, err := w.buildSpec(ctx)
 	if err != nil {
@@ -438,6 +484,12 @@ func (w *work) fixInput(ctx context.Context) (string, error) {
 		if name := stepName(*sp, stepOf(w.b)); name != "" {
 			intro = fmt.Sprintf("You were building %s, and its release failed. Fix what made it fail, so it releases; build nothing of the later steps.", name)
 		}
+	}
+	if buildtask.IsCheckIssues(text) {
+		// The release is live: RAK's checker found what is wrong in it.
+		intro = "RAK's checker tried what you last built, live, and found the issues below. For each, reproduce it first " +
+			"(against the engine in your run where it is the server's: `sh .rak/engine.sh start`), make the smallest fix, and " +
+			"show the reproduction now passes. Fix only these; build nothing of the later steps."
 	}
 	return intro + " " + buildtask.FixStart + "\n\n" + strings.TrimSpace(text), nil
 }

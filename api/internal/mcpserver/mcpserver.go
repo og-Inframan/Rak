@@ -280,8 +280,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if slug, ok := callerOf(r).builder(); ok {
 			listed = builderTools
 			if s.engineApp(r.Context(), slug) {
-				listed = append(append([]tool{}, builderTools...), engineTools...)
+				listed = append(append(append([]tool{}, builderTools...), engineTools...), engineBinaryTool)
 			}
+		} else if _, ok := callerOf(r).checker(); ok {
+			listed = checkerTools
 		}
 		result := map[string]any{"tools": listed}
 		if stateless {
@@ -497,7 +499,9 @@ var tools = []tool{
 			"page or a section is never an app, and a step that builds an app's pages names the app. A plan stopped at a " +
 			"step that failed can be amended too. Only for a live app, which includes one whose later steps are being " +
 			"built: a change accepted then waits, and runs before the steps left. It refuses a change that only asks for a " +
-			"step of the spec that is live already (get_project's live_steps), and says why.",
+			"step of the spec that is live already (get_project's live_steps), and says why. With bug_report, the change " +
+			"fixes something the customer reported broken: put their report in their own words (what they did, what " +
+			"happened, what should have), and RAK's investigator reproduces it before the builder fixes it.",
 		InputSchema: json.RawMessage(proposeChangeSchema),
 	},
 }
@@ -511,6 +515,7 @@ const proposeChangeSchema = `{"type":"object","properties":{
 "required":["title","description"],"additionalProperties":false}},
 "amends":{"type":"string","description":"The id of the plan being made (get_project's change.id), or stopped at a step that failed, whose steps not started yet these steps replace once the customer accepts them. Leave it out for a new change."},
 "apps":{"type":"array","maxItems":4,"description":"The apps the change gives the project besides its main one, once the customer accepts it: each a separate entry point for a different group of people doing a different job, at its own address and, on a plan with Android apps, with its own Android app, sharing the app's server, data and sign-in. One that has the name of one of the project's (get_project's project.apps) gives it this title and sentence; the project's others stay as they are. Four in all at most. Leave it out for a change that adds none; the steps that build a new app's pages name it.","items":` + appItemSchema + `}},
+"bug_report":{"type":"string","minLength":1,"maxLength":2000,"description":"Where the change fixes something the customer reported broken: their report, in their own words (who they were, what they did, what happened, what should have). RAK's investigator reproduces it before the builder fixes it. Leave it out for a change that adds or changes something."},
 "required":["description"],"additionalProperties":false}`
 
 const askQuestionsSchema = `{"type":"object","properties":{
@@ -572,8 +577,11 @@ var builderTools = []tool{
 	{
 		Name: "next_task",
 		Description: "Tells RAK what you just published and answers your next task: call it once each task's pull request " +
-			"is open, with published (its number and a line of what it did), or with published.none (why) when the task " +
-			"needed no change, as what it asks is in the app already. A pull request that built several steps of SPEC.md " +
+			"is open, with published (the task's task_id, its number and a line of what it did), or with published.none " +
+			"(why) when the task needed no change, as what it asks is in the app already. Each task it answers has a " +
+			"task_id: name it in what you publish of that task, as RAK takes a publish only of the task it is at. After a " +
+			"restart (a run begins again from its input when its pod is replaced) call it with {} first, for your current " +
+			"task, before you do anything your input says. A pull request that built several steps of SPEC.md " +
 			"is titled for them: \"Steps 3-5: …\". It answers task: step (a step of SPEC.md to " +
 			"build), change (a change the owner asked for), fix (a release failed: its error is quoted), wait (RAK is still " +
 			"putting your last pull request live: call it again with {}), or done (end the run with your summary), and " +
@@ -583,7 +591,8 @@ var builderTools = []tool{
 }
 
 const nextTaskSchema = `{"type":"object","properties":{
-"published":{"type":"object","description":"The pull request you just opened for your task ({\"pr\": …}), or why the task needed no change ({\"none\": \"…\"}).","properties":{
+"published":{"type":"object","description":"The pull request you just opened for your task ({\"task_id\": …, \"pr\": …}), or why the task needed no change ({\"task_id\": …, \"none\": \"…\"}).","properties":{
+"task_id":{"type":"string","maxLength":40,"description":"The task's id, as rak_next_task (or your run's input) gave it: RAK takes what you publish only of the task it is at now."},
 "pr":{"type":"integer","minimum":1,"description":"Its number."},
 "summary":{"type":"string","maxLength":600,"description":"What it did, in a line."},
 "none":{"type":"string","minLength":1,"maxLength":600,"description":"Instead of pr: why the task needed no change, in a line (what it asks is in the app already)."}},
@@ -591,7 +600,7 @@ const nextTaskSchema = `{"type":"object","properties":{
 "additionalProperties":false}`
 
 func toolNamed(name string) (tool, bool) {
-	for _, list := range [][]tool{tools, builderTools, engineTools} {
+	for _, list := range [][]tool{tools, builderTools, engineTools, checkerTools} {
 		for _, t := range list {
 			if t.Name == name {
 				return t, true
@@ -641,8 +650,24 @@ const (
 )
 
 func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage) map[string]any {
+	if slug, ok := c.checker(); ok {
+		return s.checkerCall(ctx, c, slug, t, raw)
+	}
 	slug, builder := c.builder()
 	switch {
+	case isCheckerTool(t):
+		return refusal(NotTheCheckers)
+	case t.Name == engineBinaryTool.Name && !builder:
+		return refusal(NotAnEngineAppsBuilders)
+	case t.Name == engineBinaryTool.Name:
+		if !s.engineApp(ctx, slug) {
+			return refusal(NotAnEngineApp)
+		}
+		args, why := argsOf(raw)
+		if why != "" {
+			return refusal(why)
+		}
+		return s.engineBinary(ctx, args)
 	case isEngineTool(t) && !builder:
 		return refusal(NotAnEngineAppsBuilders)
 	case isEngineTool(t):

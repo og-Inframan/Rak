@@ -63,13 +63,14 @@ applications:
             - objects.githubusercontent.com
           # RAK's MCP server, in RAK's namespace: rak_next_task, and for an
           # app whose server is rak-engine its app.yaml's check and client
-          # (rak_check_app_yaml, rak_engine_client), which RAK lists to its
-          # builders alone. The gateway sends it the token, and who calls
+          # (rak_check_app_yaml, rak_engine_client) and the engine itself
+          # (rak_engine_binary, which .rak/engine.sh boots in the run), which
+          # RAK lists to its builders alone. The gateway sends it the token, and who calls
           # (the agent and the run).
           mcp:
             - name: rak
               target: service/rak/mcp
-              tools: [next_task, check_app_yaml, engine_client]
+              tools: [next_task, check_app_yaml, engine_client, engine_binary]
               secret: rak-mcp-token
               timeout_seconds: 600
           budget:
@@ -194,7 +195,10 @@ applications:
             .toolchain/logs/). Before the pull request, run every gate once with `sh
             .rak/tc.sh check` (`check frontend` for a step of the frontend alone, which
             never builds or tests backend/) and fix what fails. Keep every test that
-            passes passing. There is no Docker and no database.
+            passes passing. There is no Docker; with backend/app.yaml, `sh
+            .rak/engine.sh` runs the app in your run, signed in as test people:
+            reproduce a fix or a reported bug there first, show it passes after, and
+            say so in the pull request.
 
             ## inframan.yaml
 
@@ -213,7 +217,8 @@ applications:
             1: <what it fixed>" for a fix). Its description starts with `## What
             changed`: a few short lines the owner understands, then where it changed and
             what to check once it is live. Then call rak_next_task with {"published":
-            {"pr": <its number>, "summary": "<a line>"}}: it answers done; end the run
+            {"task_id": "<its id>", "pr": <its number>, "summary": "<a line>"}}: it
+            answers done (after a restart, call it with {} first); end the run
             with a short summary (what you did and tested, anything left undone). If the
             call fails, make it once more, then end the run.
         resources:
@@ -249,13 +254,14 @@ applications:
             - objects.githubusercontent.com
           # RAK's MCP server, in RAK's namespace: rak_next_task, and for an
           # app whose server is rak-engine its app.yaml's check and client
-          # (rak_check_app_yaml, rak_engine_client), which RAK lists to its
-          # builders alone. The gateway sends it the token, and who calls
+          # (rak_check_app_yaml, rak_engine_client) and the engine itself
+          # (rak_engine_binary, which .rak/engine.sh boots in the run), which
+          # RAK lists to its builders alone. The gateway sends it the token, and who calls
           # (the agent and the run).
           mcp:
             - name: rak
               target: service/rak/mcp
-              tools: [next_task, check_app_yaml, engine_client]
+              tools: [next_task, check_app_yaml, engine_client, engine_binary]
               secret: rak-mcp-token
               timeout_seconds: 600
           budget:
@@ -281,15 +287,16 @@ applications:
 
             1. Your first task is the run's input: the first of several ("This run
                builds steps 2 to 4 …"), or the only one: a step, a change the owner
-               asked for or a fix.
+               asked for or a fix. After any restart, first call rak_next_task with
+               {}: it answers the task RAK is at.
             2. Do it, test it, and open its pull request with open_pull_request, titled
                "Step N: <what it built>", "Change: <what>", or "Fix step N: <what>"
                ("Fix: <what>" for a change's). One of several steps is titled for all,
                "Steps 3-5: <what>": RAK marks them live.
-            3. Call rak_next_task with {"published": {"pr": <its number>, "summary": "<a
-               line>"}}; for a task that needed no change, open no pull request and send
-               {"published": {"none": "<why, in a line>"}}. A fix always has a pull
-               request. It answers the next `task`: `step`, `change`, `fix`, `wait`
+            3. Call rak_next_task with {"published": {"task_id": "<its id>", "pr": <its
+               number>, "summary": "<a line>"}}; for a task that needed no change, open
+               no pull request and send {"published": {"task_id": "<its id>", "none":
+               "<why, in a line>"}}. A fix always has a pull request. It answers the next `task`: `step`, `change`, `fix`, `wait`
                (call again with {}) or `done` (end the run with a short summary), and
                `what_to_do`.
             4. Repeat until it answers done, starting no task it has not given. If a
@@ -386,7 +393,10 @@ applications:
             .toolchain/logs/). Before each pull request, run every gate once with `sh
             .rak/tc.sh check` (`check frontend` for a step of the frontend alone, which
             never builds or tests backend/) and fix what fails. Keep every test that
-            passes passing. There is no Docker and no database.
+            passes passing. There is no Docker; with backend/app.yaml, `sh
+            .rak/engine.sh` runs the app in your run, signed in as test people:
+            reproduce a fix or a reported bug there first, show it passes after, and
+            say so in the pull request.
 
             ## inframan.yaml
 

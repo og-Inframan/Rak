@@ -55,6 +55,7 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	m.Handle("POST /api/admin/migrations/engine", s.admin(s.handleAdminMoveToEngine))
 	m.Handle("GET /api/admin/migrations/engine", s.admin(s.handleAdminMoves))
 	m.Handle("GET /api/admin/migrations/engine/{moveId}", s.admin(s.handleAdminMove))
+	s.adminInvestigationRoutes(m)
 }
 
 // ---- Who may, and what is kept of what they do ----

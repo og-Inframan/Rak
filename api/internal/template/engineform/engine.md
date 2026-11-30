@@ -550,7 +550,9 @@ collections:
 
 A flow is a state machine on a row. Its state is a column named as the
 flow, and `<flow>_since` says when it entered it. Only a flow's steps move
-it: never a `set`, a create or an update.
+it: never a `set`, a create or an update. The engine adds both columns, so
+a collection declares no field of a flow's name: a `status` field beside a
+`status` flow is refused, as the tables cannot hold both.
 
 ```yaml
 app: flows-example
@@ -663,9 +665,9 @@ they have and through which they see the row.
   checkout took; `transition: { flow, to, when }` moves another flow of the
   row to `to`, as the system, where `when` holds and that flow has a step by
   `system` to `to` from where it is.
-- The states are an enum the file names (where the collection declares a
-  field of the flow's name, an enum, those are its states); a state no step
-  goes to and the flow does not start in is a problem.
+- The states are the words the file names: the flow's `initial` and each
+  step's `from` and `to`; a state no step goes to and the flow does not
+  start in is a problem.
 - `POST /api/c/<collection>/<id>/flows/<flow>/<transition>` with the input
   as its body answers the row. Each row's `_can.transitions` says which
   steps the person may take now (`"status.cancel"`).
@@ -1262,7 +1264,7 @@ A row is named in a path by its id, its single-field key, or a get grant's
 | `GET /api/_schema` | the app as this person may use it (what the admin and the client read) |
 | `/api/auth/*` | RAK Kit's sign-in: `GET /api/auth/google/start`, `POST /api/auth/otp/send` `{phone}`, `POST /api/auth/otp/verify` `{phone, code}`, `GET /api/auth/me`, `POST /api/auth/logout` |
 | `POST /api/uploads/ticket` | a photo upload's ticket, for the roles `uploads.by` names |
-| `GET /healthz`, `GET /api/health` | the server is up (`ok`); `{status, database: "ready"\|"starting"}` |
+| `GET /healthz`, `GET /api/health` | the server is up (`ok`); `{status, database: "ready"\|"starting"\|"failed", error}`: `failed` is a boot the app's file refuses, `error` why |
 | `/admin` | the admin, every collection, step, action, report and export the person may use |
 | anything else | the app's built pages (`index.html` for a path of its own) |
 

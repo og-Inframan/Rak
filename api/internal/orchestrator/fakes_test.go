@@ -26,6 +26,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
 	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
 )
 
 // clock is a clock whose sleeps move it on at once.
@@ -161,7 +162,7 @@ func (g *fakeGitHub) CommitFiles(_ context.Context, repo, branch string, files m
 	g.committed = append(g.committed, paths)
 	g.commits++
 	r.head = g.newSHA()
-	if message == instructionsMessage {
+	if message == instructionsMessage || message == checkerMessage {
 		r.instructions = append(r.instructions, r.head)
 	}
 	return r.head, nil
@@ -298,9 +299,13 @@ var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true
 type fakeRun struct {
 	id, service, input string
 	script             runScript
-	looks              int
-	pr                 *inframan.PullRequest
-	stopped            bool
+	// checker is a run of the checker: as it ends, the platform's
+	// checkerEnd reports for it, as rak_report_check or
+	// rak_report_investigation would.
+	checker, reported bool
+	looks             int
+	pr                *inframan.PullRequest
+	stopped           bool
 	// steps is a steps build's run, which works through its tasks as the
 	// builder does: asks rak_next_task's answer (buildtask.Next), builds,
 	// opens a pull request a task, asks again.
@@ -438,7 +443,16 @@ type fakePlatform struct {
 	// builderRelease is how a release of the builder's instructions goes:
 	// succeeded unless set, failed, or pending.
 	builderRelease string
+	// checkerEnd is called (with the platform's lock held: it may use the
+	// store) as a checker's run ends, with its ID and input: what it
+	// reported. checkerScript is how its runs go (a success of 220,000
+	// micros, a look long, unless set).
+	checkerEnd    func(runID, input string)
+	checkerScript *runScript
 }
+
+// checkerServiceOf is the checker's service ID in the fake.
+func checkerServiceOf(slug string) string { return "svc-" + slug + "-checker" }
 
 type fakeApp struct {
 	app  inframan.Application
@@ -528,6 +542,14 @@ func (f *fakePlatform) Application(_ context.Context, appID string) (inframan.Ap
 func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 	app := a.app
 	app.Services = append([]inframan.Service{}, a.app.Services...)
+	if a.builderOnly {
+		// The checker, once RAK's commit declares it and Inframan has
+		// released it.
+		slug := strings.TrimSuffix(app.Name, "-builder")
+		if strings.Contains(f.gh.file(a.repo, "inframan.yaml"), "\n      "+template.CheckerAgent(slug)+":\n") {
+			app.Services = append(app.Services, inframan.Service{ID: checkerServiceOf(slug), Name: template.CheckerAgent(slug), Type: "agent"})
+		}
+	}
 	if !a.builderOnly {
 		web := inframan.Service{ID: "svc-" + app.Name + "-web", Name: "web", Type: "web"}
 		if f.servedLocked(a) {
@@ -644,6 +666,15 @@ func (f *fakePlatform) RunAgent(_ context.Context, serviceID, input string) (inf
 		return inframan.Run{}, err
 	}
 	f.calls = append(f.calls, "RunAgent "+serviceID)
+	if strings.HasSuffix(serviceID, "-checker") {
+		script := runScript{status: inframan.RunSucceeded, cost: 220_000, polls: 1}
+		if f.checkerScript != nil {
+			script = *f.checkerScript
+		}
+		r := &fakeRun{id: fmt.Sprintf("run-%d", len(f.runs)+1), service: serviceID, input: input, script: script, checker: true}
+		f.runs = append(f.runs, r)
+		return f.viewLocked(r), nil
+	}
 	script := success
 	if len(f.scripts) > 0 {
 		script = f.scripts[0]
@@ -695,6 +726,13 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 	out.Status, out.Error, out.CostMicros, out.Summary = r.script.status, r.script.err, r.script.cost, r.script.summary
 	if r.stopped {
 		out.Status = inframan.RunCancelled
+	}
+	if r.checker {
+		if !r.reported && f.checkerEnd != nil {
+			r.reported = true
+			f.checkerEnd(r.id, r.input)
+		}
+		return out
 	}
 	if r.script.none != "" {
 		ctx := context.Background()
@@ -1053,8 +1091,12 @@ type env struct {
 	pf     *fakePlatform
 	smoke  *httptest.Server
 	health atomic.Int32 // what /api/health answers
-	page   atomic.Int32 // what / answers
-	schema atomic.Int32 // what /api/_schema answers (200 where unset)
+	// healthBodies are what /api/health says, one an ask, the last kept:
+	// none, it says nothing.
+	healthMu     sync.Mutex
+	healthBodies []string
+	page         atomic.Int32 // what / answers
+	schema       atomic.Int32 // what /api/_schema answers (200 where unset)
 	// pathsMu guards paths, every path the smoke stage asked, in order.
 	pathsMu sync.Mutex
 	paths   []string
@@ -1119,7 +1161,17 @@ func newBareEnv(t *testing.T) *env {
 		case "/":
 			w.WriteHeader(int(e.page.Load()))
 		case "/api/health":
+			e.healthMu.Lock()
+			body := ""
+			if len(e.healthBodies) > 0 {
+				body = e.healthBodies[0]
+				if len(e.healthBodies) > 1 {
+					e.healthBodies = e.healthBodies[1:]
+				}
+			}
+			e.healthMu.Unlock()
 			w.WriteHeader(int(e.health.Load()))
+			_, _ = w.Write([]byte(body))
 		case "/healthz":
 			w.WriteHeader(200)
 		case "/api/_schema":

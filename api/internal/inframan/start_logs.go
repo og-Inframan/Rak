@@ -101,7 +101,10 @@ func (p *sdkPlatform) startLines(ctx context.Context, app *appOf, service, versi
 	if err != nil || a.Name == "" {
 		return ""
 	}
-	args := map[string]any{"application": a.Name, "service": service, "version": version, "limit": startLinesRead}
+	args := map[string]any{"application": a.Name, "service": service, "limit": startLinesRead}
+	if version != "" {
+		args["version"] = version
+	}
 	if infra := a.infra(); infra != "" {
 		args["infrastructure_id"] = infra
 	}
@@ -212,4 +215,14 @@ func alarming(line string) bool {
 		}
 	}
 	return alarmWords.MatchString(line)
+}
+
+// ServerLog is what the app's service printed around at (its errors and
+// warnings where it printed any, else its newest lines), oldest first, for
+// a release whose server never became ready: Inframan says nothing of it,
+// as the release itself succeeded, and why is in the server's log alone
+// (Ghar ka Tiffin's engine printed its boot's error on every start). ""
+// where its log cannot be read or holds nothing.
+func (p *sdkPlatform) ServerLog(ctx context.Context, appID, service string, at time.Time) string {
+	return p.startLines(ctx, &appOf{p: p, id: appID}, service, "", at)
 }

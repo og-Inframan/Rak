@@ -1,0 +1,329 @@
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"math"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/og-inframan/rak/api/internal/buildtask"
+	"github.com/og-inframan/rak/api/internal/engine"
+	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
+)
+
+// RAK's checker's tools (docs/plans/haiku-checker.md): an agent of a
+// project's builder application, checker-<slug>, reports a check of what was
+// just released (rak_report_check) and an investigation of a reported bug
+// (rak_report_investigation), the one RAK runs it for, which RAK knows by
+// the run the gateway names; and, with the builders of an engine app, it
+// fetches the engine to boot the app in its run (rak_engine_binary, which
+// .rak/engine.sh calls a chunk at a time).
+
+// EngineBinary is the engine's tools' binary (engine.Tools is one).
+type EngineBinary interface {
+	Binary(ctx context.Context, offset, length int64) (engine.BinaryChunk, error)
+}
+
+// checker is the slug of the app whose checker calls: the agent
+// <slug>-builder/checker-<slug>; ok is false for any other caller.
+func (c caller) checker() (slug string, ok bool) {
+	app, service, found := strings.Cut(c.agent, "/")
+	if !found {
+		return "", false
+	}
+	slug, ok = template.CheckerOf(service)
+	if !ok || app != template.BuilderApplication(slug) {
+		return "", false
+	}
+	return slug, true
+}
+
+const engineBinarySchema = `{"type":"object","properties":{
+"offset":{"type":"integer","minimum":0,"description":"Where in the gzip to read from: 0, then each answer's offset + length, until done."}},
+"additionalProperties":false}`
+
+// engineBinaryTool is the engine itself, for an engine app's builders and
+// the checker: .rak/engine.sh reads it, never a person.
+var engineBinaryTool = tool{
+	Name: "engine_binary",
+	Description: "Reads rak-engine itself, gzipped, a chunk of up to 4 MiB at a time as base64 (data, offset, length, " +
+		"total, sha256, done), for `sh .rak/engine.sh start`, which calls it and boots the app on backend/app.yaml in your " +
+		"run. Never call it yourself: run the script.",
+	InputSchema: json.RawMessage(engineBinarySchema),
+}
+
+const reportCheckSchema = `{"type":"object","properties":{
+"verdict":{"type":"string","enum":["pass","issues"],"description":"pass: the step does what its part of the spec says; issues: what is broken or missing in it."},
+"summary":{"type":"string","minLength":1,"maxLength":600,"description":"What you tried and what you found, in a line or two."},
+"issues":{"type":"array","maxItems":8,"description":"With issues: each a thing broken or missing in this step, the most important first.","items":{"type":"object","properties":{
+"what":{"type":"string","minLength":1,"maxLength":600,"description":"What is wrong, in a sentence."},
+"where":{"type":"string","maxLength":300,"description":"The page's path, the route or the file."},
+"reproduce":{"type":"string","maxLength":1200,"description":"The request or the steps that show it: what happens, and what should."}},
+"required":["what"],"additionalProperties":false}}},
+"required":["verdict","summary"],"additionalProperties":false}`
+
+const reportInvestigationSchema = `{"type":"object","properties":{
+"reproduced":{"type":"boolean","description":"Whether you saw the bug happen, in your run or on the live app."},
+"cause":{"type":"string","maxLength":2000,"description":"Why it happens: the rule, access, flow, field or code, and how."},
+"evidence":{"type":"array","maxItems":10,"items":{"type":"string","minLength":1,"maxLength":2000},"description":"What shows it: each a request and what it answered, or what a page showed."},
+"fix_task":{"type":"string","maxLength":4000,"description":"The exact change that fixes it, for the builder: which file, what to change, and how to check it is fixed. Where not reproduced, your best lead."},
+"summary":{"type":"string","minLength":1,"maxLength":2000,"description":"What you tried and found, in a line or two."}},
+"required":["reproduced","summary"],"additionalProperties":false}`
+
+// checkerTools are the checker's.
+var checkerTools = []tool{
+	{
+		Name: "report_check",
+		Description: "Reports your check of the step RAK just released, once, at the end of a check: verdict pass, or issues " +
+			"with each issue (what, where, how to reproduce). RAK hands the issues to the builder to fix. Only in a check: an " +
+			"investigation reports with rak_report_investigation.",
+		InputSchema: json.RawMessage(reportCheckSchema),
+	},
+	{
+		Name: "report_investigation",
+		Description: "Reports your investigation of a reported bug, once, at its end: whether you reproduced it, its cause, " +
+			"the evidence that shows it (requests and their answers, what a page showed), and the exact fix task for the " +
+			"builder. Only in an investigation: a check reports with rak_report_check.",
+		InputSchema: json.RawMessage(reportInvestigationSchema),
+	},
+	engineBinaryTool,
+}
+
+// The checker's tools' refusals.
+const (
+	NotTheCheckers    = "rak_report_check and rak_report_investigation are RAK's checker's tools: RAK's checker of an app calls them, and no one else."
+	CheckerToolsAlone = "You are RAK's checker: your tools are rak_report_check, rak_report_investigation and rak_engine_binary."
+	noBinary          = "RAK's engine tools are not set up here, so the engine cannot be fetched: try the live app instead."
+)
+
+// isCheckerTool says a tool is the checker's report.
+func isCheckerTool(t tool) bool { return t.Name == "report_check" || t.Name == "report_investigation" }
+
+// argsOf is a call's arguments, or why they are refused.
+func argsOf(raw json.RawMessage) (map[string]any, string) {
+	args := map[string]any{}
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && string(trimmed) != "null" {
+		if json.Unmarshal(raw, &args) != nil {
+			return nil, "The tool's arguments are not a JSON object."
+		}
+	}
+	return args, ""
+}
+
+// checkerCall answers the checker of slug's call of t.
+func (s *server) checkerCall(ctx context.Context, c caller, slug string, t tool, raw json.RawMessage) map[string]any {
+	args, why := argsOf(raw)
+	if why != "" {
+		return refusal(why)
+	}
+	switch t.Name {
+	case "engine_binary":
+		return s.engineBinary(ctx, args)
+	case "report_check":
+		return s.reportCheck(ctx, c, slug, args)
+	case "report_investigation":
+		return s.reportInvestigation(ctx, c, slug, args)
+	}
+	return refusal(CheckerToolsAlone)
+}
+
+// engineBinary is a chunk of the engine's binary, as its tools serve it.
+func (s *server) engineBinary(ctx context.Context, args map[string]any) map[string]any {
+	if why := unexpected(args, "offset"); why != "" {
+		return refusal(why)
+	}
+	var offset int64
+	if v, ok := args["offset"]; ok {
+		n, ok := v.(float64)
+		if !ok || n < 0 || n != math.Trunc(n) || n > math.MaxInt32 {
+			return refusal("offset is where to read from: 0, then each answer's offset + length.")
+		}
+		offset = int64(n)
+	}
+	bin, ok := s.opts.EngineTools.(EngineBinary)
+	if !ok || s.opts.EngineTools == nil {
+		return refusal(noBinary)
+	}
+	chunk, err := bin.Binary(ctx, offset, engine.MaxBinaryChunk)
+	if err != nil {
+		s.log.Warn("mcp: the engine's binary", "err", err)
+		return refusal(engineUnreachable)
+	}
+	length := int64(len(chunk.Data))
+	return result(map[string]any{
+		"data": base64.StdEncoding.EncodeToString(chunk.Data), "offset": offset, "length": length,
+		"total": chunk.Total, "sha256": chunk.SHA256, "done": offset+length >= chunk.Total,
+	})
+}
+
+// waitRun waits RunWait for find to find what the run is of: a run's call
+// can come before the orchestrator keeps its run.
+func waitRun[T any](ctx context.Context, s *server, find func() (T, error)) (T, error) {
+	deadline := s.opts.Now().Add(s.opts.RunWait)
+	for {
+		v, err := find()
+		if !errors.Is(err, store.ErrNotFound) || !s.opts.Now().Before(deadline) {
+			return v, err
+		}
+		if err := s.opts.Sleep(ctx, s.opts.TaskPoll); err != nil {
+			var zero T
+			return zero, store.ErrNotFound
+		}
+	}
+}
+
+// ofProject says the project projectID is the app of slug's.
+func (s *server) ofProject(ctx context.Context, projectID, slug string) (bool, error) {
+	p, err := s.store.Project(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	return p.Slug == slug, nil
+}
+
+// textArg is args[name], a string of at most max characters, trimmed; ok
+// false where it is something else. required refuses "".
+func textArg(args map[string]any, name string, max int, required bool) (string, bool) {
+	v, has := args[name]
+	if !has || v == nil {
+		return "", !required
+	}
+	s, ok := v.(string)
+	s = strings.TrimSpace(s)
+	if !ok || utf8.RuneCountInString(s) > max || (required && s == "") {
+		return "", false
+	}
+	return s, true
+}
+
+// reportCheck keeps the checker's report of the check its run is.
+func (s *server) reportCheck(ctx context.Context, c caller, slug string, args map[string]any) map[string]any {
+	checks, ok := s.store.(store.CheckStore)
+	if !ok {
+		return refusal("RAK keeps no checks here: end the run with your summary.")
+	}
+	if why := unexpected(args, "verdict", "summary", "issues"); why != "" {
+		return refusal(why)
+	}
+	verdict, _ := args["verdict"].(string)
+	if verdict != store.VerdictPass && verdict != store.VerdictIssues {
+		return refusal(`verdict is "pass" or "issues".`)
+	}
+	summary, ok := textArg(args, "summary", MaxSummary, true)
+	if !ok {
+		return refusal("summary is what you tried and found, a line or two of text, 600 characters at most.")
+	}
+	var issues []store.CheckIssue
+	if raw, has := args["issues"]; has && raw != nil {
+		list, ok := raw.([]any)
+		if !ok || len(list) > buildtask.MaxCheckIssues {
+			return refusal("issues is a list of eight at most: {\"what\", \"where\", \"reproduce\"} each.")
+		}
+		for i, v := range list {
+			m, ok := v.(map[string]any)
+			if !ok {
+				return refusal("each issue is an object: {\"what\", \"where\", \"reproduce\"}.")
+			}
+			if why := unexpected(m, "what", "where", "reproduce"); why != "" {
+				return refusal(strings.Replace(why, "The tool takes", "An issue takes", 1))
+			}
+			what, ok1 := textArg(m, "what", 600, true)
+			where, ok2 := textArg(m, "where", 300, false)
+			repro, ok3 := textArg(m, "reproduce", 1200, false)
+			if !ok1 || !ok2 || !ok3 {
+				return refusal("issue " + strconv.Itoa(i+1) + ": what is required (600 characters), where 300 at most, reproduce 1,200 at most.")
+			}
+			issues = append(issues, store.CheckIssue{What: what, Where: where, Reproduce: repro})
+		}
+	}
+	switch {
+	case verdict == store.VerdictIssues && len(issues) == 0:
+		return refusal("A verdict of issues lists them: each what is wrong, where and how to reproduce it.")
+	case verdict == store.VerdictPass && len(issues) > 0:
+		return refusal("A pass lists no issues: send verdict issues with them, or pass without.")
+	}
+	if c.run == "" {
+		return refusal("RAK knows a check by its run, and this call names none.")
+	}
+	ck, err := waitRun(ctx, s, func() (store.Check, error) { return checks.CheckOfRun(ctx, c.run) })
+	if errors.Is(err, store.ErrNotFound) {
+		return refusal("This run is not a check of RAK's: an investigation reports with rak_report_investigation.")
+	}
+	if err != nil {
+		s.log.Error("mcp: report_check: the run's check could not be read", "run", c.run, "err", err)
+		return refusal(unreadable)
+	}
+	if mine, err := s.ofProject(ctx, ck.ProjectID, slug); err != nil || !mine {
+		return refusal("This run is not a check of this app's.")
+	}
+	if err := checks.ReportCheck(ctx, ck.ID, verdict, summary, issues); errors.Is(err, store.ErrConflict) {
+		return refusal("RAK has this check's verdict already, and its check has ended: end the run with your summary.")
+	} else if err != nil {
+		s.log.Error("mcp: report_check: the report could not be kept", "check", ck.ID, "err", err)
+		return refusal(unreadable)
+	}
+	return result(map[string]any{"kept": true, "next": "End the run with a line of what you tried and found."})
+}
+
+// reportInvestigation keeps the investigator's report of the investigation
+// its run is.
+func (s *server) reportInvestigation(ctx context.Context, c caller, slug string, args map[string]any) map[string]any {
+	invs, ok := s.store.(store.InvestigationStore)
+	if !ok {
+		return refusal("RAK keeps no investigations here: end the run with your summary.")
+	}
+	if why := unexpected(args, "reproduced", "cause", "evidence", "fix_task", "summary"); why != "" {
+		return refusal(why)
+	}
+	reproduced, ok := args["reproduced"].(bool)
+	if !ok {
+		return refusal("reproduced is true or false: whether you saw the bug happen.")
+	}
+	r := store.InvestigationReport{Reproduced: reproduced}
+	r.Cause, _ = args["cause"].(string)
+	r.FixTask, _ = args["fix_task"].(string)
+	r.Summary, _ = args["summary"].(string)
+	if raw, has := args["evidence"]; has && raw != nil {
+		list, ok := raw.([]any)
+		if !ok {
+			return refusal("evidence is a list of strings: each a request and what it answered, or what a page showed.")
+		}
+		for _, v := range list {
+			e, ok := v.(string)
+			if !ok {
+				return refusal("evidence is a list of strings: each a request and what it answered, or what a page showed.")
+			}
+			r.Evidence = append(r.Evidence, e)
+		}
+	}
+	if why := store.ReportProblem(r); why != "" {
+		return refusal(upperFirst(why) + ".")
+	}
+	if c.run == "" {
+		return refusal("RAK knows an investigation by its run, and this call names none.")
+	}
+	inv, err := waitRun(ctx, s, func() (store.Investigation, error) { return invs.InvestigationOfRun(ctx, c.run) })
+	if errors.Is(err, store.ErrNotFound) {
+		return refusal("This run is not an investigation of RAK's: a check reports with rak_report_check.")
+	}
+	if err != nil {
+		s.log.Error("mcp: report_investigation: the run's investigation could not be read", "run", c.run, "err", err)
+		return refusal(unreadable)
+	}
+	if mine, err := s.ofProject(ctx, inv.ProjectID, slug); err != nil || !mine {
+		return refusal("This run is not an investigation of this app's.")
+	}
+	if err := invs.ReportInvestigation(ctx, inv.ID, r); errors.Is(err, store.ErrConflict) {
+		return refusal("RAK has this investigation's report already, and it has ended: end the run with your summary.")
+	} else if err != nil {
+		s.log.Error("mcp: report_investigation: the report could not be kept", "investigation", inv.ID, "err", err)
+		return refusal(unreadable)
+	}
+	return result(map[string]any{"kept": true, "next": "End the run with a line of what you tried and found."})
+}

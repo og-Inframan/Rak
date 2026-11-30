@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
@@ -110,6 +111,23 @@ func (f *builderFixture) set(t *testing.T, b store.Build) {
 
 // next calls rak_next_task as the steps agent of the project, in run.
 func (f *builderFixture) next(t *testing.T, run string, args any) (string, bool, map[string]any) {
+	t.Helper()
+	// A builder names the task it publishes, as RAK answered it: a publish
+	// that names none is the run's current task's.
+	if m, ok := args.(map[string]any); ok {
+		if pub, ok := m["published"].(map[string]any); ok {
+			if _, named := pub["task_id"]; !named {
+				if b, err := f.st.BuildOfRun(context.Background(), run); err == nil {
+					pub["task_id"] = buildtask.TaskID(b)
+				}
+			}
+		}
+	}
+	return f.nextAsIs(t, run, args)
+}
+
+// nextAsIs calls next_task with args as they are.
+func (f *builderFixture) nextAsIs(t *testing.T, run string, args any) (string, bool, map[string]any) {
 	t.Helper()
 	return toolResult(t, f.post(t, call("next_task", args), map[string]string{
 		AgentHeader: f.agent(template.StepsAgent(f.project.Slug)), RunHeader: run, ConversationHeader: ""}))
