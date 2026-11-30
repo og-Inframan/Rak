@@ -81,6 +81,8 @@ type ghRepo struct {
 	files map[string][]byte
 	head  string
 	prs   map[int]*ghPR
+	// log is every commit of main, in order, with the paths it changed.
+	log []ghCommit
 	// instructions are the commits of RAK's builder instructions that
 	// change inframan.yaml, which release the builder's application.
 	instructions []string
@@ -88,6 +90,11 @@ type ghRepo struct {
 
 type ghPR struct {
 	pr githubapp.PullRequest
+}
+
+type ghCommit struct {
+	sha   string
+	paths []string
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -112,7 +119,9 @@ func (g *fakeGitHub) CreateRepo(_ context.Context, name, description string) (gi
 	}
 	if _, ok := g.repos[full]; !ok {
 		g.created++
-		g.repos[full] = &ghRepo{files: map[string][]byte{"README.md": []byte("# init\n")}, head: g.newSHA(), prs: map[int]*ghPR{}}
+		head := g.newSHA()
+		g.repos[full] = &ghRepo{files: map[string][]byte{"README.md": []byte("# init\n")}, head: head, prs: map[int]*ghPR{},
+			log: []ghCommit{{sha: head, paths: []string{"README.md"}}}}
 	}
 	return githubapp.Repo{FullName: full, DefaultBranch: "main", HTMLURL: "https://github.com/" + full}, nil
 }
@@ -162,6 +171,11 @@ func (g *fakeGitHub) CommitFiles(_ context.Context, repo, branch string, files m
 	g.committed = append(g.committed, paths)
 	g.commits++
 	r.head = g.newSHA()
+	var touched []string
+	for _, p := range paths {
+		touched = append(touched, strings.TrimPrefix(p, "-"))
+	}
+	r.log = append(r.log, ghCommit{sha: r.head, paths: touched})
 	if message == instructionsMessage || message == checkerMessage || message == builderToolsMessage {
 		r.instructions = append(r.instructions, r.head)
 	}
@@ -214,7 +228,46 @@ func (g *fakeGitHub) MergePullRequest(_ context.Context, repo string, number int
 	pr.pr.State, pr.pr.Merged, pr.pr.MergeSHA = "closed", true, sha
 	pr.pr.Title = title
 	g.repos[repo].head = sha
+	g.repos[repo].log = append(g.repos[repo].log, ghCommit{sha: sha, paths: append([]string(nil), pr.pr.Files...)})
 	return sha, nil
+}
+
+// BranchHead is the commit main is at.
+func (g *fakeGitHub) BranchHead(_ context.Context, repo, branch string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.repos[repo]
+	if !ok || branch != "main" {
+		return "", &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/git/ref/heads/" + branch, Status: 404, Message: "Not Found"}
+	}
+	return r.head, nil
+}
+
+// ChangedFiles are the paths main's commits after base, to head, changed.
+func (g *fakeGitHub) ChangedFiles(_ context.Context, repo, base, head string) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.repos[repo]
+	if !ok {
+		return nil, &githubapp.Error{Status: 404, Message: "Not Found"}
+	}
+	from, to := -1, -1
+	for i, c := range r.log {
+		if c.sha == base {
+			from = i
+		}
+		if c.sha == head {
+			to = i
+		}
+	}
+	if from < 0 || to < from {
+		return nil, fmt.Errorf("fake GitHub: %s is not after %s", head, base)
+	}
+	out := []string{}
+	for _, c := range r.log[from+1 : to+1] {
+		out = append(out, c.paths...)
+	}
+	return out, nil
 }
 
 // File is a file's content on main.

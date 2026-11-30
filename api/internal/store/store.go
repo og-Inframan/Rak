@@ -414,8 +414,12 @@ type ChangeRequest struct {
 	// BugReport is what the customer reported broken, in their words, where
 	// the change fixes it (ChangePlan.BugReport): its first build waits for
 	// RAK's investigator, and its builder is given what that found.
-	BugReport string       `json:"bug_report,omitempty"`
-	Status    ChangeStatus `json:"status"`
+	BugReport string `json:"bug_report,omitempty"`
+	// InvestigationID is the earlier investigation of the same problem the
+	// planner named for its bug report (ChangePlan.InvestigationID); "" for
+	// none.
+	InvestigationID string       `json:"investigation_id,omitempty"`
+	Status          ChangeStatus `json:"status"`
 	// Amends is the plan whose steps not started yet this change replaces
 	// once accepted; "" for a plan of its own.
 	Amends    string    `json:"amends"`

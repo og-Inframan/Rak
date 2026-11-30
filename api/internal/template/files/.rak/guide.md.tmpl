@@ -73,11 +73,18 @@ rak-engine, which runs that file, and nothing else is the backend.
   src/components/AdminGate.jsx, the Go starter's (delete them once unused).
   Show an EngineError's message: the app's own sentence. src/rak/'s sign-in, uploads (app.yaml's
   uploads.by says who) and useUser work as they are.
-- /admin is the engine's, made from app.yaml, its roles saying who gets in
-  (an owner `from: staff` is web's ADMIN_STAFF; auth.admin_pin names
-  ADMIN_PIN). Never build admin pages or an /admin route: link to it with a
-  plain `<a href="/admin">`, never the router's Link. Build only what
-  SPEC.md's Admin asks beyond it, as pages of the frontend's.
+- /admin and every path under it are the engine's: its admin, made from
+  app.yaml, its roles saying who gets in (an owner `from: staff` is web's
+  ADMIN_STAFF; auth.admin_pin names ADMIN_PIN). A page of the app's own
+  there never shows: never build admin pages or an /admin route, nor one
+  under it (/admin/riders); link to the admin with a plain `<a
+  href="/admin">`, never the router's Link or navigate. Make the admin show
+  what the owner asks to see (.rak/engine.md's The admin: never an `owner:`
+  key on what they work through). Build only what SPEC.md's Admin asks
+  beyond it, as pages under /owner/ (/owner/riders), shown where
+  `api.me()`'s roles hold the owner's. `sh .rak/tc.sh check` fails on such
+  a route or link this run added; a change moves those from before (the
+  code map names them) under /owner/.
 - Its tests are the frontend's (`npm test`, `npm run build`): there is no Go,
   `sh .rak/tc.sh setup` downloads Node alone, and `sh .rak/tc.sh check` runs
   the frontend's gates alone.

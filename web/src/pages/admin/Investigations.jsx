@@ -21,6 +21,8 @@ export function investigationState(inv) {
       return { label: 'Investigating', tone: 'progress', open: true };
     case 'reported':
       return inv.reproduced ? { label: 'Reproduced', tone: 'ok' } : { label: 'Not reproduced', tone: 'neutral' };
+    case 'reused':
+      return { label: 'Reused an earlier finding', tone: 'ok' };
     case 'no_report':
       return { label: 'No report', tone: 'err' };
     case 'failed':
@@ -35,12 +37,57 @@ export function investigationTrigger(inv) {
   return inv?.trigger === 'report' ? 'A customer’s bug report, before its fix' : 'Asked here: RAK pays';
 }
 
+/** How a change used an investigation's finding (the api's used_by), in words. */
+export function usedHow(how) {
+  switch (how) {
+    case 'reused':
+      return 'reused it, with no new investigation';
+    case 'lead':
+      return 'started from it, as a lead';
+    default:
+      return 'its own investigation';
+  }
+}
+
+/** Whether an investigation has a report: its own, or the earlier one it reused. */
+export function investigationFound(inv) {
+  return inv?.status === 'reported' || inv?.status === 'reused';
+}
+
+/**
+ * The earlier investigation one started from (lead) or reused, in words:
+ * its date where the list has it.
+ */
+export function leadWords(inv, lead) {
+  if (!inv?.lead_id) return '';
+  const of = lead ? `the investigation of ${when(lead.created_at)}` : 'an earlier investigation';
+  return inv.status === 'reused'
+    ? `The app had not changed since ${of}, which reproduced this: its report is reused, and nothing was investigated again.`
+    : `Started from ${of} as a lead.`;
+}
+
+/** The changes that used an investigation's finding, or that none has yet. */
+function UsedBy({ inv }) {
+  const uses = Array.isArray(inv.used_by) ? inv.used_by : [];
+  if (!uses.length) return <p className="muted small">No change has used it yet.</p>;
+  return (
+    <ul className="admin-move-points" aria-label="Changes that used it">
+      {uses.map((u) => (
+        <li key={`${u.change_id}-${u.how}`}>
+          <strong>{u.change || 'A change'}</strong>: {usedHow(u.how)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** One investigation: what was reported, and what the investigator found. */
-function InvestigationRow({ inv }) {
-  const [open, setOpen] = useState(inv.status === 'reported');
+function InvestigationRow({ inv, lead }) {
+  const found = investigationFound(inv);
+  const [open, setOpen] = useState(found);
   const state = investigationState(inv);
   const credits = (Number(inv.credits_milli) || 0) / 1000;
-  const found = inv.status === 'reported';
+  const from = leadWords(inv, lead);
   return (
     <li className="admin-row card admin-investigation">
       <div className="admin-who">
@@ -72,6 +119,8 @@ function InvestigationRow({ inv }) {
         ) : null}
       </dl>
       {inv.error ? <p className="admin-reason">{inv.error}</p> : null}
+      {from ? <p className="muted small">{from}</p> : null}
+      {found ? <UsedBy inv={inv} /> : null}
       {found ? (
         <>
           <button type="button" className="disclosure" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -263,7 +312,7 @@ export default function InvestigationsCard({ project }) {
       ) : list.length ? (
         <ul className="admin-list" aria-label="Investigations">
           {list.map((inv) => (
-            <InvestigationRow key={inv.id} inv={inv} />
+            <InvestigationRow key={inv.id} inv={inv} lead={list.find((l) => l.id === inv.lead_id)} />
           ))}
         </ul>
       ) : (

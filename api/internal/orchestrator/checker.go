@@ -229,7 +229,9 @@ func (e *Engine) followAgentRun(ctx context.Context, runID, service string, wait
 func appBackendWords(p store.Project) string {
 	switch p.Backend {
 	case store.BackendEngine:
-		return "rak-engine, which runs backend/app.yaml (boot it in your run with `sh .rak/engine.sh start`)"
+		return "rak-engine, which runs backend/app.yaml (boot it in your run with `sh .rak/engine.sh start`); /admin and " +
+			"every path under it are its admin, so a page of the app's own there never shows, and the fix moves it under " +
+			"/owner/ or makes the admin show it (.rak/engine.md's The admin)"
 	case store.BackendGo:
 		return "a Go server (backend/)"
 	}

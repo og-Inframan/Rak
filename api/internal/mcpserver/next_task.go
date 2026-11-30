@@ -126,8 +126,8 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 const investigationWait = 30 * time.Minute
 
 // withInvestigation is a change's task with RAK's investigator's report of
-// the bug it fixes; ready false while the investigation runs (the builder
-// is answered wait). A change that fixes nothing reported, or a store that
+// the bug it fixes, and the earlier finding it started from; ready false
+// while the investigation runs (the builder is answered wait). A change that fixes nothing reported, or a store that
 // keeps no investigations, is answered as it is.
 func (s *server) withInvestigation(ctx context.Context, b store.Build, a buildtask.Answer) (buildtask.Answer, bool) {
 	invs, ok := s.store.(store.InvestigationStore)
@@ -151,7 +151,8 @@ func (s *server) withInvestigation(ctx context.Context, b store.Build, a buildta
 	if !inv.Status.Ended() && s.opts.Now().Sub(inv.CreatedAt) < investigationWait {
 		return a, false
 	}
-	return a.WithInvestigation(inv), true
+	// Its own report, and the earlier finding it started from.
+	return a.WithInvestigation(buildtask.ReportOf(ctx, invs, inv)), true
 }
 
 // publishNone keeps the builder's word that the build's task needed no

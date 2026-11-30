@@ -615,6 +615,72 @@ func (a *App) File(ctx context.Context, repo, branch, path string) ([]byte, erro
 	return content, nil
 }
 
+// BranchHead is the commit branch's head is at: what RAK's investigator ran
+// on, which ChangedFiles compares with later.
+func (a *App) BranchHead(ctx context.Context, repo, branch string) (string, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return "", err
+	}
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := a.call(ctx, http.MethodGet, rp+"/git/ref/heads/"+escapeRef(branch), nil, &ref); err != nil {
+		return "", err
+	}
+	if ref.Object.SHA == "" {
+		return "", fmt.Errorf("githubapp: %s's %s names no commit", repo, branch)
+	}
+	return ref.Object.SHA, nil
+}
+
+// maxCompareFiles is the most files GitHub lists of a comparison: one that
+// lists as many may have changed more.
+const maxCompareFiles = 300
+
+// ChangedFiles are the paths that differ between two commits of a
+// repository, head being base or after it (a renamed file by both its
+// names); an error where head is not after base, or where more changed than
+// GitHub lists.
+func (a *App) ChangedFiles(ctx context.Context, repo, base, head string) ([]string, error) {
+	rp, err := repoPath(repo)
+	if err != nil {
+		return nil, err
+	}
+	if base == "" || head == "" || strings.ContainsAny(base+head, "/.") {
+		return nil, fmt.Errorf("githubapp: %q and %q are not two commits", base, head)
+	}
+	if base == head {
+		return []string{}, nil
+	}
+	var out struct {
+		Status string `json:"status"`
+		Files  []struct {
+			Filename         string `json:"filename"`
+			PreviousFilename string `json:"previous_filename"`
+		} `json:"files"`
+	}
+	if err := a.call(ctx, http.MethodGet, rp+"/compare/"+url.PathEscape(base)+"..."+url.PathEscape(head), nil, &out); err != nil {
+		return nil, err
+	}
+	if out.Status != "ahead" && out.Status != "identical" {
+		return nil, fmt.Errorf("githubapp: %s is not after %s in %s (%s)", head, base, repo, out.Status)
+	}
+	if len(out.Files) >= maxCompareFiles {
+		return nil, fmt.Errorf("githubapp: %s and %s in %s differ in more files than GitHub lists", base, head, repo)
+	}
+	files := []string{}
+	for _, f := range out.Files {
+		files = append(files, f.Filename)
+		if f.PreviousFilename != "" {
+			files = append(files, f.PreviousFilename)
+		}
+	}
+	return files, nil
+}
+
 // MergePullRequest squash-merges the pull request and returns the commit it
 // made.
 func (a *App) MergePullRequest(ctx context.Context, repo string, number int, title string) (string, error) {

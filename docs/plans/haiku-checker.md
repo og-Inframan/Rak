@@ -80,12 +80,49 @@ Triggers:
       GET  /api/admin/projects/{projectId}/investigations → {"investigations"}, newest first
       GET  /api/admin/investigations/{investigationId}    → {"investigation"}
 
+  Each investigation read carries `used_by` (below).
+
   Refusals: `no_complaint`, `complaint_too_long` (4,000 characters),
   `invalid_reason`, `not_found`, `no_investigator` (a project whose builders
   are not an application of their own), `investigation_open` (409).
 
 An operator's investigation is RAK's to pay: its cost is kept on the
 investigation in dollars and credits and charged to no one.
+
+### Earlier findings
+
+An investigation is part of the project's history, whoever asked for it
+(migration 0041):
+
+- **The planner reads them.** `rak_get_project` lists the newest five as
+  `investigations`: when, who asked (the customer or RAK's operator), what
+  was reported, its status (queued, running, reproduced, not_reproduced,
+  reused, no_report, failed), its cause and fix, the earlier one it started
+  from (`lead`), and `used_by`, the changes whose builder was given its
+  finding (its own, reused, or as a lead). Before it proposes a bug fix the
+  planner looks for one of the same problem: where there is one, it adds
+  its cause and fix to `bug_report` and names it with `investigation_id` in
+  `rak_propose_change` (only one of the project's that reported; only with
+  a bug report).
+- **The investigator starts from it.** When a change's bug report comes to
+  be investigated, RAK looks for the latest finding of the same problem:
+  the one the planner named, else the newest of the last three days that
+  reported and that no change has used yet, which is only ever a lead.
+  Every investigation keeps the main commit it ran on (`commit_sha`). Where
+  the one named reproduced the bug and the app's code has not changed since
+  (the files of main since its commit are RAK's records alone: `SPEC.md`,
+  `CHANGES.md`, `DESIGN.md`, `PRODUCT.md`, `.rak/`, `design/`), nothing is
+  investigated again: the change's investigation is kept as `reused`, its
+  report the earlier one's, and costs nothing. Otherwise it is investigated
+  with the earlier finding in its input, as a lead to check, not an answer.
+- **The builder is given it.** The builder's task carries the change's own
+  report and the earlier finding it started from, or the reused one, saying
+  the app may have changed since; where the new investigation ends with no
+  report, the earlier finding alone, as a lead to reproduce first.
+- **The admin console says who used it.** The API's investigations carry
+  `used_by` (the change, named, and how: `own`, `reused`, `lead`), and the
+  card shows each one's changes, or that none has used it yet, the earlier
+  one it started from, and a reused one as **Reused an earlier finding**.
 
 ## Cost
 

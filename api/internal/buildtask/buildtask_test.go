@@ -71,7 +71,8 @@ func TestAStepIsToldItsServersForm(t *testing.T) {
 		t.Fatalf("an engine app's step: %q", engine.WhatToDo)
 	}
 	for _, want := range []string{"backend/app.yaml is its whole backend", "rak_check_app_yaml", "rak_engine_client",
-		"frontend/src/rak/engine.ts", "calling the server only through that client", "/admin: build none"} {
+		"frontend/src/rak/engine.ts", "calling the server only through that client",
+		"Its admin is the engine's, at /admin and every path under it: route no page there", "goes under /owner/"} {
 		if !strings.Contains(EngineServerLine, want) {
 			t.Errorf("the engine's line does not say %q", want)
 		}
@@ -82,6 +83,39 @@ func TestAStepIsToldItsServersForm(t *testing.T) {
 	if ServerLineFor(store.BackendEngine) != EngineServerLine || ServerLineFor(store.BackendGo) != ServerLine ||
 		ServerLineFor(store.BackendNone) != ServerLine {
 		t.Fatal("the server lines by backend")
+	}
+	if strings.Contains(engine.WhatToDo, EngineAdminLine) {
+		t.Fatal("a step is told to move the app's pages at /admin: a change moves them")
+	}
+}
+
+// A change of an engine app is told to move the app's own pages at /admin,
+// which the code map names, under /owner/: before what RAK's investigator
+// found, and once. Any other app's change is told nothing of it.
+func TestAnEngineAppsChangeMovesItsPagesAtAdmin(t *testing.T) {
+	c := store.ChangeRequest{ID: "c1", Description: "Show prices in rupees."}
+	plain := Change(c)
+	for _, b := range []store.Backend{store.BackendNone, store.BackendGo} {
+		if got := plain.ForBackend(b); got.WhatToDo != plain.WhatToDo {
+			t.Fatalf("%q's change: %q", b, got.WhatToDo)
+		}
+	}
+	engine := plain.ForBackend(store.BackendEngine)
+	if engine.WhatToDo != plain.WhatToDo+" "+EngineAdminLine || engine.ForBackend(store.BackendEngine).WhatToDo != engine.WhatToDo {
+		t.Fatalf("an engine app's change: %q", engine.WhatToDo)
+	}
+	for _, want := range []string{"`sh .rak/map.sh` names pages or links of the app's own at /admin", "move them under /owner/ in this change",
+		"the engine answers /admin and every path under it, so they never show"} {
+		if !strings.Contains(EngineAdminLine, want) {
+			t.Errorf("the admin line does not say %q", want)
+		}
+	}
+	reported := Answer{Task: KindChange, WhatToDo: "Fix the partners.\n\nRAK's investigator reproduced the reported bug."}
+	if got := reported.ForBackend(store.BackendEngine).WhatToDo; got != "Fix the partners. "+EngineAdminLine+"\n\nRAK's investigator reproduced the reported bug." {
+		t.Fatalf("with its investigation: %q", got)
+	}
+	if got := WithEngineAdminLine("Change it.\n\nStart from the code map."); got != "Change it. "+EngineAdminLine+"\n\nStart from the code map." {
+		t.Fatalf("a change build's input: %q", got)
 	}
 }
 

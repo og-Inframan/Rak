@@ -50,6 +50,11 @@ type ChangePlan struct {
 	// builder fixes it (docs/plans/haiku-checker.md). "" for a change that
 	// fixes nothing reported.
 	BugReport string
+	// InvestigationID is the project's earlier investigation of the same
+	// problem the planner named for the bug report: its finding is the
+	// change's lead, and is reused where the app has not changed since. The
+	// caller holds it to the project's.
+	InvestigationID string
 }
 
 // MaxBugReport is the most of a change's bug report.
@@ -69,6 +74,9 @@ func (p ChangePlan) Problem() string {
 	}
 	if n := utf8.RuneCountInString(p.BugReport); n > MaxBugReport {
 		return fmt.Sprintf("A change's bug_report is at most %d characters; this one is %d.", MaxBugReport, n)
+	}
+	if p.InvestigationID != "" && strings.TrimSpace(p.BugReport) == "" {
+		return "A change names an earlier investigation only with the bug report it fixes."
 	}
 	if len(p.Steps) > MaxChangeSteps {
 		return fmt.Sprintf("A change is at most %d steps; this one has %d. Propose the first %d now, and the rest as the next "+
@@ -95,7 +103,7 @@ func (p ChangePlan) Problem() string {
 // are none.
 func (p ChangePlan) Clean() ChangePlan {
 	out := ChangePlan{Title: strings.TrimSpace(p.Title), Description: strings.TrimSpace(p.Description), Amends: p.Amends,
-		BugReport: strings.TrimSpace(p.BugReport)}
+		BugReport: strings.TrimSpace(p.BugReport), InvestigationID: strings.TrimSpace(p.InvestigationID)}
 	for _, a := range p.Apps {
 		out.Apps = append(out.Apps, App{Name: strings.TrimSpace(a.Name), Title: strings.TrimSpace(a.Title), For: strings.TrimSpace(a.For)})
 	}

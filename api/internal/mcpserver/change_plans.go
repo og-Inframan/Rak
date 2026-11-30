@@ -34,6 +34,8 @@ type changePlanView struct {
 	// StepNow is the step being built, or waiting for credits; none while
 	// none is.
 	StepNow int `json:"step_now,omitempty"`
+	// InvestigationID is the earlier investigation named for its bug report.
+	InvestigationID string `json:"investigation_id,omitempty"`
 }
 
 // changeStepView is a step of a change plan: its words, and its state
@@ -59,7 +61,8 @@ const (
 // full, else their titles and states, and its description clipped to max.
 func changePlanOf(c store.ChangeRequest, full bool, max int) changePlanView {
 	v := changePlanView{ID: c.ID, Title: c.Title, Description: clipText(c.Description, max), Status: string(c.Status),
-		Amends: c.Amends, Apps: appViews(c.Apps), StepNow: c.StepNow, Steps: make([]changeStepView, 0, c.StepCount())}
+		Amends: c.Amends, Apps: appViews(c.Apps), StepNow: c.StepNow, Steps: make([]changeStepView, 0, c.StepCount()),
+		InvestigationID: c.InvestigationID}
 	steps := c.Steps
 	if len(steps) == 0 {
 		steps = []store.ChangeStep{{Description: c.Description}}
@@ -86,7 +89,7 @@ func changePlanOf(c store.ChangeRequest, full bool, max int) changePlanView {
 // or why it is refused. The apps are held to the project's own by
 // proposeChange.
 func proposedPlanOf(args map[string]any) (store.ChangePlan, string) {
-	if why := unexpected(args, "title", "description", "steps", "amends", "apps", "bug_report"); why != "" {
+	if why := unexpected(args, "title", "description", "steps", "amends", "apps", "bug_report", "investigation_id"); why != "" {
 		return store.ChangePlan{}, why
 	}
 	description, why := text(args, "description", MaxDescription)
@@ -109,7 +112,16 @@ func proposedPlanOf(args map[string]any) (store.ChangePlan, string) {
 	if why != "" {
 		return store.ChangePlan{}, why
 	}
-	plan := store.ChangePlan{Title: title, Description: description, Amends: amends, Apps: apps, BugReport: report}
+	investigation, why := field(args, "investigation_id", "investigation_id", 64, false)
+	if why != "" {
+		return store.ChangePlan{}, why
+	}
+	if investigation != "" && strings.TrimSpace(report) == "" {
+		return store.ChangePlan{}, "investigation_id goes with bug_report: name an earlier investigation only for a change that " +
+			"fixes something reported broken."
+	}
+	plan := store.ChangePlan{Title: title, Description: description, Amends: amends, Apps: apps, BugReport: report,
+		InvestigationID: investigation}
 	if v, ok := args["steps"]; !ok || v == nil {
 		return plan, ""
 	}
@@ -279,6 +291,14 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 	if why := changeAppsProblem(p, plan); why != "" {
 		return refusal(why)
 	}
+	if plan.InvestigationID != "" {
+		switch why, err := s.namedInvestigationProblem(ctx, p, plan.InvestigationID); {
+		case err != nil:
+			return refusal(unreadable)
+		case why != "":
+			return refusal(why)
+		}
+	}
 	if len(plan.Apps) > 0 {
 		owner, err := s.planOf(ctx, p)
 		if err != nil {
@@ -338,6 +358,29 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 		out["apps"] = appViews(plan.Apps)
 	}
 	return result(out)
+}
+
+// namedInvestigationProblem is why propose_change's investigation_id names
+// no earlier investigation the change can start from, "" where it does: one
+// of this project's that has its report.
+func (s *server) namedInvestigationProblem(ctx context.Context, p store.Project, id string) (string, error) {
+	invs, ok := s.store.(store.InvestigationStore)
+	if !ok {
+		return "RAK keeps no investigations here: leave investigation_id out.", nil
+	}
+	inv, err := invs.Investigation(ctx, id)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && inv.ProjectID != p.ID) {
+		return "investigation_id names no investigation of this project: take its id from get_project's investigations, or " +
+			"leave it out.", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !inv.Reported() {
+		return fmt.Sprintf("Investigation %s has no report (it is %s): name one that reported, or leave investigation_id out; "+
+			"RAK investigates the bug report itself.", id, investigationStatusWords(inv)), nil
+	}
+	return "", nil
 }
 
 // engineMoveBusy is propose_change's refusal while RAK moves the app onto its

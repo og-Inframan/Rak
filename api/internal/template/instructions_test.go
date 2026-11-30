@@ -167,12 +167,12 @@ func TestBuilderFilesAreTheTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := rendered(t)
-	for _, name := range []string{".rak/tc.sh", ".rak/map.sh", ".rak/client.sh", ".rak/engine.sh", ".rak/guide.md", ".rak/platform.md"} {
+	for _, name := range []string{".rak/tc.sh", ".rak/map.sh", ".rak/admin-routes.sh", ".rak/client.sh", ".rak/engine.sh", ".rak/guide.md", ".rak/platform.md"} {
 		if !bytes.Equal(got[name], out[name]) || len(got[name]) == 0 {
 			t.Errorf("%s is not the template's", name)
 		}
 	}
-	if len(got) != 6 {
+	if len(got) != 7 {
 		t.Errorf("BuilderFiles keeps %d files", len(got))
 	}
 	if _, err := BuilderFiles("Not A Slug"); err == nil {

@@ -394,9 +394,12 @@ var tools = []tool{
 			"the project, the palette the customer chose and the design they built with), the newest build (status, " +
 			"stage, the step it builds as step 2 of 4, pull request, error), the newest change (change: its id, title, " +
 			"overview, status, the apps it adds or renames, its steps each with its state, pending, building, " +
-			"waiting_credits, live or failed, and step_now, the step being built) and the change plans accepted, newest " +
-			"first (changes: each its steps' titles and states), so you can say what is built and what is left. Call it " +
-			"first in a conversation, and whenever the customer asks how things stand.",
+			"waiting_credits, live or failed, and step_now, the step being built), the change plans accepted, newest " +
+			"first (changes: each its steps' titles and states), so you can say what is built and what is left, and RAK's " +
+			"investigations of the app's reported bugs, newest first, the customer's and RAK's own alike (investigations: " +
+			"each its id, when, who asked, what was reported, its status, the cause and fix it found, and used_by, the " +
+			"changes whose builder was given it). Call it first in a conversation, and whenever the customer asks how " +
+			"things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -501,7 +504,10 @@ var tools = []tool{
 			"built: a change accepted then waits, and runs before the steps left. It refuses a change that only asks for a " +
 			"step of the spec that is live already (get_project's live_steps), and says why. With bug_report, the change " +
 			"fixes something the customer reported broken: put their report in their own words (what they did, what " +
-			"happened, what should have), and RAK's investigator reproduces it before the builder fixes it.",
+			"happened, what should have), and RAK's investigator reproduces it before the builder fixes it. Read " +
+			"get_project's investigations first: where one is of the same problem, add its cause and fix to bug_report " +
+			"and name it with investigation_id, and the builder is given its finding (reused, not investigated again, " +
+			"where the app's code has not changed since).",
 		InputSchema: json.RawMessage(proposeChangeSchema),
 	},
 }
@@ -514,8 +520,9 @@ const proposeChangeSchema = `{"type":"object","properties":{
 "description":{"type":"string","minLength":1,"maxLength":2000,"description":"What the step adds or changes, as the builder should read it: the pages by name and path, what each shows and does, the data it keeps, how the admin page changes."}},
 "required":["title","description"],"additionalProperties":false}},
 "amends":{"type":"string","description":"The id of the plan being made (get_project's change.id), or stopped at a step that failed, whose steps not started yet these steps replace once the customer accepts them. Leave it out for a new change."},
-"apps":{"type":"array","maxItems":4,"description":"The apps the change gives the project besides its main one, once the customer accepts it: each a separate entry point for a different group of people doing a different job, at its own address and, on a plan with Android apps, with its own Android app, sharing the app's server, data and sign-in. One that has the name of one of the project's (get_project's project.apps) gives it this title and sentence; the project's others stay as they are. Four in all at most. Leave it out for a change that adds none; the steps that build a new app's pages name it.","items":` + appItemSchema + `}},
-"bug_report":{"type":"string","minLength":1,"maxLength":2000,"description":"Where the change fixes something the customer reported broken: their report, in their own words (who they were, what they did, what happened, what should have). RAK's investigator reproduces it before the builder fixes it. Leave it out for a change that adds or changes something."},
+"apps":{"type":"array","maxItems":4,"description":"The apps the change gives the project besides its main one, once the customer accepts it: each a separate entry point for a different group of people doing a different job, at its own address and, on a plan with Android apps, with its own Android app, sharing the app's server, data and sign-in. One that has the name of one of the project's (get_project's project.apps) gives it this title and sentence; the project's others stay as they are. Four in all at most. Leave it out for a change that adds none; the steps that build a new app's pages name it.","items":` + appItemSchema + `},
+"bug_report":{"type":"string","minLength":1,"maxLength":2000,"description":"Where the change fixes something the customer reported broken: their report, in their own words (who they were, what they did, what happened, what should have), and the cause and fix of an earlier investigation of the same problem where get_project's investigations has one. RAK's investigator reproduces it before the builder fixes it. Leave it out for a change that adds or changes something."},
+"investigation_id":{"type":"string","description":"With bug_report: the id of the earlier investigation of the same problem (get_project's investigations), one that reported. Its finding is the change's lead, given to the builder, and is reused as it is where the app's code has not changed since. Leave it out where none is of the same problem."}},
 "required":["description"],"additionalProperties":false}`
 
 const askQuestionsSchema = `{"type":"object","properties":{
@@ -1018,6 +1025,13 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 	plans, err := s.store.ChangesOf(ctx, p.ID)
 	if err != nil {
 		return refusal(unreadable)
+	}
+	// RAK's investigations of the app's reported bugs, newest first, each
+	// with the changes that used it.
+	if invs, err := s.investigationsOf(ctx, p, plans); err != nil {
+		return refusal(unreadable)
+	} else if len(invs) > 0 {
+		out["investigations"] = invs
 	}
 	if len(plans) > 0 {
 		// The plans accepted, newest first: their steps' titles and states.

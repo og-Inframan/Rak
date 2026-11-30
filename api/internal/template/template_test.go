@@ -93,7 +93,7 @@ func TestEveryFileRenders(t *testing.T) {
 		".rak/skills/impeccable/scripts/VERSION", ".rak/skills/impeccable/scripts/engine-checksums.txt",
 		".rak/skills/landing-page-design/SKILL.md", ".rak/skills/landing-page-design/LICENSE",
 		".rak/skills/landing-page-design/NOTICE.md",
-		".rak/tc.sh", ".rak/map.sh", ".impeccable/config.json",
+		".rak/tc.sh", ".rak/map.sh", ".rak/admin-routes.sh", ".impeccable/config.json",
 	} {
 		if _, ok := out[want]; !ok {
 			t.Errorf("the template has no %s", want)
@@ -430,7 +430,8 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		// from it, and the admin the engine's.
 		"With backend/app.yaml, rak-engine runs that file as the whole backend",
 		"read .rak/guide.md's The engine first", "rak_check_app_yaml before every commit",
-		"call the server only through src/rak/engine.ts", "build no admin (/admin is the engine's)",
+		"call the server only through src/rak/engine.ts",
+		"route no page at or under /admin (owner pages go in /owner/)",
 		"Else build the step's data in the Go backend",
 		// A step of the frontend alone never builds or tests the backend.
 		"`sh .rak/tc.sh setup frontend`, which leaves Go out",

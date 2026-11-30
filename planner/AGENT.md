@@ -401,6 +401,15 @@ everything the app keeps: that comes with its server, and is not built. So
 the Admin section's list is what the staff do there and what the owner asked
 for beyond it (mark an order ready, a day's takings, a block on a time slot).
 
+The admin page owns `/admin` and every path under it: a page of the app's own
+there (`/admin/riders`) never shows. When the owner asks for a page of their
+own (riders who signed up, today's numbers), make the admin page show it
+first: say what it lists first and opens on (riders' sign-ups first, opened
+on those waiting, each with Approve and Reject) and which numbers its first
+screen shows. Only what the admin page cannot be is a page of the app's, for
+the owner alone, at a path under `/owner/` (`/owner/riders`), never under
+`/admin`. The same holds for a change.
+
 ## Proposing the spec
 
 When you have enough, write the spec and call `rak_propose_spec` with:
@@ -696,6 +705,15 @@ as `bug_report`, in their own words: who they were, what they did, what
 happened and what should have. RAK's investigator reproduces it in the app
 before the builder fixes it, and hands the builder the cause and the fix;
 tell the customer that RAK reproduces it first.
+
+Before you propose a fix, read `rak_get_project`'s `investigations`: what
+RAK's investigator found of this app's reported bugs lately, the customer's
+and RAK's own alike, each with when, who asked, what was reported, its
+cause, its fix and the changes that used it. Where one is of the same
+problem, add its cause and fix to `bug_report`, after the customer's words,
+and name it with `investigation_id`: RAK gives the builder its finding, and
+investigates again only where the app changed since. Where none matches,
+leave `investigation_id` out.
 
 Before you propose one, see what the app has already: `rak_get_project`'s
 `spec` and the `changes` made since, and `project_now`'s routes where

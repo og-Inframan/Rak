@@ -186,6 +186,9 @@ Every app's admin page already lets the staff see, add, change and delete
 everything the app keeps: that comes with its server, and is not built. So
 the Admin section's list is what the staff do there and what the owner asked
 for beyond it (mark an order ready, a day's takings, a block on a time slot).
+A page the owner asks for is made by the admin page first (what it lists
+first and opens on); one it cannot be goes under `/owner/`, never under
+`/admin`, whose every path is the admin page's.
 
 ## The plan
 
@@ -341,7 +344,9 @@ one is (`rak_get_project`'s `change`), wait for it, or send `amends` with its
 `id` and the steps that replace those not started.
 A change that fixes something the customer says is broken sends their
 report as `bug_report`, in their words: RAK reproduces it before the
-builder fixes it.
+builder fixes it. Read `rak_get_project`'s `investigations` first: where
+one is of the same problem, add its cause and fix to `bug_report` and name
+it with `investigation_id`.
 
 Before you propose one, see what the app has: `rak_get_project`'s `spec`
 and `changes`, and `project_now`'s routes where `rak_get_reference` gives

@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { json, mockFetch, renderApp } from '../../test/helpers.jsx';
 import { BAKERY, adminRoutes } from '../../test/adminFixtures.js';
-import { investigationState, investigationTrigger } from './Investigations.jsx';
+import { investigationState, investigationTrigger, leadWords, usedHow } from './Investigations.jsx';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -68,6 +68,7 @@ describe("a project's investigations", () => {
     expect(row.getByText(REPORTED.cause)).toBeInTheDocument();
     expect(row.getByText(REPORTED.evidence[0])).toBeInTheDocument();
     expect(row.getByText(REPORTED.fix_task)).toBeInTheDocument();
+    expect(row.getByText('No change has used it yet.')).toBeInTheDocument();
 
     await user.click(card.getByRole('button', { name: 'Investigate' }));
     const dialog = within(screen.getByRole('dialog', { name: "Investigate Rosie's Bakery?" }));
@@ -82,6 +83,61 @@ describe("a project's investigations", () => {
     expect(card.getByText('Waiting to start')).toBeInTheDocument();
     // One of an admin's is under way: the api takes no second.
     expect(card.getByRole('button', { name: 'Investigate' })).toBeDisabled();
+  });
+
+  it('says which changes used each finding, and the earlier one a change reused or started from', async () => {
+    const used = {
+      ...REPORTED,
+      used_by: [
+        { change_id: 'c1', change: 'Partners reach the owner', how: 'reused' },
+        { change_id: 'c2', change: 'Partners see their status', how: 'lead' },
+      ],
+    };
+    const reused = {
+      ...REPORTED,
+      id: 'i2',
+      trigger: 'report',
+      status: 'reused',
+      lead_id: 'i1',
+      change_id: 'c1',
+      cost_micros: 0,
+      credits_milli: 0,
+      created_at: '2026-11-30T12:00:00Z',
+      used_by: [{ change_id: 'c1', change: 'Partners reach the owner', how: 'own' }],
+    };
+    const led = {
+      ...REPORTED,
+      id: 'i3',
+      trigger: 'report',
+      status: 'running',
+      lead_id: 'i1',
+      change_id: 'c2',
+      reproduced: undefined,
+      cause: '',
+      complaint: 'Partners never see whether they were approved.',
+      created_at: '2026-11-30T13:00:00Z',
+      used_by: [],
+    };
+    mockFetch(
+      adminRoutes({
+        'GET /api/admin/projects/p1': json(projectBody()),
+        'GET /api/admin/projects/p1/investigations': json({ investigations: [led, reused, used] }),
+      }),
+    );
+    renderApp('/admin/projects/p1');
+    const card = within(await screen.findByRole('region', { name: 'Investigations' }));
+    const first = within((await card.findByText(led.complaint)).closest('li'));
+    expect(first.getByText(/Started from the investigation of .* as a lead/)).toBeInTheDocument();
+    expect(first.queryByText('No change has used it yet.')).not.toBeInTheDocument();
+    const [againRow, earlierRow] = card.getAllByText(REPORTED.complaint).map((el) => within(el.closest('li')));
+    expect(againRow.getByText('Reused an earlier finding')).toBeInTheDocument();
+    expect(againRow.getByText(/had not changed since the investigation of/)).toBeInTheDocument();
+    expect(againRow.getByText(REPORTED.cause)).toBeInTheDocument();
+    const earlier = within(earlierRow.getByRole('list', { name: 'Changes that used it' }));
+    expect(earlier.getByText('Partners reach the owner')).toBeInTheDocument();
+    expect(earlier.getByText(/reused it, with no new investigation/)).toBeInTheDocument();
+    expect(earlier.getByText('Partners see their status')).toBeInTheDocument();
+    expect(earlier.getByText(/started from it, as a lead/)).toBeInTheDocument();
   });
 
   it('says a refusal in the dialog', async () => {
@@ -111,5 +167,9 @@ describe("a project's investigations", () => {
     expect(investigationState({ status: 'no_report' }).label).toBe('No report');
     expect(investigationTrigger({ trigger: 'report' })).toMatch(/customer/);
     expect(investigationTrigger({ trigger: 'operator' })).toMatch(/RAK pays/);
+    expect(investigationState({ status: 'reused' }).label).toBe('Reused an earlier finding');
+    expect(usedHow('own')).toBe('its own investigation');
+    expect(leadWords({ status: 'queued' })).toBe('');
+    expect(leadWords({ status: 'queued', lead_id: 'gone' })).toBe('Started from an earlier investigation as a lead.');
   });
 });
