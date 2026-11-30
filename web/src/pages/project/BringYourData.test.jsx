@@ -374,9 +374,16 @@ describe('Bring your data', () => {
         users_made: 2,
       },
     });
+    // Once the undo is asked for, the server says it is undoing: a poll
+    // that came after the POST must not bring the stopped import back.
+    const undoing = { ...stopped, status: 'undoing', undo_error: '' };
+    let undoAsked = false;
     const { calls } = mockFetch({
-      [`GET ${BASE}`]: json({ can_import: true, why: '', import: stopped }),
-      [`POST ${BASE}/i1/undo`]: json({ ...stopped, status: 'undoing', undo_error: '' }, { status: 202 }),
+      [`GET ${BASE}`]: () => json({ can_import: true, why: '', import: undoAsked ? undoing : stopped }),
+      [`POST ${BASE}/i1/undo`]: () => {
+        undoAsked = true;
+        return json(undoing, { status: 202 });
+      },
     });
     const user = userEvent.setup();
     renderCard();
