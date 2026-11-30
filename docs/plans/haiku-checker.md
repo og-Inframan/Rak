@@ -42,7 +42,8 @@ Its runs are charged in build credits as the builders' are ("Checking step
 N" on the ledger). A customer short of credits for a check gets the step
 unchecked, as a plan without a checker does.
 
-Which plans: `plans.Plan.Checker`, on for Showcase (the Haiku kind) alone.
+Which plans: `plans.Plan.Checker`, on for Showcase (the Haiku builders) and Pro
+(the full builders); off for Free and Go Live (the lite builders).
 
 ## Mode 2: an investigation of a reported bug
 

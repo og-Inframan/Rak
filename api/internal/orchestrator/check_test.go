@@ -116,7 +116,8 @@ func TestAStepIsCheckedAndItsIssuesGoBackToTheBuilder(t *testing.T) {
 }
 
 // A check that cannot be made (a plan without a checker never asks) holds
-// nothing: Pro's steps go live unchecked, and no checker is written.
+// nothing: a Free project's steps go live unchecked, and no checker is
+// written.
 func TestAPlanWithoutACheckerChecksNothing(t *testing.T) {
 	e := newEnv(t)
 	e.runAll(e.engine("w1"))
@@ -185,5 +186,32 @@ func TestAStepsRunIsGivenTheCheckersIssuesAsItsNextTask(t *testing.T) {
 	}
 	if got := e.checksOf(2); len(got) != 2 || got[0].Status != store.CheckIssues || got[1].Status != store.CheckPassed {
 		t.Fatalf("step 2's checks: %+v", got)
+	}
+}
+
+// A Pro project's step is checked as a Showcase project's is: the checker
+// runs on the step just released, and its pass makes the step live.
+func TestAProProjectsStepIsChecked(t *testing.T) {
+	e := newEnv(t)
+	planChecks = func(p plans.Plan) bool { return p.Checker }
+	e.onPlan(plans.Pro, 500*plans.MilliPerCredit)
+	ctx := context.Background()
+	e.pf.checkerEnd = func(runID, _ string) {
+		c, err := e.st.CheckOfRun(ctx, runID)
+		if err != nil {
+			t.Errorf("the checker's run is no check's: %v", err)
+			return
+		}
+		_ = e.st.ReportCheck(ctx, c.ID, store.VerdictPass, "It works.", nil)
+	}
+	e.runAll(e.engine("w1"))
+	if n := len(e.checkerInputs()); n != 1 {
+		t.Fatalf("the checker ran %d times, want 1", n)
+	}
+	if cs := e.checksOf(1); len(cs) != 1 || cs[0].Verdict != store.VerdictPass {
+		t.Fatalf("the step's checks are %+v", cs)
+	}
+	if !strings.Contains(e.gh.file("rak-apps/bakery", "inframan.yaml"), template.CheckerAgent("bakery")) {
+		t.Fatal("a Pro project was written no checker")
 	}
 }

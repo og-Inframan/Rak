@@ -110,12 +110,13 @@ type Plan struct {
 	// (docs/plans/android-app.md).
 	Android bool `json:"android"`
 	// Checker is whether each step's release, once live, is checked by RAK's
-	// checker on a stronger model (Sonnet), whose issues go back to the
+	// checker (Sonnet), whose issues go back to the
 	// builder as a fix, two rounds at most (docs/plans/haiku-checker.md). On
-	// for the Haiku builders, which build well enough to be worth checking
-	// and cheaply enough that a check is a fraction of a step's cost; off
-	// elsewhere. Its runs are charged as the builders' are. A bug report's
-	// investigation, the same agent's other mode, runs on every plan.
+	// for the Haiku builders (Showcase) and the full ones (Pro), whose steps
+	// are worth a second look before the owner finds what broke; off for the
+	// lite builders (Free, Go Live). Its runs are charged as the builders'
+	// are. A bug report's investigation, the same agent's other mode, runs on
+	// every plan.
 	Checker bool `json:"checker"`
 }
 
@@ -134,6 +135,7 @@ var plans = map[ID]Plan{
 		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxApps: 3,
 		Agents: AgentsFull, Hosting: HostingAlwaysOn,
 		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
+		Checker: true,
 	},
 	Showcase: {
 		ID: Showcase, Name: "Showcase", MonthlyCredits: 100, MaxApps: 30,

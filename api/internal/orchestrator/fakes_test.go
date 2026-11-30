@@ -1199,6 +1199,13 @@ func newEnv(t *testing.T) *env {
 // newBareEnv is a project, chatting, and everything a build reaches.
 func newBareEnv(t *testing.T) *env {
 	t.Helper()
+	// A Pro project's steps are checked (plans.Plan.Checker), which these
+	// tests are not about: they leave them unchecked, and the tests of the
+	// checker put a project on a plan they check (Showcase), or check Pro's
+	// (TestAProProjectsStepIsChecked).
+	checks := planChecks
+	planChecks = func(p plans.Plan) bool { return p.Checker && p.ID != plans.Pro }
+	t.Cleanup(func() { planChecks = checks })
 	e := &env{t: t, clock: newClock(), freeDB: testSharedDB}
 	e.health.Store(200)
 	e.page.Store(200)
