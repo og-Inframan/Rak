@@ -102,7 +102,7 @@ its one service, web, and its database where it has one. The builders are the
 - Never change web's `auto_domain_names`: they are the project's other apps'
   addresses, which RAK writes (.rak/platform.md's Several apps).
 - Never write an address or a password into the code or the file: a setting
-  goes in env, as this app has no secrets.
+  goes in env; web's `secrets:` are RAK's.
 - web watches only what it builds from (`watch_paths`), so a push rebuilds it
   only where that changed: the frontend's code stays in frontend/ and the
   backend's in backend/.

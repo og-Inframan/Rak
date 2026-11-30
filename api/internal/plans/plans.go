@@ -109,6 +109,10 @@ type Plan struct {
 	// Android app, to try and to publish on Google Play
 	// (docs/plans/android-app.md).
 	Android bool `json:"android"`
+	// Payments is whether a live app of the plan takes payment online
+	// through its owner's own Razorpay account, which they connect on the
+	// project page (web/payments.go, the engine's payments).
+	Payments bool `json:"payments"`
 }
 
 var plans = map[ID]Plan{
@@ -120,18 +124,18 @@ var plans = map[ID]Plan{
 	GoLive: {
 		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxApps: 1,
 		Agents: AgentsLite, Hosting: HostingAlwaysOn,
-		Designs: 1, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
+		Designs: 1, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true, Payments: true,
 	},
 	Pro: {
 		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxApps: 3,
 		Agents: AgentsFull, Hosting: HostingAlwaysOn,
-		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
+		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true, Payments: true,
 	},
 	Showcase: {
 		ID: Showcase, Name: "Showcase", MonthlyCredits: 100, MaxApps: 30,
 		Agents: AgentsHaiku, Hosting: HostingScaleToZero,
 		Designs: 3, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
-		Internal: true, Android: true,
+		Internal: true, Android: true, Payments: true,
 	},
 }
 

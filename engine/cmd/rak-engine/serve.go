@@ -22,6 +22,7 @@ import (
 	"github.com/og-inframan/rak/engine/api"
 	"github.com/og-inframan/rak/engine/core"
 	"github.com/og-inframan/rak/engine/kit"
+	"github.com/og-inframan/rak/engine/payments"
 	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
 	"github.com/og-inframan/rak/engine/store/mem"
@@ -42,6 +43,13 @@ type settings struct {
 	testTimers  bool
 	rakOrigin   string
 	kit         kit.Config
+
+	// Razorpay under the owner's keys (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET,
+	// RAZORPAY_WEBHOOK_SECRET), nil where none is set; paymentsErr is why
+	// keys set were not taken, which is logged and serves the app without
+	// online payment.
+	payments    *payments.Razorpay
+	paymentsErr error
 
 	// The import (ENGINE_IMPORT_SQL): its path, its SQL where the file is
 	// there, and whether it is not (nothing to import).
@@ -80,6 +88,7 @@ func readSettings(appPath string, getenv func(string) string) (settings, error) 
 	if s.port == "" {
 		s.port = "8080"
 	}
+	s.payments, s.paymentsErr = payments.FromEnv(getenv)
 	if v := strings.TrimSpace(getenv("ENGINE_DB_MAX_CONNS")); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
@@ -189,6 +198,12 @@ func serveUntil(ctx context.Context, s settings, log *slog.Logger) error {
 	if !k.Configured() {
 		log.Warn("rak-engine: RAK_KIT_URL or RAK_KIT_KEY is not set: sign-in and uploads answer that they are not set up")
 	}
+	switch {
+	case s.paymentsErr != nil:
+		log.Error("rak-engine: the Razorpay keys are not right, so no payment is taken online", "error", s.paymentsErr.Error())
+	case s.payments != nil && !s.payments.HasWebhookSecret():
+		log.Warn("rak-engine: RAZORPAY_WEBHOOK_SECRET is not set: Razorpay's webhooks are refused, and a payment is known only from Checkout's answer")
+	}
 	var pin *kit.PIN
 	if s.pin != "" {
 		pin = kit.NewPIN(s.pin, nil)
@@ -221,6 +236,7 @@ func serveUntil(ctx context.Context, s settings, log *slog.Logger) error {
 		PIN:         pin,
 		AdminFS:     adminFS(),
 		RAKOrigin:   s.rakOrigin,
+		Payments:    s.payments != nil,
 		Log:         log,
 	})
 	if err != nil {
@@ -280,6 +296,10 @@ func serveUntil(ctx context.Context, s settings, log *slog.Logger) error {
 // import the database refuses, is not tried again.
 func boot(ctx context.Context, s settings, k *kit.Kit, log *slog.Logger) (*core.Engine, store.DB, error) {
 	opts := core.Options{Staff: kit.StaffWho(s.staff), Log: log}
+	if s.payments != nil {
+		// Never a typed nil: core reads a nil Gateway as no payments.
+		opts.Payments = s.payments
+	}
 	if s.importSQL != nil {
 		opts.Import = &store.Import{Name: s.importPath, SQL: s.importSQL}
 	}

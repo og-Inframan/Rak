@@ -30,6 +30,7 @@ Contracts (marked shared) change only additively, and the commit says so.
 | `core/can.go` | a row's `_can` (what the person may do to it now) | crud and flows agents |
 | `api/`, `cmd/rak-engine/`, `kit/` | HTTP, the binary, RAK Kit's sign-in and uploads | api agent |
 | `admin/` | the auto-admin (a built React app, embedded) | admin agent |
+| `payments/`, `core/payments.go`, `api/payments.go`, `client/pay.go` | online payment through Razorpay on the owner's account (FORMAT.md's Payments) | |
 | `client/` | the typed TypeScript client generated from a spec | api agent |
 | `conformance/` | the 87 Sidhpura checks, in Go, against the HTTP API | conformance agent |
 | `testdata/sidhpura.app.yaml` | the first app | shared (fix only what the engine proves wrong) |
@@ -58,6 +59,10 @@ are path segments; a row may also be named by its key or a grant's `by`.
 | `GET /api/views/:name` | `View` | |
 | `GET /api/reports/:name` | `Report` | query values as input (`?shop=`) |
 | `GET /api/exports/:name` | `Export` | `?from=&to=`, a download |
+| `GET /api/_payments` | `Payments` | how the app takes payment online: `{enabled, provider, mode, reason, collections}` |
+| `POST /api/c/:coll/:id/pay` | `Pay` | Razorpay's order for the row's amount (worked out by the server), what Checkout is opened with |
+| `POST /api/c/:coll/:id/pay/verify` | `VerifyPayment` | Checkout's answer, its signature checked and the payment read back: the row, paid |
+| `POST /api/payments/razorpay/webhook` | `PaymentWebhook` | Razorpay's events, checked by `X-Razorpay-Signature` |
 | `POST /api/_timers` | `RunTimers` | only with `ENGINE_TEST_TIMERS=1`: `{"advance_minutes": 31}` or `{"at": "<RFC 3339>"}`, answers `{"ran", "at"}` |
 | `/api/auth/*`, `/api/uploads/*` | RAK Kit | phone code and Google sign-in; photo uploads |
 | `POST /api/admin/uploads/ticket` | RAK Kit | the upload ticket, where the template's admin pages ask for it (with the PIN in its header) |
@@ -153,6 +158,7 @@ The file is the argument, else `-app`, else `ENGINE_APP`, else
 | `ENGINE_IMPORT_SQL` | SQL run once, below (`/app/import.sql` in the image; a file not there is nothing to import) |
 | `ENGINE_DB_MAX_CONNS` | the engine's pool, Postgres's default unset |
 | `RAK_ORIGIN` | the origin that may frame the pages (RAK's live view). The template baked it into its server; here it is a variable the app's image or inframan.yaml sets |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | the owner's Razorpay keys, which RAK puts in web's secrets as they connect Razorpay (`payments/`; FORMAT.md's Payments). Unset, the app takes no payment online; set wrong, it is logged and the app runs without it |
 | `ENGINE_TEST_AUTH`, `ENGINE_TEST_TIMERS` | tests only: `X-Test-User`, and `POST /api/_timers` |
 
 It listens at once and answers `GET /healthz` (`ok`) and `GET /api/health`

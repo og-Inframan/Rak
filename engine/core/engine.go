@@ -29,7 +29,7 @@ func New(app *spec.App, db store.DB, opt Options) (*Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("core: %w", err)
 	}
-	e := &Engine{App: app, DB: cachedDB{db}, Expr: env, Clock: opt.Clock, Log: opt.Log, imp: opt.Import}
+	e := &Engine{App: app, DB: cachedDB{db}, Expr: env, Clock: opt.Clock, Log: opt.Log, imp: opt.Import, pay: opt.Payments}
 	if e.Clock == nil {
 		e.Clock = func() time.Time { return time.Now().UTC() }
 	}
@@ -304,7 +304,7 @@ type Projection = spec.Projection
 // Boot migrates the database and seeds each empty collection, in the
 // file's order, through the same checks a create makes.
 func (e *Engine) Boot(ctx context.Context) error {
-	if err := e.DB.Migrate(ctx, e.App); err != nil {
+	if err := e.DB.Migrate(ctx, e.storedApp()); err != nil {
 		return fmt.Errorf("core: migrating: %w", err)
 	}
 	if err := e.importOnce(ctx); err != nil {

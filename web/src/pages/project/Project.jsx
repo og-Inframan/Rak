@@ -13,6 +13,7 @@ import { installPushProvider, pushReadiness } from '../../lib/push.js';
 import { changeOfBuild } from '../../lib/changes.js';
 import { isActiveBuild, isBackgroundBuild, projectStatus, stepsProgress, waitsForCredits } from '../../lib/words.js';
 import AndroidApp from './AndroidApp.jsx';
+import Payments from './Payments.jsx';
 import BuildProgress from './BuildProgress.jsx';
 import ChangePlans, { plansShown, useChangePlans } from './ChangePlans.jsx';
 import Chat from './Chat.jsx';
@@ -553,6 +554,8 @@ export default function ProjectPage() {
           />
           {/* A live app's Android app: nothing before it is live. */}
           {project.live_url ? <AndroidApp key={project.id} projectId={project.id} /> : null}
+          {/* A live app's online payments, through its owner's own Razorpay account. */}
+          {project.live_url ? <Payments key={`pay-${project.id}`} projectId={project.id} /> : null}
           {account?.plan && account.plan.phone_codes === false ? (
             <TestNumbers projectId={project.id} planName={account.plan.name} />
           ) : null}

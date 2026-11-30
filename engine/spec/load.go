@@ -438,7 +438,7 @@ func (p *parser) app(doc *yaml.Node) *App {
 	}
 	o := p.object("", root, "an app.yaml",
 		"app", "timezone", "currency", "auth", "roles", "lookups", "collections",
-		"views", "reports", "exports", "uploads", "hooks")
+		"views", "reports", "exports", "uploads", "hooks", "payments")
 	a.Name = p.str("app", o["app"])
 	a.Timezone = p.str("timezone", o["timezone"])
 	a.Currency = p.str("currency", o["currency"])
@@ -479,6 +479,10 @@ func (p *parser) app(doc *yaml.Node) *App {
 	if n := o["uploads"]; n != nil {
 		uo := p.object("uploads", n, "uploads", "by")
 		a.Uploads.By = p.roles("uploads.by", uo["by"])
+	}
+	if n := o["payments"]; n != nil && !isNull(n) {
+		po := p.object("payments", n, "payments", "provider")
+		a.Payments = &Payments{Provider: p.str("payments.provider", po["provider"])}
 	}
 	if n := o["hooks"]; n != nil {
 		a.Hooks = map[string]*Hook{}
@@ -624,7 +628,7 @@ func (p *parser) collection(path, name string, n *yaml.Node) *Collection {
 	c := &Collection{Name: name}
 	o := p.object(path, n, "a collection",
 		"key", "singleton", "profile_of", "owner", "fields", "computed", "rules", "limits",
-		"access", "actions", "flows", "checkout", "filters", "order", "timestamps", "seed", "empty_message")
+		"access", "actions", "flows", "checkout", "pay", "filters", "order", "timestamps", "seed", "empty_message")
 	c.Key = p.words(join(path, "key"), o["key"])
 	c.Singleton = p.boolean(join(path, "singleton"), o["singleton"])
 	c.ProfileOf = p.str(join(path, "profile_of"), o["profile_of"])
@@ -659,6 +663,9 @@ func (p *parser) collection(path, name string, n *yaml.Node) *Collection {
 	}
 	if cn := o["checkout"]; cn != nil {
 		c.Checkout = p.checkout(join(path, "checkout"), cn)
+	}
+	if pn := o["pay"]; pn != nil {
+		c.Pay = p.pay(join(path, "pay"), pn)
 	}
 	c.Filters = p.namedExprs(join(path, "filters"), o["filters"], "Filters")
 	c.Order = p.words(join(path, "order"), o["order"])
@@ -1122,6 +1129,22 @@ func (p *parser) checkout(path string, n *yaml.Node) *Checkout {
 	co.Set = p.assigns(join(path, "set"), o["set"])
 	co.Answer = p.words(join(path, "answer"), o["answer"])
 	return co
+}
+
+// pay is a collection's pay: (Pay).
+func (p *parser) pay(path string, n *yaml.Node) *Pay {
+	o := p.object(path, n, "a collection's pay", "by", "amount", "when", "refused", "flow", "paid", "failed", "refund", "description")
+	return &Pay{
+		By:          p.roles(join(path, "by"), o["by"]),
+		Amount:      p.str(join(path, "amount"), o["amount"]),
+		When:        p.str(join(path, "when"), o["when"]),
+		Refused:     p.str(join(path, "refused"), o["refused"]),
+		Flow:        p.str(join(path, "flow"), o["flow"]),
+		Paid:        p.str(join(path, "paid"), o["paid"]),
+		Failed:      p.str(join(path, "failed"), o["failed"]),
+		Refund:      p.str(join(path, "refund"), o["refund"]),
+		Description: p.str(join(path, "description"), o["description"]),
+	}
 }
 
 // seed is a list of rows, {columns, rows}, or one row.

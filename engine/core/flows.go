@@ -168,6 +168,13 @@ func (e *Engine) Transition(ctx context.Context, me Me, coll, idOrKey, flow, tra
 	if in == nil {
 		in = Record{}
 	}
+	if refundStep(c, fl, t) && !me.Has("system") {
+		// The pay's refund: the row's online payment refunded first
+		// (payments.go), then the step taken as any is.
+		if err := e.refundFirst(ctx, me, c, fl, t, idOrKey, in); err != nil {
+			return nil, e.Refused(err)
+		}
+	}
 	var out Record
 	err = e.DB.Tx(ctx, func(tx store.Tx) error {
 		row, err := e.Find(ctx, tx, me, c, idOrKey)

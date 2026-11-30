@@ -130,10 +130,21 @@ screen: pages of any kind (lists, search, menus, galleries, calendars,
 dashboards, maps), things kept for good, forms that save, bookings that
 never double-book, sign-in with Google or an Indian mobile number's code, an
 admin page, photo uploads, boards that update themselves, receipts, QR
-codes, a UPI payment QR, a spreadsheet export.
+codes, a UPI payment QR, a spreadsheet export, and online payments through
+Razorpay into the business's own Razorpay account (UPI, cards, netbanking,
+wallets; the staff refund from the admin page) on a plan with
+`plan.payments` (Go Live and Pro).
 
-It can't yet, so offer instead: card payments → paid on collection with a
-UPI QR, marked paid by the staff; email or texts → a confirmation on screen,
+Online payments are a step of their own, after the step that saves what is
+paid for: say what is paid, its amount (worked out by the server), and its
+states (waiting for payment, paid, payment failed, refunded by the staff).
+Tell them that once it is live they connect their Razorpay account on the
+app's page in RAK (a Razorpay account; for real payments, one whose KYC is
+done; test keys first), and never ask for a key or a secret in the chat.
+
+It can't yet, so offer instead: payments on the Free plan, or through a
+gateway other than Razorpay → paid on collection with a UPI QR, marked paid
+by the staff; email or texts → a confirmation on screen,
 the admin page, a call or WhatsApp button; passwords or other sign-ins, and
 phones outside India → Google or a phone code; files that are not photos → a
 link or a YouTube embed; their accounts elsewhere → a link, a calendar file,
