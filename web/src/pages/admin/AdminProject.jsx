@@ -9,6 +9,7 @@ import { displayURL, safeHref, timeAgo } from '../../lib/format.js';
 import { creditsWords, dayWords, planName, rupees } from '../../lib/plans.js';
 import { stageLabel } from '../../lib/words.js';
 import AdminAndroid from './AdminAndroid.jsx';
+import AdminDataImport from './AdminDataImport.jsx';
 import AdminPendingChange from './AdminPendingChange.jsx';
 import { AuditList } from './AdminAccount.jsx';
 import { AdminError, useAdminRead } from './AdminBits.jsx';
@@ -633,6 +634,7 @@ export default function AdminProject() {
       {p.repo_url ? <InvestigationsCard project={p} /> : null}
 
       {live ? <AdminAndroid projectId={p.id} /> : null}
+      {live && p.backend === 'engine' ? <AdminDataImport projectId={p.id} /> : null}
 
       <Card aria-label="The spec">
         <h2 className="card-title">The spec</h2>

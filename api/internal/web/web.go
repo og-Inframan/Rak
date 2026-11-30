@@ -125,6 +125,10 @@ type Config struct {
 	// or by an admin (retry.go; whatsapp.Bot). nil tells it nowhere else.
 	Answers AnswerTeller
 
+	// DataImports brings a customer's records into their live app
+	// (data_import.go, internal/dataimport); nil offers none.
+	DataImports DataImporter
+
 	Logger *slog.Logger
 	Now    func() time.Time
 }
@@ -217,6 +221,7 @@ func (s *Server) routes() {
 	s.showcaseRoutes(m)
 	s.adminRoutes(m)
 	s.androidRoutes(m)
+	s.dataImportRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})

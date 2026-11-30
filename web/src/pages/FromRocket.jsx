@@ -376,7 +376,7 @@ export function moverFAQ({ plans = null, customDomains = CUSTOM_DOMAINS } = {}) 
   return [
     {
       q: 'Does my data come too?',
-      a: `Not by itself. RAK reads your app’s code, which says what it keeps (your products, orders, bookings), and makes the same in your new app, but the records in it stay with Rocket. Download what Rocket lets you take before 31 December. A short list, such as your menu, your services and their prices, you can give the planner in the chat, and it goes in from the start. For more, such as past orders or a list of customers, write to us first at ${RAK_EMAIL}: we’ll tell you what can come across before you pay.`,
+      a: `Yes, once your new app is live, from files you export. The code you download doesn’t hold your records (your customers, orders, bookings, products): a Rocket app keeps them in a Supabase project, which you can open at supabase.com. Before 31 December, open each table in Supabase’s Table Editor and export it as CSV. When your app on RAK is live, open its project and use Bring your data: upload the CSV files (or a .zip of them), check where each column goes, and RAK brings them in. You can undo an import if it isn’t right. Passwords don’t come across: your customers sign in again with a code sent to their phone, or with Google, using the same number or email, and find their orders there. Photos and other files aren’t moved yet. Stuck, or your data is somewhere else? Write to us at ${RAK_EMAIL}.`,
     },
     {
       q: 'What does it cost?',

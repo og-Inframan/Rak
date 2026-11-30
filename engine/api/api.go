@@ -235,6 +235,8 @@ func (s *server) routes(app *fiber.App) {
 		app.Get("/api/_local/signin", s.localSignIn)
 		app.Post("/api/_local/signin", s.localSignIn)
 	}
+	// RAK's data import: RAK's api alone, with a ticket RAK Kit vouches for.
+	s.importRoutes(app)
 
 	// Every other /api path is the API's own 404, never the frontend's page.
 	app.All("/api", s.nothing)
