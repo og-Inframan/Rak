@@ -158,7 +158,7 @@ describe("a project's page", () => {
     const builds = within(await screen.findByRole('list', { name: 'Builds' }));
     await user.click(within(builds.getByText('Step 1').closest('li')).getByRole('button', { name: 'Stages' }));
     expect(await screen.findByText('Made rak-apps/rosies-bakery.')).toBeInTheDocument();
-    expect(screen.getByText('Making your repository')).toBeInTheDocument();
+    expect(screen.getByText('Setting up your project')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Show older builds' }));
     expect(await screen.findByText('Getting ready (before Build it)')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show older builds' })).not.toBeInTheDocument();
