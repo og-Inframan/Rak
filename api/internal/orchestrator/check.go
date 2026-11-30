@@ -254,6 +254,11 @@ func (w *work) checkFix(ctx context.Context, msg, text string) error {
 			return cerr
 		}
 		if err == nil && !run.Status.Finished() && short == "" {
+			// Its fix reproduces the issues against the engine in the run
+			// (.rak/engine.sh), which needs the builders' tools.
+			if err := w.toolsBeforeTask(ctx, store.TaskFix); err != nil {
+				return err
+			}
 			if err := w.event(ctx, "%s", msg); err != nil {
 				return err
 			}

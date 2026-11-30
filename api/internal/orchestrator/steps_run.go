@@ -428,6 +428,9 @@ func (w *work) taskUnchanged(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
+		return err
+	}
 	if err := w.event(ctx, noneWords, words, sentence(w.b.PublishedNone)); err != nil {
 		return err
 	}
@@ -558,6 +561,9 @@ func (w *work) taskLive(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
+		return err
+	}
 	var change *store.ChangeRequest
 	if next == store.TaskChange {
 		c, err := w.e.store.Change(ctx, changeID)
@@ -650,6 +656,9 @@ func (w *work) stepsReleaseFailed(ctx context.Context, revision int, why, text s
 	}
 	if !running {
 		return w.queueFix(ctx, revision, msg, strings.TrimSpace(text))
+	}
+	if err := w.toolsBeforeTask(ctx, store.TaskFix); err != nil {
+		return err
 	}
 	msg += fmt.Sprintf(" RAK asked the builder's run to fix %s (fix %d of %d).", strings.TrimPrefix(words, "the fix of "), w.b.RunFixes+1, w.e.cfg.Fixes)
 	if err := w.event(ctx, "%s", msg); err != nil {
@@ -766,6 +775,9 @@ func (w *work) planTaskLive(ctx context.Context, live string) error {
 	if err != nil {
 		return err
 	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
+		return err
+	}
 	var change *store.ChangeRequest
 	if next != "" {
 		change = c
@@ -825,6 +837,9 @@ func (w *work) planTaskUnchanged(ctx context.Context) error {
 	}
 	next, changeID, err := w.nextPlanTask(ctx, *c, k)
 	if err != nil {
+		return err
+	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
 		return err
 	}
 	if next != "" {

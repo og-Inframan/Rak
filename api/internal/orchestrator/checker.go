@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"sort"
@@ -18,7 +19,9 @@ import (
 // gives, so RAK writes it into the repository's inframan.yaml when it first
 // needs it, and again when the app has more addresses (an app of the
 // project given its own): one commit, with the builders' tools of .rak/ the
-// template has now (.rak/engine.sh, which it boots the app with), which
+// template has now (.rak/engine.sh, which it boots the app with) and the
+// tools of RAK's MCP server the builders' agents lack of the template's
+// (rak_engine_binary, which .rak/engine.sh fetches the engine with), which
 // releases the builder application alone, waited for.
 
 // applyChecker is the template's, which the tests replace.
@@ -72,6 +75,9 @@ func (e *Engine) checkerReady(ctx context.Context, p store.Project, wait func(co
 		}
 		return "", "", err
 	}
+	// The checker, and the builders' tools of RAK's MCP server they lack
+	// (rak_engine_binary, which .rak/engine.sh fetches the engine with),
+	// which ApplyChecker gives them in the same commit.
 	out, changed, err := applyChecker(file, p.Slug, hosts)
 	if err != nil {
 		log.Warn("orchestrator: could not give the project its checker", "err", err)
@@ -81,25 +87,26 @@ func (e *Engine) checkerReady(ctx context.Context, p store.Project, wait func(co
 	if changed {
 		files[shapeFile] = out
 	}
-	if len(files) > 0 {
-		message := checkerMessage
-		if !changed {
-			message += skipCI
-		}
-		sha, err := e.github.PutFiles(ctx, repo, branch, files, message)
-		if err != nil {
+	if len(files) > 0 && !changed {
+		if _, err := e.github.PutFiles(ctx, repo, branch, files, checkerMessage+skipCI); err != nil {
 			return "", "", fmt.Errorf("commit the checker: %w", err)
 		}
-		if changed {
-			if err := say("RAK gave the app's checker its addresses, and waits for its release."); err != nil {
-				return "", "", err
-			}
-			if ok, err := e.waitRelease(ctx, p.BuilderAppID, sha, wait); err != nil || !ok {
-				if err != nil {
-					return "", "", err
-				}
-				return "", "the checker's release did not come", nil
-			}
+	}
+	if changed {
+		said := "RAK gave the app's checker its addresses, and waits for its release."
+		if tools, toolsChanged, terr := applyBuilderTools(file, p.Slug); terr == nil && toolsChanged && bytes.Equal(tools, out) {
+			// The checker was as it is: the builders' tools alone.
+			missing, _ := builderToolsMissing(file, p.Slug)
+			said = fmt.Sprintf("RAK gave the builders %s, and waits for their release.", toolWords(missing))
+		}
+		sha, released, err := e.releaseBuilders(ctx, p, files, checkerMessage, said, wait, say)
+		switch {
+		case err != nil && sha == "":
+			return "", "", fmt.Errorf("commit the checker: %w", err)
+		case err != nil:
+			return "", "", err
+		case !released:
+			return "", "the checker's release did not come", nil
 		}
 	}
 	builders, err := e.infra.Application(ctx, p.BuilderAppID)
@@ -115,6 +122,24 @@ func (e *Engine) checkerReady(ctx context.Context, p store.Project, wait func(co
 		}
 	}
 	return "", "Inframan has no checker of the app yet", nil
+}
+
+// releaseBuilders commits files, the builders' section of inframan.yaml
+// among them, to the project's repository with message, says said, and
+// waits for the builder application to release the commit (waitRelease):
+// released false where it failed or did not come in time. sha is "" where
+// GitHub did not take the commit, err why.
+func (e *Engine) releaseBuilders(ctx context.Context, p store.Project, files map[string][]byte, message, said string,
+	wait func(context.Context) error, say func(string) error) (sha string, released bool, err error) {
+	sha, err = e.github.PutFiles(ctx, p.RepoFullName, e.cfg.Branch, files, message)
+	if err != nil {
+		return "", false, err
+	}
+	if err := say(said); err != nil {
+		return sha, false, err
+	}
+	released, err = e.waitRelease(ctx, p.BuilderAppID, sha, wait)
+	return sha, released, err
 }
 
 // waitRelease waits, for BuilderWait at most, for appID to release sha: ok

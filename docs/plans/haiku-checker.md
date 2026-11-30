@@ -126,6 +126,20 @@ The builders are told to reproduce a fix or a reported bug there first, show
 it passes after, and say so in the pull request; and that with
 `backend/app.yaml` they can boot the app before it is published.
 
+The gateway lets a builder call only the tools of RAK's MCP server its
+inframan.yaml lists, and projects made before `rak_engine_binary` list
+`next_task`, `check_app_yaml` and `engine_client` alone. RAK adds what a
+builder's list lacks of the template's (`template.ApplyBuilderTools`, and
+`ApplyChecker` with the checker), in place, nothing else of the file
+touched: with the checker; before a builder's run starts; and before a
+steps run is handed its next step, change or fix. The commit ("RAK: the
+builders' tools") releases the builder application alone, and RAK waits for
+it, as for the checker's: a run going on can call what the serving release
+lists. Where nothing is missing it is one read of the file. A run that
+still cannot fetch the engine (its file could not be edited, or the release
+did not come) is told so in its input, as is a fix that names
+`.rak/engine.sh` for an app whose server is not the engine.
+
 ## Test sign-in, only on loopback
 
 The engine signs test people in at `/api/_local/signin?persona=<p>`:

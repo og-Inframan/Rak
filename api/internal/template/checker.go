@@ -167,9 +167,12 @@ func HasChecker(file []byte, app string) bool {
 // the builders' section, its egress hosts (the app's own addresses) after
 // CheckerToolchainHosts: added
 // after the section's last service where the file has none, or its egress
-// and its prompt written over where it has one. Every other line is left as
-// it is; a file that has it so already is returned unchanged, and the
-// result is read back and compared with the file.
+// and its prompt written over where it has one. With it, each builder agent
+// is given the tools of RAK's MCP server the template gives it that its
+// list lacks (rak_engine_binary, which the checker's .rak/engine.sh fetches
+// the engine with), as ApplyBuilderTools gives them. Every other line is
+// left as it is; a file that has it so already is returned unchanged, and
+// the result is read back and compared with the file.
 func ApplyChecker(file []byte, app string, hosts []string) (out []byte, changed bool, err error) {
 	if !slugRe.MatchString(app) {
 		return nil, false, fmt.Errorf("template: %q is not an app's slug", app)
@@ -183,6 +186,21 @@ func ApplyChecker(file []byte, app string, hosts []string) (out []byte, changed 
 		return nil, false, err
 	}
 	e := newEditor(file)
+	// The builders' tools of RAK's MCP server the template gives them,
+	// added where a builder's list lacks one (rak_engine_binary, which
+	// .rak/engine.sh, committed with the checker, fetches the engine with):
+	// the gateway lets a builder call only what its file lists. A file
+	// whose builders cannot be read so is given the checker alone.
+	builders, berr := locate(file, app)
+	var want located
+	if berr == nil {
+		if _, want, err = templateBuilders(app); err != nil {
+			return nil, false, err
+		}
+		if err := e.addBuilderTools(builders, want); err != nil {
+			return nil, false, err
+		}
+	}
 	indent := ref.services.Content[0].Column - 1
 	if ref.key == nil {
 		text, err := checkerText(app, hosts, indent)
@@ -219,7 +237,11 @@ func ApplyChecker(file []byte, app string, hosts []string) (out []byte, changed 
 	if out, err = e.apply(); err != nil {
 		return nil, false, err
 	}
-	if err := checkChecker(file, out, app, hosts, ref); err != nil {
+	var tools *builderTools
+	if berr == nil {
+		tools = &builderTools{before: builders, want: want}
+	}
+	if err := checkChecker(file, out, app, hosts, ref, tools); err != nil {
 		return nil, false, fmt.Errorf("template: inframan.yaml's checker could not be written in place: %v", err)
 	}
 	return out, true, nil
@@ -256,9 +278,17 @@ func (e *editor) setEgress(agent *yaml.Node, hosts []string, what string) error 
 	return nil
 }
 
+// builderTools are the builders of a file ApplyChecker added the template's
+// tools of RAK's MCP server to, and the template's.
+type builderTools struct {
+	before, want located
+}
+
 // checkChecker reads out back: it declares the checker, its egress hosts,
-// and nothing else of it differs from file but the checker.
-func checkChecker(file, out []byte, app string, hosts []string, before checkerRef) error {
+// its builders (tools, where ApplyChecker read them) the tools of RAK's MCP
+// server they had and then what they lacked of the template's, and nothing
+// else of it differs from file but the checker and those tools.
+func checkChecker(file, out []byte, app string, hosts []string, before checkerRef, tools *builderTools) error {
 	after, err := locateChecker(out, app)
 	if err != nil {
 		return errors.New(strings.TrimPrefix(err.Error(), "template: cannot add the checker to inframan.yaml: "))
@@ -282,11 +312,16 @@ func checkChecker(file, out []byte, app string, hosts []string, before checkerRe
 	if err := yaml.Unmarshal(out, &is); err != nil {
 		return err
 	}
+	if tools != nil {
+		if err := toolsAdded(out, is, app, tools.before, tools.want); err != nil {
+			return err
+		}
+	}
 	for _, doc := range []any{was, is} {
 		drop(doc, before.path, CheckerAgent(app))
 	}
 	if !reflect.DeepEqual(was, is) {
-		return errors.New("more of it changed than the checker")
+		return errors.New("more of it changed than the checker and the builders' tools")
 	}
 	return nil
 }
