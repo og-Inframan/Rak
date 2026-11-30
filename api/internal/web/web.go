@@ -207,6 +207,7 @@ func (s *Server) routes() {
 	s.accountRoutes(m)
 	s.billingRoutes(m)
 	s.notifyRoutes(m)
+	s.imageRoutes(m)
 	s.showcaseRoutes(m)
 	s.adminRoutes(m)
 	s.androidRoutes(m)

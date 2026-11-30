@@ -10,6 +10,7 @@ import { displayURL, safeHref } from '../../lib/format.js';
 import { buildsChange, stepOfBuild } from '../../lib/words.js';
 import { GALLERY_PATH } from '../gallery/GalleryNotice.jsx';
 import { PlanApps, PlanSteps } from './ChangePlans.jsx';
+import { AppImages } from './ChatImages.jsx';
 
 const STEP_STATE = {
   live: { words: 'Live', icon: 'check' },
@@ -280,6 +281,7 @@ export const ChangeCard = forwardRef(function ChangeCard(
         </div>
       ) : null}
       <PlanApps apps={change.apps} title={proposed ? 'The apps it adds' : 'Its apps'} />
+      {proposed ? <AppImages projectId={projectId} refresh={change.id} /> : null}
 
       {failed ? (
         <div className="change-failed">

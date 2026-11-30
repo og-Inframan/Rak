@@ -88,6 +88,8 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			// input was (steps_run.go).
 			a = a.ForBackend(p.Backend).ForApps(buildtask.AppsOf(p))
 			a.WhatToDo = note + a.WhatToDo
+			// And the owner's images in the app (images.go).
+			a = s.withAssets(ctx, p, a)
 			return result(a)
 		}
 		if !s.opts.Now().Before(deadline) {

@@ -50,7 +50,9 @@ const (
 // or reference, a GitHub repository of an app whose features they want
 // adapted (a private one with the read-only token they made for it), which RAK reads before the planner is asked (a refusal of it
 // answered before the stream) and keeps, with a reference message whose
-// words RAK writes (references.go).
+// words RAK writes (references.go). A text may carry images the customer
+// uploaded for it (images, by their IDs; chat_images.go), and be empty where
+// it carries some.
 func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	u, _ := auth.UserFrom(r.Context())
 	pr := projectOf(r)
@@ -59,6 +61,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		Answers   *answersBody   `json:"answers"`
 		Choose    *chooseBody    `json:"choose"`
 		Reference *referenceBody `json:"reference"`
+		Images    imagesBody     `json:"images"`
 	}
 	// An upload of an app's code (references_upload.go) is a form, read
 	// while a slot is held: the zip is in memory until it is read, then let
@@ -97,6 +100,14 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_message", "A message is one of text, answers, choose or reference, not several.")
 		return
 	}
+	if len(body.Images) > 0 && given == 1 && body.Text == nil {
+		writeError(w, http.StatusBadRequest, "invalid_message", "Images are sent with the customer's words, not with a card's reply.")
+		return
+	}
+	if why := checkImages(body.Images); why != nil {
+		why.write(w)
+		return
+	}
 	var msg store.Message
 	var spec store.Spec
 	var asked *referenceAsked
@@ -133,7 +144,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			text = strings.TrimSpace(*body.Text)
 		}
 		switch {
-		case text == "" || !utf8.ValidString(text):
+		case !utf8.ValidString(text) || (text == "" && len(body.Images) == 0):
 			writeError(w, http.StatusBadRequest, "empty_message", "A message needs some text.")
 			return
 		case utf8.RuneCountInString(text) > MaxMessage:
@@ -204,6 +215,15 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Info("a repository attached", "project", pr.ID, "reference", ref.ID, "source", ref.Source, "repo", ref.Repo, "commit", ref.Commit,
 			"stage", ref.Stage, "private", ref.Private, "digest_chars", utf8.RuneCountInString(ref.Digest), "digest_cut", ref.DigestCut)
+	} else if len(body.Images) > 0 {
+		if msg, err = s.store.AddMessageWithImages(r.Context(), msg, body.Images); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				imagesGone().write(w)
+				return
+			}
+			s.failed(w, "a message could not be kept", err)
+			return
+		}
 	} else if msg, err = s.store.AddMessage(r.Context(), msg); err != nil {
 		s.failed(w, "a message could not be kept", err)
 		return
@@ -306,9 +326,11 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 		}
 		fresh = true
 	}
-	prompt, seeded := msg.Text, false
+	// The customer's words, and the images they carry by their IDs.
+	asked := promptOf(msg, which)
+	prompt, seeded := asked, false
 	if fresh {
-		prompt, seeded = s.seeded(ctx, pr.ID, msg)
+		prompt, seeded = s.seeded(ctx, pr.ID, msg, asked)
 	}
 
 	cards := s.newCardStream(out, pr.ID, msg.ID)
@@ -338,14 +360,14 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 				s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
 				return
 			}
-			prompt, seeded = s.seeded(ctx, pr.ID, msg)
+			prompt, seeded = s.seeded(ctx, pr.ID, msg, asked)
 			continue
 		}
 		if seeded && (refusalCode(err) == "message_too_long" || a.errCode == "message_too_long") {
 			// The planner takes no message as long as the history and the
 			// message together: the message alone.
 			s.log.Warn("the planner refused a seeded message as too long; sending it alone", "project", pr.ID)
-			prompt, seeded = msg.Text, false
+			prompt, seeded = asked, false
 			continue
 		}
 		break
@@ -613,19 +635,20 @@ func (s *Server) newConversation(ctx context.Context, projectID string, pl plann
 	return c, nil
 }
 
-// seeded is the message as a new conversation is sent it: after what was said
-// before it, where anything was.
-func (s *Server) seeded(ctx context.Context, projectID string, msg store.Message) (string, bool) {
+// seeded is the message as a new conversation is sent it (asked, its words
+// and its images: promptOf): after what was said before it, where anything
+// was.
+func (s *Server) seeded(ctx context.Context, projectID string, msg store.Message, asked string) (string, bool) {
 	msgs, err := s.store.Messages(ctx, projectID, 200)
 	if err != nil {
 		s.log.Warn("the transcript could not be read to seed a conversation", "project", projectID, "error", err.Error())
-		return msg.Text, false
+		return asked, false
 	}
 	seed := Seed(msgs, msg.ID)
 	if seed == "" {
-		return msg.Text, false
+		return asked, false
 	}
-	return seed + "\n\n" + msg.Text, true
+	return seed + "\n\n" + asked, true
 }
 
 // Seed is what a conversation started again is told of the one before: the
@@ -639,7 +662,8 @@ func Seed(msgs []store.Message, before int64) string {
 		if before > 0 && m.ID >= before {
 			continue
 		}
-		text := strings.TrimSpace(m.Text)
+		// The images a message carried are named in it (chat_images.go).
+		text := seedText(m)
 		if text == "" {
 			continue
 		}

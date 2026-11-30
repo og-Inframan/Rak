@@ -196,6 +196,11 @@ func (w *work) startRun(ctx context.Context) error {
 	if err := w.declareServer(ctx); err != nil {
 		return err
 	}
+	// The owner's images the planner made part of the app, in the
+	// repository before the run's checkout (assets.go).
+	if err := w.commitAssets(ctx); err != nil {
+		return err
+	}
 	input, err := w.runInput(ctx)
 	if err != nil {
 		return err
@@ -355,6 +360,10 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 			return "", err
 		}
 		input = withAppsSection(input, section, w.b.Kind == store.BuildFix)
+	}
+	if w.b.Kind != store.BuildMoveToEngine {
+		// The owner's images in the repository (assets.go).
+		input = withAssets(input, w.assetsSection(ctx))
 	}
 	if w.b.Attempt > 1 {
 		events, err := w.e.store.BuildEvents(ctx, w.b.ID, 0)

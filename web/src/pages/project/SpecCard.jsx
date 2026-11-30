@@ -6,6 +6,7 @@ import { Badge, Card } from '../../components/ui.jsx';
 import { buildsChange, isActiveBuild, isBackgroundBuild, specKindLabel, specSteps, stepOfBuild } from '../../lib/words.js';
 import { PaletteStrip } from './cards/palette.jsx';
 import { PlanApps } from './ChangePlans.jsx';
+import { AppImages } from './ChatImages.jsx';
 
 const SPEC_STATUS = {
   proposed: { label: 'Proposed', tone: 'accent' },
@@ -139,6 +140,7 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
       ) : null}
 
       <PlanApps apps={spec.apps} note={SPEC_APPS_NOTE} />
+      {proposed ? <AppImages projectId={spec.project_id} refresh={spec.id} /> : null}
 
       <dl className="spec-look">
         <div>

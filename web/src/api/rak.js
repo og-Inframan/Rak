@@ -328,9 +328,48 @@ async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
   return { outcome: outcome ?? 'cut' };
 }
 
-/** Sends the customer's words, and streams the answer (streamAnswer). */
-export function sendMessage(projectId, text, on, opts) {
-  return streamAnswer(projectId, { text }, on, opts);
+/**
+ * Sends the customer's words, and streams the answer (streamAnswer). `images`
+ * are the IDs of images uploaded for it (uploadImage), which it carries; the
+ * words may be empty where it carries some.
+ */
+export function sendMessage(projectId, text, on, opts, images = []) {
+  const body = { text };
+  if (images?.length) body.images = images;
+  return streamAnswer(projectId, body, on, opts);
+}
+
+// --- Images in the chat (api/internal/web/chat_images.go) --------------------
+
+/** The largest image RAK takes, before it is made smaller (web.MaxImageUpload). */
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+/** The most images one message carries (store.MaxImagesPerMessage). */
+export const MAX_IMAGES = 4;
+
+/**
+ * Uploads one image for the project's next message. RAK reads it by what it
+ * is, writes it again smaller with nothing of its file but its pixels (no
+ * location), and answers it: {id, name, width, height, url, thumb_url,
+ * sent}. One RAK cannot take is refused with its ApiError (not_an_image,
+ * image_too_large, images_rate_limited, images_full).
+ * @param {File|Blob} file
+ */
+export async function uploadImage(projectId, file, { signal } = {}) {
+  const form = new FormData();
+  form.append('file', file, file.name || 'image.jpg');
+  const body = await request(`/api/projects/${p(projectId)}/images`, { method: 'POST', body: form, signal });
+  return body?.image ?? null;
+}
+
+/** An image's address, or its thumbnail's. */
+export function imageURL(projectId, imageId, { thumb = false } = {}) {
+  return `/api/projects/${p(projectId)}/images/${p(imageId)}${thumb ? '?size=thumb' : ''}`;
+}
+
+/** The project's images that were sent, each with what it is in the app (asset_use, asset_url, in_app). */
+export async function listImages(projectId, { signal } = {}) {
+  const body = await request(`/api/projects/${p(projectId)}/images`, { signal });
+  return Array.isArray(body?.images) ? body.images : [];
 }
 
 /**
