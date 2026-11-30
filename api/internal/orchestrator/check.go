@@ -8,6 +8,7 @@ import (
 
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -22,6 +23,11 @@ import (
 // check that cannot be run, or ends without a verdict, never holds the
 // build: the task goes live unchecked, and the feed says so. Its run is
 // charged as the builders' are.
+
+// planChecks says whether a plan's steps are checked: its Checker. The
+// tests that are not about checking leave Pro's steps unchecked through it,
+// so their runs are the builders' alone.
+var planChecks = func(p plans.Plan) bool { return p.Checker }
 
 // checkSubject is what the build's task now is a check of: a step of the
 // spec, or a step of a change's plan; and it in words ("step 2 of 4,
@@ -85,7 +91,7 @@ func (w *work) checkStep(ctx context.Context) (handled bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if !plan.Checker {
+	if !planChecks(plan) {
 		return false, nil
 	}
 	prior, err := checks.ChecksOf(ctx, w.p.ID, subject)

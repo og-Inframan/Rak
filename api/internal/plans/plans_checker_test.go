@@ -2,15 +2,23 @@ package plans
 
 import "testing"
 
-// TestTheCheckerIsTheHaikuBuildersPlansAlone: a plan's steps are checked by
-// RAK's checker where its builders are Haiku, and nowhere else.
-func TestTheCheckerIsTheHaikuBuildersPlansAlone(t *testing.T) {
+// TestTheCheckerIsOnForHaikuAndFullBuilders: a plan's steps are checked by
+// RAK's checker where its builders are Haiku (Showcase) or full (Pro), and
+// not where they are lite (Free, Go Live).
+func TestTheCheckerIsOnForHaikuAndFullBuilders(t *testing.T) {
 	for id, p := range plans {
-		if want := p.Agents == AgentsHaiku; p.Checker != want {
+		if want := p.Agents == AgentsHaiku || p.Agents == AgentsFull; p.Checker != want {
 			t.Errorf("%s: Checker is %v, its agents %s", id, p.Checker, p.Agents)
 		}
 	}
-	if !Of(Showcase).Checker {
-		t.Error("Showcase, the Haiku builders' plan, has no checker")
+	for _, id := range []ID{Showcase, Pro} {
+		if !Of(id).Checker {
+			t.Errorf("%s has no checker", id)
+		}
+	}
+	for _, id := range []ID{Free, GoLive} {
+		if Of(id).Checker {
+			t.Errorf("%s has a checker", id)
+		}
 	}
 }
