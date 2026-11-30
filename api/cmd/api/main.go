@@ -110,6 +110,10 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		// nil.
 		wc.BuilderGitHub = gh
 	}
+	if bot != nil {
+		// A retry's answer to a message sent on WhatsApp is told there too.
+		wc.Answers = bot
+	}
 	h := web.New(wc, st, full, au)
 	// RAK on WhatsApp asks the web API as each person who writes; its own
 	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the

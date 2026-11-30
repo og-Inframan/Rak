@@ -645,13 +645,17 @@ const messageCols = `id, project_id::text, role, kind, text,
 	CASE WHEN kind = 'design' AND data IS NOT NULL
 		THEN (data - 'html') || jsonb_build_object('has_html', COALESCE(data->>'html', '') <> '')
 		ELSE data END AS data,
-	created_at`
+	created_at, replaced_at, COALESCE(replaced_by, 0), via_whatsapp`
+
+// inTranscript is the condition of a message still in the transcript: one
+// no retry replaced (retries.go).
+const inTranscript = "replaced_at IS NULL"
 
 func scanMessage(row pgx.Row) (Message, error) {
 	var m Message
 	var role, kind string
 	var data []byte
-	err := row.Scan(&m.ID, &m.ProjectID, &role, &kind, &m.Text, &data, &m.CreatedAt)
+	err := row.Scan(&m.ID, &m.ProjectID, &role, &kind, &m.Text, &data, &m.CreatedAt, &m.ReplacedAt, &m.ReplacedBy, &m.ViaWhatsApp)
 	m.Role, m.Kind = MessageRole(role), MessageKind(kind)
 	if len(data) > 0 {
 		m.Data = json.RawMessage(data)
@@ -734,6 +738,7 @@ func nullJSON(raw []byte) any {
 
 // AddMessage keeps a message of the project's transcript; its ID and time are
 // the store's. It is returned as Messages reads it: a design's HTML left out.
+// A customer's message keeps whether it was sent on WhatsApp.
 func (p *Postgres) AddMessage(ctx context.Context, m Message) (Message, error) {
 	if !isID(m.ProjectID) {
 		return Message{}, ErrNotFound
@@ -741,24 +746,37 @@ func (p *Postgres) AddMessage(ctx context.Context, m Message) (Message, error) {
 	if err := checkMessage(&m); err != nil {
 		return Message{}, err
 	}
-	return scanMessage(p.pool.QueryRow(ctx, `INSERT INTO messages (project_id, user_id, role, kind, text, data)
-		SELECT id, user_id, $2, $3, $4, $5::jsonb FROM projects WHERE id = $1 RETURNING `+messageCols,
-		m.ProjectID, string(m.Role), string(m.Kind), m.Text, nullJSON(m.Data)))
+	if m.ViaWhatsApp && m.Role != RoleUser {
+		return Message{}, errors.New("store: only the customer's message is sent on WhatsApp")
+	}
+	return scanMessage(p.pool.QueryRow(ctx, `INSERT INTO messages (project_id, user_id, role, kind, text, data, via_whatsapp)
+		SELECT id, user_id, $2, $3, $4, $5::jsonb, $6 FROM projects WHERE id = $1 RETURNING `+messageCols,
+		m.ProjectID, string(m.Role), string(m.Kind), m.Text, nullJSON(m.Data), m.ViaWhatsApp))
 }
 
 // Messages is the project's transcript, oldest first: all of it with limit 0,
-// else its newest limit messages.
+// else its newest limit messages. A message a retry replaced is left out.
 func (p *Postgres) Messages(ctx context.Context, projectID string, limit int) ([]Message, error) {
+	return p.messages(ctx, projectID, limit, true)
+}
+
+// messages is the project's messages, oldest first, its newest limit (0 is
+// all); only those still in the transcript where transcript says so.
+func (p *Postgres) messages(ctx context.Context, projectID string, limit int, transcript bool) ([]Message, error) {
 	if !isID(projectID) {
 		return []Message{}, nil
+	}
+	where := "project_id = $1"
+	if transcript {
+		where += " AND " + inTranscript
 	}
 	var rows pgx.Rows
 	var err error
 	if limit > 0 {
 		rows, err = p.pool.Query(ctx, `SELECT * FROM (SELECT `+messageCols+` FROM messages
-			WHERE project_id = $1 ORDER BY id DESC LIMIT $2) newest ORDER BY id`, projectID, limit)
+			WHERE `+where+` ORDER BY id DESC LIMIT $2) newest ORDER BY id`, projectID, limit)
 	} else {
-		rows, err = p.pool.Query(ctx, "SELECT "+messageCols+" FROM messages WHERE project_id = $1 ORDER BY id", projectID)
+		rows, err = p.pool.Query(ctx, "SELECT "+messageCols+" FROM messages WHERE "+where+" ORDER BY id", projectID)
 	}
 	if err != nil {
 		return nil, err
@@ -777,15 +795,19 @@ func (p *Postgres) Messages(ctx context.Context, projectID string, limit int) ([
 
 // CustomerMessagesSince is how many messages the customer has sent (role
 // user, across their projects) since a time, and when the oldest of them was
-// sent: what the web API's hourly limit counts across replicas.
+// sent: what the web API's hourly limit counts across replicas. A retry the
+// customer asked for (retries.go) counts as a message; an admin's does not.
 func (p *Postgres) CustomerMessagesSince(ctx context.Context, userID string, since time.Time) (int, time.Time, error) {
 	if !isID(userID) {
 		return 0, time.Time{}, nil
 	}
 	var n int
 	var oldest *time.Time
-	err := p.pool.QueryRow(ctx, `SELECT count(*), min(created_at) FROM messages
-		WHERE user_id = $1 AND role = 'user' AND created_at > $2`, userID, since).Scan(&n, &oldest)
+	err := p.pool.QueryRow(ctx, `SELECT count(*), min(at) FROM (
+			SELECT created_at AS at FROM messages WHERE user_id = $1 AND role = 'user' AND created_at > $2
+			UNION ALL
+			SELECT started_at FROM chat_retries WHERE user_id = $1 AND NOT by_admin AND started_at > $2
+		) sent`, userID, since).Scan(&n, &oldest)
 	if err != nil {
 		return 0, time.Time{}, err
 	}

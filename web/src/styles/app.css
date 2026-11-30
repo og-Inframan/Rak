@@ -5133,6 +5133,43 @@ span.project-card-live {
   color: var(--text-3);
 }
 
+/* The last exchange's Retry: quiet, under the answer (or the message that
+   had none), and why not in its place where it can't be asked again. */
+.msg-retry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(86%, 560px);
+}
+
+.msg-retry-start {
+  align-items: flex-start;
+}
+
+.msg-retry-end {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.msg-retry-btn {
+  margin-left: -10px;
+  padding: 0 14px 0 10px;
+  font-size: 14px;
+  color: var(--text-3);
+}
+
+.msg-retry-end .msg-retry-btn {
+  margin-left: 0;
+  margin-right: -10px;
+}
+
+.msg-retry-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
 .msg-assistant {
   gap: 12px;
   align-items: flex-start;

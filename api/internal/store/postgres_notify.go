@@ -162,7 +162,8 @@ func (p *Postgres) PresenceOf(ctx context.Context, userID, projectID string) (Pr
 }
 
 // MomentSources reads notices, and the planner's answers whose turn (the
-// messages after the customer's last before it) holds a card.
+// messages after the customer's last before it) holds a card. What a retry
+// replaced is no moment, and no card of one (retries.go).
 func (p *Postgres) MomentSources(ctx context.Context, since time.Time, limit int) ([]MomentSource, error) {
 	if limit <= 0 {
 		limit = 100
@@ -174,12 +175,12 @@ func (p *Postgres) MomentSources(ctx context.Context, since time.Time, limit int
 				CASE WHEN m.kind = 'text' THEN (
 					SELECT array_agg(c.kind ORDER BY c.id) FROM messages c
 					WHERE c.project_id = m.project_id AND c.id < m.id AND c.role = 'assistant'
-						AND c.kind IN ('questions', 'palettes', 'design')
+						AND c.kind IN ('questions', 'palettes', 'design') AND c.replaced_at IS NULL
 						AND c.id > COALESCE((SELECT max(u.id) FROM messages u
 							WHERE u.project_id = m.project_id AND u.id < m.id AND u.role = 'user'), 0)
 				) END AS cards
 			FROM messages m
-			WHERE m.role = 'assistant' AND m.kind IN ('notice', 'text')
+			WHERE m.role = 'assistant' AND m.kind IN ('notice', 'text') AND m.replaced_at IS NULL
 				AND m.created_at > GREATEST($1::timestamptz, (SELECT started_at FROM notify_state))
 				AND NOT EXISTS (SELECT 1 FROM notify_moments n WHERE n.message_id = m.id)
 		) s

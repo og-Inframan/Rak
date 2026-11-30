@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { getAdminProject, getBuildEvents, getProjectBuilds, readConversation } from '../../api/admin.js';
+import { getAdminProject, getBuildEvents, getProjectBuilds, readConversation, retryConversation } from '../../api/admin.js';
 import Dialog from '../../components/Dialog.jsx';
 import Icon from '../../components/Icon.jsx';
 import { BackLink } from '../../components/Layout.jsx';
@@ -11,7 +11,7 @@ import { stageLabel } from '../../lib/words.js';
 import AdminAndroid from './AdminAndroid.jsx';
 import { AuditList } from './AdminAccount.jsx';
 import { AdminError, useAdminRead } from './AdminBits.jsx';
-import { backendOf, buildStatus, dollars, moveEnded, moveState, secondsWords, stateOf, when } from './adminWords.js';
+import { backendOf, buildStatus, dollars, moveEnded, moveState, retryWords, secondsWords, stateOf, when } from './adminWords.js';
 import InvestigationsCard from './Investigations.jsx';
 import { MoveReport, moveWhen } from './AdminMoves.jsx';
 import MoveDialog from './MoveDialog.jsx';
@@ -149,9 +149,39 @@ export function BuildRow({ b, projectId, withProject = false }) {
 }
 
 /**
+ * The conversation's messages as the admin reads them, oldest first, each
+ * retry's line after the last message there was as it began: "Retried by
+ * <operator> at <time>" (or by the customer). A message a retry replaced is
+ * marked Replaced: the customer no longer sees it.
+ */
+export function conversationLines(messages = [], retries = []) {
+  const lines = messages.map((m) => ({ key: `m-${m.id}`, message: m }));
+  const marks = [...retries].sort((a, b) => a.after_message_id - b.after_message_id || a.id - b.id);
+  for (const r of marks) {
+    let at = -1;
+    lines.forEach((line, i) => {
+      if (line.message && line.message.id <= r.after_message_id) at = i;
+    });
+    // After the retry's own earlier lines of the same place, in order.
+    while (at + 1 < lines.length && lines[at + 1].retry) at += 1;
+    lines.splice(at + 1, 0, { key: `r-${r.id}`, retry: r });
+  }
+  return lines;
+}
+
+function whoSaid(m) {
+  if (m.role === 'user') return 'Customer';
+  if (m.role === 'assistant') return 'Planner';
+  if (m.role === 'tool') return 'Planner’s step';
+  return 'RAK';
+}
+
+/**
  * The customer's conversation: their own words, shown only after a reason
  * is given, which the audit log keeps first; RAK shows nothing it could not
- * record.
+ * record. Its last message can be asked again, on the customer's behalf
+ * (api/internal/web/retry.go): RAK pays, the reason is kept with who asked,
+ * and the customer sees the new answer as any other.
  */
 function ConversationDialog({ open, project, onClose, onRead }) {
   const reasonId = useId();
@@ -159,25 +189,33 @@ function ConversationDialog({ open, project, onClose, onRead }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [convo, setConvo] = useState(null);
+  // The retry being streamed: its words as they come, and what came of it.
+  const [retry, setRetry] = useState(null); // {text, status: 'asking' | 'streaming' | 'error', error}
+  const [retryError, setRetryError] = useState(null);
   useEffect(() => {
     if (open) {
       setReason('');
       setError(null);
       setConvo(null);
       setBusy(false);
+      setRetry(null);
+      setRetryError(null);
     }
   }, [open]);
 
   const valid = reason.trim().length >= 3;
+  const read = async () => {
+    const got = await readConversation(project.id, reason.trim());
+    setConvo(got);
+    onRead?.();
+  };
   const submit = async (e) => {
     e.preventDefault();
     if (!valid) return;
     setBusy(true);
     setError(null);
     try {
-      const got = await readConversation(project.id, reason.trim());
-      setConvo(got);
-      onRead?.();
+      await read();
     } catch (err) {
       setError(err);
     } finally {
@@ -185,11 +223,39 @@ function ConversationDialog({ open, project, onClose, onRead }) {
     }
   };
 
+  const askAgain = async () => {
+    const last = convo?.retry;
+    if (!last?.allowed || retry) return;
+    setRetryError(null);
+    setRetry({ text: '', status: 'asking' });
+    let failed = null;
+    try {
+      const { outcome } = await retryConversation(project.id, last.message_id, reason.trim(), {
+        onRetry: () => setRetry((r) => (r ? { ...r, status: 'streaming' } : r)),
+        onText: (delta) => setRetry((r) => (r ? { ...r, text: r.text + delta } : r)),
+        onError: (err) => {
+          failed = err;
+        },
+      });
+      if (outcome !== 'done') failed = failed ?? 'The planner’s answer ended before it was done. Read the conversation again.';
+      // Read again with the same reason: the new answer in its place, the
+      // one it replaced marked.
+      await read();
+    } catch (err) {
+      failed = failed ?? err;
+    }
+    setRetry(null);
+    if (failed) setRetryError(failed);
+  };
+
+  const lines = convo ? conversationLines(convo.messages, convo.retries ?? []) : [];
+  const last = convo?.retry ?? null;
+
   return (
     <Dialog
       open={open}
       onClose={onClose}
-      busy={busy}
+      busy={busy || Boolean(retry)}
       title={convo ? `${project.name}: the conversation` : 'Read the conversation?'}
       description={
         convo
@@ -201,24 +267,62 @@ function ConversationDialog({ open, project, onClose, onRead }) {
       {convo ? (
         <div className="stack">
           {convo.cut ? <p className="muted small">The newest {convo.messages.length} messages.</p> : null}
-          {convo.messages.length ? (
+          {lines.length ? (
             <ol className="admin-convo" aria-label="Messages">
-              {convo.messages.map((m) => (
-                <li key={m.id} className={`admin-convo-msg is-${m.role}`}>
-                  <span className="admin-convo-who">
-                    {m.role === 'user' ? 'Customer' : m.role === 'assistant' ? 'Planner' : m.role === 'tool' ? 'Planner’s step' : 'RAK'}
-                    {' · '}
-                    {when(m.created_at)}
+              {lines.map((line) =>
+                line.retry ? (
+                  <li key={line.key} className="admin-convo-retry">
+                    <Icon name="retry" size={14} />
+                    <span>{retryWords(line.retry)}</span>
+                  </li>
+                ) : (
+                  <li
+                    key={line.key}
+                    className={`admin-convo-msg is-${line.message.role}${line.message.replaced_at ? ' is-replaced' : ''}`}
+                  >
+                    <span className="admin-convo-who">
+                      {whoSaid(line.message)}
+                      {' · '}
+                      {when(line.message.created_at)}
+                      {line.message.via_whatsapp ? ' · on WhatsApp' : ''}
+                      {line.message.replaced_at ? (
+                        <span className="admin-convo-replaced">Replaced: the customer no longer sees it</span>
+                      ) : null}
+                    </span>
+                    <span className="admin-convo-text">{line.message.text}</span>
+                  </li>
+                ),
+              )}
+              {retry ? (
+                <li className="admin-convo-msg is-assistant is-streaming" aria-busy="true">
+                  <span className="admin-convo-who">Planner · answering again</span>
+                  <span className="admin-convo-text">
+                    {retry.text || (retry.status === 'asking' ? 'Asking the planner again…' : 'Thinking…')}
                   </span>
-                  <span className="admin-convo-text">{m.text}</span>
                 </li>
-              ))}
+              ) : null}
             </ol>
           ) : (
             <p className="muted">No messages.</p>
           )}
+          {last && !retry ? (
+            last.allowed ? (
+              <div className="admin-convo-again">
+                <p className="muted small">
+                  Retry asks the planner again for its answer to the customer’s last message, on their behalf: RAK pays,
+                  not the customer, and they see the new answer in the old one’s place. Your reason is kept with your name.
+                </p>
+                <Button variant="secondary" size="sm" icon="retry" onClick={askAgain}>
+                  Retry the last message
+                </Button>
+              </div>
+            ) : last.reason ? (
+              <p className="muted small">{last.reason}</p>
+            ) : null
+          ) : null}
+          <ErrorNote error={retryError} compact />
           <div className="dialog-footer">
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="secondary" onClick={onClose} disabled={Boolean(retry)}>
               Close
             </Button>
           </div>

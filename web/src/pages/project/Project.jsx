@@ -532,6 +532,7 @@ export default function ProjectPage() {
           noticeNudge={noticeNudge}
           onNotices={onNotices}
           onTurn={onTurn}
+          onRetried={refresh}
         />
         <aside className="project-state" id="project-state" aria-label="Your app">
           {refreshError ? <ErrorNote error={refreshError} title="This may be out of date." onRetry={refresh} compact /> : null}

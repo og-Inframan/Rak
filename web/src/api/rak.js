@@ -202,7 +202,7 @@ export async function getBuildEvents(projectId, buildId, after = 0, { activityAf
 
 // --- The chat ----------------------------------------------------------------
 
-const EVENTS = new Set(['message', 'text', 'tool', 'spec', 'change', 'card', 'build', 'credits', 'done', 'error']);
+const EVENTS = new Set(['message', 'retry', 'text', 'tool', 'spec', 'change', 'card', 'build', 'credits', 'done', 'error']);
 
 function nameOf(event, payload) {
   if (event.type !== 'message') return event.type;
@@ -243,8 +243,19 @@ function creditsOf(payload) {
   return { balance: Number.isFinite(balance) ? balance : Number(words), balance_words: words || (Math.floor(balance * 10) / 10).toFixed(1) };
 }
 
-async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
-  const res = await send(`/api/projects/${p(projectId)}/messages`, {
+async function streamAnswer(projectId, body, on = {}, opts = {}) {
+  return streamEvents(`/api/projects/${p(projectId)}/messages`, body, on, opts);
+}
+
+/**
+ * Posts body to path and reads the planner's answer it streams, as
+ * streamAnswer does: the chat's messages, a retry of the last of them, and
+ * an admin's retry for a customer. A retry's stream begins with retry
+ * {retry, message, replaced} (onRetry): the retry, the customer's message
+ * asked again, and the IDs of the messages of the answer it replaced.
+ */
+export async function streamEvents(path, body, on = {}, { signal } = {}) {
+  const res = await send(path, {
     method: 'POST',
     body,
     accept: 'text/event-stream',
@@ -279,6 +290,13 @@ async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
     switch (name) {
       case 'message':
         if (payload?.message) on.onMessage?.(payload.message);
+        break;
+      case 'retry':
+        on.onRetry?.({
+          retry: payload?.retry ?? null,
+          message: payload?.message ?? null,
+          replaced: Array.isArray(payload?.replaced) ? payload.replaced.filter((id) => typeof id === 'number') : [],
+        });
         break;
       case 'text': {
         let delta = '';
@@ -337,6 +355,38 @@ export function sendMessage(projectId, text, on, opts, images = []) {
   const body = { text };
   if (images?.length) body.images = images;
   return streamAnswer(projectId, body, on, opts);
+}
+
+// --- Retry (api/internal/web/retry.go) ---------------------------------------
+
+/**
+ * The project's last message as the chat shows its Retry, or null where the
+ * customer has said nothing yet: {message_id, reply_id (0 where no answer
+ * came), allowed, code, reason (why not, in words)}. A read that fails is
+ * null: the chat offers no Retry then.
+ */
+export async function getRetry(projectId, { signal } = {}) {
+  const body = await request(`/api/projects/${p(projectId)}/retry`, { signal });
+  const r = body?.retry;
+  if (!r || typeof r !== 'object' || typeof r.message_id !== 'number') return null;
+  return {
+    message_id: r.message_id,
+    reply_id: typeof r.reply_id === 'number' ? r.reply_id : 0,
+    allowed: Boolean(r.allowed),
+    code: typeof r.code === 'string' ? r.code : '',
+    reason: typeof r.reason === 'string' ? r.reason : '',
+  };
+}
+
+/**
+ * Asks the planner again for its answer to the customer's last message
+ * (messageId, which must be the last), and streams the new answer as a
+ * message's streams, after retry (onRetry). It costs what a message costs.
+ * A refusal before the stream (answering, retry_running, answer_building,
+ * answer_built, not_last, 402, 429…) rejects with its ApiError.
+ */
+export function retryLastMessage(projectId, messageId, on, opts) {
+  return streamEvents(`/api/projects/${p(projectId)}/messages/retry`, { message_id: messageId }, on, opts);
 }
 
 // --- Images in the chat (api/internal/web/chat_images.go) --------------------

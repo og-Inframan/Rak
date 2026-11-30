@@ -8,6 +8,8 @@ import {
   choosePalette,
   getMessages,
   getMessagesAfter,
+  getRetry,
+  retryLastMessage,
   sendAnswers,
   sendMessage,
 } from '../../api/rak.js';
@@ -24,7 +26,7 @@ import QuestionsCard from './cards/QuestionsCard.jsx';
 import { AnswersReply, ChoiceReply, ReferenceReply } from './cards/Replies.jsx';
 import Notice from './Notice.jsx';
 import { useSettleIn } from './settle.js';
-import { fromSaved, isCard, isNotice, mergeNotices, newestID, nextKey, orderTurns, readCards } from './transcript.js';
+import { dropAnswer, fromSaved, isCard, isNotice, mergeNotices, newestID, nextKey, orderTurns, readCards } from './transcript.js';
 import { ComposerImages, ImagePicker, MessageImages, useChatImages } from './ChatImages.jsx';
 
 export const MESSAGE_MAX = 4000;
@@ -100,9 +102,9 @@ function Step({ step, onReview }) {
   );
 }
 
-function AssistantMessage({ item, onReview, streaming = false }) {
+function AssistantMessage({ item, onReview, streaming = false, footer = null }) {
   const steps = item.steps ?? [];
-  if (!streaming && !steps.length && !item.text) return null;
+  if (!streaming && !steps.length && !item.text && !footer) return null;
   return (
     <article className="msg msg-assistant" aria-busy={streaming || undefined} aria-label="The planner">
       <span className="msg-avatar" aria-hidden="true">
@@ -127,8 +129,38 @@ function AssistantMessage({ item, onReview, streaming = false }) {
             {steps.length ? 'Working on it' : 'Thinking'}
           </p>
         ) : null}
+        {footer}
       </div>
     </article>
+  );
+}
+
+/**
+ * The Retry of the last exchange: the planner asked again for its answer to
+ * the customer's last message, which takes the answer's place. Where it
+ * can't be asked again now (a build runs from the answer, it is still being
+ * written), why, in words, in its place.
+ */
+function RetryLine({ state, busy, error, onRetry, align = 'start' }) {
+  return (
+    <div className={`msg-retry msg-retry-${align}`}>
+      {state.allowed ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          icon="retry"
+          busy={busy}
+          onClick={onRetry}
+          className="msg-retry-btn"
+          title="Ask the planner again: its new answer takes this one's place"
+        >
+          {busy ? 'Retrying…' : 'Retry'}
+        </Button>
+      ) : state.reason ? (
+        <p className="msg-retry-note">{state.reason}</p>
+      ) : null}
+      {error ? <ErrorNote error={error} compact /> : null}
+    </div>
   );
 }
 
@@ -142,7 +174,7 @@ function CardSlot({ children, label = 'The planner', kind }) {
   );
 }
 
-function UserItem({ item, cards, projectId }) {
+function UserItem({ item, cards, projectId, footer = null }) {
   let bubble;
   if (item.kind === 'answers') bubble = <AnswersReply item={item} card={cards.get(item.data?.message_id)?.data} />;
   else if (item.kind === 'choice') bubble = <ChoiceReply item={item} />;
@@ -155,6 +187,7 @@ function UserItem({ item, cards, projectId }) {
       <MessageImages projectId={projectId} images={images} />
       {bubble}
       {item.pending ? <span className="msg-status">{item.pendingLabel ?? 'Sending…'}</span> : null}
+      {footer}
     </article>
   );
 }
@@ -198,6 +231,13 @@ function ChatSkeleton() {
  * NOTICE_POLL_MS, and each time `noticeNudge` changes (a build ended) at
  * once and NOTICE_AGAIN_MS later, and puts them in their place in time.
  *
+ * The last exchange has a Retry (api/internal/web/retry.go): the planner's
+ * answer to the customer's last message, or that message where no answer
+ * came, is asked again; the new answer streams in its place as an answer
+ * does, and `onRetried` is told as it begins (what the answer it replaces
+ * proposed is set aside). Where the answer can't be asked again now, the
+ * chat says why where the Retry would be.
+ *
  * The page's moments (lib/notify.js) are told what arrives: `onNotices` the
  * notices kept since the transcript was read, as they are found, and
  * `onTurn` each answer of the planner's as it ends ({id, cards: [{id, kind}],
@@ -219,6 +259,7 @@ export default function Chat({
   noticeNudge = 0,
   onNotices,
   onTurn,
+  onRetried,
 }) {
   const noticesTold = useRef(onNotices);
   noticesTold.current = onNotices;
@@ -241,6 +282,12 @@ export default function Chat({
   // The design shown larger, and the ones drawn beside it to move through.
   const [viewing, setViewing] = useState(null); // { item, designs }
   const [sendError, setSendError] = useState(null);
+  // The last exchange's Retry: what the api says of it, a refusal of one
+  // asked, and whether one is asked and not begun yet.
+  const [retryState, setRetryState] = useState(null);
+  const [retryError, setRetryError] = useState(null);
+  const [retrying, setRetrying] = useState(false);
+  const retrySeq = useRef(0);
   // Attach an app: the panel open, what was typed in it, and its refusal.
   const [attaching, setAttaching] = useState(null); // {initial, error} while open
   // Images attached to the message being written (ChatImages.jsx).
@@ -278,6 +325,23 @@ export default function Chat({
       setLoadError(err);
     }
   }, [projectId, setDraft]);
+
+  /** Reads what the api says of the last exchange's Retry; one that can't be read offers none. */
+  const loadRetry = useCallback(async () => {
+    const seq = ++retrySeq.current;
+    let state = null;
+    try {
+      state = await getRetry(projectId);
+    } catch {
+      state = null;
+    }
+    if (seq === retrySeq.current) setRetryState(state);
+  }, [projectId]);
+
+  const reload = useCallback(() => {
+    load();
+    loadRetry();
+  }, [load, loadRetry]);
 
   /** Reads the notices kept since the last read, and shows each once, in its place. */
   const readNotices = useCallback(async () => {
@@ -332,6 +396,15 @@ export default function Chat({
     setItems(null);
     load();
   }, [load]);
+
+  // The Retry is read with the conversation, and again as a build starts or
+  // ends, and as the plan changes: what the last answer proposed may be
+  // being built from now.
+  const specStatus = spec?.status ?? null;
+  useEffect(() => {
+    setRetryError(null);
+    loadRetry();
+  }, [loadRetry, watchNotices, noticeNudge, specStatus]);
 
   // The first words are taken once: the page's history forgets them, and the box
   // takes the typing, its caret after them.
@@ -388,26 +461,47 @@ export default function Chat({
    * A refusal before the answer begins removes the message again and is
    * handed to onRefused.
    */
-  const run = async ({ local, post, onRefused, busyAs = null }) => {
+  const run = async ({ local, post, onRefused, busyAs = null, retry = false }) => {
     if (sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     setBusy(busyAs);
-    commitDraft();
+    setRetryError(null);
     stick.current = true;
-    const localKey = nextKey('local');
-    setItems((list) => [...(list ?? []), { key: localKey, role: 'user', kind: 'text', text: '', data: null, ...local, pending: true }]);
-    setDraft({ steps: [], text: '', cards: [], status: 'streaming', error: null });
-    setAnnounce('The planner is answering.');
+    // A retry keeps what is shown until the api takes it: its answer's
+    // place is cleared as its stream begins (onRetry).
+    let localKey = null;
+    if (retry) {
+      setRetrying(true);
+    } else {
+      commitDraft();
+      localKey = nextKey('local');
+      const key = localKey;
+      setItems((list) => [...(list ?? []), { key, role: 'user', kind: 'text', text: '', data: null, ...local, pending: true }]);
+      setDraft({ steps: [], text: '', cards: [], status: 'streaming', error: null });
+      setAnnounce('The planner is answering.');
+    }
 
     const controller = new AbortController();
     abortRef.current = controller;
-    const settle = () => setItems((list) => list?.map((x) => (x.key === localKey ? { ...x, pending: false } : x)));
+    const settle = () => {
+      if (localKey) setItems((list) => list?.map((x) => (x.key === localKey ? { ...x, pending: false } : x)));
+    };
     const addStep = (step) => setDraft((d) => (d ? { ...d, steps: [...d.steps, { key: nextKey('step'), ...step }] } : d));
 
     try {
       const { outcome } = await post(
         {
+          onRetry: ({ replaced }) => {
+            // The answer replaced leaves the transcript, and the new one
+            // streams in its place.
+            const gone = new Set(replaced);
+            setItems((list) => dropAnswer(list, gone));
+            setDraft({ steps: [], text: '', cards: [], status: 'streaming', error: null });
+            setRetrying(false);
+            setAnnounce('The planner is answering again.');
+            onRetried?.();
+          },
           onMessage: (saved) => {
             setItems((list) => list?.map((x) => (x.key === localKey ? fromSaved(saved, 'user') : x)));
             // Kept: the card it answers says so, while the planner goes on.
@@ -459,8 +553,10 @@ export default function Chat({
     } catch (err) {
       if (isAbort(err)) return;
       // Refused before the answer began: nothing was sent.
-      setItems((list) => list?.filter((x) => x.key !== localKey));
-      setDraft(null);
+      if (localKey) {
+        setItems((list) => list?.filter((x) => x.key !== localKey));
+        setDraft(null);
+      }
       setAnnounce('');
       onRefused?.(err);
     } finally {
@@ -468,7 +564,21 @@ export default function Chat({
       sendingRef.current = false;
       setSending(false);
       setBusy(null);
+      setRetrying(false);
+      // What the Retry can do now: a turn ended, or was refused.
+      loadRetry();
     }
+  };
+
+  /** The Retry: the planner asked again for its answer to the customer's last message. */
+  const retryLast = () => {
+    const state = retryState;
+    if (!state?.allowed || sendingRef.current) return;
+    run({
+      retry: true,
+      post: (on, opts) => retryLastMessage(projectId, state.message_id, on, opts),
+      onRefused: (err) => setRetryError(err),
+    });
   };
 
   const send = (value) => {
@@ -551,6 +661,8 @@ export default function Chat({
       setViewing(null);
       setAnnounce(`Building with ${item.data?.name ?? 'this design'}.`);
       onBuildStarted?.(build, { design: item });
+      // Built from the last answer: it is not asked again now.
+      loadRetry();
     } catch (err) {
       setCardError(`design-${item.id}`, err);
     } finally {
@@ -659,11 +771,33 @@ export default function Chat({
     </CardSlot>
   );
 
+  // The Retry is the last exchange's alone: under the planner's answer to the
+  // customer's last message, under the answer that ended without being kept,
+  // or under the message where no answer came. None while an answer streams.
+  const lastUser = items ? [...items].reverse().find((x) => x.role === 'user') ?? null : null;
+  const retryOn =
+    retryState && lastUser && !lastUser.pending && lastUser.id === retryState.message_id && (!sending || retrying)
+      ? retryState
+      : null;
+  const retryAnswerShown = Boolean(retryOn?.reply_id) && Boolean(items?.some((x) => x.id === retryOn.reply_id));
+  let retryPlace = null;
+  if (retryOn && !(draft?.status === 'streaming')) {
+    if (retryAnswerShown) retryPlace = 'reply';
+    else if (draft) retryPlace = 'draft';
+    else retryPlace = 'message';
+  }
+  const retryLine = (align) => (
+    <RetryLine state={retryOn} busy={retrying} error={retryError} onRetry={retryLast} align={align} />
+  );
+
   const renderItem = (item) => {
     if (item.designs) return renderDesigns(item);
     if (isNotice(item)) return <Notice key={item.key} item={item} />;
     if (isCard(item)) return renderCard(item);
-    if (item.role === 'user') return <UserItem key={item.key} item={item} cards={cardData} projectId={projectId} />;
+    if (item.role === 'user') {
+      const footer = retryPlace === 'message' && item.id === retryOn.message_id ? retryLine('end') : null;
+      return <UserItem key={item.key} item={item} cards={cardData} projectId={projectId} footer={footer} />;
+    }
     if (item.role === 'tool') return <Step key={item.key} step={{ type: 'tool', summary: item.text }} />;
     if (item.role === 'system') {
       return (
@@ -672,7 +806,8 @@ export default function Chat({
         </p>
       );
     }
-    return <AssistantMessage key={item.key} item={item} onReview={onReview} />;
+    const footer = retryPlace === 'reply' && item.id === retryOn.reply_id ? retryLine('start') : null;
+    return <AssistantMessage key={item.key} item={item} onReview={onReview} footer={footer} />;
   };
 
   const tooLong = text.length > MESSAGE_MAX;
@@ -688,7 +823,7 @@ export default function Chat({
       </h2>
       <div className="chat-log" ref={logRef} onScroll={onScroll} role="log" aria-live="off">
         {loadError ? (
-          <ErrorNote error={loadError} title="The conversation didn't load." onRetry={load} />
+          <ErrorNote error={loadError} title="The conversation didn't load." onRetry={reload} />
         ) : items === null ? (
           <ChatSkeleton />
         ) : empty ? (
@@ -759,10 +894,11 @@ export default function Chat({
                 {draft.status === 'cut' ? (
                   <ErrorNote
                     error="The connection closed before the planner finished. Its answer may still be saved."
-                    onRetry={load}
+                    onRetry={reload}
                     retryLabel="Reload the conversation"
                   />
                 ) : null}
+                {retryPlace === 'draft' ? retryLine('start') : null}
               </>
             ) : null}
           </>
