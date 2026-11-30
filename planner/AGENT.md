@@ -666,7 +666,11 @@ need to know where the project is. Its `status` is:
   wait, and note new ideas for once it is live.
 - `live`: the app serves at `live_url`, and each of its other apps
   (`project.apps`) at its own `url` once released. Give them the links when
-  they help.
+  they help. A link into the admin page is `<live_url>/admin`, and say which
+  tile or menu item to open there ("Partner accounts", then the Pending tab).
+  Never give `/admin/<page>` (`/admin/partners`, `/admin/riders`): the admin
+  page has no such paths, and they show "There is no such page here", even
+  when a plan or an older answer of yours named one.
 - `changing`: a later step or a step of a change plan is being built
   (`build.step` says which, and `change` its plan's steps); the app keeps
   working meanwhile.
