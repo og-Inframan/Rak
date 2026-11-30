@@ -17,7 +17,11 @@ import (
 // in its run, finds its cause and reports it, changing nothing. RAK pays
 // for it: its cost is counted in credits on the investigation, never
 // charged to the project's owner. The same routes are the operator API, an
-// admin's session as every admin route takes.
+// admin's session as every admin route takes. Its report is part of the
+// project's history: the planner reads it, and a change of the same
+// problem's builder is given it; each investigation read here says the
+// changes that used it (used_by: the change, named, and how: its own,
+// reused or lead).
 //
 //	POST /api/admin/projects/{projectId}/investigations {"complaint": "…", "reason": "…"} → 202 {"investigation"}
 //	GET  /api/admin/projects/{projectId}/investigations → 200 {"investigations": [...]}, newest first
@@ -104,6 +108,58 @@ func (s *Server) handleAdminInvestigate(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusAccepted, map[string]any{"investigation": inv})
 }
 
+// adminInvestigation is an investigation as the admin console reads it,
+// with the changes whose builder was given its finding.
+type adminInvestigation struct {
+	store.Investigation
+	UsedBy []adminInvestigationUse `json:"used_by"`
+}
+
+// adminInvestigationUse is a change that used an investigation's finding,
+// named by its title (its description, clipped, where it has none): How is
+// its own (its bug report's), reused or lead.
+type adminInvestigationUse struct {
+	ChangeID string `json:"change_id"`
+	Change   string `json:"change"`
+	How      string `json:"how"`
+}
+
+// withUses is list, of the project's investigations newest first, each with
+// the changes that used it, read from all (the project's, newest first,
+// which list is the start of).
+func (s *Server) withUses(r *http.Request, list, all []store.Investigation) []adminInvestigation {
+	uses := store.InvestigationUses(all)
+	names := map[string]string{}
+	out := make([]adminInvestigation, 0, len(list))
+	for _, inv := range list {
+		v := adminInvestigation{Investigation: inv, UsedBy: []adminInvestigationUse{}}
+		for _, u := range uses[inv.ID] {
+			name, ok := names[u.ChangeID]
+			if !ok {
+				if c, err := s.store.Change(r.Context(), u.ChangeID); err == nil {
+					name = c.Title
+					if name == "" {
+						name = clipWords(c.Description, 80)
+					}
+				}
+				names[u.ChangeID] = name
+			}
+			v.UsedBy = append(v.UsedBy, adminInvestigationUse{ChangeID: u.ChangeID, Change: name, How: u.How})
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// clipWords is s, its spaces one, cut to max characters at most.
+func clipWords(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		return string(r[:max-1]) + "…"
+	}
+	return s
+}
+
 func (s *Server) handleAdminInvestigations(w http.ResponseWriter, r *http.Request) {
 	invs := s.investigationsOr(w)
 	if invs == nil {
@@ -114,7 +170,7 @@ func (s *Server) handleAdminInvestigations(w http.ResponseWriter, r *http.Reques
 		s.failed(w, "the project's investigations could not be read", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"investigations": list})
+	writeJSON(w, http.StatusOK, map[string]any{"investigations": s.withUses(r, list, list)})
 }
 
 func (s *Server) handleAdminInvestigation(w http.ResponseWriter, r *http.Request) {
@@ -131,5 +187,10 @@ func (s *Server) handleAdminInvestigation(w http.ResponseWriter, r *http.Request
 		s.failed(w, "the investigation could not be read", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"investigation": inv})
+	all, err := invs.InvestigationsOf(r.Context(), inv.ProjectID, 100)
+	if err != nil {
+		s.failed(w, "the project's investigations could not be read", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"investigation": s.withUses(r, []store.Investigation{inv}, all)[0]})
 }

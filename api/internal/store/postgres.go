@@ -1123,14 +1123,14 @@ func newestProposedSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error)
 // ---- Change requests ----
 
 const changeCols = `id::text, project_id::text, title, description, steps, status, COALESCE(amends::text, ''), created_at,
-	replaced_from, replaced_at, accepted_at, apps, bug_report`
+	replaced_from, replaced_at, accepted_at, apps, bug_report, COALESCE(investigation_id::text, '')`
 
 func scanChange(row pgx.Row) (ChangeRequest, error) {
 	var c ChangeRequest
 	var status string
 	var steps, apps []byte
 	err := row.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Description, &steps, &status, &c.Amends, &c.CreatedAt,
-		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps, &c.BugReport)
+		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps, &c.BugReport, &c.InvestigationID)
 	if err != nil {
 		return ChangeRequest{}, mapErr(err)
 	}
@@ -1193,7 +1193,7 @@ func (p *Postgres) ProposeChange(ctx context.Context, projectID, description str
 // and supersedes the one proposed before it. A plan of no steps is one step,
 // its description the change's.
 func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan ChangePlan) (ChangeRequest, error) {
-	if !isID(projectID) || (plan.Amends != "" && !isID(plan.Amends)) {
+	if !isID(projectID) || (plan.Amends != "" && !isID(plan.Amends)) || (plan.InvestigationID != "" && !isID(plan.InvestigationID)) {
 		return ChangeRequest{}, ErrNotFound
 	}
 	plan = plan.Clean()
@@ -1225,6 +1225,15 @@ func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan
 			return ChangeRequest{}, ErrNotFound
 		}
 	}
+	if plan.InvestigationID != "" {
+		var of string
+		if err := tx.QueryRow(ctx, "SELECT project_id::text FROM investigations WHERE id = $1", plan.InvestigationID).Scan(&of); err != nil {
+			return ChangeRequest{}, mapErr(err)
+		}
+		if of != projectID {
+			return ChangeRequest{}, ErrNotFound
+		}
+	}
 	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'superseded' WHERE project_id = $1 AND status = 'proposed'", projectID); err != nil {
 		return ChangeRequest{}, err
 	}
@@ -1232,9 +1241,11 @@ func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status, apps, bug_report)
-		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed', $7::jsonb, $8 FROM changes WHERE project_id = $2
-		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends), apps, plan.BugReport))
+	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status, apps, bug_report,
+		investigation_id)
+		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed', $7::jsonb, $8, $9 FROM changes WHERE project_id = $2
+		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends), apps, plan.BugReport,
+		nullID(plan.InvestigationID)))
 	if err != nil {
 		return ChangeRequest{}, err
 	}

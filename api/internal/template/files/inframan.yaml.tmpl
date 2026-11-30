@@ -138,10 +138,10 @@ applications:
             env. With backend/app.yaml, rak-engine runs that file as the whole backend:
             read .rak/guide.md's The engine first, check it with rak_check_app_yaml
             before every commit, call the server only through src/rak/engine.ts, and
-            build no admin (/admin is the engine's). Else build the step's data in the
-            Go backend (read .rak/guide.md's The backend first). DATABASE_URL is the
-            app's database: use it and nothing else, and never make, drop or change a
-            database or a role.
+            route no page at or under /admin (owner pages go in /owner/). Else build
+            the step's data in the Go backend (read .rak/guide.md's The backend first).
+            DATABASE_URL is the app's database: use it and nothing else, and never make,
+            drop or change a database or a role.
 
             ## What SPEC.md becomes
 
@@ -341,10 +341,10 @@ applications:
             env. With backend/app.yaml, rak-engine runs that file as the whole backend:
             read .rak/guide.md's The engine first, check it with rak_check_app_yaml
             before every commit, call the server only through src/rak/engine.ts, and
-            build no admin (/admin is the engine's). Else build the step's data in the
-            Go backend (read .rak/guide.md's The backend first). DATABASE_URL is the
-            app's database: use it and nothing else, and never make, drop or change a
-            database or a role.
+            route no page at or under /admin (owner pages go in /owner/). Else build
+            the step's data in the Go backend (read .rak/guide.md's The backend first).
+            DATABASE_URL is the app's database: use it and nothing else, and never make,
+            drop or change a database or a role.
 
             ## What SPEC.md becomes
 

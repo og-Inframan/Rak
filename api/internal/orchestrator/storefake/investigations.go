@@ -26,14 +26,32 @@ func (s *Store) CreateInvestigation(_ context.Context, inv store.Investigation) 
 	if why := store.InvestigationProblem(inv); why != "" {
 		return store.Investigation{}, errors.New("storefake: " + why)
 	}
+	lead := inv.LeadID == ""
 	for _, v := range s.investigations {
 		if inv.ChangeID != "" && v.ChangeID == inv.ChangeID {
 			return store.Investigation{}, store.ErrConflict
 		}
+		lead = lead || (v.ID == inv.LeadID && v.ProjectID == inv.ProjectID)
+	}
+	if !lead {
+		return store.Investigation{}, store.ErrNotFound
 	}
 	v := store.Investigation{ID: newID(), ProjectID: inv.ProjectID, ChangeID: inv.ChangeID, Trigger: inv.Trigger,
 		RequestedBy: inv.RequestedBy, Complaint: strings.TrimSpace(inv.Complaint), Status: store.InvestigationQueued,
-		Evidence: []string{}, CreatedAt: s.now().Add(time.Duration(len(s.investigations)))}
+		CommitSHA: inv.CommitSHA, LeadID: inv.LeadID, Evidence: []string{},
+		CreatedAt: s.now().Add(time.Duration(len(s.investigations)))}
+	if inv.Status == store.InvestigationReused {
+		// Ended as it is kept, with the report of its lead.
+		reproduced, now := *inv.Reproduced, s.now()
+		v.Status, v.Reproduced, v.Cause, v.FixTask, v.Summary = store.InvestigationReused, &reproduced,
+			strings.TrimSpace(inv.Cause), strings.TrimSpace(inv.FixTask), strings.TrimSpace(inv.Summary)
+		v.ReportedAt, v.FinishedAt = &now, &now
+		for _, e := range inv.Evidence {
+			if e = strings.TrimSpace(e); e != "" {
+				v.Evidence = append(v.Evidence, e)
+			}
+		}
+	}
 	s.investigations = append(s.investigations, v)
 	return v, nil
 }
@@ -122,8 +140,8 @@ func (s *Store) SaveInvestigation(_ context.Context, inv store.Investigation, le
 		if v.ClaimedBy != inv.ClaimedBy || v.Status != store.InvestigationRunning {
 			return store.ErrLeaseLost
 		}
-		v.Status, v.RunID, v.Error, v.CostMicros, v.CreditsMilli, v.FinishedAt = inv.Status, inv.RunID, inv.Error,
-			inv.CostMicros, inv.CreditsMilli, inv.FinishedAt
+		v.Status, v.RunID, v.Error, v.CostMicros, v.CreditsMilli, v.FinishedAt, v.CommitSHA = inv.Status, inv.RunID, inv.Error,
+			inv.CostMicros, inv.CreditsMilli, inv.FinishedAt, inv.CommitSHA
 		v.LeaseUntil = nil
 		if lease > 0 && !inv.Status.Ended() {
 			until := s.now().Add(lease)

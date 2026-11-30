@@ -24,7 +24,11 @@ The person reviews it and merges it, and Inframan then releases RAK.
   - its `inframan.yaml.tmpl` holds the customer builders' prompts;
   - the starter app is under `frontend/` and `backend/`;
   - the design skills are under `.rak/skills/`.
-  A change here reaches new customer repositories, not RAK.
+  A change here reaches new customer repositories, not RAK. An app whose
+  server is rak-engine has its admin at `/admin` and every path under it:
+  nothing RAK writes for its builders or planners puts an app's page
+  there, and an owner's page goes under `/owner/` (`.rak/admin-routes.sh`
+  refuses one a run adds).
 - `web/`: RAK's web app, in React and Vite, served by nginx.
 - `planner/`: the planners' instructions (`AGENT.md`, and `AGENT-lite.md`
   for the light plans).

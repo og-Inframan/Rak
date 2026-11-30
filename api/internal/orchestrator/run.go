@@ -347,6 +347,10 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 		}
 		// The change itself, or the step of its plan this build builds.
 		input = buildtask.ChangeInput(*c, store.StepOfChange(w.b))
+		if w.p.Backend == store.BackendEngine {
+			// Its pages at /admin, where the engine answers, moved.
+			input = buildtask.WithEngineAdminLine(input)
+		}
 	case store.BuildFix:
 		text, err := w.fixInput(ctx)
 		if err != nil {

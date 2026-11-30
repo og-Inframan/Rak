@@ -13,13 +13,13 @@ import (
 )
 
 // Investigations (investigation.go) on Postgres: rows of investigations
-// (migration 0036).
+// (migrations 0036 and 0041).
 
 var _ InvestigationStore = (*Postgres)(nil)
 
 const investigationCols = `id::text, project_id::text, COALESCE(change_id::text, ''), trigger, requested_by, complaint, status,
 	run_id, reproduced, cause, evidence, fix_task, summary, error, cost_micros, credits_milli, claimed_by, lease_until,
-	created_at, started_at, reported_at, finished_at`
+	created_at, started_at, reported_at, finished_at, commit_sha, COALESCE(lead_id::text, '')`
 
 func scanInvestigation(row pgx.Row) (Investigation, error) {
 	var v Investigation
@@ -27,7 +27,7 @@ func scanInvestigation(row pgx.Row) (Investigation, error) {
 	var evidence []byte
 	err := row.Scan(&v.ID, &v.ProjectID, &v.ChangeID, &v.Trigger, &v.RequestedBy, &v.Complaint, &status, &v.RunID,
 		&v.Reproduced, &v.Cause, &evidence, &v.FixTask, &v.Summary, &v.Error, &v.CostMicros, &v.CreditsMilli, &v.ClaimedBy,
-		&v.LeaseUntil, &v.CreatedAt, &v.StartedAt, &v.ReportedAt, &v.FinishedAt)
+		&v.LeaseUntil, &v.CreatedAt, &v.StartedAt, &v.ReportedAt, &v.FinishedAt, &v.CommitSHA, &v.LeadID)
 	if err != nil {
 		return Investigation{}, mapErr(err)
 	}
@@ -49,6 +49,10 @@ func InvestigationProblem(inv Investigation) string {
 		return fmt.Sprintf("what is broken is %d characters at most", MaxComplaint)
 	case inv.Trigger == InvestigateReport && inv.ChangeID == "":
 		return "a customer's report is the bug report of a change"
+	case inv.Status != "" && inv.Status != InvestigationQueued && inv.Status != InvestigationReused:
+		return "a new investigation is queued, or reuses an earlier one's report"
+	case inv.Status == InvestigationReused && (inv.LeadID == "" || inv.ChangeID == "" || inv.Reproduced == nil):
+		return "a change's investigation reuses the report of the earlier one it names"
 	}
 	return ""
 }
@@ -80,19 +84,34 @@ func ReportProblem(r InvestigationReport) string {
 }
 
 func (p *Postgres) CreateInvestigation(ctx context.Context, inv Investigation) (Investigation, error) {
-	if !isID(inv.ProjectID) || (inv.ChangeID != "" && !isID(inv.ChangeID)) {
+	if !isID(inv.ProjectID) || (inv.ChangeID != "" && !isID(inv.ChangeID)) || (inv.LeadID != "" && !isID(inv.LeadID)) {
 		return Investigation{}, ErrNotFound
 	}
 	if why := InvestigationProblem(inv); why != "" {
 		return Investigation{}, errors.New("store: " + why)
 	}
-	v, err := scanInvestigation(p.pool.QueryRow(ctx, `INSERT INTO investigations (project_id, change_id, trigger, requested_by, complaint)
-		VALUES ($1, $2, $3, $4, $5) RETURNING `+investigationCols,
-		inv.ProjectID, nullID(inv.ChangeID), inv.Trigger, inv.RequestedBy, strings.TrimSpace(inv.Complaint)))
+	if inv.Status != InvestigationReused {
+		return scanInvestigation(p.pool.QueryRow(ctx, `INSERT INTO investigations (project_id, change_id, trigger, requested_by,
+			complaint, commit_sha, lead_id)
+			SELECT $1, $2, $3, $4, $5, $6, $7 WHERE $7::uuid IS NULL
+				OR EXISTS (SELECT 1 FROM investigations WHERE id = $7 AND project_id = $1)
+			RETURNING `+investigationCols,
+			inv.ProjectID, nullID(inv.ChangeID), inv.Trigger, inv.RequestedBy, strings.TrimSpace(inv.Complaint), inv.CommitSHA,
+			nullID(inv.LeadID)))
+	}
+	// Reused: ended as it is kept, with the report of its lead.
+	evidence, err := json.Marshal(cleanEvidence(inv.Evidence))
 	if err != nil {
 		return Investigation{}, err
 	}
-	return v, nil
+	return scanInvestigation(p.pool.QueryRow(ctx, `INSERT INTO investigations (project_id, change_id, trigger, requested_by,
+		complaint, commit_sha, lead_id, status, reproduced, cause, evidence, fix_task, summary, reported_at, finished_at)
+		SELECT $1, $2, $3, $4, $5, $6, $7, 'reused', $8, $9, $10::jsonb, $11, $12, clock_timestamp(), clock_timestamp()
+		WHERE EXISTS (SELECT 1 FROM investigations WHERE id = $7 AND project_id = $1)
+		RETURNING `+investigationCols,
+		inv.ProjectID, nullID(inv.ChangeID), inv.Trigger, inv.RequestedBy, strings.TrimSpace(inv.Complaint), inv.CommitSHA,
+		nullID(inv.LeadID), *inv.Reproduced, strings.TrimSpace(inv.Cause), string(evidence), strings.TrimSpace(inv.FixTask),
+		strings.TrimSpace(inv.Summary)))
 }
 
 func (p *Postgres) Investigation(ctx context.Context, id string) (Investigation, error) {
@@ -169,9 +188,10 @@ func (p *Postgres) SaveInvestigation(ctx context.Context, inv Investigation, lea
 		until = &t
 	}
 	tag, err := p.pool.Exec(ctx, `UPDATE investigations SET status = $3, run_id = $4, error = $5, cost_micros = $6,
-		credits_milli = $7, lease_until = $8, finished_at = $9
+		credits_milli = $7, lease_until = $8, finished_at = $9, commit_sha = $10
 		WHERE id = $1 AND claimed_by = $2 AND status = 'running'`,
-		inv.ID, inv.ClaimedBy, string(inv.Status), inv.RunID, inv.Error, inv.CostMicros, inv.CreditsMilli, until, inv.FinishedAt)
+		inv.ID, inv.ClaimedBy, string(inv.Status), inv.RunID, inv.Error, inv.CostMicros, inv.CreditsMilli, until, inv.FinishedAt,
+		inv.CommitSHA)
 	if err != nil {
 		return mapErr(err)
 	}

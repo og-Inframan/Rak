@@ -120,7 +120,7 @@ func TestAChangeOfABugReportIsInvestigatedFirst(t *testing.T) {
 			builder = in
 		}
 	}
-	if !strings.Contains(builder, buildtask.InvestigationText(inv)) || !strings.Contains(builder, "The cause: partner_accounts lets only") {
+	if !strings.Contains(builder, buildtask.InvestigationText(inv, nil)) || !strings.Contains(builder, "The cause: partner_accounts lets only") {
 		t.Fatalf("the change's builder was given %q", builder)
 	}
 	msgs := e.messages(b.ID)

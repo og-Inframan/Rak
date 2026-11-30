@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/og-inframan/rak/api/internal/store"
 )
@@ -72,5 +73,83 @@ func TestAnOperatorInvestigatesAReportedBug(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the investigation was not kept in the audit log")
+	}
+}
+
+// Each investigation the admin console reads says the changes that used its
+// finding: the change's own investigation, and the earlier one it started
+// from as its lead, each with the change named.
+func TestTheAdminConsoleSaysWhichChangesUsedAnInvestigation(t *testing.T) {
+	r, boss, gh := builderRig(t)
+	ctx := context.Background()
+	rosa := r.customer("rosa@example.com")
+	dukaan := r.builtProject(rosa, gh, "Apni Dukaan")
+	path := "/api/admin/projects/" + dukaan.ID + "/investigations"
+	complaint := "A delivery partner signed up, but the owner never saw them to approve."
+	var started struct {
+		Investigation store.Investigation `json:"investigation"`
+	}
+	if status := boss.do("POST", path, map[string]any{"complaint": complaint, "reason": "The owner wrote in"}, &started); status != 202 {
+		t.Fatalf("start: %d", status)
+	}
+	op := started.Investigation
+	claimed, ok, err := r.pg.ClaimInvestigation(ctx, "w1", time.Minute)
+	if err != nil || !ok || claimed.ID != op.ID {
+		t.Fatalf("the claim: %v %v", ok, err)
+	}
+	if err := r.pg.ReportInvestigation(ctx, op.ID, store.InvestigationReport{Reproduced: true,
+		Cause: "The sign-ups are filed under the owner's own account.", FixTask: "Keep them to their member by access.", Summary: "Signed up as a partner, then looked as the owner."}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	claimed.Status, claimed.FinishedAt = store.InvestigationReported, &now
+	if err := r.pg.SaveInvestigation(ctx, claimed, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	type use struct {
+		ChangeID string `json:"change_id"`
+		Change   string `json:"change"`
+		How      string `json:"how"`
+	}
+	type view struct {
+		ID     string `json:"id"`
+		UsedBy []use  `json:"used_by"`
+	}
+	var one struct {
+		Investigation view `json:"investigation"`
+	}
+	if status := boss.do("GET", "/api/admin/investigations/"+op.ID, nil, &one); status != 200 || one.Investigation.UsedBy == nil ||
+		len(one.Investigation.UsedBy) != 0 {
+		t.Fatalf("unused: %d %+v", status, one)
+	}
+
+	ch, err := r.pg.ProposeChangePlan(ctx, dukaan.ID, store.ChangePlan{Title: "Partners reach the owner",
+		Description: "Show partners' sign-ups to the owner.", BugReport: complaint, InvestigationID: op.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := r.pg.CreateInvestigation(ctx, store.Investigation{ProjectID: dukaan.ID, ChangeID: ch.ID,
+		Trigger: store.InvestigateReport, Complaint: complaint, LeadID: op.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var list struct {
+		Investigations []view `json:"investigations"`
+	}
+	if status := boss.do("GET", path, nil, &list); status != 200 || len(list.Investigations) != 2 {
+		t.Fatalf("the list: %d %+v", status, list)
+	}
+	if v := list.Investigations[0]; v.ID != own.ID || len(v.UsedBy) != 0 {
+		t.Errorf("the change's own, not reported yet: %+v", v)
+	}
+	want := use{ChangeID: ch.ID, Change: "Partners reach the owner", How: store.UsedLead}
+	if v := list.Investigations[1]; v.ID != op.ID || len(v.UsedBy) != 1 || v.UsedBy[0] != want {
+		t.Errorf("the operator's: %+v", v)
+	}
+	if status := boss.do("GET", "/api/admin/investigations/"+op.ID, nil, &one); status != 200 ||
+		len(one.Investigation.UsedBy) != 1 || one.Investigation.UsedBy[0] != want {
+		t.Fatalf("one: %d %+v", status, one)
 	}
 }

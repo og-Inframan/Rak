@@ -39,7 +39,8 @@ type Answer struct {
 	// what it says only of the task it is at now.
 	ID string `json:"task_id,omitempty"`
 	// Investigation is RAK's investigator's report of the bug a change
-	// fixes (InvestigationText), where it has one.
+	// fixes, and the earlier finding it started from (InvestigationText),
+	// where it has one.
 	Investigation string `json:"investigation,omitempty"`
 	// Step and Of are a step's number and the spec's steps, for a step and
 	// a fix of one; Title and Description the step's.
@@ -73,7 +74,14 @@ const (
 	EngineServerLine = "It needs the app's server, which the app has as rak-engine (web is one server, as inframan.yaml says, and " +
 		"backend/app.yaml is its whole backend): add the step's data, rules and flows to app.yaml, checked with rak_check_app_yaml, " +
 		"make frontend/src/rak/engine.ts from it with `sh .rak/client.sh` (rak_engine_client, written as it comes), and build its pages in the frontend, calling the server " +
-		"only through that client. Its admin is the engine's /admin: build none."
+		"only through that client. Its admin is the engine's, at /admin and every path under it: route no page there (an " +
+		"owner's page goes under /owner/)."
+	// EngineAdminLine is what a change of an app whose server is rak-engine
+	// is told of the pages of its own at /admin, which the code map names
+	// where it has any (.rak/admin-routes.sh): the change moves them.
+	EngineAdminLine = "Where `" + MapCommand + "` names pages or links of the app's own at /admin, move them under /owner/ " +
+		"in this change (shown to the owner alone), or delete one the engine's admin shows already: the engine answers " +
+		"/admin and every path under it, so they never show (.rak/guide.md's The engine)."
 	// FrontendLine is a step that needs no server: the frontend's alone, so
 	// its run never builds or tests the backend.
 	FrontendLine = "It is the frontend alone: it needs no server, so build it in frontend/, and leave backend/ as it is, " +
@@ -194,12 +202,25 @@ func ServerLineFor(backend store.Backend) string {
 }
 
 // ForBackend is the answer as it is told to the builder of an app whose
-// server is backend: a step's server line its form's.
+// server is backend: a step's server line its form's, and a change of an
+// engine app told to move its pages at /admin (EngineAdminLine).
 func (a Answer) ForBackend(backend store.Backend) Answer {
 	if line := ServerLineFor(backend); line != ServerLine {
 		a.WhatToDo = strings.Replace(a.WhatToDo, ServerLine, line, 1)
 	}
+	if backend == store.BackendEngine && a.Task == KindChange && !strings.Contains(a.WhatToDo, EngineAdminLine) {
+		a.WhatToDo = WithEngineAdminLine(a.WhatToDo)
+	}
 	return a
+}
+
+// WithEngineAdminLine is a change's task with EngineAdminLine after its
+// first paragraph: before what follows it (RAK's investigator's report).
+func WithEngineAdminLine(task string) string {
+	if i := strings.Index(task, "\n\n"); i >= 0 {
+		return strings.TrimSpace(task[:i]) + " " + EngineAdminLine + task[i:]
+	}
+	return strings.TrimSpace(task) + " " + EngineAdminLine
 }
 
 // Input is the task as a run's input says it: what to do, and the failure
