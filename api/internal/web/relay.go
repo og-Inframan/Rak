@@ -153,7 +153,13 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		msg = store.Message{ProjectID: pr.ID, Role: store.RoleUser, Text: text}
 	}
+	// Its answers go where it was sent: a retry's too (retry.go).
+	msg.ViaWhatsApp = servedOnWhatsApp(r.Context())
 	if s.refuseWork(r.Context(), w, acct, plans.MinToChat) {
+		return
+	}
+	// While the planner answers the last message again, a new one waits.
+	if s.refuseWhileRetrying(r.Context(), w, pr) {
 		return
 	}
 	ok, wait, err := s.limit.allow(r.Context(), u.ID)
@@ -282,6 +288,32 @@ type answer struct {
 // since it began, or the turn before was a design's) is ended, and a fresh
 // one with this turn's told in short what was said.
 func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg store.Message, plan plans.Plan) {
+	s.relayTurn(ctx, out, pr, msg, plan, turnOpts{})
+}
+
+// turnOpts is how a turn is relayed other than as a customer's new message.
+type turnOpts struct {
+	// retry is the retry the turn is (retry.go): the message is the
+	// customer's last, asked again in a conversation of its own, and its
+	// charge is its own.
+	retry *store.ChatRetry
+	// free is an answer RAK pays for (an admin's retry): nothing is
+	// charged to the customer.
+	free bool
+}
+
+// turnEnd is what came of a turn: the planner's answer kept (its ID, 0 for
+// none) and what it cost.
+type turnEnd struct {
+	replyID int64
+	cost    int64
+}
+
+// relayTurn is relay, as o says. A retry's conversation is always a fresh
+// one, told in short what was said before the message (Seed, which reads
+// the transcript without the answer replaced), then the message: the planner
+// sees the customer's message once, and never the answer it replaces.
+func (s *Server) relayTurn(ctx context.Context, out *stream, pr store.Project, msg store.Message, plan plans.Plan, o turnOpts) turnEnd {
 	props := s.proposalsNow(ctx, pr.ID)
 	pl, which := s.plannerOf(plan)
 	// liteDesign is a light plan's design turn sent to a planner of the full
@@ -296,10 +328,21 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 	conv, fresh, err := s.conversation(ctx, pr.ID, pl, which)
 	if err != nil {
 		s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
-		return
+		return turnEnd{}
 	}
 	switch {
 	case fresh:
+	case o.retry != nil:
+		// A retry's conversation is its own (relayTurn).
+		s.log.Info("a retry starts a fresh conversation", "project", pr.ID, "conversation", conv.ID, "retry", o.retry.ID)
+		if err := s.store.EndConversation(ctx, conv.ID); err != nil {
+			s.log.Warn("a conversation could not be ended", "conversation", conv.ID, "error", err.Error())
+		}
+		if conv, err = s.newConversation(ctx, pr.ID, pl, which); err != nil {
+			s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
+			return turnEnd{}
+		}
+		fresh = true
 	case plannerOfConversation(conv) != which:
 		// The plan's planner is not the one the conversation is with: the
 		// other cannot carry it on, so a fresh one is told what was said.
@@ -310,7 +353,7 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 		}
 		if conv, err = s.newConversation(ctx, pr.ID, pl, which); err != nil {
 			s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
-			return
+			return turnEnd{}
 		}
 		fresh = true
 	case s.plannerQuiet(ctx, pr.ID, msg.ID):
@@ -322,7 +365,7 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 		}
 		if conv, err = s.newConversation(ctx, pr.ID, pl, which); err != nil {
 			s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
-			return
+			return turnEnd{}
 		}
 		fresh = true
 	}
@@ -358,7 +401,7 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 			}
 			if conv, err = s.newConversation(ctx, pr.ID, pl, which); err != nil {
 				s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner could not be reached. Try again in a moment.", err)
-				return
+				return turnEnd{}
 			}
 			prompt, seeded = s.seeded(ctx, pr.ID, msg, asked)
 			continue
@@ -389,15 +432,25 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 				"charged_micros", LiteDesignChargeMicros)
 			charged = LiteDesignChargeMicros
 		}
-		s.chargeTurn(ctx, out, pr, conv.ID, msg.ID, charged)
+		var retryID int64
+		if o.retry != nil {
+			retryID = o.retry.ID
+		}
+		if o.free {
+			s.log.Info("RAK pays for the answer", "project", pr.ID, "retry", retryID, "cost_micros", a.cost)
+		} else {
+			s.chargeTurn(ctx, out, pr, conv.ID, msg.ID, retryID, charged)
+		}
 		saved, err := s.store.AddMessage(ctx, store.Message{ProjectID: pr.ID, Role: store.RoleAssistant, Text: a.text.String()})
 		if err != nil {
 			s.log.Error("the planner's answer could not be kept", "project", pr.ID, "error", err.Error())
 			out.send("error", map[string]string{"code": "internal", "message": "The planner's answer could not be kept. Ask again in a moment."})
-			return
+			return turnEnd{cost: a.cost}
 		}
-		s.log.Info("the planner answered", "project", pr.ID, "conversation", conv.ID, "planner", which, "cost_micros", a.cost)
+		s.log.Info("the planner answered", "project", pr.ID, "conversation", conv.ID, "planner", which, "cost_micros", a.cost,
+			"retry", retryID)
 		out.send("done", map[string]any{"message": saved})
+		return turnEnd{replyID: saved.ID, cost: a.cost}
 	case a.errCode != "":
 		s.answerFailed(ctx, out, pr.ID, a.errCode, a.errWords, nil)
 	case err != nil:
@@ -406,6 +459,7 @@ func (s *Server) relay(ctx context.Context, out *stream, pr store.Project, msg s
 	default:
 		s.answerFailed(ctx, out, pr.ID, "planner_unavailable", "The planner's answer ended before it was done. Ask again.", nil)
 	}
+	return turnEnd{cost: a.cost}
 }
 
 // lostConversation is a conversation the planner no longer has, or one that
@@ -488,6 +542,11 @@ func (s *Server) onEvent(ctx context.Context, out *stream, projectID string, a *
 	}
 }
 
+// PlannerFailedNote begins RAK's note in the transcript that the planner
+// could not answer a message: the end of its turn, as its answer would be
+// (retry.go).
+const PlannerFailedNote = "The planner could not answer: "
+
 // answerFailed tells the customer why there is no answer, and keeps it in
 // the transcript.
 func (s *Server) answerFailed(ctx context.Context, out *stream, projectID, code, words string, err error) {
@@ -496,7 +555,7 @@ func (s *Server) answerFailed(ctx context.Context, out *stream, projectID, code,
 	} else {
 		s.log.Info("the planner did not answer", "project", projectID, "code", code)
 	}
-	s.note(ctx, projectID, "The planner could not answer: "+words)
+	s.note(ctx, projectID, PlannerFailedNote+words)
 	out.send("error", map[string]string{"code": code, "message": words})
 }
 
@@ -563,18 +622,23 @@ func plannerOfConversation(c store.Conversation) string {
 }
 
 // chargeTurn charges the planner's answer to the project's owner, once a
-// conversation and message, at what its done said it cost, and sends the
-// customer the balance it leaves. A turn that cost nothing is not charged;
-// one that cannot be charged now is logged, the answer going on.
-func (s *Server) chargeTurn(ctx context.Context, out *stream, pr store.Project, conversationID string, messageID int64, costMicros int64) {
+// conversation and message (and retry, for a retry's: retryID, 0 for none),
+// at what its done said it cost, and sends the customer the balance it
+// leaves. A turn that cost nothing is not charged; one that cannot be
+// charged now is logged, the answer going on.
+func (s *Server) chargeTurn(ctx context.Context, out *stream, pr store.Project, conversationID string, messageID, retryID int64, costMicros int64) {
 	milli := s.cfg.Rates.MilliOfMicros(costMicros)
 	if milli <= 0 {
 		return
 	}
 	now := s.cfg.Now()
+	ref := fmt.Sprintf("%s/%d", conversationID, messageID)
+	if retryID > 0 {
+		ref += fmt.Sprintf("/retry-%d", retryID)
+	}
 	_, _, err := s.store.Charge(ctx, store.CreditEntry{
 		UserID: pr.UserID, ProjectID: pr.ID, Milli: milli, Ref: store.RefPlannerTurn,
-		RefID: fmt.Sprintf("%s/%d", conversationID, messageID), Note: "Planning chat",
+		RefID: ref, Note: "Planning chat",
 	}, now)
 	if err != nil {
 		s.log.Error("the planner's turn could not be charged", "project", pr.ID, "conversation", conversationID,
@@ -753,6 +817,10 @@ type stream struct {
 	w    http.ResponseWriter
 	rc   *http.ResponseController
 	lost bool
+	// keep says every event sent is kept (kept), written or not: a retry's,
+	// for the channel its message came by (retry.go).
+	keep bool
+	kept []AnswerEvent
 }
 
 func openStream(w http.ResponseWriter) *stream {
@@ -771,7 +839,26 @@ func (s *stream) send(event string, data any) {
 	if err != nil {
 		return
 	}
+	s.mu.Lock()
+	if s.keep {
+		s.kept = append(s.kept, AnswerEvent{Name: event, Data: encoded})
+	}
+	s.mu.Unlock()
 	s.write("event: " + event + "\ndata: " + string(encoded) + "\n\n")
+}
+
+// keepEvents keeps every event sent from now on.
+func (s *stream) keepEvents() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.keep = true
+}
+
+// keptEvents is the events kept.
+func (s *stream) keptEvents() []AnswerEvent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]AnswerEvent(nil), s.kept...)
 }
 
 func (s *stream) write(frame string) {

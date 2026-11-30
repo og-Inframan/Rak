@@ -4,6 +4,7 @@
 
 import { request } from './client.js';
 import { androidBuildOf, androidOf, appQuery } from './android.js';
+import { streamEvents } from './rak.js';
 
 const p = (id) => encodeURIComponent(id);
 
@@ -72,9 +73,25 @@ export async function getBuildEvents(projectId, buildId) {
   return Array.isArray(body?.events) ? body.events : [];
 }
 
-/** A project's conversation, for a reason that is kept in the audit log first. */
+/**
+ * A project's conversation, for a reason that is kept in the audit log first:
+ * {messages, cut, retries, retry}. A message a retry replaced is in its
+ * place with replaced_at and replaced_by (the retry); retries are who asked
+ * again, and when; retry is whether the last message may be asked again now
+ * (null where the customer has said nothing).
+ */
 export function readConversation(projectId, reason) {
   return request(`/api/admin/projects/${p(projectId)}/conversation`, { method: 'POST', body: { reason } });
+}
+
+/**
+ * Asks the planner again for its answer to the customer's last message, on
+ * their behalf, for a reason the audit log keeps with who asked: RAK pays,
+ * and the customer sees the answer as any other. Streams it as the chat's
+ * answers stream (streamEvents); a refusal before the stream rejects.
+ */
+export function retryConversation(projectId, messageId, reason, on, opts) {
+  return streamEvents(`/api/admin/projects/${p(projectId)}/conversation/retry`, { message_id: messageId, reason }, on, opts);
 }
 
 /** The builds running and queued, and a page of failures: {since: 1d|7d|30d, page}. */

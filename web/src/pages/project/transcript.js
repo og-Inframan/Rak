@@ -182,6 +182,24 @@ export function mergeNotices(list, messages) {
   return out;
 }
 
+/**
+ * The transcript without the answer a retry replaced: the messages it names
+ * (`replaced`, a Set of their IDs), and what the page kept of an answer
+ * that was never saved (anything with no ID after the customer's last
+ * message). RAK's notices keep their places.
+ */
+export function dropAnswer(list, replaced) {
+  if (!list) return list;
+  let last = -1;
+  list.forEach((item, i) => {
+    if (item.role === 'user') last = i;
+  });
+  return list.filter((item, i) => {
+    if (item.id != null) return !replaced.has(item.id);
+    return i <= last || isNotice(item);
+  });
+}
+
 /** The newest ID among saved messages, 0 for none. */
 export function newestID(messages) {
   let max = 0;

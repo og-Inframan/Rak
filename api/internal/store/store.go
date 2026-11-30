@@ -163,6 +163,17 @@ type Message struct {
 	// left out of every read but DesignHTML.
 	Data      json.RawMessage `json:"data,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
+	// ReplacedAt is when a retry of the customer's last message replaced
+	// this part of the planner's answer to it, and ReplacedBy that retry
+	// (retries.go); nil and 0 for every message still in the transcript.
+	// Every read of the transcript leaves a replaced message out, but the
+	// admin console's (MessagesWithReplaced).
+	ReplacedAt *time.Time `json:"replaced_at,omitempty"`
+	ReplacedBy int64      `json:"replaced_by,omitempty"`
+	// ViaWhatsApp says the customer sent it on WhatsApp: the planner's
+	// answers to it go there (AddMessage keeps it; false for every message
+	// kept before it was).
+	ViaWhatsApp bool `json:"via_whatsapp,omitempty"`
 }
 
 // QuestionsCard is the planner's questions, as options to pick from.
@@ -720,11 +731,14 @@ type Store interface {
 	ProjectOfConversation(ctx context.Context, conversationID string) (Project, error)
 
 	// Messages, oldest first; limit 0 is all. A design card's HTML is left
-	// out (Data.html "", has_html true).
+	// out (Data.html "", has_html true), and so is a message a retry
+	// replaced (ReplacedAt): every read of the transcript but the admin
+	// console's leaves those out (retries.go).
 	AddMessage(ctx context.Context, m Message) (Message, error)
 	Messages(ctx context.Context, projectID string, limit int) ([]Message, error)
 	// MessageByID is one of the project's messages, a design's HTML left out;
-	// ErrNotFound for another project's.
+	// ErrNotFound for another project's, and for one a retry replaced (a
+	// card of a replaced answer is no card to act on).
 	MessageByID(ctx context.Context, projectID string, id int64) (Message, error)
 	// DesignHTML is a design card's HTML; ErrNotFound for another project's,
 	// or a message that is no design.

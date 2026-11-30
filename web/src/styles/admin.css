@@ -690,6 +690,43 @@
   font-size: 15px;
 }
 
+/* A part of an answer a retry replaced: kept for the admin, dimmed, as the
+   customer no longer sees it. */
+.admin-convo-msg.is-replaced {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.admin-convo-replaced {
+  display: block;
+  margin-top: 2px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.admin-convo-msg.is-streaming {
+  border-color: var(--accent-line);
+}
+
+/* Who asked the planner again, and when, between the answer replaced and
+   the new one. */
+.admin-convo-retry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.admin-convo-again {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 /* Moves onto rak-engine: what a move does, said before it is asked for, and
    each move's report. */
 .admin-move-points {
