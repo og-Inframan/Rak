@@ -56,6 +56,7 @@ const ACTIONS = {
   'credits.give': 'Changed credits',
   'conversation.view': 'Read a conversation',
   'conversation.retry': 'Asked the planner again',
+  'change.accept': 'Accepted a change for the customer',
   'gallery.hide': 'Hid from the gallery',
   'gallery.show': 'Showed in the gallery',
   'engine.move': 'Asked for a move to rak-engine',
@@ -71,6 +72,7 @@ export const ACTION_KINDS = [
   { id: 'plan', label: 'Plans given' },
   { id: 'credits', label: 'Credits changed' },
   { id: 'conversation', label: 'Conversations read or retried' },
+  { id: 'change', label: 'Changes accepted for customers' },
   { id: 'gallery', label: 'Gallery' },
   { id: 'engine', label: 'Moves to rak-engine' },
 ];
@@ -171,6 +173,12 @@ export function detailsWords(entry) {
     case 'conversation.retry': {
       const n = Number(d.replaced) || 0;
       return `The customer’s last message, for them${n ? `: ${count(n)} message${n === 1 ? '' : 's'} of the answer replaced` : ''}`;
+    }
+    case 'change.accept': {
+      const what = d.title ? `“${d.title}”` : 'The change';
+      if (d.outcome === 'waits') return `${what}, to run once the build under way is done; the customer’s credits pay`;
+      if (d.outcome === 'amended') return `${what}, replacing the steps left of the change being built; the customer’s credits pay`;
+      return `${what}, started; the customer’s credits pay`;
     }
     case 'gallery.hide':
       return 'Hidden from the gallery';

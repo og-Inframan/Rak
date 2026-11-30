@@ -46,6 +46,9 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	// The planner asked again for its answer to the customer's last message,
 	// on their behalf (retry.go).
 	m.Handle("POST /api/admin/projects/{projectId}/conversation/retry", s.admin(s.handleAdminRetry))
+	// The planner's pending change, accepted on the customer's behalf, their
+	// credits paying (admin_changes.go).
+	s.adminChangeRoutes(m)
 	// A live app's Android app, as its owner builds it (android_admin.go):
 	// of the app ?app= names, its main app's where none.
 	m.Handle("GET /api/admin/projects/{projectId}/android", s.admin(s.adminProject(s.androidOfApp(s.handleGetAndroid))))

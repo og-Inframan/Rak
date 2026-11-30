@@ -37,6 +37,7 @@ export function accountsPage(accounts = [ROSIE, SAM], overrides = {}) {
 export function adminRoutes(extra = {}) {
   return {
     'GET /api/me': json({ user: USER }),
+    'GET /api/admin/projects/p1/changes/pending': json({ change: null }),
     'GET /api/account': json(accountBody({ admin: true })),
     'GET /api/plans': json(plansBody()),
     'GET /api/admin/projects/p1/investigations': json({ investigations: [] }),

@@ -94,6 +94,32 @@ export function retryConversation(projectId, messageId, reason, on, opts) {
   return streamEvents(`/api/admin/projects/${p(projectId)}/conversation/retry`, { message_id: messageId, reason }, on, opts);
 }
 
+/**
+ * The change the planner proposed and the customer has not accepted yet:
+ * {change, plan, balance}, change null where there is none. balance is the
+ * owner's credits left, which pay for it once accepted.
+ */
+export async function getPendingChange(projectId, { signal } = {}) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/changes/pending`, { signal });
+  return { change: body?.change ?? null, plan: body?.plan ?? '', balance: Number(body?.balance) || 0 };
+}
+
+/**
+ * Accepts the change on the customer's behalf, as their own accept does: the
+ * same checks and refusals (rejected with the customer's ApiError), and the
+ * customer's credits pay. Kept in the audit log; the chat says RAK support
+ * accepted it. Resolves to {build, change, waitsFor, amended}.
+ */
+export async function acceptChangeForCustomer(projectId, changeId) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/changes/${p(changeId)}/accept`, { method: 'POST' });
+  return {
+    build: body?.build ?? null,
+    change: body?.change ?? null,
+    waitsFor: body?.waits_for ?? null,
+    amended: body?.amended === true,
+  };
+}
+
 /** The builds running and queued, and a page of failures: {since: 1d|7d|30d, page}. */
 export function listBuilds(params = {}, { signal } = {}) {
   return request(`/api/admin/builds${queryOf(params)}`, { signal });

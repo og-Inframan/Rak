@@ -9,6 +9,7 @@ import { displayURL, safeHref, timeAgo } from '../../lib/format.js';
 import { creditsWords, dayWords, planName, rupees } from '../../lib/plans.js';
 import { stageLabel } from '../../lib/words.js';
 import AdminAndroid from './AdminAndroid.jsx';
+import AdminPendingChange from './AdminPendingChange.jsx';
 import { AuditList } from './AdminAccount.jsx';
 import { AdminError, useAdminRead } from './AdminBits.jsx';
 import { backendOf, buildStatus, dollars, moveEnded, moveState, retryWords, secondsWords, stateOf, when } from './adminWords.js';
@@ -610,6 +611,8 @@ export default function AdminProject() {
           </div>
         </Card>
       </div>
+
+      <AdminPendingChange project={p} onAccepted={reload} />
 
       <EngineCard project={p} onMove={() => setMoving(true)} />
       {p.repo_url ? (
