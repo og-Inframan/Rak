@@ -5702,6 +5702,28 @@ span.project-card-live {
   margin: 0;
 }
 
+/* For someone new to GitHub: the easier way, a .zip, first. */
+.attach-app-easier {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+
+.attach-app-easier-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.attach-app-howto {
+  align-self: flex-start;
+}
+
 .attach-app-steps {
   margin: 0;
   padding-left: 20px;

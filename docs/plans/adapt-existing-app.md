@@ -374,6 +374,18 @@ takes one. Then the answer streams as for any message:
   name and size once chosen, refused in the browser where it is not a .zip,
   empty, or over 20 MB; "Reading the code…" while it is read; a refusal
   brings the panel back with the .zip still chosen.
+- How-to guides that play like a short video (`cards/HowTo.jsx`,
+  `HowToScenes.jsx`), for people who have never used GitHub: drawings of
+  GitHub's pages and of the panel, a pointer that moves to what to press and
+  presses it, a caption a step, with play, pause, a step at a time, and
+  Watch again; with less motion asked for, a step at a time. **Download your
+  app from GitHub** (Code, Download ZIP, then upload it here: 6 steps, about
+  20 s) and **Let RAK read a private repository** (making the read-only
+  token: 10 steps, about 40 s). Ticking It's a private repository first
+  offers the easier way ("New to GitHub? … No token needed", Watch how,
+  Upload a .zip instead), then the token's steps and their guide; the .zip
+  field offers the download guide. A test holds every step's pointer to a
+  thing drawn on its scene, before its press and after.
 - `Chat.jsx`: the paperclip, the panel (its own form: the address, the
   note, Attach and ask the planner, Cancel), its refusal shown in it with the
   address kept; the pending message says "Reading the app…"; the reply

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import Icon from '../../../components/Icon.jsx';
 import { Button, ErrorNote } from '../../../components/ui.jsx';
 import { MAX_UPLOAD_BYTES } from '../../../api/rak.js';
+import { GUIDES, HowToDialog } from './HowTo.jsx';
 
 /** The longest note on an app the customer attaches, as the api takes it. */
 export const NOTE_MAX = 600;
@@ -103,6 +104,8 @@ export default function AttachApp({ initial = null, error = null, disabled = fal
   const [token, setToken] = useState(initial?.token ?? '');
   const [isPrivate, setPrivate] = useState(Boolean(initial?.token) || PRIVATE_CODES.has(error?.code));
   const [problem, setProblem] = useState('');
+  // The how-to guide open, zip or token, or null.
+  const [guide, setGuide] = useState(null);
   const urlRef = useRef(null);
   const tokenRef = useRef(null);
   const urlId = useId();
@@ -124,6 +127,12 @@ export default function AttachApp({ initial = null, error = null, disabled = fal
     (initial?.file ? fileRef : urlRef).current?.focus();
     // Focus on opening alone: choosing GitHub or a .zip leaves it where it is.
   }, []);
+
+  // The easier way, for someone new to GitHub: their app downloaded as a .zip.
+  const switchToZip = () => {
+    setFrom('upload');
+    setProblem('');
+  };
 
   const submit = (e) => {
     e.preventDefault();
@@ -224,6 +233,9 @@ export default function AttachApp({ initial = null, error = null, disabled = fal
               ? `${file.name} · ${sizeWords(file.size)}`
               : 'On a Mac, right-click the app’s folder and choose Compress. On Windows, choose Send to, Compressed folder.'}
           </p>
+          <Button type="button" size="sm" variant="secondary" icon="play" className="attach-app-howto" onClick={() => setGuide('zip')}>
+            Is it on GitHub? Watch how to download it
+          </Button>
         </div>
       ) : (
         <>
@@ -264,6 +276,20 @@ export default function AttachApp({ initial = null, error = null, disabled = fal
       )}
       {isPrivate && !upload ? (
         <div className="attach-app-private">
+          <div className="attach-app-easier">
+            <p className="small">
+              <strong>New to GitHub?</strong> It’s easier to download your app from GitHub as a .zip and upload it here. No token
+              needed.
+            </p>
+            <div className="attach-app-easier-actions">
+              <Button type="button" size="sm" variant="secondary" icon="play" onClick={() => setGuide('zip')}>
+                Watch how (20 s)
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={switchToZip}>
+                Upload a .zip instead
+              </Button>
+            </div>
+          </div>
           <p className="small">
             RAK needs a read-only token for it. RAK uses it once, to read the app, and keeps it nowhere. You can delete it on GitHub
             once the planner has answered; it expires in a day anyway.
@@ -281,6 +307,9 @@ export default function AttachApp({ initial = null, error = null, disabled = fal
             </li>
             <li>Copy the token, and paste it here.</li>
           </ol>
+          <Button type="button" size="sm" variant="secondary" icon="play" className="attach-app-howto" onClick={() => setGuide('token')}>
+            Watch how to make a token (40 s)
+          </Button>
           <label className="field" htmlFor={tokenId}>
             <span className="field-label">Token</span>
             <input
@@ -335,6 +364,25 @@ export default function AttachApp({ initial = null, error = null, disabled = fal
           {upload ? 'Upload and ask the planner' : 'Attach and ask the planner'}
         </Button>
       </div>
+      <HowToDialog
+        guide={guide ? GUIDES[guide] : null}
+        open={Boolean(guide)}
+        onClose={() => setGuide(null)}
+        footer={
+          guide === 'zip' && !upload ? (
+            <Button
+              type="button"
+              variant="primary"
+              onClick={() => {
+                setGuide(null);
+                switchToZip();
+              }}
+            >
+              Upload a .zip
+            </Button>
+          ) : null
+        }
+      />
     </form>
   );
 }

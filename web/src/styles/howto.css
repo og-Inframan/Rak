@@ -1,0 +1,701 @@
+/* How-to guides (pages/project/cards/HowTo.jsx): a scene drawn in a frame
+   that sizes everything to its own width (cqw), a pointer that moves to what
+   to press and presses it, a caption, and the controls. GitHub's pages are
+   drawn in GitHub's own light colours whatever RAK's theme; RAK's panel in
+   RAK's. */
+
+.dialog-howto {
+  max-width: 600px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.howto {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.howto-frame {
+  position: relative;
+  container-type: inline-size;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: #f6f8fa;
+  user-select: none;
+}
+
+/* --- The pointer ------------------------------------------------------------ */
+
+.howto-pointer {
+  position: absolute;
+  z-index: 5;
+  width: 6cqw;
+  height: 6cqw;
+  margin: -0.6cqw 0 0 -1.2cqw;
+  pointer-events: none;
+  transition:
+    left 900ms cubic-bezier(0.5, 0, 0.2, 1),
+    top 900ms cubic-bezier(0.5, 0, 0.2, 1);
+  filter: drop-shadow(0 0.4cqw 0.6cqw rgba(0, 0, 0, 0.35));
+}
+
+.howto-pointer.is-still {
+  transition: none;
+}
+
+.howto-pointer path {
+  fill: #1f2328;
+  stroke: #fff;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.howto-ripple {
+  position: absolute;
+  left: 1.2cqw;
+  top: 0.6cqw;
+  width: 7cqw;
+  height: 7cqw;
+  margin: -3.5cqw 0 0 -3.5cqw;
+  border-radius: 999px;
+  border: 0.6cqw solid var(--accent);
+  animation: howto-ripple 700ms ease-out both;
+}
+
+@keyframes howto-ripple {
+  from {
+    transform: scale(0.2);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+
+/* --- Caption and controls ------------------------------------------------------ */
+
+.howto-caption {
+  margin: 0;
+  min-height: 3em;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.howto-caption-step {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.howto-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.howto-controls .pager-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.howto-dots {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A step's dot's item: narrower where the row would not fit in one line (the
+   token guide's ten on a phone), never under 24 px. */
+.howto-dots > li {
+  display: flex;
+  flex: 0 1 32px;
+  min-width: 24px;
+}
+
+/* A dot a step, each a 32 px target round a small dot. */
+.howto-dot {
+  position: relative;
+  width: 100%;
+  height: 32px;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.howto-dot::after {
+  content: '';
+  position: absolute;
+  top: 12px;
+  left: calc(50% - 4px);
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition:
+    background var(--t-2) var(--ease),
+    transform var(--t-2) var(--ease);
+}
+
+.howto-dot.is-done::after {
+  background: var(--accent-line);
+}
+
+.howto-dot.is-on::after {
+  background: var(--accent);
+  transform: scale(1.35);
+}
+
+.howto-dot:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -4px;
+  border-radius: 999px;
+}
+
+.howto-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* --- GitHub, drawn ------------------------------------------------------------- */
+
+.howto-browser {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  color: #1f2328;
+  font-family: -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+  font-size: 3.1cqw;
+  line-height: 1.25;
+}
+
+.howto-browser-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2.4cqw;
+  height: 8cqw;
+  padding: 0 2.4cqw;
+  background: #e6e8eb;
+  border-bottom: 1px solid #d1d9e0;
+}
+
+.howto-browser-dots {
+  display: inline-flex;
+  gap: 1cqw;
+}
+
+.howto-browser-dots i {
+  width: 1.8cqw;
+  height: 1.8cqw;
+  border-radius: 999px;
+  background: #c4c8cd;
+}
+
+.howto-browser-address {
+  flex: 1;
+  min-width: 0;
+  padding: 1cqw 2.4cqw;
+  border-radius: 999px;
+  background: #fff;
+  color: #59636e;
+  font-size: 2.7cqw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.howto-gh {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2cqw;
+  padding: 3cqw 4cqw;
+}
+
+.howto-gh-head {
+  display: flex;
+  align-items: center;
+  gap: 2cqw;
+  font-size: 3.8cqw;
+}
+
+.howto-gh-repo strong {
+  color: #0969da;
+}
+
+.howto-gh-pill {
+  padding: 0.3cqw 1.6cqw;
+  border: 1px solid #d1d9e0;
+  border-radius: 999px;
+  color: #59636e;
+  font-size: 2.6cqw;
+}
+
+.howto-gh-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.howto-gh-branch {
+  padding: 1.2cqw 2.4cqw;
+  border: 1px solid #d1d9e0;
+  border-radius: 1.2cqw;
+  background: #f6f8fa;
+}
+
+.howto-gh-green {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.4cqw 2.8cqw;
+  border-radius: 1.2cqw;
+  background: #1f883d;
+  color: #fff;
+  font-weight: 600;
+  transition: transform 120ms ease;
+}
+
+.howto-gh-green.is-wide {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+.is-pressed {
+  transform: scale(0.95);
+  box-shadow: 0 0 0 0.8cqw rgba(255, 181, 71, 0.55);
+}
+
+.howto-gh-files {
+  border: 1px solid #d1d9e0;
+  border-radius: 1.4cqw;
+  overflow: hidden;
+}
+
+.howto-gh-file {
+  display: flex;
+  align-items: center;
+  gap: 2cqw;
+  padding: 1.6cqw 2.4cqw;
+  border-top: 1px solid #d1d9e0;
+}
+
+.howto-gh-files .howto-gh-file:first-child {
+  border-top: 0;
+}
+
+.howto-gh-glyph {
+  width: 2.6cqw;
+  height: 3cqw;
+  border: 0.4cqw solid #59636e;
+  border-radius: 0.4cqw;
+}
+
+.howto-gh-glyph.is-folder {
+  height: 2.4cqw;
+  border-color: #54aeff;
+  background: #54aeff;
+}
+
+.howto-gh-menu {
+  position: absolute;
+  right: 4cqw;
+  top: 17cqw;
+  z-index: 2;
+  width: 62cqw;
+  display: flex;
+  flex-direction: column;
+  gap: 1.4cqw;
+  padding: 2.4cqw;
+  border: 1px solid #d1d9e0;
+  border-radius: 1.8cqw;
+  background: #fff;
+  box-shadow: 0 2cqw 5cqw rgba(31, 35, 40, 0.18);
+  animation: howto-pop 180ms ease-out both;
+}
+
+@keyframes howto-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-1.5cqw);
+  }
+}
+
+.howto-gh-menu-tabs {
+  display: flex;
+  gap: 3cqw;
+  border-bottom: 1px solid #d1d9e0;
+}
+
+.howto-gh-menu-tabs span {
+  padding-bottom: 1cqw;
+  color: #59636e;
+}
+
+.howto-gh-menu-tabs .is-on {
+  color: #1f2328;
+  font-weight: 600;
+  box-shadow: inset 0 -0.6cqw 0 #fd8c73;
+}
+
+.howto-gh-menu-label {
+  font-weight: 600;
+}
+
+.howto-gh-menu-url {
+  padding: 1cqw 1.6cqw;
+  border: 1px solid #d1d9e0;
+  border-radius: 1cqw;
+  background: #f6f8fa;
+  color: #59636e;
+  font-size: 2.6cqw;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.howto-gh-menu-item {
+  padding: 1.4cqw 1.6cqw;
+  border-radius: 1cqw;
+}
+
+.howto-gh-menu-item.is-strong {
+  font-weight: 600;
+  border-top: 1px solid #d1d9e0;
+  border-radius: 0 0 1cqw 1cqw;
+}
+
+/* The page scrolled down: where its top was. */
+.howto-gh-scrolled {
+  margin: -2cqw 0 -1cqw;
+  color: #818b98;
+  text-align: center;
+  line-height: 1;
+}
+
+.howto-gh-title {
+  font-size: 4cqw;
+  font-weight: 600;
+}
+
+.howto-gh-row {
+  display: flex;
+  gap: 3cqw;
+}
+
+.howto-gh-field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8cqw;
+}
+
+.howto-gh-label {
+  font-size: 2.7cqw;
+  font-weight: 600;
+}
+
+.howto-gh-input {
+  padding: 1.2cqw 1.8cqw;
+  border: 1px solid #d1d9e0;
+  border-radius: 1.2cqw;
+  background: #fff;
+  font-size: 2.8cqw;
+}
+
+.howto-gh-input.is-button {
+  display: inline-block;
+  background: #f6f8fa;
+  font-weight: 600;
+}
+
+.howto-gh-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6cqw;
+  margin-top: -1cqw;
+  font-size: 2.8cqw;
+}
+
+.howto-gh-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.4cqw;
+  align-self: flex-start;
+  padding: 0.3cqw 1cqw 0.3cqw 0;
+  border-radius: 1cqw;
+}
+
+.howto-gh-radio::before {
+  content: '';
+  width: 2.4cqw;
+  height: 2.4cqw;
+  border: 0.4cqw solid #818b98;
+  border-radius: 999px;
+  box-sizing: border-box;
+}
+
+.howto-gh-radio.is-on::before {
+  border: 0.8cqw solid #0969da;
+}
+
+.howto-gh-picker-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2cqw;
+}
+
+.howto-gh-chip {
+  padding: 0.6cqw 1.8cqw;
+  border-radius: 999px;
+  background: #ddf4ff;
+  color: #0969da;
+  font-size: 2.7cqw;
+  font-weight: 600;
+}
+
+.howto-gh-picker {
+  position: absolute;
+  left: 0;
+  top: 7cqw;
+  z-index: 2;
+  width: 44cqw;
+  padding: 1cqw;
+  border: 1px solid #d1d9e0;
+  border-radius: 1.4cqw;
+  background: #fff;
+  box-shadow: 0 2cqw 5cqw rgba(31, 35, 40, 0.18);
+  animation: howto-pop 180ms ease-out both;
+}
+
+.howto-gh-picker-item {
+  padding: 1.2cqw 1.6cqw;
+  border-radius: 1cqw;
+  font-size: 2.8cqw;
+}
+
+.howto-gh-picker-item:first-child {
+  background: #f6f8fa;
+}
+
+.howto-gh-perm {
+  display: flex;
+  justify-content: space-between;
+  padding: 1.4cqw 2.4cqw;
+  border: 1px solid #d1d9e0;
+  border-radius: 1.2cqw;
+  font-size: 2.8cqw;
+}
+
+.howto-gh-perm strong {
+  color: #1a7f37;
+}
+
+.howto-gh-banner {
+  padding: 2cqw 2.4cqw;
+  border: 1px solid #4ac26b;
+  border-radius: 1.2cqw;
+  background: #dafbe1;
+  font-size: 2.8cqw;
+}
+
+.howto-gh-token {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2cqw;
+  padding: 1.6cqw 2.4cqw;
+  border: 1px solid #d1d9e0;
+  border-radius: 1.2cqw;
+  background: #f6f8fa;
+}
+
+.howto-gh-token-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 2.9cqw;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.howto-gh-copy {
+  flex: none;
+  padding: 1cqw 2cqw;
+  border: 1px solid #d1d9e0;
+  border-radius: 1cqw;
+  background: #fff;
+  font-weight: 600;
+  font-size: 2.8cqw;
+}
+
+.howto-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 4cqw;
+  z-index: 3;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 1.6cqw;
+  padding: 1.8cqw 3cqw;
+  border-radius: 999px;
+  background: #1f2328;
+  color: #fff;
+  font-size: 2.9cqw;
+  white-space: nowrap;
+  animation: howto-pop 220ms ease-out both;
+}
+
+.howto-toast-check {
+  color: #4ac26b;
+  font-weight: 700;
+}
+
+/* --- RAK's panel, drawn ---------------------------------------------------------- */
+
+.howto-rak {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2.2cqw;
+  padding: 4cqw 5cqw;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 3.2cqw;
+  line-height: 1.25;
+}
+
+.howto-rak-head {
+  font-size: 4cqw;
+  font-weight: 700;
+}
+
+.howto-rak-from {
+  display: flex;
+  align-self: flex-start;
+  gap: 0.8cqw;
+  padding: 0.8cqw;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.howto-rak-from span {
+  padding: 1.2cqw 2.6cqw;
+  border-radius: 999px;
+  color: var(--text-2);
+}
+
+.howto-rak-from .is-on {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.howto-rak-label {
+  font-weight: 600;
+  font-size: 2.9cqw;
+}
+
+.howto-rak-input,
+.howto-rak-file {
+  padding: 1.8cqw 2.4cqw;
+  border: 1px solid var(--border-strong);
+  border-radius: 1.6cqw;
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.howto-rak-file {
+  display: flex;
+  align-items: center;
+  gap: 2.4cqw;
+  border-style: dashed;
+}
+
+.howto-rak-file-btn {
+  padding: 1cqw 2.4cqw;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.howto-rak-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.6cqw;
+  align-self: flex-start;
+  padding: 0.4cqw 1cqw 0.4cqw 0;
+  border-radius: 1cqw;
+}
+
+.howto-rak-box {
+  display: inline-grid;
+  place-items: center;
+  width: 3.4cqw;
+  height: 3.4cqw;
+  border: 0.4cqw solid var(--border-strong);
+  border-radius: 0.8cqw;
+  font-size: 2.6cqw;
+  font-weight: 800;
+}
+
+.howto-rak-box.is-on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.howto-rak-link {
+  align-self: flex-start;
+  color: var(--accent-ink);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.howto-rak-send {
+  align-self: flex-end;
+  margin-top: auto;
+  padding: 1.8cqw 3.2cqw;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.howto-rak-send.is-off {
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .howto-pointer {
+    transition: none;
+  }
+
+  .howto-ripple,
+  .howto-gh-menu,
+  .howto-gh-picker,
+  .howto-toast {
+    animation: none;
+  }
+}
