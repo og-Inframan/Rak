@@ -30,13 +30,17 @@ function routes(extra = {}) {
   };
 }
 
-const stateOf = () => screen.findByRole('complementary', { name: 'Your app' });
+/** What the plan's own screen shows. */
+const stateOf = async () => {
+  await waitFor(() => expect(document.querySelector('.project-main')).not.toBeNull());
+  return document.querySelector('.project-main');
+};
 
 describe('the plan card', () => {
   it('shows the plan, with the Markdown behind Read the full plan', async () => {
     mockFetch(routes());
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     expect(await within(state).findByRole('heading', { name: 'Cake orders' })).toBeInTheDocument();
     expect(within(state).getByText('Customers order cakes online and choose when to collect them.')).toBeInTheDocument();
@@ -52,7 +56,7 @@ describe('the plan card', () => {
 
   it('lists the steps it is built in, step 1 the first live version, and has no Build it', async () => {
     mockFetch(routes());
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     expect(await within(state).findByRole('heading', { name: 'Built in 3 steps' })).toBeInTheDocument();
     const steps = within(state).getAllByRole('listitem');
@@ -68,7 +72,7 @@ describe('the plan card', () => {
 
   it('says what it builds: a landing page, or a web app', async () => {
     mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ kind: 'landing_page' }), builds: [] }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     await within(state).findByRole('heading', { name: 'Cake orders' });
     expect(within(state).getByText('What it is')).toBeInTheDocument();
@@ -77,7 +81,7 @@ describe('the plan card', () => {
 
   it('a plan from before kinds is a web app', async () => {
     mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ kind: undefined }), builds: [] }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     await within(state).findByRole('heading', { name: 'Cake orders' });
     expect(within(state).getByText('A web app')).toBeInTheDocument();
@@ -86,7 +90,7 @@ describe('the plan card', () => {
 
   it('a plan from before steps shows no steps', async () => {
     mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec(), builds: [] }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     await within(state).findByRole('heading', { name: 'Cake orders' });
     expect(within(state).queryByText(/Built in/)).not.toBeInTheDocument();
@@ -101,7 +105,7 @@ describe('the plan card', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     expect(await within(state).findByText('Pick a palette in the chat')).toBeInTheDocument();
     await user.click(within(state).getByRole('button', { name: 'Show the palettes' }));
@@ -126,7 +130,7 @@ describe('the plan card', () => {
         }),
       }),
     );
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     expect(await within(state).findByText('Pick a design in the chat')).toBeInTheDocument();
     expect(within(state).getByText(/The designs use Bakehouse/)).toBeInTheDocument();
@@ -149,14 +153,15 @@ describe('the plan card', () => {
         }),
       }),
     );
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     expect(await within(state).findByRole('status')).toHaveTextContent('Getting your app’s home ready…');
     expect(within(state).queryByRole('list', { name: 'Build steps' })).not.toBeInTheDocument();
     expect(within(state).queryByRole('heading', { name: /Step 1 of 3|Building your app/ })).not.toBeInTheDocument();
     expect(calls.some((c) => c.url.includes('/builds/'))).toBe(false);
-    // On a phone, the strip says what is the customer's to do, not the build.
-    expect(screen.getByRole('link', { name: 'Your plan is ready: pick a design' })).toBeInTheDocument();
+    // The side bar says the plan waits for the customer, not the build.
+    expect(screen.getByRole('link', { name: /What we’re building.*waiting for you/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Progress/ })).not.toBeInTheDocument();
     // The header still says the plan is ready.
     expect(screen.getByText('Plan ready')).toBeInTheDocument();
   });
@@ -179,10 +184,12 @@ describe('the plan card', () => {
         'GET /api/projects/p1/builds/b1/events': json({ build: running, events: [] }),
       }),
     );
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     expect(await within(state).findByText('Building step 1 of 3…')).toBeInTheDocument();
-    expect(within(state).getByRole('heading', { name: 'Step 1 of 3: Browse shops' })).toBeInTheDocument();
+    // The build itself is home's, and its own screen's: the side bar has it.
+    expect(screen.getByRole('link', { name: /Progress.*being built now/ })).toHaveAttribute('href', '/projects/p1/build');
+    expect(within(state).queryByRole('heading', { name: 'Step 1 of 3: Browse shops' })).not.toBeInTheDocument();
     expect(within(state).getByText('Approved')).toBeInTheDocument();
     const plan = within(state).getByRole('heading', { name: 'Cake orders' }).closest('section');
     expect(within(plan).getByText('Search first')).toBeInTheDocument();
@@ -202,7 +209,7 @@ describe('a plan of several apps', () => {
 
   it('shows the apps it gives the project under its steps, each its title, its word and who it is for', async () => {
     mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS, apps: APPS }), builds: [] }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     const heading = await within(state).findByRole('heading', { name: '2 more apps' });
     const apps = within(state).getByRole('list', { name: '2 more apps' });
@@ -222,14 +229,14 @@ describe('a plan of several apps', () => {
 
   it('says one more app, and nothing of apps for a plan of none', async () => {
     mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS, apps: APPS.slice(0, 1) }), builds: [] }) }));
-    const { unmount } = renderApp('/projects/p1');
+    const { unmount } = renderApp('/projects/p1/spec');
     const state = await stateOf();
     expect(await within(state).findByRole('heading', { name: 'One more app' })).toBeInTheDocument();
     unmount();
 
     for (const apps of [[], undefined]) {
       mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS, apps }), builds: [] }) }));
-      const view = renderApp('/projects/p1');
+      const view = renderApp('/projects/p1/spec');
       const plain = await stateOf();
       await within(plain).findByRole('heading', { name: 'Built in 3 steps' });
       expect(within(plain).queryByRole('heading', { name: /more app/ })).not.toBeInTheDocument();

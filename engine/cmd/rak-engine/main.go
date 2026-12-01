@@ -15,7 +15,10 @@
 // ADMIN_PIN (or the variable the app's auth.admin_pin names), RAK Kit's
 // RAK_KIT_URL, RAK_KIT_KEY and APP_PUBLIC_URL; and its own: ENGINE_APP,
 // ENGINE_FRONTEND_DIR, ENGINE_IMPORT_SQL, ENGINE_DB_MAX_CONNS, RAK_ORIGIN,
-// and for tests alone ENGINE_TEST_AUTH=1 and ENGINE_TEST_TIMERS=1. It
+// ENGINE_HOST (the address to listen on: every one where unset), and for
+// tests and a run's own machine alone ENGINE_TEST_AUTH=1,
+// ENGINE_TEST_TIMERS=1 and ENGINE_LOCAL_SIGNIN=1 (the named test people's
+// sign-in, api's local.go), both served on loopback alone. It
 // listens first and answers 503 "starting" until the database is ready.
 //
 // Owner: the api agent.

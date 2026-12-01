@@ -48,6 +48,13 @@ type Store interface {
 	// TestUser is the user with email, else with phone, made where there is
 	// none (with name): a test's person (ENGINE_TEST_AUTH).
 	TestUser(ctx context.Context, name, email, phone string) (User, error)
+	// ImportUser is the user with email, else with phone, made where there
+	// is none, with no password: a person an import brings in (RAK's data
+	// import), who signs in as the app has everyone do, by a phone's code
+	// or Google. A user found gains the email or phone they lack where no
+	// other user has it, and a name where they have none. made says the
+	// user was made now. Added additively.
+	ImportUser(ctx context.Context, name, email, phone string) (u User, made bool, err error)
 }
 
 // PGStore is the kit's tables in the app's Postgres, in schema public: the
@@ -233,6 +240,43 @@ func (s *PGStore) TestUser(ctx context.Context, name, email, phone string) (User
 			`INSERT INTO users (name, email, phone) VALUES ($1, NULLIF($2, ''), NULLIF($3, '')) RETURNING `+userColumns,
 			name, email, phone))
 	})
+}
+
+// ImportUser is Store.ImportUser.
+func (s *PGStore) ImportUser(ctx context.Context, name, email, phone string) (User, bool, error) {
+	if email == "" && phone == "" {
+		return User{}, false, errors.New("kit: an imported person needs an email or a phone")
+	}
+	made := false
+	u, err := s.inTx(ctx, func(tx pgx.Tx) (User, error) {
+		made = false
+		var id string
+		err := pgx.ErrNoRows
+		if email != "" {
+			err = tx.QueryRow(ctx, `SELECT id::text FROM users WHERE email = $1`, email).Scan(&id)
+		}
+		if errors.Is(err, pgx.ErrNoRows) && phone != "" {
+			err = tx.QueryRow(ctx, `SELECT id::text FROM users WHERE phone = $1`, phone).Scan(&id)
+		}
+		switch {
+		case err == nil:
+			return scanUser(tx.QueryRow(ctx, `UPDATE users SET
+				name = CASE WHEN name = '' THEN $2 ELSE name END,
+				email = CASE WHEN email IS NULL AND $3::text <> ''
+					AND NOT EXISTS (SELECT 1 FROM users o WHERE o.email = $3::text) THEN $3::text ELSE email END,
+				phone = CASE WHEN phone IS NULL AND $4::text <> ''
+					AND NOT EXISTS (SELECT 1 FROM users o WHERE o.phone = $4::text) THEN $4::text ELSE phone END
+				WHERE id = $1::uuid RETURNING `+userColumns, id, name, email, phone))
+		case errors.Is(err, pgx.ErrNoRows):
+			made = true
+			return scanUser(tx.QueryRow(ctx,
+				`INSERT INTO users (name, email, phone) VALUES ($1, NULLIF($2, ''), NULLIF($3, '')) RETURNING `+userColumns,
+				name, email, phone))
+		default:
+			return User{}, err
+		}
+	})
+	return u, made && err == nil, err
 }
 
 // NewSession is Store.NewSession.

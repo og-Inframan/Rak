@@ -48,13 +48,16 @@ type sentMessage struct {
 	Text        *TextBody
 	Interactive *Interactive
 	Template    *Template
+	Image       *ImageBody
 }
 
-// Body is the message's words, whatever its kind.
+// Body is the message's words, whatever its kind: a picture's caption.
 func (m sentMessage) Body() string {
 	switch {
 	case m.Text != nil:
 		return m.Text.Body
+	case m.Image != nil:
+		return m.Image.Caption
 	case m.Interactive != nil:
 		return m.Interactive.Body.Text
 	case m.Template != nil:

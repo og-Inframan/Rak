@@ -123,6 +123,11 @@
   flex-wrap: wrap;
 }
 
+.admin-head > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .admin-head h1 {
   font-size: clamp(30px, 1.6vw + 24px, 44px);
   overflow-wrap: anywhere;
@@ -131,6 +136,7 @@
 .admin-head p {
   margin-top: 6px;
   max-width: 60ch;
+  overflow-wrap: anywhere;
 }
 
 .admin-head-tools {
@@ -306,6 +312,12 @@
 .admin-dim {
   color: var(--text-3);
   font-weight: 500;
+}
+
+/* An id (a run's, a hash): broken anywhere, so it fills its lines rather
+   than leaving "run-" alone on one. */
+.admin-id {
+  word-break: break-all;
 }
 
 .admin-facts-stack {
@@ -585,6 +597,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow-wrap: anywhere;
 }
 
 .admin-spec {
@@ -646,9 +659,12 @@
   }
 }
 
-/* The conversation, behind its reason. */
-.admin-convo-dialog {
-  max-width: min(720px, calc(100vw - 24px));
+/* The conversation, behind its reason: wider than a dialog from 560px; on
+   a phone, a sheet the screen's whole width, as every dialog is there. */
+@media (min-width: 560px) {
+  .admin-convo-dialog {
+    max-width: min(720px, calc(100vw - 24px));
+  }
 }
 
 .admin-convo {
@@ -688,6 +704,43 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: 15px;
+}
+
+/* A part of an answer a retry replaced: kept for the admin, dimmed, as the
+   customer no longer sees it. */
+.admin-convo-msg.is-replaced {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.admin-convo-replaced {
+  display: block;
+  margin-top: 2px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.admin-convo-msg.is-streaming {
+  border-color: var(--accent-line);
+}
+
+/* Who asked the planner again, and when, between the answer replaced and
+   the new one. */
+.admin-convo-retry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.admin-convo-again {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 /* Moves onto rak-engine: what a move does, said before it is asked for, and
@@ -739,9 +792,15 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-family: var(--mono);
   font-size: 14px;
   overflow-wrap: anywhere;
+}
+
+/* The domain in the monospace, its state's badge in the badges' own face. */
+.admin-domain-head > a,
+.admin-domain-head > span:first-child {
+  font-family: var(--mono);
+  min-width: 0;
 }
 
 .admin-domain-detached {
@@ -749,4 +808,88 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
+}
+
+/* Investigations: what was reported, and the investigator's report. A card
+   of its own, never a list row's grid: what was reported, then its facts in
+   a row, then everything else the card's whole width. */
+.admin-investigation {
+  padding: 16px 18px;
+  gap: 10px;
+  min-width: 0;
+}
+
+.admin-investigation > * {
+  min-width: 0;
+}
+
+.admin-investigation-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-investigation-complaint {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.admin-investigation-what {
+  margin: 0;
+  font-weight: 650;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A long complaint: four lines until asked for whole. */
+.admin-investigation-what.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
+.admin-more-text {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.admin-investigation-meta {
+  font-size: 14px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* A run's id is a long string: on a line of its own when the row is full. */
+.admin-investigation-run {
+  flex: 1 1 260px;
+}
+
+.admin-investigation-report {
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.admin-investigation-report p {
+  margin: 0;
+}
+
+.admin-investigation-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admin-evidence {
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { GO_LIVE, USER, accountBody, json, mockFetch, project, renderApp } from '../../test/helpers.jsx';
+import { GO_LIVE, USER, accountBody, atPhoneWidth, json, mockFetch, project, renderApp } from '../../test/helpers.jsx';
 import { DNS_POLL_MS, POLL_MS, appTitle, pollEvery } from './OwnDomain.jsx';
 
 const LIVE = project({ status: 'live', live_url: 'https://web-rosies-bakery.example.live' });
@@ -63,7 +63,7 @@ describe('your own domain', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/domain');
     const c = await theCard();
     await user.type(await c.findByLabelText('Add a domain'), ' RosiesBakery.in ');
     await user.click(c.getByRole('button', { name: 'Add' }));
@@ -94,7 +94,7 @@ describe('your own domain', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/domain');
     const c = await theCard();
     const field = await c.findByLabelText('Add a domain');
     await user.type(field, 'rosies bakery');
@@ -111,7 +111,7 @@ describe('your own domain', () => {
   it('follows a domain while it is on its way, and stops once it is live', async () => {
     let answer = card({ domains: [domain({ state: 'issuing' })] });
     const { calls } = mockFetch(routes({ 'GET /api/projects/p1/domains': () => json(answer) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/domain');
     const c = await theCard();
     expect(await c.findByText('Issuing certificate')).toBeInTheDocument();
     const reads = () => calls.filter((x) => x.method === 'GET' && x.url.endsWith('/domains')).length;
@@ -136,7 +136,7 @@ describe('your own domain', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/domain');
     const c = await theCard();
     expect(await c.findByRole('alert')).toHaveTextContent('the challenge timed out');
     await user.click(c.getByRole('button', { name: 'Try again' }));
@@ -152,7 +152,7 @@ describe('your own domain', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/domain');
     const c = await theCard();
     await user.click(await c.findByRole('button', { name: 'Remove' }));
     const dialog = within(await screen.findByRole('dialog', { name: 'Remove rosiesbakery.in?' }));
@@ -170,7 +170,7 @@ describe('your own domain', () => {
         'GET /api/projects/p1/domains': json(card({ available: false, reason: 'plan', plan: 'go_live', plan_name: 'Go Live', record: null })),
       }),
     );
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/domain');
     const c = await theCard();
     expect(await c.findByText(/Go Live lets you serve your app at your own domain/)).toBeInTheDocument();
     expect(c.getByRole('link', { name: 'See the plans' })).toHaveAttribute('href', '/pricing');
@@ -188,7 +188,7 @@ describe('your own domain', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/domain');
     const c = await theCard();
     await user.click(within(await c.findByRole('group', { name: 'Which app' })).getByRole('button', { name: 'Partner app' }));
     await user.type(c.getByLabelText('A domain for Partner app'), 'partners.rosiesbakery.in');
@@ -199,7 +199,7 @@ describe('your own domain', () => {
 
   it('is not there before the app is live, and says quietly when it did not load', async () => {
     mockFetch(routes({ 'GET /api/projects/p1/domains': json({ error: 'Something went wrong at RAK.', code: 'internal' }, { status: 500 }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/domain');
     const c = await theCard();
     expect(await c.findByText(/Your domains didn’t load/)).toBeInTheDocument();
     expect(c.queryByRole('alert')).not.toBeInTheDocument();
@@ -221,11 +221,56 @@ describe('the card’s words', () => {
     expect(appTitle([MAIN], 'ghost')).toBe('ghost');
   });
 
-  it('is not shown at all before the app is live', async () => {
-    mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'chatting' }), builds: [] }) }));
-    renderApp('/projects/p1');
-    await screen.findByRole('heading', { name: "Rosie's Bakery" });
+  it('is not shown at all before the app is live, nor is its tile', async () => {
+    const { calls } = mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'chatting' }), builds: [] }) }));
+    renderApp('/projects/p1/domain');
+    expect(await screen.findByRole('heading', { name: 'Here once your app is live' })).toBeInTheDocument();
     await act(async () => {});
+    expect(screen.queryByRole('region', { name: 'Your own domain' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Your own domain' })).not.toBeInTheDocument();
+    expect(calls.some((c) => c.url.includes('/domains'))).toBe(false);
+  });
+});
+
+describe('your own domain’s place in the project', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('is a tile of a live app’s home on a phone, which opens it as a screen of its own', async () => {
+    atPhoneWidth(390);
+    mockFetch(routes());
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    const yourApp = within(await screen.findByRole('region', { name: 'Your app' }));
+    await user.click(yourApp.getByRole('link', { name: 'Your own domain' }));
+    expect(screen.getByTestId('location').textContent).toBe('/projects/p1/domain');
+    expect(await screen.findByRole('heading', { level: 1, name: 'Your own domain' })).toHaveFocus();
+    expect(await theCard()).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByTestId('location').textContent).toBe('/projects/p1');
+  });
+
+  it('is in the side bar on a desktop, marked while it is open', async () => {
+    mockFetch(routes());
+    renderApp('/projects/p1/domain');
+    await theCard();
+    const nav = within(screen.getByRole('navigation', { name: 'Your project' }));
+    expect(nav.getByRole('link', { name: 'Your own domain' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('link', { name: 'Your own domain' })).toHaveAttribute('href', '/projects/p1/domain');
+  });
+
+  it('says so where own domains are not set up here and the app has none', async () => {
+    mockFetch(routes({ 'GET /api/projects/p1/domains': json(card({ available: false, reason: 'not_set_up', record: null })) }));
+    renderApp('/projects/p1/domain');
+    expect(await screen.findByRole('heading', { name: 'Own domains aren’t set up here yet' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Your own domain' })).not.toBeInTheDocument();
+  });
+
+  it('says it comes once the app is live where the api says it is not', async () => {
+    mockFetch(routes({ 'GET /api/projects/p1/domains': json(card({ available: false, reason: 'not_live', record: null })) }));
+    renderApp('/projects/p1/domain');
+    expect(await screen.findByRole('heading', { name: 'Here once your app is live' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Your own domain' })).not.toBeInTheDocument();
   });
 });

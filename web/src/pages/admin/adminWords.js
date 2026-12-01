@@ -55,6 +55,8 @@ const ACTIONS = {
   'plan.give': 'Gave a plan',
   'credits.give': 'Changed credits',
   'conversation.view': 'Read a conversation',
+  'conversation.retry': 'Asked the planner again',
+  'change.accept': 'Accepted a change for the customer',
   'gallery.hide': 'Hid from the gallery',
   'gallery.show': 'Showed in the gallery',
   'engine.move': 'Asked for a move to rak-engine',
@@ -69,7 +71,8 @@ export function actionLabel(action) {
 export const ACTION_KINDS = [
   { id: 'plan', label: 'Plans given' },
   { id: 'credits', label: 'Credits changed' },
-  { id: 'conversation', label: 'Conversations read' },
+  { id: 'conversation', label: 'Conversations read or retried' },
+  { id: 'change', label: 'Changes accepted for customers' },
   { id: 'gallery', label: 'Gallery' },
   { id: 'engine', label: 'Moves to rak-engine' },
 ];
@@ -167,6 +170,16 @@ export function detailsWords(entry) {
     }
     case 'conversation.view':
       return `${count(d.messages)} message${d.messages === 1 ? '' : 's'}${d.cut ? ', the newest of more' : ''}`;
+    case 'conversation.retry': {
+      const n = Number(d.replaced) || 0;
+      return `The customer’s last message, for them${n ? `: ${count(n)} message${n === 1 ? '' : 's'} of the answer replaced` : ''}`;
+    }
+    case 'change.accept': {
+      const what = d.title ? `“${d.title}”` : 'The change';
+      if (d.outcome === 'waits') return `${what}, to run once the build under way is done; the customer’s credits pay`;
+      if (d.outcome === 'amended') return `${what}, replacing the steps left of the change being built; the customer’s credits pay`;
+      return `${what}, started; the customer’s credits pay`;
+    }
     case 'gallery.hide':
       return 'Hidden from the gallery';
     case 'gallery.show':
@@ -176,6 +189,23 @@ export function detailsWords(entry) {
     default:
       return d.route ? String(d.route) : '';
   }
+}
+
+/**
+ * A retry of a customer's last message as the conversation shows it: who
+ * asked and when ("Retried by boss@rak.example at 28 Nov, 14:05"), what came
+ * of it, and, for an admin's, what RAK paid for it (the customer paid
+ * nothing).
+ */
+export function retryWords(r) {
+  if (!r) return '';
+  const who = r.by_admin ? r.admin_email || 'an admin' : 'the customer';
+  const at = when(r.started_at);
+  const head = at ? `Retried by ${who} at ${at}` : `Retried by ${who}`;
+  if (r.status === 'running') return `${head}: the planner is answering`;
+  const paid = r.by_admin && Number(r.cost_paise) > 0 ? ` · RAK paid ${rupees(r.cost_paise)}` : '';
+  if (r.status === 'failed') return `${head}: no answer came${paid}`;
+  return `${head}${paid}`;
 }
 
 /** What serves an app's API, in words, with its tone. */

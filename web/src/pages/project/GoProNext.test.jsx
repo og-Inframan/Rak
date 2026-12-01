@@ -51,12 +51,16 @@ function routes({ steps = STEPS, account = accountBody(), plans = plansBody(), b
   };
 }
 
-const stateOf = () => screen.findByRole('complementary', { name: 'Your app' });
+/** What the page shows now: Go Pro's own screen, or home. */
+const stateOf = async () => {
+  await waitFor(() => expect(document.querySelector('.project-main')).not.toBeNull());
+  return document.querySelector('.project-main');
+};
 
 describe('What Pro adds, after a Free build', () => {
   it('says every step is built, what Pro makes better and its price, and names no step waiting for Pro', async () => {
     mockFetch(routes());
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/go-pro');
     const state = await stateOf();
     const card = within(await within(state).findByRole('region', { name: 'What Pro adds' }));
     expect(
@@ -108,7 +112,8 @@ describe('What Pro adds, after a Free build', () => {
       }),
       'GET /api/projects/p1/builds/b2/events': json({ build: second, events: [] }),
     });
-    renderApp('/projects/p1');
+    const user = userEvent.setup();
+    renderApp('/projects/p1/go-pro');
     const state = await stateOf();
     const card = within(await within(state).findByRole('region', { name: 'What Pro adds' }));
     expect(card.getByText('Waiting for credits')).toBeInTheDocument();
@@ -120,13 +125,15 @@ describe('What Pro adds, after a Free build', () => {
         /^Step 2, List your shop, builds once credits come: your next 8 credits on 20 December, or at once with a plan that has more\.$/,
       ),
     ).toBeInTheDocument();
-    // The live card says the same of the step, and the build's failure is the credits'.
-    const steps = within(state).getAllByRole('listitem').filter((li) => li.classList.contains('live-step'));
-    expect(steps.map((li) => li.querySelector('.live-step-state').textContent)).toEqual(['Live', 'Waits for credits', 'Later']);
-    expect(within(state).getByText('Step 1 of 3 is live. Step 2 builds once credits come.')).toBeInTheDocument();
-    expect(within(state).getByRole('heading', { name: 'The build needs more credits' })).toBeInTheDocument();
-    expect(within(state).getByText(/What’s left is built once credits come: your next month’s, or a plan with more\./)).toBeInTheDocument();
     expect(await card.findByText('Pro is ₹1,760 + GST a month.')).toBeInTheDocument();
+    // Home's live card says the same of the step, and the build's failure is the credits'.
+    await user.click(within(screen.getByRole('navigation', { name: 'Your project' })).getByRole('link', { name: 'Home' }));
+    const home = await screen.findByRole('region', { name: 'Home' });
+    const steps = within(home).getAllByRole('listitem').filter((li) => li.classList.contains('live-step'));
+    expect(steps.map((li) => li.querySelector('.live-step-state').textContent)).toEqual(['Live', 'Waits for credits', 'Later']);
+    expect(within(home).getByText('Step 1 of 3 is live. Step 2 builds once credits come.')).toBeInTheDocument();
+    expect(within(home).getByRole('heading', { name: 'The build needs more credits' })).toBeInTheDocument();
+    expect(within(home).getByText(/What’s left is built once credits come: your next month’s, or a plan with more\./)).toBeInTheDocument();
   });
 
   it("an app of one step says it's live, and a plan that didn't load says so", async () => {
@@ -135,7 +142,7 @@ describe('What Pro adds, after a Free build', () => {
     r['GET /api/plans'] = () => (++n === 1 ? json({ error: 'RAK is not reachable.', code: 'down' }, { status: 503 }) : json(plansBody()));
     mockFetch(r);
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/go-pro');
     const card = within(await within(await stateOf()).findByRole('region', { name: 'What Pro adds' }));
     expect(card.getByText(/^Rosie's Bakery is live\. Every plan builds every step of your plan/)).toBeInTheDocument();
     // Said quietly: an offer that didn't load is no alarm.
@@ -159,7 +166,7 @@ describe('What Pro adds, after a Free build', () => {
     r['POST /api/billing/verify'] = json({ account: paid });
     const { calls } = mockFetch(r);
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/go-pro');
     const state = await stateOf();
     const card = within(await within(state).findByRole('region', { name: 'What Pro adds' }));
     expect(await card.findByRole('button', { name: 'Go Live' })).toBeInTheDocument();
@@ -182,6 +189,7 @@ describe('What Pro adds, after a Free build', () => {
       const state = await stateOf();
       expect(await within(state).findByRole('heading', { name: 'Your app is live' })).toBeInTheDocument();
       expect(within(state).queryByRole('region', { name: 'What Pro adds' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Go Pro' })).not.toBeInTheDocument();
       expect(calls.some((c) => c.url === '/api/plans')).toBe(false);
       unmount();
       fn.mockClear();
@@ -205,6 +213,7 @@ describe('What Pro adds, after a Free build', () => {
     const state = await stateOf();
     expect(await within(state).findByRole('heading', { name: /Step 1 of 3/ })).toBeInTheDocument();
     expect(within(state).queryByRole('region', { name: 'What Pro adds' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Go Pro' })).not.toBeInTheDocument();
     unmount();
   });
 });
@@ -278,7 +287,7 @@ describe("Pro's designs of the app, in What Pro adds", () => {
   it('shows both designs whole and locked, each with the Pro badge and Unlock with Pro, and nothing to build with', async () => {
     mockFetch(routes({ preview: READY }));
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/go-pro');
     const card = await goProCard();
     const row = await card.findByRole('list', { name: 'Pro’s designs of your app, locked' });
     expect(card.getByRole('heading', { name: 'Designs Pro made of your app' })).toBeInTheDocument();
@@ -327,10 +336,10 @@ describe("Pro's designs of the app, in What Pro adds", () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let now = { status: 'making', wanted: 2, palette: SAFFRON, designs: [] };
     const { calls } = mockFetch(routes({ preview: () => json({ preview: now }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/go-pro');
     await settle();
     await settle();
-    const card = within(within(screen.getByRole('complementary', { name: 'Your app' })).getByRole('region', { name: 'What Pro adds' }));
+    const card = within(within(document.querySelector('.project-main')).getByRole('region', { name: 'What Pro adds' }));
     const row = card.getByRole('list', { name: 'Pro’s designs of your app, locked' });
     expect(within(row).getAllByRole('listitem', { name: /being made/ })).toHaveLength(2);
     expect(within(row).getAllByText('Pro designs are being made…')).toHaveLength(2);
@@ -369,7 +378,7 @@ describe("Pro's designs of the app, in What Pro adds", () => {
   it('a project with no preview shows the card as it was', async () => {
     for (const preview of [null, { status: 'failed', wanted: 2, palette: SAFFRON, designs: [] }]) {
       mockFetch(routes({ preview }));
-      const { unmount } = renderApp('/projects/p1');
+      const { unmount } = renderApp('/projects/p1/go-pro');
       const card = await goProCard();
       expect(await card.findByText('Pro is ₹1,760 + GST a month.')).toBeInTheDocument();
       expect(card.queryByRole('list', { name: 'Pro’s designs of your app, locked' })).not.toBeInTheDocument();
@@ -381,7 +390,7 @@ describe("Pro's designs of the app, in What Pro adds", () => {
 
   it('a preview that could not be read shows the card as it was', async () => {
     mockFetch(routes({ preview: () => json({ error: 'RAK is not reachable.', code: 'down' }, { status: 503 }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/go-pro');
     const card = await goProCard();
     expect(await card.findByText('Pro is ₹1,760 + GST a month.')).toBeInTheDocument();
     expect(card.queryByRole('list', { name: 'Pro’s designs of your app, locked' })).not.toBeInTheDocument();
@@ -417,7 +426,7 @@ describe("Asking for Pro's designs, in What Pro adds", () => {
       [MAKING, false, false],
     ]) {
       mockFetch(routes({ preview, canMake }));
-      const { unmount } = renderApp('/projects/p1');
+      const { unmount } = renderApp('/projects/p1/go-pro');
       const card = await goProCard();
       expect(await card.findByText('Pro is ₹1,760 + GST a month.')).toBeInTheDocument();
       if (shown) {
@@ -443,10 +452,10 @@ describe("Asking for Pro's designs, in What Pro adds", () => {
         },
       }),
     );
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/go-pro');
     await settle();
     await settle();
-    const card = within(within(screen.getByRole('complementary', { name: 'Your app' })).getByRole('region', { name: 'What Pro adds' }));
+    const card = within(within(document.querySelector('.project-main')).getByRole('region', { name: 'What Pro adds' }));
     const reads = () => calls.filter((c) => c.method === 'GET' && c.url === '/api/projects/p1/pro-preview').length;
     // Nothing is made, or read again, until it is asked for.
     await act(async () => {
@@ -495,7 +504,7 @@ describe("Asking for Pro's designs, in What Pro adds", () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/go-pro');
     const card = await goProCard();
     await user.click(await card.findByRole('button', { name: ASK }));
     expect(await card.findByRole('alert')).toHaveTextContent('RAK isn’t making Pro designs for more apps right now.');

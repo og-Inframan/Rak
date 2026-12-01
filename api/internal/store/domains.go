@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// A customer's own domains (migration 0034): each of a project's apps may be
+// A customer's own domains (migration 0049): each of a project's apps may be
 // served at domains its owner has, beside its automatic address. A domain is
 // one app's, kept from the moment its owner adds it until RAK has taken it
 // out of the app and off Inframan (internal/domains is what moves it along).

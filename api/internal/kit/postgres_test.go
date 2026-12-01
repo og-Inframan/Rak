@@ -339,24 +339,29 @@ func testAuthStore(t *testing.T, st AuthStore) {
 	}
 }
 
-// A project of several apps signs in from each app's address
-// (projects.apps), as a release records them, read each time.
+// A project of several apps signs in from each app's address (the apps
+// table's url, which a release records), read each time; projects.apps,
+// which nothing writes any more, is not read.
 func TestThePostgresAppDirectoryAllowsEveryAppsAddress(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
 	clock := &testClock{t: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)}
 	apps := NewPostgresApps(pool, newFakeBilling(), clock.Now)
 	addProject(t, pool, "shop", "https://web-shop.prod.example")
+	if _, err := pool.Exec(ctx, `INSERT INTO apps (project_id, name, title, position)
+		SELECT id, 'partner', 'Partner app', 1 FROM projects WHERE slug = 'shop'`); err != nil {
+		t.Fatal(err)
+	}
+	// A stale projects.apps naming another address is not believed.
 	if _, err := pool.Exec(ctx, `UPDATE projects SET apps = $1::jsonb WHERE slug = 'shop'`,
-		`[{"name":"partner","title":"Partner app","for":"Shops.","url":""}]`); err != nil {
+		`[{"name":"admin","title":"Owner","for":"The owner.","url":"https://admin-shop.prod.example"}]`); err != nil {
 		t.Fatal(err)
 	}
 	app, err := apps.App(ctx, "shop")
 	if err != nil || len(app.Origins) != 1 || app.Origins[0] != "https://web-shop.prod.example" {
 		t.Fatalf("an app with no address yet: %+v %v", app, err)
 	}
-	if _, err := pool.Exec(ctx, `UPDATE projects SET apps = $1::jsonb WHERE slug = 'shop'`,
-		`[{"name":"partner","title":"Partner app","for":"Shops.","url":"https://partner-shop.prod.example"}]`); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE apps SET url = 'https://partner-shop.prod.example' WHERE name = 'partner'`); err != nil {
 		t.Fatal(err)
 	}
 	app, err = apps.App(ctx, "shop")

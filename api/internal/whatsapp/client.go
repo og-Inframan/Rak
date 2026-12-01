@@ -128,6 +128,23 @@ type Message struct {
 	Text        *TextBody    `json:"text,omitempty"`
 	Interactive *Interactive `json:"interactive,omitempty"`
 	Template    *Template    `json:"template,omitempty"`
+	Image       *ImageBody   `json:"image,omitempty"`
+}
+
+// ImageBody is a picture WhatsApp fetches from its link (a JPEG or a PNG of
+// 5 MB at most, at a public HTTPS address), with a caption under it (Meta's
+// "image": {"link", "caption"}; a caption is 1024 characters at most).
+type ImageBody struct {
+	Link    string `json:"link"`
+	Caption string `json:"caption,omitempty"`
+}
+
+// MaxCaption is the longest a picture's caption is.
+const MaxCaption = 1024
+
+// ImageMessage is a picture with a caption under it.
+func ImageMessage(link, caption string) Message {
+	return Message{Type: "image", Image: &ImageBody{Link: link, Caption: cutRunes(caption, MaxCaption)}}
 }
 
 // Kind is the message's kind as RAK keeps it: text, buttons, picture (a
@@ -367,8 +384,10 @@ func (c *Client) Send(ctx context.Context, phoneNumberID, to string, m Message) 
 		body["interactive"] = m.Interactive
 	case m.Template != nil:
 		body["template"] = m.Template
+	case m.Image != nil:
+		body["image"] = m.Image
 	default:
-		return "", errors.New("fast2sms whatsapp: a message needs its text, interactive or template")
+		return "", errors.New("fast2sms whatsapp: a message needs its text, interactive, template or image")
 	}
 	var out struct {
 		Messages []struct {

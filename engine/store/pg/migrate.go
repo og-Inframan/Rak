@@ -22,7 +22,8 @@ var migrateLock = func() int64 {
 }()
 
 // The engine's own tables. A row of migrations with an import_sha256 is
-// an import's record (import.go), not a migration's.
+// an import's record (import.go), not a migration's; imported_rows are the
+// rows an import of RAK's wrote (imported.go), so it can be undone.
 const engineTables = `
 CREATE TABLE IF NOT EXISTS "engine"."sequences" (
 	"name"  text COLLATE "C" PRIMARY KEY,
@@ -37,7 +38,19 @@ CREATE TABLE IF NOT EXISTS "engine"."migrations" (
 );
 ALTER TABLE "engine"."migrations" ADD COLUMN IF NOT EXISTS "import_sha256" text;
 CREATE UNIQUE INDEX IF NOT EXISTS "migrations_import_sha256" ON "engine"."migrations" ("import_sha256")
-	WHERE "import_sha256" IS NOT NULL`
+	WHERE "import_sha256" IS NOT NULL;
+CREATE TABLE IF NOT EXISTS "engine"."imported_rows" (
+	"seq"        bigserial PRIMARY KEY,
+	"import"     text COLLATE "C" NOT NULL,
+	"collection" text COLLATE "C" NOT NULL,
+	"row_id"     text COLLATE "C" NOT NULL,
+	"source"     text COLLATE "C" NOT NULL DEFAULT '',
+	"made"       boolean NOT NULL,
+	"before"     jsonb,
+	"at"         timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "imported_rows_once" ON "engine"."imported_rows" ("import", "collection", "row_id", "source");
+CREATE INDEX IF NOT EXISTS "imported_rows_source" ON "engine"."imported_rows" ("import", "collection", "source")`
 
 // Migrate makes and changes the app schema's tables to match the app, in
 // one transaction under an advisory lock. New collections and fields are

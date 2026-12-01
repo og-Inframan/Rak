@@ -124,6 +124,15 @@ type Config struct {
 	// card says they are not set up here.
 	Domains DomainKeeper
 
+	// Answers tells a customer the planner's answer to a message they sent
+	// on WhatsApp where it was given elsewhere: a retry's, asked on the web
+	// or by an admin (retry.go; whatsapp.Bot). nil tells it nowhere else.
+	Answers AnswerTeller
+
+	// DataImports brings a customer's records into their live app
+	// (data_import.go, internal/dataimport); nil offers none.
+	DataImports DataImporter
+
 	Logger *slog.Logger
 	Now    func() time.Time
 }
@@ -211,10 +220,14 @@ func (s *Server) routes() {
 	s.accountRoutes(m)
 	s.billingRoutes(m)
 	s.notifyRoutes(m)
+	s.imageRoutes(m)
+	s.walkthroughRoutes(m)
+	s.retryRoutes(m)
 	s.showcaseRoutes(m)
 	s.adminRoutes(m)
 	s.androidRoutes(m)
 	s.domainRoutes(m)
+	s.dataImportRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})
@@ -242,7 +255,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // RAK's own, made in this process).
 func (s *Server) ServeAs(w http.ResponseWriter, r *http.Request, u store.User) {
 	r.Header.Set(auth.CSRFHeader, "1")
-	s.ServeHTTP(w, r.WithContext(auth.AsUser(r.Context(), u)))
+	ctx := context.WithValue(auth.AsUser(r.Context(), u), servedAsKey{}, true)
+	s.ServeHTTP(w, r.WithContext(ctx))
+}
+
+type servedAsKey struct{}
+
+// servedOnWhatsApp says the request is RAK on WhatsApp's, as the person
+// (ServeAs): a message it sends was sent on WhatsApp.
+func servedOnWhatsApp(ctx context.Context) bool {
+	v, _ := ctx.Value(servedAsKey{}).(bool)
+	return v
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {

@@ -27,7 +27,9 @@ type DB struct {
 	model  map[string]*store.Table      // the tables as last migrated
 	order  []string                     // their names, in the app's order
 	kinds  map[string]map[string]string // every column a table has had, and its kind: none is dropped
-	Clock  func() time.Time
+	// imported is what imports wrote (store.Importing), in the order kept.
+	imported []store.ImportedRow
+	Clock    func() time.Time
 }
 
 // New is an empty store.
@@ -155,7 +157,8 @@ func contains(list []string, s string) bool {
 func (d *DB) Tx(ctx context.Context, fn func(store.Tx) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	t := &tx{d: d, tables: map[string][]store.Row{}, seqs: map[string]int64{}, n: d.n, now: store.Instant(d.Clock())}
+	t := &tx{d: d, tables: map[string][]store.Row{}, seqs: map[string]int64{}, n: d.n, now: store.Instant(d.Clock()),
+		imported: append([]store.ImportedRow(nil), d.imported...)}
 	for k, rows := range d.tables {
 		cp := make([]store.Row, len(rows))
 		for i, r := range rows {
@@ -169,7 +172,7 @@ func (d *DB) Tx(ctx context.Context, fn func(store.Tx) error) error {
 	if err := fn(t); err != nil {
 		return err
 	}
-	d.tables, d.seqs, d.n = t.tables, t.seqs, t.n
+	d.tables, d.seqs, d.n, d.imported = t.tables, t.seqs, t.n, t.imported
 	return nil
 }
 
@@ -177,11 +180,12 @@ func (d *DB) Tx(ctx context.Context, fn func(store.Tx) error) error {
 func (d *DB) Close() {}
 
 type tx struct {
-	d      *DB
-	tables map[string][]store.Row
-	seqs   map[string]int64
-	n      int64
-	now    time.Time
+	d        *DB
+	tables   map[string][]store.Row
+	seqs     map[string]int64
+	n        int64
+	now      time.Time
+	imported []store.ImportedRow
 }
 
 func clone(r store.Row) store.Row {

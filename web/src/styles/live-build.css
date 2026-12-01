@@ -122,7 +122,7 @@
 
 .lb-view.has-loop .sdlc-loop.is-tall {
   --loop-room: 100vh;
-  width: min(100%, 340px, calc((var(--loop-room) - var(--loop-above, 300px)) * 100 / 150));
+  width: min(100% - var(--loop-inset, 0px), 340px, calc((var(--loop-room) - var(--loop-above, 300px)) * 100 / 150));
   min-width: 248px;
   margin-block: 14px;
 }

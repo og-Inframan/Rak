@@ -11,7 +11,7 @@ import (
 )
 
 // A customer's own domains (domains.go) on Postgres: one row of each in
-// app_domains (migration 0034), its domain unique across every project.
+// app_domains (migration 0049), its domain unique across every project.
 
 var _ AppDomains = (*Postgres)(nil)
 

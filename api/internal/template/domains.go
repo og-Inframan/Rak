@@ -26,9 +26,9 @@ const DomainsJSONFile = "frontend/src/rak/domains.json"
 // domainsComment is what RAK writes after the domains it writes.
 const domainsComment = "# the app's own domains, each live once its certificate is issued: RAK writes these"
 
-// hostRe is a domain ApplyWebDomains writes: a DNS name of two labels or
+// domainRe is a domain ApplyWebDomains writes: a DNS name of two labels or
 // more, in lower case (internal/domains checks a domain's every rule).
-var hostRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var domainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // ApplyWebDomains makes the app's web service served at domains, as
 // ApplyAppNames does of its more automatic addresses: its domains exactly
@@ -39,7 +39,7 @@ var hostRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9
 func ApplyWebDomains(file []byte, app string, domains []string) (out []byte, changed bool, err error) {
 	seen := map[string]bool{}
 	for _, d := range domains {
-		if !hostRe.MatchString(d) || !strings.Contains(d, ".") || seen[d] {
+		if !domainRe.MatchString(d) || !strings.Contains(d, ".") || seen[d] {
 			return nil, false, fmt.Errorf("template: %q is not a domain, or is written twice", d)
 		}
 		seen[d] = true

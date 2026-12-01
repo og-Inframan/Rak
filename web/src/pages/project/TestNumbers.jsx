@@ -16,9 +16,10 @@ export function codeProblem(code) {
  * The project's test phone numbers, while its plan sends no sign-in codes by
  * SMS (docs/plans/plans-and-credits.md): a number added here signs in to the
  * app with its own code, and nothing is sent. The code is shown once, as it is
- * added; RAK keeps only a hash of it.
+ * added; RAK keeps only a hash of it. A plan that sends codes after all
+ * shows `nothing`.
  */
-export default function TestNumbers({ projectId, planName = 'Your plan' }) {
+export default function TestNumbers({ projectId, planName = 'Your plan', nothing = null }) {
   const phoneId = useId();
   const codeId = useId();
   const codeHint = useId();
@@ -51,7 +52,7 @@ export default function TestNumbers({ projectId, planName = 'Your plan' }) {
   }, [load]);
 
   // The plan sends real codes after all (read since the page opened): nothing to show.
-  if (state?.phone_codes) return null;
+  if (state?.phone_codes) return nothing;
 
   const numbers = state?.numbers ?? [];
   const full = state ? numbers.length >= state.max : false;

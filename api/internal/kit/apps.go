@@ -229,7 +229,13 @@ func NewPostgresApps(pool *pgxpool.Pool, accounts Accounts, now func() time.Time
 func (p *PostgresApps) App(ctx context.Context, slug string) (App, error) {
 	var liveURL, projectID, owner string
 	var apps []byte
-	err := p.pool.QueryRow(ctx, "SELECT id::text, user_id::text, live_url, apps FROM projects WHERE slug = $1", slug).
+	// A project's other apps are rows of apps (0029), each with the address
+	// a release served it at (url, "" before); projects.apps is no longer
+	// written, so it is not read.
+	err := p.pool.QueryRow(ctx, `SELECT p.id::text, p.user_id::text, p.live_url,
+		COALESCE((SELECT jsonb_agg(jsonb_build_object('name', a.name, 'url', a.url) ORDER BY a.position, a.name)
+			FROM apps a WHERE a.project_id = p.id AND a.name <> ''), '[]'::jsonb)
+		FROM projects p WHERE p.slug = $1`, slug).
 		Scan(&projectID, &owner, &liveURL, &apps)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return App{}, ErrUnknownApp
@@ -254,7 +260,7 @@ func (p *PostgresApps) App(ctx context.Context, slug string) (App, error) {
 
 // ownDomains are the origins of the project's own domains its app is served
 // at, or is to be once its release is out (app_domains, RAK's migration
-// 0034): a sign-in on its own domain returns there. None where RAK's
+// 0049): a sign-in on its own domain returns there. None where RAK's
 // database has no such table yet, while a release from before it serves.
 func (p *PostgresApps) ownDomains(ctx context.Context, projectID string) ([]string, error) {
 	rows, err := p.pool.Query(ctx, `SELECT domain FROM app_domains
@@ -296,8 +302,8 @@ func appendOrigin(origins []string, o string) []string {
 }
 
 // originsOf are a project's origins: its live address's, then each of its
-// apps' (projects.apps, [{name, title, for, url}]) in their order, each
-// once. A list that does not read gives the live address's alone.
+// apps' ([{name, url}], from the apps table, in their order), each once. A
+// list that does not read gives the live address's alone.
 func originsOf(liveURL string, apps []byte) []string {
 	var out []string
 	add := func(u string) {

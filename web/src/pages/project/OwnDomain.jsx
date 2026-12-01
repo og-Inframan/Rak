@@ -197,9 +197,13 @@ function Locked({ planName }) {
  * The project's own domains: each of its apps served at a domain its owner
  * has, beside its automatic address. Shown once the app is live. The owner
  * adds a domain, sets the DNS record the card shows, and RAK takes it from
- * there: the certificate, the app's file, its release.
+ * there: the certificate, the app's file, its release. It is the project
+ * page's Your own domain section; where there is nothing to show (the app
+ * is not live, or own domains are not set up here and it has none),
+ * `nothing` is shown: an element, or a function of why (`not_live` or
+ * `not_set_up`) that gives one.
  */
-export default function OwnDomain({ projectId }) {
+export default function OwnDomain({ projectId, nothing = null }) {
   const titleId = useId();
   const fieldId = useId();
   const hintId = useId();
@@ -273,7 +277,9 @@ export default function OwnDomain({ projectId }) {
       </Card>
     );
   }
-  if (card.reason === 'not_live' || (card.reason === 'not_set_up' && card.domains.length === 0)) return null;
+  if (card.reason === 'not_live' || (card.reason === 'not_set_up' && card.domains.length === 0)) {
+    return typeof nothing === 'function' ? nothing(card.reason) : nothing;
+  }
 
   const apps = card.apps.length ? card.apps : [{ name: '', title: '', url: '' }];
   const forApp = card.domains.filter((d) => d.app === app);

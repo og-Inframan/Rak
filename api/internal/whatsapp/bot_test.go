@@ -140,7 +140,6 @@ func newRig(t *testing.T, tune ...func(*Config)) *rig {
 	st := testStore(t)
 	au := auth.New(auth.Config{PublicURL: publicURL, StateSecret: []byte("a state secret of thirty-two bytes!!")}, st)
 	pl := &fakePlanner{}
-	h := web.New(web.Config{Heartbeat: 20 * time.Millisecond, CardPoll: 10 * time.Millisecond}, st, pl, au)
 	f := newFakeF2S(t)
 	c := &clock{}
 	cfg := Config{Sender: f.client(), WebhookSecret: []byte(secret), PublicURL: publicURL, Auth: au, Now: c.now}
@@ -148,6 +147,9 @@ func newRig(t *testing.T, tune ...func(*Config)) *rig {
 		fn(&cfg)
 	}
 	b := New(cfg, st)
+	// A retry's answer to a message sent here is told here (retried.go), as
+	// RAK's api wires the two.
+	h := web.New(web.Config{Heartbeat: 20 * time.Millisecond, CardPoll: 10 * time.Millisecond, Answers: b}, st, pl, au)
 	b.SetWeb(h)
 	if err := b.findNumber(context.Background()); err != nil {
 		t.Fatal(err)

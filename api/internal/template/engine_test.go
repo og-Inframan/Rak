@@ -87,21 +87,31 @@ func TestTheEngineFormIsTheAppsOneServer(t *testing.T) {
 		t.Error("the Dockerfile says its command more than once")
 	}
 
-	// The Go starter's backend is gone, and nothing else of it.
+	// The Go starter's backend is gone, and its door to the admin page,
+	// which the engine answers itself: nothing else of it.
 	for p := range out {
 		if strings.HasPrefix(p, "backend/") && p != AppYAMLPath {
 			t.Errorf("%s is still in the repository", p)
 		}
+		if strings.Contains(p, "AdminGate") {
+			t.Errorf("%s is still in the repository: an engine app's /admin is the engine's", p)
+		}
 	}
-	for _, kept := range []string{"frontend/package.json", "frontend/src/rak/useUser.js", "frontend/Dockerfile", ".rak/guide.md"} {
+	for _, kept := range []string{"frontend/package.json", "frontend/src/rak/useUser.js", "frontend/Dockerfile", ".rak/guide.md",
+		"frontend/src/App.jsx", "frontend/src/lib/api.js", ".rak/admin-routes.sh"} {
 		if _, ok := out[kept]; !ok {
 			t.Errorf("%s was taken out", kept)
 		}
 	}
 	gone, err := GoStarterPaths()
 	if err != nil || !slices.Contains(gone, "backend/go.mod") || !slices.Contains(gone, "backend/internal/rakkit/rakkit.go") ||
-		slices.Contains(gone, AppYAMLPath) || !slices.Equal(srv.Remove, gone) {
+		slices.Contains(gone, AppYAMLPath) || !slices.Equal(srv.Remove, append(gone, GoStarterAdminDoor...)) {
 		t.Fatalf("the Go starter's paths: %v, %v (removed %v)", gone, err, srv.Remove)
+	}
+	for _, p := range GoStarterAdminDoor {
+		if _, ok := rendered(t)[p]; !ok {
+			t.Errorf("the template has no %s to take out", p)
+		}
 	}
 
 	// inframan.yaml: web the one server, built from the root, its env what

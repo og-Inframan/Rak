@@ -47,7 +47,11 @@ const OUT_OF_CREDITS = {
   plan: 'free',
 };
 
-const stateOf = () => screen.findByRole('complementary', { name: 'Your app' });
+/** What the page shows now: home, or the section it is at. */
+const stateOf = async () => {
+  await waitFor(() => expect(document.querySelector('.project-main')).not.toBeNull());
+  return document.querySelector('.project-main');
+};
 
 describe('credits in the chat', () => {
   it("each turn's charge changes the header's credits", async () => {
@@ -124,7 +128,7 @@ describe('a design on Free', () => {
 
   it('says under the one design that Pro shows three', async () => {
     mockFetch(routes({ 'GET /api/projects/p1': proposed, 'GET /api/projects/p1/messages': json({ messages: drawn }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const log = await screen.findByRole('log');
     await within(log).findByText('Your design.');
     const note = await within(log).findByText((_, el) => el?.classList?.contains('locked-note') && el.textContent === 'Free shows one design. Go Pro for three.');
@@ -173,7 +177,7 @@ describe('the plan card on Free', () => {
   it('names its one step, with nothing said of steps Free would not build', async () => {
     const one = spec({ steps: [{ title: 'Order a cake', description: 'Pick a cake and a time to collect it.' }] });
     mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: one, builds: [] }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     expect(await within(state).findByRole('heading', { name: 'Built in one step' })).toBeInTheDocument();
     expect(within(state).getByText('Order a cake')).toBeInTheDocument();
@@ -185,7 +189,7 @@ describe('the plan card on Free', () => {
 
   it('a plan of several steps says Free builds every one, as far as its credits go', async () => {
     mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS }), builds: [] }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     expect(await within(state).findByRole('heading', { name: 'Built in 3 steps' })).toBeInTheDocument();
     expect(within(state).getByText('Every step is built and put live in turn, as far as your credits go.')).toBeInTheDocument();
@@ -222,10 +226,12 @@ describe('a change refused for credits', () => {
           builds: [build({ status: 'succeeded', stage: 'done' })],
         }),
         'POST /api/projects/p1/changes/c1/accept': json(OUT_OF_CREDITS, { status: 402 }),
+        'GET /api/projects/p1/imports': json({ can_import: true, why: '', import: null }),
+        'GET /api/projects/p1/walkthrough': json({ walkthrough: null }),
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/changes');
     const state = await stateOf();
     await user.click(await within(state).findByRole('button', { name: 'Accept change' }));
     const alert = await within(state).findByRole('alert');

@@ -112,7 +112,7 @@ func TestTheSchemas(t *testing.T) {
 	tables := strings.Join(sql(t, url, `SELECT table_schema || '.' || table_name FROM information_schema.tables
 WHERE table_schema IN ('app', 'engine', 'public') ORDER BY 1`), " ")
 	want := "app.cats app.children app.counters app.holds app.musts app.pairs app.parents app.people app.things " +
-		"engine.migrations engine.sequences public.users"
+		"engine.imported_rows engine.migrations engine.sequences public.users"
 	if tables != want {
 		t.Errorf("tables:\n %s\nwant\n %s", tables, want)
 	}

@@ -58,8 +58,10 @@ func (b *Bot) handle(ctx context.Context, m store.WhatsAppInbound) string {
 	}
 	switch m.Kind {
 	case store.InboundOther:
-		b.sendText(ctx, p.phone, "I can read words and taps for now, not photos, voice notes or files. "+
-			"Type what you'd like, or send *web* to open RAK in your browser.", "other")
+		// A photo (a logo, a screenshot) is taken on RAK's web app: Fast2SMS's
+		// way to fetch a picture sent here is not read yet.
+		b.sendText(ctx, p.phone, "I can read words and taps here, not photos, voice notes or files. "+
+			"To send a photo (your logo, a screenshot), send *web* and attach it in RAK in your browser.", "other")
 		return "not text"
 	case store.InboundReply:
 		return b.reply(ctx, p, m)

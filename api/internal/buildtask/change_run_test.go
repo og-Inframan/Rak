@@ -70,7 +70,7 @@ func TestNextOfAChangesStepsRun(t *testing.T) {
 	run := store.Build{Kind: store.BuildSteps, ChangeID: "c2", ChangeStep: 2, Task: store.TaskChange, TaskChangeID: "c2", TaskSeq: 1,
 		Status: store.BuildRunning}
 	a, ready, err := Next(ctx, st, run, 0)
-	if err != nil || !ready || a.Task != KindChange || a.Step != 2 || a.Of != 3 || a.WhatToDo != ChangeRunStep(portal, 2).WhatToDo {
+	if err != nil || !ready || a.Task != KindChange || a.Step != 2 || a.Of != 3 || a.WhatToDo != ChangeRunStep(portal, 2).WithID(TaskID(run)).WhatToDo || a.ID != "t1" {
 		t.Fatalf("the step: %+v, %v, %v", a, ready, err)
 	}
 	if _, ready, _ := Next(ctx, st, run, 7); ready {
