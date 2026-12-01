@@ -213,7 +213,13 @@ describe("a project's state", () => {
     const state = within(await home());
     expect(await state.findByRole('heading', { name: 'Your app is live' })).toBeInTheDocument();
     const yourApp = within(state.getByRole('region', { name: 'Your app' }));
-    expect(yourApp.getAllByRole('link').map((a) => a.textContent)).toEqual(['Walkthrough', 'Android app', 'Your own domain', 'Bring your data']);
+    expect(yourApp.getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'Walkthrough',
+      'Android app',
+      'Online payments',
+      'Your own domain',
+      'Bring your data',
+    ]);
     const making = within(state.getByRole('region', { name: 'How it’s made' }));
     expect(making.getAllByRole('link').map((a) => a.textContent)).toEqual(['What we’re building', 'Builds']);
     expect(making.getByRole('link', { name: 'Builds' })).toHaveAttribute('href', '/projects/p1/builds');

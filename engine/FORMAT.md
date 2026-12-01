@@ -16,7 +16,7 @@ Contents: [the file](#the-file) · [the rules every value
 follows](#the-rules-every-value-follows) · [roles](#roles) ·
 [collections](#collections) · [fields](#fields) · [access](#access) ·
 [actions](#actions) · [flows](#flows) · [rows a step
-makes](#rows-a-step-makes) · [checkout](#checkout) · [views](#views) ·
+makes](#rows-a-step-makes) · [checkout](#checkout) · [payments](#payments) · [views](#views) ·
 [reports](#reports) · [exports](#exports) · [lookups](#lookups) ·
 [accounts: partners, riders, staff](#accounts-partners-riders-staff) ·
 [the admin](#the-admin) ·
@@ -66,6 +66,7 @@ collections:
 | `reports` | counts, sums and lists | [reports](#reports) |
 | `exports` | CSV downloads | [exports](#exports) |
 | `uploads` | who may upload photos | `uploads: { by: [owner, shopkeeper] }`; a photo field holds the upload's URL |
+| `payments` | online payment | `payments: { provider: razorpay }`, which RAK writes as the owner connects Razorpay: [payments](#payments) |
 | `hooks` | custom code | not built: leave it out (or `hooks: {}`) and say everything in the file |
 
 No other key is taken: a key the format does not have is a problem, named,
@@ -210,6 +211,7 @@ A collection is a table: its rows, their fields and their rules.
 | `actions` | changes to a row that are not a flow's step: [actions](#actions) |
 | `flows` | state machines on the row: [flows](#flows) |
 | `checkout` | a row made from a cart: [checkout](#checkout) |
+| `pay` | how a row is paid for online: [payments](#payments) |
 | `filters` | `name: condition`, a list's named filters (`?filter=new`) |
 | `order` | a list's default order: a field, or a list; `-` first for the other way (`-created_at`); `id` is the order rows were made in |
 | `timestamps` | `true`: an `updated_at` beside `created_at` |
@@ -852,6 +854,144 @@ owner field) and `items: [{ product: <id or key>, qty: 2 }]`. It answers
 6. the order, its lines (`lines.into`: a ref to the order, a ref to the
    product, an int `quantity`, and each `snapshot` field) and each flow's
    first history row.
+
+## Payments
+
+An app takes payment online through Razorpay, on its owner's own Razorpay
+account: a customer pays an order with UPI, a card, netbanking or a
+wallet on Razorpay's own payment page (Checkout), and the order's flow
+moves when the money comes. Nothing of it is written in code, and no key
+is ever in the file: the owner connects their Razorpay account on RAK's
+project page, and RAK then writes `payments:` and puts the keys in the
+server's settings.
+
+```yaml
+# Online payments: orders paid through Razorpay, on the owner's own account.
+app: payments-example
+timezone: Asia/Kolkata
+currency: INR
+
+roles:
+  owner: { from: staff }
+  customer: { from: signed_in, profile: customers }
+
+payments:
+  provider: razorpay
+
+collections:
+  customers:
+    profile_of: users
+    fields: { name: text }
+  products:
+    fields:
+      name: { type: text, required: true }
+      price: { type: money, min_exclusive: 0 }
+    access: { list: anyone, get: anyone, create: owner, update: owner }
+  orders:
+    owner: { field: customer, is: me.profile }
+    fields:
+      order_code: { type: sequence, prefix: "OR-", start: 1001 }
+      customer: { type: ref, to: customers }
+      payment_method: { type: enum, values: [online, cod], required: "Choose how you pay." }
+    checkout:
+      by: customer
+      lines:
+        into: order_items
+        product: products
+        snapshot: [name, price]
+      require:
+        - check: "items.size() > 0"
+          message: "Your cart is empty."
+      totals:
+        grand_total: "lines.map(l, l.price * l.qty).sum()"
+      answer: [order_code, grand_total]
+    pay:
+      by: customer
+      amount: grand_total
+      when: "payment_status == 'awaiting_payment' || payment_status == 'payment_failed'"
+      refused: "Order {order_code} is {payment_status}: it is not paid online now."
+      flow: payment_status
+      paid: paid
+      failed: payment_failed
+      refund: refund
+      description: "Order {order_code}"
+    flows:
+      payment_status:
+        initial: "=payment_method == 'online' ? 'awaiting_payment' : 'cod_due'"
+        transitions:
+          online_paid: { from: [awaiting_payment, payment_failed], to: paid, by: system }
+          online_failed: { from: awaiting_payment, to: payment_failed, by: system }
+          cod_paid: { from: cod_due, to: paid, by: owner }
+          refund: { from: paid, to: refunded, by: owner }
+          refunded_elsewhere: { from: paid, to: refunded, by: system }
+    access: { list: [customer, owner], get: [customer, owner], expand: [order_items] }
+  order_items:
+    fields:
+      order: { type: ref, to: orders, on_delete: cascade }
+      product: { type: ref, to: products, on_delete: set_null }
+      name: text
+      price: money
+      quantity: { type: int, min: 1 }
+    access: { via: order }
+```
+
+**`payments:`** (`provider: razorpay`, the one provider there is) turns
+online payment on. RAK writes it, and takes it out, as the owner
+connects or disconnects Razorpay: leave it as it is, and never write it
+yourself. Without it, or without the keys, the app runs as it is and
+offers no online payment: `GET /api/_payments` says `enabled: false`
+and why (`reason`: `not_declared`, `not_connected`), so a page offers
+cash or a UPI QR instead. Its `mode` is `test` (Razorpay's test keys,
+no money moves) or `live`.
+
+**A collection's `pay:`** says what is paid for online and what the money
+moves:
+
+| Key | What |
+|---|---|
+| `by` | who pays a row they can see (the checkout's `by` where unset); never `anyone` |
+| `amount` | an expression over the row, in rupees: what is paid (`grand_total`). The server works it out at each payment; a person never sends it |
+| `when` | a condition on the row: it may be paid now (else `409` with `refused`) |
+| `refused` | the sentence where `when` does not hold, with `{pieces}` over the row |
+| `flow` | the flow a payment moves (`payment_status`) |
+| `paid` | the state the engine takes `flow` to, as the system, once the money came: the flow has a step to it `by: system` from where a row waits |
+| `failed` | the state a failed try takes it to, likewise (optional); the row may be paid again where `when` still holds |
+| `refund` | a step of `flow`, a person's (`by: owner`): taking it refunds the row's online payment in full first, then moves the row as any step does (optional) |
+| `description` | what Razorpay's page says it is for, a template over the row (`Order {order_code}`) |
+
+How a payment goes:
+
+1. `POST /api/c/<collection>/<id>/pay` (a person of `by`, on a row they
+   can see, where `when` holds) answers what Checkout is opened with:
+   `{provider, mode, key_id, order_id, amount, currency, name,
+   description, prefill}`, the amount in paise. A row with an order of
+   that amount not paid yet is given the same order, so two tabs pay one.
+2. Checkout is opened with it, and hands back `{razorpay_order_id,
+   razorpay_payment_id, razorpay_signature}`.
+3. `POST /api/c/<collection>/<id>/pay/verify` with that answer: the
+   signature is checked, the payment read back from Razorpay (captured
+   where it is only authorized), and the row's `flow` taken to `paid`. It
+   answers the row.
+4. Razorpay's webhook, `POST /api/payments/razorpay/webhook`, says the
+   same where the page was closed before step 3 (`payment.captured`,
+   `order.paid`), and `payment.failed` and `refund.processed`; the owner
+   gives its address to Razorpay's dashboard (RAK's project page shows
+   it). Each is checked by its `X-Razorpay-Signature`, and an event told
+   twice changes nothing.
+
+The typed client does all of it: `api.<collection>.pay.online(id)`
+loads Razorpay's Checkout, opens it and answers the row once the server
+has the payment (an `EngineError` of code `payment_cancelled` where the
+person closed it, its message saying why a try failed);
+`api.paymentsStatus()` is `GET /api/_payments`. Show a "Pay online"
+button only where `enabled` is true and the row's state waits for
+payment, and keep cash or a UPI QR beside it where the app had them.
+
+Write no payment code: no Razorpay call, key, signature check or
+webhook of your own. A refund made from Razorpay's dashboard moves the
+row too, by a `by: system` step to the refund's state where the flow has
+one (`refunded_elsewhere` above). The refund step refunds the whole
+payment; a part refund is made from Razorpay's dashboard.
 
 ## Views
 

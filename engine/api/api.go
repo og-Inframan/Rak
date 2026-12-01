@@ -89,6 +89,9 @@ type Options struct {
 	// RAKOrigin may frame the pages (RAK's live view shows the app as it is
 	// built); none where "".
 	RAKOrigin string
+	// Payments says the app takes payment online (its Razorpay keys were
+	// given): the pages may load Razorpay's Checkout. Added additively.
+	Payments bool
 	// Clock is /api/_timers' now (the engine's clock where nil).
 	Clock func() time.Time
 	// Log is where the server logs (slog.Default where nil).
@@ -165,7 +168,7 @@ func newServer(get func() backend, opt Options) (*fiber.App, error) {
 		log:     opt.Log,
 		kit:     opt.Kit,
 		cop:     kit.NewCrossOrigin(opt.Kit.PublicURL()),
-		csp:     policy(opt.Kit.URL(), opt.RAKOrigin),
+		csp:     policyWith(opt.Kit.URL(), opt.RAKOrigin, opt.Payments),
 	}
 	front, err := frontendFS(opt.FrontendDir)
 	if err != nil {
@@ -227,6 +230,8 @@ func (s *server) routes(app *fiber.App) {
 	app.Get("/api/views/:name", s.with(s.view))
 	app.Get("/api/reports/:name", s.with(s.report))
 	app.Get("/api/exports/:name", s.with(s.export))
+
+	s.paymentsRoutes(app)
 
 	if s.opt.TestTimers {
 		app.Post("/api/_timers", s.with(s.timers))

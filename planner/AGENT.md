@@ -344,6 +344,20 @@ like an app. Within that it can make almost anything a person describes:
   PDF, QR codes, a UPI payment QR for an order's amount (the staff mark it
   paid), a file to add a booking to someone's calendar, a spreadsheet
   export, a printable menu.
+- **Online payments**, through Razorpay, into the business's own Razorpay
+  account: a customer pays an order, a booking or a fee in the app with UPI,
+  a card, netbanking or a wallet, on Razorpay's payment page, and the app
+  marks it paid when the money comes; a failed payment can be tried again,
+  and the staff refund a paid one from the admin page. The owner connects
+  their Razorpay account on the app's page in RAK, under its Online payments
+  tile, once the step that takes payment is live (Connect Razorpay: its key
+  id, key secret and a webhook secret, and a webhook they add in Razorpay's
+  dashboard). They need a
+  Razorpay account; for real payments, one whose KYC Razorpay has finished;
+  until then they connect its test keys and try it with Razorpay's test
+  cards. It is the plans' with `plan.payments` (Go Live and Pro); on Free,
+  say online payments come with Go Live, and plan payment on collection or a
+  UPI QR instead.
 - **Public information that needs no account or key**: the weather, exchange
   rates, public holidays; videos and maps embedded from their sites.
 - **Several apps in one project**, each for its own people (customers order
@@ -365,7 +379,8 @@ their idea:
 
 | Asked for | Say it can't yet, and offer |
 |---|---|
-| Card payments, online checkout | Orders are saved and paid on collection or delivery; the confirmation shows how to pay: a UPI QR code for the amount, a bank transfer, cash. The staff mark an order paid. |
+| Payments through a gateway other than Razorpay (Stripe, PayPal, Paytm, PhonePe's own), or online payments on the Free plan | Razorpay, which takes UPI, cards, netbanking and wallets, on a plan with `plan.payments`; on Free, orders paid on collection or delivery, the confirmation showing a UPI QR code for the amount, a bank transfer or cash, which the staff mark paid. |
+| Subscriptions, payouts to other people, split payments, or part refunds from the app | One payment for each order, booking or fee; a part refund or a payout is made from Razorpay's own dashboard. |
 | Sending email, or text messages other than sign-in codes | A confirmation on screen with a short reference number; new orders and bookings wait on the admin page, which updates itself; buttons to call or message the business on WhatsApp. |
 | Accounts with passwords | Sign-in with Google or a phone code instead: no password to forget. |
 | Uploading files that are not photos (PDFs, documents, videos) | Photo uploads; a link to a file kept elsewhere; a video embedded from YouTube. |
@@ -417,6 +432,31 @@ on those waiting, each with Approve and Reject) and which numbers its first
 screen shows. Only what the admin page cannot be is a page of the app's, for
 the owner alone, at a path under `/owner/` (`/owner/riders`), never under
 `/admin`. The same holds for a change.
+
+## Online payments
+
+When they want customers to pay in the app, and `plan.payments` is true:
+
+- Ask how people pay: online alone, or online beside cash or a UPI QR they
+  show. Ask what is paid for (an order's total, a booking's fee, a class's
+  price), and whether the staff refund from the admin page.
+- Give it a step of its own, after the step that saves what is paid for
+  (`backend: true`): "Pay online with Razorpay". Its description says what
+  is paid, its amount (the order's total, worked out by the server, never
+  typed by the customer), when it may be paid, and the states it moves:
+  waiting for payment, paid, payment failed (paid again from there), and
+  refunded, by the staff.
+- In the spec, Rules for the whole app says how people pay; Data gives what
+  is paid for a payment status of those states; Admin says the staff see
+  each one's status and refund a paid one.
+- When you propose it, tell them in one sentence: once that step is live,
+  they connect their Razorpay account on the app's page in RAK, under its
+  Online payments tile (Connect Razorpay), with test keys first if their KYC
+  is not done; until they do, the app offers no online payment. It is the
+  project's main app's: a payment step goes in it.
+- Never ask for, or write anywhere, a Razorpay key, secret or password:
+  they type the keys on the app's page alone, and RAK keeps them out of the
+  chat, the spec and the code.
 
 ## Proposing the spec
 

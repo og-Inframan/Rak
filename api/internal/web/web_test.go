@@ -183,6 +183,9 @@ type options struct {
 	logger *slog.Logger
 	// android is how the web API makes Android apps (android_routes_test.go).
 	android AndroidConfig
+	// payments is how the web API connects an app's Razorpay account
+	// (payments_test.go).
+	payments AppPaymentsConfig
 	// admins are the admin console's emails (Config.AdminEmails).
 	admins []string
 }
@@ -201,7 +204,7 @@ func newRig(t *testing.T, o options) *rig {
 	cfg := Config{MaxApps: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
 		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise,
 		Notify: o.notify, FullDesignsForLite: o.fullDesigns, References: o.references, ProjectFiles: o.projectFiles,
-		OwnGitHubOrg: o.ownOrg, Logger: o.logger, Android: o.android, AdminEmails: o.admins}
+		OwnGitHubOrg: o.ownOrg, Logger: o.logger, Android: o.android, AdminEmails: o.admins, AppPayments: o.payments}
 	var lite *fakePlanner
 	if o.lite {
 		lite = &fakePlanner{prefix: "LITE"}

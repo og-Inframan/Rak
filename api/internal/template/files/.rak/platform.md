@@ -65,6 +65,32 @@ aside). DATABASE_URL is the app's database: use it and nothing else.
 - A process keeps nothing on disk across a release or a restart: what lasts
   is in Postgres, and photos are RAK Kit's.
 
+## Online payments
+
+Customers pay in the app through Razorpay (UPI, cards, netbanking, wallets),
+into the owner's own Razorpay account, which they connect on RAK's project
+page. It is rak-engine's alone (an app with backend/app.yaml): a Go
+backend takes none, which its pull request says.
+
+- backend/app.yaml: give what is paid for a `pay:` as .rak/engine.md's
+  Payments says (its amount, worked out from the row and never sent by the
+  page; when it may be paid; its flow's `paid` and `failed` states, each
+  reached by a `by: system` step; the staff's refund step), and check it.
+- The top-level `payments:` of app.yaml, and web's `secrets:` in
+  inframan.yaml (the owner's keys, by the names the platform keeps them
+  under), are RAK's: written as the owner connects Razorpay. Never write,
+  change or take out either, and write no key, Razorpay call, signature
+  check, Checkout script or webhook route: the engine and its client do it.
+- The UI: where `api.paymentsStatus()` says `enabled`, a row waiting for
+  payment has a "Pay online" button calling `api.<collection>.pay.online(id,
+  { color })`, which opens Razorpay's page and answers the row once paid.
+  An EngineError of code `payment_cancelled` is a payment not finished: show
+  its message, and leave the button to try again. Where not enabled, offer
+  the other ways the spec gives (cash, a UPI QR), never an error. The
+  engine's own pages already allow Razorpay's page in their policy.
+- Test with a fake of the client's `pay.online` and `paymentsStatus`; never
+  call Razorpay.
+
 ## Several apps
 
 A project may be more than one app: its main app and, as its spec or a change

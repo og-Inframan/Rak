@@ -577,6 +577,8 @@ func (v *validator) app() {
 	v.dups("exports", names, "exports")
 	v.by("uploads.by", a.Uploads.By, false, "upload photos")
 
+	v.payments()
+
 	var hooks []string
 	for name := range a.Hooks {
 		hooks = append(hooks, name)
@@ -877,6 +879,9 @@ func (v *validator) collection(c *Collection) {
 
 	if c.Checkout != nil {
 		v.checkout(join(path, "checkout"), c, c.Checkout)
+	}
+	if c.Pay != nil {
+		v.pay(join(path, "pay"), c, c.Pay)
 	}
 
 	names = nil
