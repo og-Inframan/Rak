@@ -1,0 +1,2 @@
+# Your own domain (internal/domains): on Go Live and Pro, once the app is live.
+Serve your app at your own domain, like shop.example.com, on Go Live and Pro.
