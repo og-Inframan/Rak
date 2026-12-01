@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { USER, json, mockFetch, project, renderApp } from '../../test/helpers.jsx';
+import { USER, atPhoneWidth, build, json, mockFetch, project, renderApp, spec } from '../../test/helpers.jsx';
 import { GUIDES, HOLD_MS, HowToPlayer, MOVE_MS, stateOf } from './cards/HowTo.jsx';
 import { SCENES } from './cards/HowToScenes.jsx';
 
@@ -147,4 +147,42 @@ describe('the guides in Attach an app', () => {
     // Escape closed the guide alone: the panel stays open.
     expect(screen.getByRole('form', { name: 'Adapt an app you like' })).toBeInTheDocument();
   });
+  // A live app's chat is docked beside its home on a desktop, and over the
+  // whole screen on a phone, where Escape closes the chat: there it closes the
+  // guide alone, and the chat and its panel stay open.
+  for (const [place, phone] of [
+    ['docked beside a desktop’s home', false],
+    ['over a phone’s screen', true],
+  ]) {
+    it(`opens from the chat of a live app ${place}, and Escape closes only the guide`, async () => {
+      if (phone) atPhoneWidth(390);
+      localStorage.clear();
+      mockFetch({
+        'GET /api/me': json({ user: USER }),
+        'GET /api/projects/p1': json({
+          project: project({ status: 'live', live_url: 'https://web-rosies-bakery.prod-802407c6.inframan.live' }),
+          spec: spec({ status: 'accepted' }),
+          builds: [build({ status: 'succeeded', stage: 'done' })],
+        }),
+        'GET /api/projects/p1/messages': json({ messages: [] }),
+      });
+      const user = userEvent.setup();
+      renderApp(phone ? '/projects/p1/chat' : '/projects/p1');
+
+      expect(await screen.findByRole('log')).toBeInTheDocument();
+      if (phone) expect(screen.queryByRole('region', { name: 'Home' })).not.toBeInTheDocument();
+      else expect(screen.getByRole('region', { name: 'Home' })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Attach an app to adapt' }));
+      const panel = screen.getByRole('form', { name: 'Adapt an app you like' });
+      await user.click(within(panel).getByLabelText('It’s a private repository'));
+      await user.click(within(panel).getByRole('button', { name: 'Watch how to make a token (40 s)' }));
+      expect(screen.getByRole('dialog', { name: 'Let RAK read a private repository' })).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByRole('form', { name: 'Adapt an app you like' })).toBeInTheDocument();
+      expect(screen.getByRole('log')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Close the chat' })).toBeInTheDocument();
+    });
+  }
 });
