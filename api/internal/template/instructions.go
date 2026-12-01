@@ -55,6 +55,7 @@ const (
 	toolsKey     = "tools"
 	cacheKey     = "cache"
 	repoKey      = "repository"
+	egressKey    = "egress"
 )
 
 // rakMCPServer is the name of RAK's own MCP server among a builder's.
@@ -117,6 +118,9 @@ func ApplyInstructions(file []byte, app string) (out []byte, changed bool, err e
 			return nil, false, err
 		}
 		if err := e.setCache(b.agent, t.agent, what); err != nil {
+			return nil, false, err
+		}
+		if err := e.addEgress(b.agent, te, t.agent, what); err != nil {
 			return nil, false, err
 		}
 		if err := e.setPrompt(b.agent, te, t.agent, what); err != nil {
@@ -280,6 +284,78 @@ func (e *editor) setCache(agent, tAgent *yaml.Node, what string) error {
 	return e.replaceToken(c, tc.Value, what+"'s "+cacheKey)
 }
 
+// hostsOf are an egress: sequence's hosts, ok false where it is not a block
+// sequence of one-word hosts RAK can add a line to.
+func hostsOf(v *yaml.Node) (hosts []string, ok bool) {
+	if v == nil || v.Kind != yaml.SequenceNode || v.Style&yaml.FlowStyle != 0 || v.Anchor != "" || len(v.Content) == 0 {
+		return nil, false
+	}
+	for _, n := range v.Content {
+		if n.Kind != yaml.ScalarNode || n.Anchor != "" || n.Alias != nil || strings.ContainsAny(n.Value, " \t\n") {
+			return nil, false
+		}
+		hosts = append(hosts, n.Value)
+	}
+	return hosts, true
+}
+
+// missingHosts are the template's egress hosts the agent's lacks, in the
+// template's order.
+func missingHosts(have, want []string) []string {
+	seen := map[string]bool{}
+	for _, h := range have {
+		seen[h] = true
+	}
+	var out []string
+	for _, h := range want {
+		if !seen[h] {
+			out = append(out, h)
+			seen[h] = true
+		}
+	}
+	return out
+}
+
+// addEgress gives the agent's egress: the hosts the template's has and it
+// lacks, each its template's line (and comment) after the agent's last host.
+// A host it has, the template's or one written by hand, is kept: a host is
+// only ever added. An agent with no egress: list, or one written other than
+// as a block of one host a line, is left as it is.
+func (e *editor) addEgress(agent *yaml.Node, te *editor, tAgent *yaml.Node, what string) error {
+	tv := valueOf(tAgent, egressKey)
+	want, ok := hostsOf(tv)
+	if !ok {
+		return nil
+	}
+	v := valueOf(agent, egressKey)
+	have, ok := hostsOf(v)
+	if !ok {
+		return nil
+	}
+	add := missingHosts(have, want)
+	if len(add) == 0 {
+		return nil
+	}
+	last := v.Content[len(v.Content)-1]
+	if last.Line < 1 || last.Line > e.lineCount() {
+		return nil
+	}
+	indent := indentOf(e.text(last.Line - 1))
+	var b strings.Builder
+	for _, h := range add {
+		line := "- " + h
+		for _, n := range tv.Content {
+			if n.Value == h {
+				line = strings.TrimSpace(te.text(n.Line - 1))
+			}
+		}
+		b.WriteString(strings.Repeat(" ", indent) + line + e.nl)
+	}
+	at := e.lines[last.Line]
+	e.edits = append(e.edits, edit{start: at, end: at, text: e.breakBefore(at) + b.String()})
+	return nil
+}
+
 // rakTools is the tools: value of the rak entry of an agent's mcp: list,
 // and that entry; nil where it has none.
 func rakTools(agent *yaml.Node) (entry, tools *yaml.Node) {
@@ -365,6 +441,11 @@ func checkInstructions(file, out []byte, app string, before, want located) error
 			if c, tc := valueOf(b.agent, cacheKey), valueOf(t.agent, cacheKey); tc != nil && (c == nil || c.Value != tc.Value) {
 				return fmt.Errorf("the agent %s's cache is not the template's", b.name)
 			}
+			if have, ok := hostsOf(valueOf(b.agent, egressKey)); ok {
+				if want, ok := hostsOf(valueOf(t.agent, egressKey)); ok && len(missingHosts(have, want)) > 0 {
+					return fmt.Errorf("the agent %s's egress lacks the template's %s", b.name, strings.Join(missingHosts(have, want), ", "))
+				}
+			}
 			if entry, v := rakTools(b.agent); entry != nil {
 				_, tv := rakTools(t.agent)
 				have, _ := toolNames(v)
@@ -390,6 +471,7 @@ func checkInstructions(file, out []byte, app string, before, want located) error
 			drop(doc, b.path, promptKey)
 			drop(doc, b.path, cacheKey)
 			dropRAKTools(doc, b.path)
+			dropAddedHosts(doc, was, b.path)
 			drop(doc, append(append([]string{}, b.path...), limitsKey), compactAtKey)
 			// Limits that held compact_at alone go with it.
 			if l := dig(doc, append(append([]string{}, b.path...), limitsKey)...); l != nil {
@@ -400,9 +482,32 @@ func checkInstructions(file, out []byte, app string, before, want located) error
 		}
 	}
 	if !reflect.DeepEqual(was, is) {
-		return fmt.Errorf("more of it changed than the builders' prompts and limits")
+		return fmt.Errorf("more of it changed than the builders' prompts, limits and hosts")
 	}
 	return nil
+}
+
+// dropAddedHosts takes out of the egress: of the agent at path of a decoded
+// document the hosts the agent's egress in was lacks: those addEgress added,
+// for comparing what else of it changed.
+func dropAddedHosts(doc, was any, path []string) {
+	agent, _ := dig(doc, path...).(map[string]any)
+	list, ok := agent[egressKey].([]any)
+	if !ok {
+		return
+	}
+	before, _ := dig(was, append(append([]string{}, path...), egressKey)...).([]any)
+	had := map[any]bool{}
+	for _, h := range before {
+		had[h] = true
+	}
+	kept := make([]any, 0, len(list))
+	for _, h := range list {
+		if had[h] {
+			kept = append(kept, h)
+		}
+	}
+	agent[egressKey] = kept
 }
 
 // dropRAKTools takes the tools of RAK's MCP server out of the agent at path
