@@ -785,6 +785,9 @@ func text(args map[string]any, name string, max int) (string, string) {
 	if n := utf8.RuneCountInString(s); n > max {
 		return "", name + " is at most " + strconv.Itoa(max) + " characters; this one is " + strconv.Itoa(n) + "."
 	}
+	if why := markupProblem(name, s); why != "" {
+		return "", why
+	}
 	return s, ""
 }
 

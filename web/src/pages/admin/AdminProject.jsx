@@ -133,7 +133,7 @@ export function BuildRow({ b, projectId, withProject = false }) {
             <Icon name="external" size={14} />
           </a>
         ) : b.run_id ? (
-          <span className="admin-mono admin-dim">{b.run_id}</span>
+          <span className="admin-mono admin-dim admin-id">{b.run_id}</span>
         ) : null}
         {pr ? (
           <a className="btn btn-ghost btn-sm" href={pr} target="_blank" rel="noopener noreferrer">

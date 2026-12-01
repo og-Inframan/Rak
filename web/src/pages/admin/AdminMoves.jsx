@@ -31,8 +31,16 @@ export function MoveReport({ move }) {
   }, [move.id]);
   if (error) return <ErrorNote error={error} compact onRetry={load} />;
   if (report == null) return <Skeleton width="60%" height={12} />;
-  if (!report) return <p className="muted small">No report yet.</p>;
+  if (!report) return <p className="muted small">{noReportWords(move)}</p>;
   return <pre className="admin-spec admin-move-report">{report}</pre>;
+}
+
+/** Why a move has no report, in a line: it has not written one yet, or it ended without one. */
+export function noReportWords(move) {
+  if (!moveEnded(move)) return 'No report yet: the builder writes one as the move ends.';
+  if (move?.state === 'failed') return 'No report: the move failed before the builder wrote one. Why it failed is above.';
+  if (move?.state === 'stopped') return 'No report: the move was stopped before the builder wrote one.';
+  return 'No report: the builder wrote none for this move.';
 }
 
 /** Where a move stands, in a line: when it was asked for, started, ended, and what it waits for. */

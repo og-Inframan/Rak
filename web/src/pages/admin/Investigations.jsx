@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { listInvestigations, startInvestigation } from '../../api/admin.js';
 import Dialog from '../../components/Dialog.jsx';
 import Icon from '../../components/Icon.jsx';
 import { Badge, Button, Card, ErrorNote, Skeleton } from '../../components/ui.jsx';
+import { withoutToolMarkup } from '../../lib/markup.js';
 import { creditsWords } from '../../lib/plans.js';
 import { dollars, when } from './adminWords.js';
 
@@ -81,18 +82,74 @@ function UsedBy({ inv }) {
   );
 }
 
-/** One investigation: what was reported, and what the investigator found. */
+/**
+ * The investigator's report as it is shown: each text up to where any
+ * tool-call markup it holds begins (lib/markup.js), the evidence left
+ * empty by that dropped, and whether anything was cut.
+ */
+export function reportOf(inv) {
+  const summary = withoutToolMarkup(inv?.summary ?? '');
+  const cause = withoutToolMarkup(inv?.cause ?? '');
+  const fix = withoutToolMarkup(inv?.fix_task ?? '');
+  const evidence = (Array.isArray(inv?.evidence) ? inv.evidence : []).map((e) => withoutToolMarkup(e));
+  return {
+    summary: summary.text,
+    cause: cause.text,
+    fixTask: fix.text,
+    evidence: evidence.map((e) => e.text).filter((e) => e.trim()),
+    cut: summary.cut || cause.cut || fix.cut || evidence.some((e) => e.cut),
+  };
+}
+
+/**
+ * What was reported, four lines of it until it is asked for whole: Show all
+ * of it only where the four lines cut it.
+ */
+function Complaint({ text }) {
+  const [whole, setWhole] = useState(false);
+  const [cut, setCut] = useState(false);
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (whole || !el) return undefined;
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [whole, text]);
+  return (
+    <div className="admin-investigation-complaint">
+      <p ref={ref} className={whole ? 'admin-investigation-what' : 'admin-investigation-what is-clamped'}>
+        {text}
+      </p>
+      {cut || whole ? (
+        <button type="button" className="disclosure admin-more-text" aria-expanded={whole} onClick={() => setWhole((v) => !v)}>
+          {whole ? 'Show less' : 'Show all of it'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * One investigation: what was reported, its facts, and what the
+ * investigator found. A card of its own, never a list row's grid: its
+ * report runs the card's whole width under its facts.
+ */
 function InvestigationRow({ inv, lead }) {
   const found = investigationFound(inv);
   const [open, setOpen] = useState(found);
   const state = investigationState(inv);
   const credits = (Number(inv.credits_milli) || 0) / 1000;
   const from = leadWords(inv, lead);
+  const report = reportOf(inv);
   return (
-    <li className="admin-row card admin-investigation">
-      <div className="admin-who">
-        <strong className="admin-name">{inv.complaint}</strong>
-        <span className="admin-email">
+    <li className="card admin-investigation">
+      <div className="admin-investigation-head">
+        <Complaint text={inv.complaint} />
+        <span className="admin-investigation-meta">
           {investigationTrigger(inv)} · {when(inv.created_at)}
         </span>
       </div>
@@ -112,9 +169,9 @@ function InvestigationRow({ inv, lead }) {
           </dd>
         </div>
         {inv.run_id ? (
-          <div>
+          <div className="admin-investigation-run">
             <dt>Run</dt>
-            <dd className="admin-mono admin-dim">{inv.run_id}</dd>
+            <dd className="admin-mono admin-dim admin-id">{inv.run_id}</dd>
           </div>
         ) : null}
       </dl>
@@ -129,29 +186,34 @@ function InvestigationRow({ inv, lead }) {
           </button>
           {open ? (
             <div className="stack admin-investigation-report" aria-label="The report">
-              {inv.summary ? <p>{inv.summary}</p> : null}
-              {inv.cause ? (
+              {report.summary ? <p>{report.summary}</p> : null}
+              {report.cause ? (
                 <p>
-                  <strong>The cause:</strong> {inv.cause}
+                  <strong>The cause:</strong> {report.cause}
                 </p>
               ) : null}
-              {inv.evidence?.length ? (
-                <>
+              {report.evidence.length ? (
+                <div className="admin-investigation-part">
                   <strong>The evidence</strong>
                   <ul className="admin-move-points">
-                    {inv.evidence.map((e, i) => (
+                    {report.evidence.map((e, i) => (
                       <li key={i} className="admin-evidence">
                         {e}
                       </li>
                     ))}
                   </ul>
-                </>
+                </div>
               ) : null}
-              {inv.fix_task ? (
-                <>
+              {report.fixTask ? (
+                <div className="admin-investigation-part">
                   <strong>The fix, as a task for the builder</strong>
-                  <pre className="admin-spec">{inv.fix_task}</pre>
-                </>
+                  <pre className="admin-spec">{report.fixTask}</pre>
+                </div>
+              ) : null}
+              {report.cut ? (
+                <p className="muted small">
+                  Part of what the investigator wrote was a broken tool call, not its report, and is left out here.
+                </p>
               ) : null}
             </div>
           ) : null}

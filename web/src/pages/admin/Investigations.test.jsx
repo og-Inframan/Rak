@@ -3,7 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { json, mockFetch, renderApp } from '../../test/helpers.jsx';
 import { BAKERY, adminRoutes } from '../../test/adminFixtures.js';
-import { investigationState, investigationTrigger, leadWords, usedHow } from './Investigations.jsx';
+import { investigationState, investigationTrigger, leadWords, reportOf, usedHow } from './Investigations.jsx';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -171,5 +171,48 @@ describe("a project's investigations", () => {
     expect(usedHow('own')).toBe('its own investigation');
     expect(leadWords({ status: 'queued' })).toBe('');
     expect(leadWords({ status: 'queued', lead_id: 'gone' })).toBe('Started from an earlier investigation as a lead.');
+  });
+
+  it('is a card of its own, not a list row: what was reported, its facts, then its report the whole width', async () => {
+    const leaked = {
+      ...REPORTED,
+      run_id: 'f3a9c1e07b5d2846a1e9c3b7d50f6e28a4c19b3e7d2f0a65c8e1b9d4f3a7c20e',
+      cause: 'The owner may not list partner_accounts.</cause> <parameter name="evidence">["GET /api/c/partner_accounts: 200 []"]',
+      evidence: ['GET /api/c/partner_accounts as owner: 200 []', '</parameter>'],
+    };
+    mockFetch(
+      adminRoutes({
+        'GET /api/admin/projects/p1': json(projectBody()),
+        'GET /api/admin/projects/p1/investigations': json({ investigations: [leaked] }),
+      }),
+    );
+    renderApp('/admin/projects/p1');
+    const card = within(await screen.findByRole('region', { name: 'Investigations' }));
+    const li = (await card.findByText(REPORTED.complaint)).closest('li');
+    // Never the list row's grid, whose columns squeezed the report to a letter.
+    expect(li).toHaveClass('card', 'admin-investigation');
+    expect(li).not.toHaveClass('admin-row');
+    const parts = [...li.children].map((el) => el.className);
+    expect(parts[0]).toBe('admin-investigation-head');
+    expect(parts[1]).toMatch(/admin-facts/);
+    const report = within(li).getByLabelText('The report');
+    expect(report.parentElement).toBe(li);
+    expect(within(li).getByText(leaked.run_id)).toHaveClass('admin-id');
+    // What a malformed call kept is shown up to where its markup begins.
+    expect(within(report).getByText('The owner may not list partner_accounts.')).toBeInTheDocument();
+    expect(report.textContent).not.toMatch(/<\/?(cause|parameter)/);
+    expect(within(report).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(report).getByText(/broken tool call, not its report/)).toBeInTheDocument();
+  });
+
+  it('reads a report up to any tool-call markup in it', () => {
+    expect(reportOf({ summary: 'Saw it.', cause: 'Why.</cause>', evidence: ['a', '<parameter name="x">'], fix_task: 'Fix.' })).toEqual({
+      summary: 'Saw it.',
+      cause: 'Why.',
+      fixTask: 'Fix.',
+      evidence: ['a'],
+      cut: true,
+    });
+    expect(reportOf({ summary: 'Saw it.', cause: 'Why.', evidence: ['a'], fix_task: 'Fix.' }).cut).toBe(false);
   });
 });

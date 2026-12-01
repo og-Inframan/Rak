@@ -253,6 +253,9 @@ func publishedOf(args map[string]any) (pr int, none, taskID string, why string) 
 		case !ok || text == "" || len([]rune(text)) > 600:
 			return 0, "", "", "published.none is why the task needed no change, a line of text, 600 characters at most."
 		}
+		if why := markupProblem("published.none", text, publishedArgs...); why != "" {
+			return 0, "", "", why
+		}
 		return 0, text, taskID, ""
 	}
 	n, ok := m["pr"].(float64)
@@ -264,9 +267,16 @@ func publishedOf(args map[string]any) (pr int, none, taskID string, why string) 
 		if !ok || len([]rune(text)) > 600 {
 			return 0, "", "", "published.summary is a line of text, 600 characters at most."
 		}
+		if why := markupProblem("published.summary", text, publishedArgs...); why != "" {
+			return 0, "", "", why
+		}
 	}
 	return int(n), "", taskID, ""
 }
+
+// publishedArgs are next_task's published's fields' names, whose closing tags
+// in a text mark a call whose arguments ran into one another.
+var publishedArgs = []string{"published", "task_id", "pr", "none", "where", "screens"}
 
 // waitWords is why a call answers wait.
 func waitWords(b store.Build, published int) string {
@@ -300,6 +310,9 @@ func whereOf(args map[string]any) (where string, screens []string, why string) {
 		text, ok := raw.(string)
 		if !ok {
 			return "", nil, fmt.Sprintf("published.where is a line of text, %d characters at most: where the owner finds the change.", store.MaxWhere)
+		}
+		if why := markupProblem("published.where", text, publishedArgs...); why != "" {
+			return "", nil, why
 		}
 		where = text
 	}

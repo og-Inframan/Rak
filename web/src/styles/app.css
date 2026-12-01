@@ -171,6 +171,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
   caret-color: var(--accent);
   -webkit-tap-highlight-color: transparent;
+  /* A word longer than its box (a link, an id, a path) breaks at the box's
+     edge rather than running out of it. It sizes nothing: a column or a
+     flex item is still as wide as its longest word unless it says
+     otherwise (min-width: 0, or overflow-wrap: anywhere where its width is
+     set from outside). */
+  overflow-wrap: break-word;
 }
 
 ::selection {
@@ -968,6 +974,10 @@ select {
   display: grid;
   place-items: center;
   padding: 16px;
+  /* A dialog taller than the screen (a long conversation on a phone) scrolls
+     here, so its footer is reached: the page under it does not scroll. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   animation: fade var(--t-2) ease-out both;
 }
 
@@ -5987,6 +5997,11 @@ span.project-card-live {
   border: 1px solid var(--border);
   padding: 7px 11px;
   text-align: left;
+  /* A cell breaks a word only where the word alone is wider than the
+     table can be: with .md's anywhere, a column of short words was squeezed
+     to a letter ("Colum / n") beside one of a long link. A table wider than
+     its message scrolls (.md-table). */
+  overflow-wrap: break-word;
 }
 
 .md th {
@@ -8419,12 +8434,23 @@ select.input {
   gap: 12px;
 }
 
+/*
+ * A list row: who, its facts, and its actions (.admin-who, .admin-facts,
+ * .admin-actions), side by side from 860px. Anything else a row holds (a
+ * reason, a report, a build's stages) runs under them, the row's whole
+ * width, so a long text never takes a column of its own and squeezes the
+ * others to a letter.
+ */
 .admin-row {
   display: grid;
   gap: 12px;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
   padding: 16px 18px;
+}
+
+.admin-row > * {
+  min-width: 0;
 }
 
 .admin-who {
@@ -8456,13 +8482,21 @@ select.input {
   font-size: 13px;
 }
 
+.admin-facts > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .admin-facts dd {
   margin: 0;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
+  max-width: 100%;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .admin-facts dd.is-out {
@@ -8476,13 +8510,34 @@ select.input {
 
 .admin-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 @media (min-width: 860px) {
   .admin-row {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto;
+    /* The actions' column is as wide as its buttons, and never wider than
+       300px: a long run id or reason there wraps rather than squeezing who
+       and the facts. */
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) fit-content(300px);
+  }
+
+  .admin-row > .admin-actions {
+    grid-column: 3;
+    grid-row: 1;
+    justify-content: flex-end;
+  }
+
+  .admin-row > :not(.admin-who, .admin-facts, .admin-actions) {
+    grid-column: 1 / -1;
+  }
+
+  /* A row that says its reason beside who, as the overview's failures do. */
+  .admin-row > .admin-row-mid {
+    grid-column: 2;
+    grid-row: 1;
   }
 }
 
