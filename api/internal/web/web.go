@@ -115,6 +115,10 @@ type Config struct {
 	// its zero value makes none.
 	Android AndroidConfig
 
+	// AppPayments connects a customer's own Razorpay account to their app
+	// (payments.go); its zero value connects none.
+	AppPayments AppPaymentsConfig
+
 	// BuilderGitHub writes a project's builder instructions and tools to its
 	// repository (RAK's GitHub App), as an admin refreshes them without a
 	// build (admin_builders.go); nil refreshes none.
@@ -223,6 +227,7 @@ func (s *Server) routes() {
 	s.adminRoutes(m)
 	s.androidRoutes(m)
 	s.dataImportRoutes(m)
+	s.appPaymentsRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})

@@ -403,6 +403,7 @@ func (g *gen) apiObject() {
 		g.line("    },")
 	}
 	g.line("  },")
+	g.paymentsRoute()
 	g.line("  configure,")
 	g.line("};\n")
 	g.line("export default api;")
@@ -450,6 +451,7 @@ func (g *gen) collectionObject(c *spec.Collection) {
 		g.p("  /** POST %s/checkout: the cart placed as a row (201). */\n", base)
 		g.p("  checkout: (input: %sCheckout): Promise<%sPlaced> => call<%sPlaced>('POST', '%s/checkout', input),\n", row, row, row, base)
 	}
+	g.payRoutes(c, row, base)
 	var flows []string
 	for _, fl := range c.Flows {
 		var steps []string
