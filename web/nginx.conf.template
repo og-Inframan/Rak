@@ -96,6 +96,46 @@ server {
         gzip off;
     }
 
+    # Fast2SMS's WhatsApp webhook (docs/plans/whatsapp.md): as the api above,
+    # but never in nginx's access log, since its address may carry the
+    # webhook's secret (/api/whatsapp/webhook/<secret>). A prefix location of
+    # ^~, so no regex location is tried for it.
+    location ^~ /api/whatsapp/webhook {
+        access_log off;
+        proxy_pass ${API_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $rak_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+        client_max_body_size 1m;
+        gzip off;
+    }
+
+    # An image a customer attaches to a message (api/internal/web/chat_images.go):
+    # as the api above, but a photo of up to 10 MB with its form, passed on to
+    # the api as it arrives rather than kept on nginx's disk.
+    location ~ ^/api/projects/[^/]+/images$ {
+        proxy_pass ${API_URL};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $rak_forwarded_proto;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 60s;
+        client_max_body_size 11m;
+        client_body_timeout 120s;
+        gzip off;
+    }
+
     # A project's messages: as the api above, but a message may be a .zip of
     # an app's code to adapt (docs/plans/adapt-existing-app.md, Uploads), up
     # to 20 MB with its form, which is passed on to the api as it arrives

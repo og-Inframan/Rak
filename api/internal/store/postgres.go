@@ -323,17 +323,53 @@ func (p *Postgres) DeleteSession(ctx context.Context, secret string) error {
 
 // ---- Projects ----
 
-const projectCols = `id::text, user_id::text, name, slug, status, repo_full_name, app_id,
-	builder_app_id, builder_service_id, steps_service_id, applied_shape, live_url, error, created_at, updated_at`
+var projectCols = `id::text, user_id::text, name, slug, status, repo_full_name, app_id,
+	builder_app_id, builder_service_id, steps_service_id, applied_shape, live_url, error, created_at, updated_at, backend, ` +
+	projectAppsCol("projects")
+
+// projectAppsCol is the apps of the projects row named table besides its main
+// one, from apps (0029), in the order they are shown, as the jsonb list
+// readApps reads.
+func projectAppsCol(table string) string {
+	return `coalesce((SELECT jsonb_agg(jsonb_build_object('name', a.name, 'title', a.title, 'for', a.for_whom, 'url', a.url)
+		ORDER BY a.position, a.created_at) FROM apps a WHERE a.project_id = ` + table + `.id AND a.name <> ''), '[]'::jsonb)`
+}
 
 func scanProject(row pgx.Row) (Project, error) {
 	var pr Project
-	var status string
+	var status, backend string
+	var apps []byte
 	err := row.Scan(&pr.ID, &pr.UserID, &pr.Name, &pr.Slug, &status, &pr.RepoFullName, &pr.AppID,
 		&pr.BuilderAppID, &pr.BuilderServiceID, &pr.StepsServiceID, &pr.AppliedShape, &pr.LiveURL, &pr.Error,
-		&pr.CreatedAt, &pr.UpdatedAt)
-	pr.Status = ProjectStatus(status)
-	return pr, mapErr(err)
+		&pr.CreatedAt, &pr.UpdatedAt, &backend, &apps)
+	if err != nil {
+		return Project{}, mapErr(err)
+	}
+	pr.Status, pr.Backend = ProjectStatus(status), Backend(backend)
+	if pr.Apps, err = readApps(apps, "a project"); err != nil {
+		return Project{}, err
+	}
+	return pr, nil
+}
+
+// readApps reads a jsonb list of apps; none for NULL or [].
+func readApps(raw []byte, of string) ([]App, error) {
+	apps := []App{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &apps); err != nil {
+			return nil, fmt.Errorf("store: %s's apps could not be read: %w", of, err)
+		}
+	}
+	return apps, nil
+}
+
+// appsJSON is apps as jsonb, [] for none.
+func appsJSON(apps []App) (string, error) {
+	if apps == nil {
+		apps = []App{}
+	}
+	raw, err := json.Marshal(apps)
+	return string(raw), err
 }
 
 func (p *Postgres) CreateProject(ctx context.Context, userID, name string) (Project, error) {
@@ -380,8 +416,10 @@ func (p *Postgres) insertProject(ctx context.Context, userID, name, slug string,
 		return Project{}, mapErr(err)
 	}
 	if max > 0 {
-		var n int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM projects WHERE user_id = $1", userID).Scan(&n); err != nil {
+		// The account's apps, a project's main app among them: a plan's
+		// limit counts apps, and a new project is one more.
+		n, err := appsOfUser(ctx, tx, userID)
+		if err != nil {
 			return Project{}, err
 		}
 		if n >= max {
@@ -404,6 +442,35 @@ func (p *Postgres) Project(ctx context.Context, id string) (Project, error) {
 		return Project{}, ErrNotFound
 	}
 	return scanProject(p.pool.QueryRow(ctx, "SELECT "+projectCols+" FROM projects WHERE id = $1", id))
+}
+
+// ProjectBySlug is the project of a slug.
+func (p *Postgres) ProjectBySlug(ctx context.Context, slug string) (Project, error) {
+	if slug == "" {
+		return Project{}, ErrNotFound
+	}
+	return scanProject(p.pool.QueryRow(ctx, "SELECT "+projectCols+" FROM projects WHERE slug = $1", slug))
+}
+
+// SetProjectBackend writes the project's backend alone.
+func (p *Postgres) SetProjectBackend(ctx context.Context, projectID string, b Backend) error {
+	if !isID(projectID) {
+		return ErrNotFound
+	}
+	if !b.Valid() {
+		return fmt.Errorf("store: %q is no backend", b)
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE projects SET backend = $2, updated_at = clock_timestamp()
+		WHERE id = $1 AND backend <> $2`, projectID, string(b))
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		// The backend it has already, or no project.
+		var one int
+		return mapErr(p.pool.QueryRow(ctx, "SELECT 1 FROM projects WHERE id = $1", projectID).Scan(&one))
+	}
+	return nil
 }
 
 // ProjectsOf is the customer's projects, newest first.
@@ -565,7 +632,7 @@ func (p *Postgres) ProjectOfConversation(ctx context.Context, conversationID str
 	}
 	return scanProject(p.pool.QueryRow(ctx, `SELECT p.id::text, p.user_id::text, p.name, p.slug, p.status,
 		p.repo_full_name, p.app_id, p.builder_app_id, p.builder_service_id, p.steps_service_id, p.applied_shape,
-		p.live_url, p.error, p.created_at, p.updated_at
+		p.live_url, p.error, p.created_at, p.updated_at, p.backend, `+projectAppsCol("p")+`
 		FROM conversations c JOIN projects p ON p.id = c.project_id WHERE c.id = $1`, conversationID))
 }
 
@@ -578,13 +645,17 @@ const messageCols = `id, project_id::text, role, kind, text,
 	CASE WHEN kind = 'design' AND data IS NOT NULL
 		THEN (data - 'html') || jsonb_build_object('has_html', COALESCE(data->>'html', '') <> '')
 		ELSE data END AS data,
-	created_at`
+	created_at, replaced_at, COALESCE(replaced_by, 0), via_whatsapp`
+
+// inTranscript is the condition of a message still in the transcript: one
+// no retry replaced (retries.go).
+const inTranscript = "replaced_at IS NULL"
 
 func scanMessage(row pgx.Row) (Message, error) {
 	var m Message
 	var role, kind string
 	var data []byte
-	err := row.Scan(&m.ID, &m.ProjectID, &role, &kind, &m.Text, &data, &m.CreatedAt)
+	err := row.Scan(&m.ID, &m.ProjectID, &role, &kind, &m.Text, &data, &m.CreatedAt, &m.ReplacedAt, &m.ReplacedBy, &m.ViaWhatsApp)
 	m.Role, m.Kind = MessageRole(role), MessageKind(kind)
 	if len(data) > 0 {
 		m.Data = json.RawMessage(data)
@@ -615,8 +686,17 @@ func checkMessage(m *Message) error {
 	var role MessageRole
 	switch m.Kind {
 	case KindText:
-		if len(bytes.TrimSpace(m.Data)) > 0 && string(bytes.TrimSpace(m.Data)) != "null" {
-			return errors.New("store: a text message carries no data")
+		if data := bytes.TrimSpace(m.Data); len(data) > 0 && string(data) != "null" {
+			// The customer's words may carry images (images.go), and nothing
+			// else.
+			if m.Role != RoleUser {
+				return errors.New("store: a text message carries no data")
+			}
+			if err := checkMessageImages(data); err != nil {
+				return err
+			}
+			m.Data = json.RawMessage(data)
+			return nil
 		}
 		m.Data = nil
 		return nil
@@ -658,6 +738,7 @@ func nullJSON(raw []byte) any {
 
 // AddMessage keeps a message of the project's transcript; its ID and time are
 // the store's. It is returned as Messages reads it: a design's HTML left out.
+// A customer's message keeps whether it was sent on WhatsApp.
 func (p *Postgres) AddMessage(ctx context.Context, m Message) (Message, error) {
 	if !isID(m.ProjectID) {
 		return Message{}, ErrNotFound
@@ -665,24 +746,37 @@ func (p *Postgres) AddMessage(ctx context.Context, m Message) (Message, error) {
 	if err := checkMessage(&m); err != nil {
 		return Message{}, err
 	}
-	return scanMessage(p.pool.QueryRow(ctx, `INSERT INTO messages (project_id, user_id, role, kind, text, data)
-		SELECT id, user_id, $2, $3, $4, $5::jsonb FROM projects WHERE id = $1 RETURNING `+messageCols,
-		m.ProjectID, string(m.Role), string(m.Kind), m.Text, nullJSON(m.Data)))
+	if m.ViaWhatsApp && m.Role != RoleUser {
+		return Message{}, errors.New("store: only the customer's message is sent on WhatsApp")
+	}
+	return scanMessage(p.pool.QueryRow(ctx, `INSERT INTO messages (project_id, user_id, role, kind, text, data, via_whatsapp)
+		SELECT id, user_id, $2, $3, $4, $5::jsonb, $6 FROM projects WHERE id = $1 RETURNING `+messageCols,
+		m.ProjectID, string(m.Role), string(m.Kind), m.Text, nullJSON(m.Data), m.ViaWhatsApp))
 }
 
 // Messages is the project's transcript, oldest first: all of it with limit 0,
-// else its newest limit messages.
+// else its newest limit messages. A message a retry replaced is left out.
 func (p *Postgres) Messages(ctx context.Context, projectID string, limit int) ([]Message, error) {
+	return p.messages(ctx, projectID, limit, true)
+}
+
+// messages is the project's messages, oldest first, its newest limit (0 is
+// all); only those still in the transcript where transcript says so.
+func (p *Postgres) messages(ctx context.Context, projectID string, limit int, transcript bool) ([]Message, error) {
 	if !isID(projectID) {
 		return []Message{}, nil
+	}
+	where := "project_id = $1"
+	if transcript {
+		where += " AND " + inTranscript
 	}
 	var rows pgx.Rows
 	var err error
 	if limit > 0 {
 		rows, err = p.pool.Query(ctx, `SELECT * FROM (SELECT `+messageCols+` FROM messages
-			WHERE project_id = $1 ORDER BY id DESC LIMIT $2) newest ORDER BY id`, projectID, limit)
+			WHERE `+where+` ORDER BY id DESC LIMIT $2) newest ORDER BY id`, projectID, limit)
 	} else {
-		rows, err = p.pool.Query(ctx, "SELECT "+messageCols+" FROM messages WHERE project_id = $1 ORDER BY id", projectID)
+		rows, err = p.pool.Query(ctx, "SELECT "+messageCols+" FROM messages WHERE "+where+" ORDER BY id", projectID)
 	}
 	if err != nil {
 		return nil, err
@@ -701,15 +795,19 @@ func (p *Postgres) Messages(ctx context.Context, projectID string, limit int) ([
 
 // CustomerMessagesSince is how many messages the customer has sent (role
 // user, across their projects) since a time, and when the oldest of them was
-// sent: what the web API's hourly limit counts across replicas.
+// sent: what the web API's hourly limit counts across replicas. A retry the
+// customer asked for (retries.go) counts as a message; an admin's does not.
 func (p *Postgres) CustomerMessagesSince(ctx context.Context, userID string, since time.Time) (int, time.Time, error) {
 	if !isID(userID) {
 		return 0, time.Time{}, nil
 	}
 	var n int
 	var oldest *time.Time
-	err := p.pool.QueryRow(ctx, `SELECT count(*), min(created_at) FROM messages
-		WHERE user_id = $1 AND role = 'user' AND created_at > $2`, userID, since).Scan(&n, &oldest)
+	err := p.pool.QueryRow(ctx, `SELECT count(*), min(at) FROM (
+			SELECT created_at AS at FROM messages WHERE user_id = $1 AND role = 'user' AND created_at > $2
+			UNION ALL
+			SELECT started_at FROM chat_retries WHERE user_id = $1 AND NOT by_admin AND started_at > $2
+		) sent`, userID, since).Scan(&n, &oldest)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
@@ -725,7 +823,7 @@ func (p *Postgres) CustomerMessagesSince(ctx context.Context, userID string, sin
 // left out; specColsWithHTML keeps it.
 const (
 	specColsHead = "id::text, project_id::text, version, kind, title, summary, markdown, steps, palette, "
-	specColsTail = ", status, created_at"
+	specColsTail = ", status, created_at, built_steps_cap, apps"
 	specCols     = specColsHead + `CASE WHEN design IS NULL THEN NULL
 		ELSE (design - 'html') || jsonb_build_object('has_html', COALESCE(design->>'html', '') <> '') END` + specColsTail
 	specColsWithHTML = specColsHead + `CASE WHEN design IS NULL THEN NULL
@@ -735,11 +833,14 @@ const (
 func scanSpec(row pgx.Row) (Spec, error) {
 	var s Spec
 	var status, kind string
-	var steps, palette, design []byte
+	var steps, palette, design, apps []byte
 	err := row.Scan(&s.ID, &s.ProjectID, &s.Version, &kind, &s.Title, &s.Summary, &s.Markdown, &steps, &palette, &design,
-		&status, &s.CreatedAt)
+		&status, &s.CreatedAt, &s.BuiltStepsCap, &apps)
 	if err != nil {
 		return Spec{}, mapErr(err)
+	}
+	if s.Apps, err = readApps(apps, "a spec"); err != nil {
+		return Spec{}, err
 	}
 	s.Kind = SpecKind(kind).OrDefault()
 	s.Status = SpecStatus(status)
@@ -861,7 +962,135 @@ func acceptSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error) {
 		return Spec{}, err
 	}
 	s.Status = SpecAccepted
+	if err := mergeProjectApps(ctx, tx, s.ProjectID, s.Apps); err != nil {
+		return Spec{}, err
+	}
 	return s, nil
+}
+
+// mergeProjectApps adds apps accepted to the project's (MergeApps), in tx
+// with the project's row taken: each a row of apps, a new one after the
+// project's others, one of a name the project has renamed in its place.
+func mergeProjectApps(ctx context.Context, tx pgx.Tx, projectID string, more []App) error {
+	if len(more) == 0 {
+		return nil
+	}
+	have, err := projectApps(ctx, tx, projectID)
+	if err != nil {
+		return err
+	}
+	for i, a := range MergeApps(have, more) {
+		if _, err := tx.Exec(ctx, `INSERT INTO apps (project_id, name, title, for_whom, position)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (project_id, name) DO UPDATE SET title = EXCLUDED.title, for_whom = EXCLUDED.for_whom,
+				position = EXCLUDED.position`, projectID, a.Name, a.Title, a.For, i+1); err != nil {
+			return mapErr(err)
+		}
+	}
+	_, err = tx.Exec(ctx, "UPDATE projects SET updated_at = clock_timestamp() WHERE id = $1", projectID)
+	return err
+}
+
+// projectApps are the project's apps besides its main one, in their order.
+func projectApps(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, projectID string) ([]App, error) {
+	rows, err := q.Query(ctx, `SELECT name, title, for_whom, url FROM apps
+		WHERE project_id = $1 AND name <> '' ORDER BY position, created_at`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	apps := []App{}
+	for rows.Next() {
+		var a App
+		if err := rows.Scan(&a.Name, &a.Title, &a.For, &a.URL); err != nil {
+			return nil, err
+		}
+		apps = append(apps, a)
+	}
+	return apps, rows.Err()
+}
+
+// appsOfUser is how many apps the customer's projects have, each project's
+// main app among them: what a plan's limit counts (plans.Plan.MaxApps).
+func appsOfUser(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, userID string) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT count(*) FROM apps a JOIN projects p ON p.id = a.project_id
+		WHERE p.user_id = $1`, userID).Scan(&n)
+	return n, err
+}
+
+// SetSpecApps sets the apps of a spec proposed and its project's newest:
+// ErrConflict for one accepted or superseded.
+func (p *Postgres) SetSpecApps(ctx context.Context, specID string, apps []App) (Spec, error) {
+	if !isID(specID) {
+		return Spec{}, ErrNotFound
+	}
+	raw, err := appsJSON(apps)
+	if err != nil {
+		return Spec{}, err
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Spec{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := newestProposedSpec(ctx, tx, specID); err != nil {
+		return Spec{}, err
+	}
+	s, err := scanSpec(tx.QueryRow(ctx, "UPDATE specs SET apps = $2::jsonb WHERE id = $1 RETURNING "+specCols, specID, raw))
+	if err != nil {
+		return Spec{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Spec{}, mapErr(err)
+	}
+	return s, nil
+}
+
+// SetProjectAppURLs sets the address of each of the project's apps named
+// in urls (name → https URL), leaving the others as they are; a name the
+// project has no app of is passed over.
+func (p *Postgres) SetProjectAppURLs(ctx context.Context, projectID string, urls map[string]string) (Project, error) {
+	if !isID(projectID) {
+		return Project{}, ErrNotFound
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Project{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var one int
+	if err := tx.QueryRow(ctx, "SELECT 1 FROM projects WHERE id = $1 FOR UPDATE", projectID).Scan(&one); err != nil {
+		return Project{}, mapErr(err)
+	}
+	changed := false
+	for name, u := range urls {
+		if name == "" {
+			continue // the main app's address is the project's live_url
+		}
+		tag, err := tx.Exec(ctx, `UPDATE apps SET url = $3 WHERE project_id = $1 AND name = $2 AND url <> $3`, projectID, name, u)
+		if err != nil {
+			return Project{}, mapErr(err)
+		}
+		changed = changed || tag.RowsAffected() > 0
+	}
+	if changed {
+		if _, err := tx.Exec(ctx, "UPDATE projects SET updated_at = clock_timestamp() WHERE id = $1", projectID); err != nil {
+			return Project{}, err
+		}
+	}
+	pr, err := scanProject(tx.QueryRow(ctx, "SELECT "+projectCols+" FROM projects WHERE id = $1", projectID))
+	if err != nil {
+		return Project{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, mapErr(err)
+	}
+	return pr, nil
 }
 
 // newestProposedSpec is the spec, in tx, with its project's row taken;
@@ -893,21 +1122,91 @@ func newestProposedSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error)
 
 // ---- Change requests ----
 
-const changeCols = "id::text, project_id::text, description, status, created_at"
+const changeCols = `id::text, project_id::text, title, description, steps, status, COALESCE(amends::text, ''), created_at,
+	replaced_from, replaced_at, accepted_at, apps, bug_report, COALESCE(investigation_id::text, '')`
 
 func scanChange(row pgx.Row) (ChangeRequest, error) {
 	var c ChangeRequest
 	var status string
-	err := row.Scan(&c.ID, &c.ProjectID, &c.Description, &status, &c.CreatedAt)
+	var steps, apps []byte
+	err := row.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Description, &steps, &status, &c.Amends, &c.CreatedAt,
+		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps, &c.BugReport, &c.InvestigationID)
+	if err != nil {
+		return ChangeRequest{}, mapErr(err)
+	}
+	if c.Apps, err = readApps(apps, "a change"); err != nil {
+		return ChangeRequest{}, err
+	}
 	c.Status = ChangeStatus(status)
-	return c, mapErr(err)
+	var kept []ChangeStep
+	if len(steps) > 0 {
+		if err := json.Unmarshal(steps, &kept); err != nil {
+			return ChangeRequest{}, fmt.Errorf("store: a change's steps could not be read: %w", err)
+		}
+	}
+	c.Steps = readChangeSteps(kept, c.Description)
+	return c, nil
 }
 
-// ProposeChange keeps the planner's change request as the project's newest
-// and supersedes the one proposed before it.
+// changeBuildsOf is every build of change id: its change builds and their
+// fixes, and a steps build that took it as its task.
+func changeBuildsOf(ctx context.Context, q db, id string) ([]Build, error) {
+	rows, err := q.Query(ctx, "SELECT "+buildCols+` FROM builds WHERE change_id = $1 OR task_change_id = $1
+		ORDER BY created_at, id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Build
+	for rows.Next() {
+		b, err := scanBuild(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// readChange is the change sql reads (returns), with its progress, read
+// from its builds.
+func readChange(ctx context.Context, q db, sql string, args ...any) (ChangeRequest, error) {
+	c, err := scanChange(q.QueryRow(ctx, sql, args...))
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	bs, err := changeBuildsOf(ctx, q, c.ID)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	c.Progress, c.StepNow = ChangeProgress(c, bs)
+	return c, nil
+}
+
+// ProposeChange keeps the planner's change request, of one step, as the
+// project's newest and supersedes the one proposed before it.
 func (p *Postgres) ProposeChange(ctx context.Context, projectID, description string) (ChangeRequest, error) {
-	if !isID(projectID) {
+	return p.ProposeChangePlan(ctx, projectID, ChangePlan{Description: description})
+}
+
+// ProposeChangePlan keeps the planner's plan as the project's newest change
+// and supersedes the one proposed before it. A plan of no steps is one step,
+// its description the change's.
+func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan ChangePlan) (ChangeRequest, error) {
+	if !isID(projectID) || (plan.Amends != "" && !isID(plan.Amends)) || (plan.InvestigationID != "" && !isID(plan.InvestigationID)) {
 		return ChangeRequest{}, ErrNotFound
+	}
+	plan = plan.Clean()
+	if why := plan.Problem(); why != "" {
+		return ChangeRequest{}, fmt.Errorf("store: %s", why)
+	}
+	steps := plan.Steps
+	if steps == nil {
+		steps = []ChangeStep{}
+	}
+	stepsJSON, err := json.Marshal(steps)
+	if err != nil {
+		return ChangeRequest{}, err
 	}
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
@@ -917,18 +1216,43 @@ func (p *Postgres) ProposeChange(ctx context.Context, projectID, description str
 	if _, err := lockProject(ctx, tx, projectID); err != nil {
 		return ChangeRequest{}, err
 	}
+	if plan.Amends != "" {
+		var of string
+		if err := tx.QueryRow(ctx, "SELECT project_id::text FROM changes WHERE id = $1", plan.Amends).Scan(&of); err != nil {
+			return ChangeRequest{}, mapErr(err)
+		}
+		if of != projectID {
+			return ChangeRequest{}, ErrNotFound
+		}
+	}
+	if plan.InvestigationID != "" {
+		var of string
+		if err := tx.QueryRow(ctx, "SELECT project_id::text FROM investigations WHERE id = $1", plan.InvestigationID).Scan(&of); err != nil {
+			return ChangeRequest{}, mapErr(err)
+		}
+		if of != projectID {
+			return ChangeRequest{}, ErrNotFound
+		}
+	}
 	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'superseded' WHERE project_id = $1 AND status = 'proposed'", projectID); err != nil {
 		return ChangeRequest{}, err
 	}
-	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, description, status)
-		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, 'proposed' FROM changes WHERE project_id = $2
-		RETURNING `+changeCols, newID(), projectID, description))
+	apps, err := appsJSON(plan.Apps)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status, apps, bug_report,
+		investigation_id)
+		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed', $7::jsonb, $8, $9 FROM changes WHERE project_id = $2
+		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends), apps, plan.BugReport,
+		nullID(plan.InvestigationID)))
 	if err != nil {
 		return ChangeRequest{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return ChangeRequest{}, mapErr(err)
 	}
+	c.Progress, c.StepNow = ChangeProgress(c, nil)
 	return c, nil
 }
 
@@ -936,7 +1260,7 @@ func (p *Postgres) Change(ctx context.Context, id string) (ChangeRequest, error)
 	if !isID(id) {
 		return ChangeRequest{}, ErrNotFound
 	}
-	return scanChange(p.pool.QueryRow(ctx, "SELECT "+changeCols+" FROM changes WHERE id = $1", id))
+	return readChange(ctx, p.pool, "SELECT "+changeCols+" FROM changes WHERE id = $1", id)
 }
 
 // LatestChange is the project's newest change request, whatever its status.
@@ -944,7 +1268,46 @@ func (p *Postgres) LatestChange(ctx context.Context, projectID string) (ChangeRe
 	if !isID(projectID) {
 		return ChangeRequest{}, ErrNotFound
 	}
-	return scanChange(p.pool.QueryRow(ctx, "SELECT "+changeCols+" FROM changes WHERE project_id = $1 ORDER BY seq DESC LIMIT 1", projectID))
+	return readChange(ctx, p.pool, "SELECT "+changeCols+" FROM changes WHERE project_id = $1 ORDER BY seq DESC LIMIT 1", projectID)
+}
+
+// ChangesOf is the project's plans accepted, being built, done or failed,
+// newest first, each with its progress: none proposed or superseded, and
+// no amendment applied to its plan.
+func (p *Postgres) ChangesOf(ctx context.Context, projectID string) ([]ChangeRequest, error) {
+	if !isID(projectID) {
+		return []ChangeRequest{}, nil
+	}
+	rows, err := p.pool.Query(ctx, "SELECT "+changeCols+` FROM changes
+		WHERE project_id = $1 AND status IN ('accepted', 'done', 'failed') AND amends IS NULL
+		ORDER BY seq DESC`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	var out []ChangeRequest
+	for rows.Next() {
+		c, err := scanChange(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	builds, err := p.BuildsOf(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Progress, out[i].StepNow = ChangeProgress(out[i], builds)
+	}
+	if out == nil {
+		out = []ChangeRequest{}
+	}
+	return out, nil
 }
 
 func (p *Postgres) AcceptChange(ctx context.Context, id string) (ChangeRequest, error) {
@@ -953,7 +1316,7 @@ func (p *Postgres) AcceptChange(ctx context.Context, id string) (ChangeRequest, 
 		return ChangeRequest{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	c, err := acceptChange(ctx, tx, id)
+	c, _, err := acceptChange(ctx, tx, id)
 	if err != nil {
 		return ChangeRequest{}, err
 	}
@@ -963,46 +1326,110 @@ func (p *Postgres) AcceptChange(ctx context.Context, id string) (ChangeRequest, 
 	return c, nil
 }
 
-func acceptChange(ctx context.Context, tx pgx.Tx, id string) (ChangeRequest, error) {
+// acceptChange accepts the project's newest change proposed, in tx, the
+// project's row taken: an amendment of a plan being built (accepted, or
+// failed) is applied to it (applyAmendment), and the plan returned, amended
+// true; an amendment of any other is accepted as a plan of its own.
+func acceptChange(ctx context.Context, tx pgx.Tx, id string) (c ChangeRequest, amended bool, err error) {
 	if !isID(id) {
-		return ChangeRequest{}, ErrNotFound
+		return ChangeRequest{}, false, ErrNotFound
 	}
 	var projectID string
 	if err := tx.QueryRow(ctx, "SELECT project_id::text FROM changes WHERE id = $1", id).Scan(&projectID); err != nil {
-		return ChangeRequest{}, mapErr(err)
+		return ChangeRequest{}, false, mapErr(err)
 	}
 	if _, err := lockProject(ctx, tx, projectID); err != nil {
-		return ChangeRequest{}, err
+		return ChangeRequest{}, false, err
 	}
 	var status string
 	var seq, newest int
 	if err := tx.QueryRow(ctx, "SELECT status, seq FROM changes WHERE id = $1", id).Scan(&status, &seq); err != nil {
-		return ChangeRequest{}, mapErr(err)
+		return ChangeRequest{}, false, mapErr(err)
 	}
 	if err := tx.QueryRow(ctx, "SELECT MAX(seq) FROM changes WHERE project_id = $1", projectID).Scan(&newest); err != nil {
-		return ChangeRequest{}, err
+		return ChangeRequest{}, false, err
 	}
 	if ChangeStatus(status) != ChangeProposed || seq != newest {
-		return ChangeRequest{}, fmt.Errorf("%w: the change request is %s, and not the newest proposed", ErrConflict, status)
+		return ChangeRequest{}, false, fmt.Errorf("%w: the change request is %s, and not the newest proposed", ErrConflict, status)
 	}
-	return scanChange(tx.QueryRow(ctx, "UPDATE changes SET status = 'accepted' WHERE id = $1 RETURNING "+changeCols, id))
+	x, err := scanChange(tx.QueryRow(ctx, "SELECT "+changeCols+" FROM changes WHERE id = $1", id))
+	if err != nil {
+		return ChangeRequest{}, false, err
+	}
+	if x.Amends != "" {
+		plan, err := readChange(ctx, tx, "SELECT "+changeCols+" FROM changes WHERE id = $1 FOR UPDATE", x.Amends)
+		switch {
+		case errors.Is(err, ErrNotFound):
+		case err != nil:
+			return ChangeRequest{}, false, err
+		case plan.Status == ChangeAccepted || plan.Status == ChangeFailed:
+			c, err := applyAmendment(ctx, tx, plan, x)
+			if err == nil {
+				err = mergeProjectApps(ctx, tx, projectID, x.Apps)
+			}
+			return c, true, err
+		}
+		// Its plan is built (or gone): the amendment is a plan of its own.
+		if _, err := tx.Exec(ctx, "UPDATE changes SET amends = NULL WHERE id = $1", id); err != nil {
+			return ChangeRequest{}, false, err
+		}
+	}
+	c, err = readChange(ctx, tx, "UPDATE changes SET status = 'accepted', accepted_at = clock_timestamp() WHERE id = $1 RETURNING "+changeCols, id)
+	if err == nil {
+		err = mergeProjectApps(ctx, tx, projectID, c.Apps)
+	}
+	return c, false, err
+}
+
+// applyAmendment replaces plan's steps not started with amendment's
+// (AmendedSteps), accepts a plan that failed again, and marks the amendment
+// done, in tx.
+func applyAmendment(ctx context.Context, tx pgx.Tx, plan, amendment ChangeRequest) (ChangeRequest, error) {
+	steps, from, why := AmendedSteps(plan, plan.Progress, amendment)
+	if why != "" {
+		return ChangeRequest{}, fmt.Errorf("%w: %s", ErrPlanTooLong, why)
+	}
+	stepsJSON, err := json.Marshal(steps)
+	if err != nil {
+		return ChangeRequest{}, err
+	}
+	title := plan.Title
+	if title == "" {
+		title = amendment.Title
+	}
+	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'done', accepted_at = clock_timestamp() WHERE id = $1", amendment.ID); err != nil {
+		return ChangeRequest{}, err
+	}
+	return readChange(ctx, tx, `UPDATE changes SET steps = $2::jsonb, title = $3, status = 'accepted',
+		replaced_from = $4, replaced_at = clock_timestamp() WHERE id = $1 RETURNING `+changeCols,
+		plan.ID, string(stepsJSON), title, from)
 }
 
 // MarkChangeDone marks an accepted change request done; one done already is
 // left as it is, and any other is ErrConflict.
 func (p *Postgres) MarkChangeDone(ctx context.Context, id string) error {
+	return p.markChange(ctx, id, ChangeDone)
+}
+
+// MarkChangeFailed marks an accepted plan failed; one failed already is left
+// as it is, and any other is ErrConflict.
+func (p *Postgres) MarkChangeFailed(ctx context.Context, id string) error {
+	return p.markChange(ctx, id, ChangeFailed)
+}
+
+func (p *Postgres) markChange(ctx context.Context, id string, to ChangeStatus) error {
 	if !isID(id) {
 		return ErrNotFound
 	}
 	var status string
 	err := p.pool.QueryRow(ctx, `WITH prior AS (SELECT status FROM changes WHERE id = $1),
-		done AS (UPDATE changes SET status = 'done' WHERE id = $1 AND status = 'accepted' RETURNING id)
-		SELECT status FROM prior`, id).Scan(&status)
+		marked AS (UPDATE changes SET status = $2 WHERE id = $1 AND status = 'accepted' RETURNING id)
+		SELECT status FROM prior`, id, string(to)).Scan(&status)
 	if err != nil {
 		return mapErr(err)
 	}
 	switch ChangeStatus(status) {
-	case ChangeAccepted, ChangeDone:
+	case ChangeAccepted, to:
 		return nil
 	}
 	return fmt.Errorf("%w: the change request is %s, not accepted", ErrConflict, status)
@@ -1014,7 +1441,8 @@ const buildCols = `id::text, project_id::text, kind, COALESCE(spec_id::text, '')
 	step, attempt, status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error,
 	not_before, started_at, finished_at, created_at, updated_at,
 	first_step, live_through, task, COALESCE(task_change_id::text, ''), task_error, task_seq, tasks_live,
-	last_pr, run_fixes, published_pr, published_seq, published_none`
+	last_pr, run_fixes, published_pr, published_seq, published_none, change_step,
+	published_where, published_screens`
 
 func scanBuild(row pgx.Row) (Build, error) {
 	var b Build
@@ -1023,14 +1451,18 @@ func scanBuild(row pgx.Row) (Build, error) {
 		&b.RunID, &b.PRNumber, &b.PRURL, &b.MergedSHA, &b.Revision, &b.CostMicros, &b.Error,
 		&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt,
 		&b.FirstStep, &b.LiveThrough, &task, &b.TaskChangeID, &b.TaskError, &b.TaskSeq, &b.TasksLive,
-		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone)
+		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone, &b.ChangeStep,
+		&b.PublishedWhere, &b.PublishedScreens)
+	if len(b.PublishedScreens) == 0 {
+		b.PublishedScreens = nil
+	}
 	b.Kind, b.Status, b.Stage, b.Task = BuildKind(kind), BuildStatus(status), BuildStage(stage), BuildTask(task)
 	return b, mapErr(err)
 }
 
 func validKind(k BuildKind) bool {
 	switch k {
-	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps:
+	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps, BuildMoveToEngine, BuildWalkthrough:
 		return true
 	}
 	return false
@@ -1098,10 +1530,38 @@ func checkBuild(b *Build) error {
 		return fmt.Errorf("store: a step build builds step 2 or later, not step %d", b.Step)
 	case b.Kind == BuildChange && b.Step != 0:
 		return fmt.Errorf("store: a change build builds no step, not step %d", b.Step)
-	case b.Kind == BuildSteps && b.Step < 2:
+	case b.Kind == BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("store: a move to the engine builds no step, spec or change")
+	case b.Kind == BuildWalkthrough && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("store: a walkthrough builds no step, spec or change")
+	case b.Kind == BuildSteps && b.ChangeID == "" && b.Step < 2:
 		return fmt.Errorf("store: a steps build begins at step 2 or later, not step %d", b.Step)
+	case b.ChangeRun() && (b.Step != 0 || b.SpecID != "" || b.FirstStep != 0 || b.LiveThrough != 0):
+		return errors.New("store: a change's steps run builds steps of its change, none of the spec")
+	case b.ChangeStep < 0 || b.ChangeStep > MaxChangeSteps:
+		return fmt.Errorf("store: a change's step is 1 to %d, not %d", MaxChangeSteps, b.ChangeStep)
+	case b.ChangeStep > 0 && (b.ChangeID == "" || (b.Kind != BuildChange && b.Kind != BuildFix && b.Kind != BuildSteps)):
+		return errors.New("store: only a change build, its fix, or a change's steps run builds a step of a change")
 	}
-	if b.Kind == BuildSteps {
+	if (b.Kind == BuildChange || b.Kind == BuildSteps) && b.ChangeStep == 0 && b.ChangeID != "" {
+		// A change build builds its plan's first step unless it says, and a
+		// change's steps run begins there.
+		b.ChangeStep = 1
+	}
+	switch {
+	case b.ChangeRun():
+		// A change's steps run begins at its step, given to its run as its
+		// first task.
+		if b.Task == "" {
+			b.Task = TaskChange
+		}
+		if b.TaskChangeID == "" {
+			b.TaskChangeID = b.ChangeID
+		}
+		if b.TaskSeq == 0 {
+			b.TaskSeq = 1
+		}
+	case b.Kind == BuildSteps:
 		// A steps build begins at its first step, given to its run as its
 		// first task.
 		if b.FirstStep == 0 {
@@ -1149,14 +1609,14 @@ func insertBuild(ctx context.Context, q querier, b Build) (Build, error) {
 	return scanBuild(q.QueryRow(ctx, `INSERT INTO builds (id, project_id, kind, spec_id, change_id, step, attempt,
 		status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error, not_before,
 		started_at, finished_at, first_step, live_through, task, task_change_id, task_error, task_seq,
-		tasks_live, last_pr, run_fixes)
+		tasks_live, last_pr, run_fixes, change_step)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-		        $20, $21, $22, $23, $24, $25, $26, $27, $28)
+		        $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
 		RETURNING `+buildCols,
 		newID(), b.ProjectID, string(b.Kind), nullID(b.SpecID), nullID(b.ChangeID), b.Step, b.Attempt,
 		string(b.Status), string(b.Stage), b.RunID, b.PRNumber, b.PRURL, b.MergedSHA, b.Revision,
 		b.CostMicros, b.Error, b.NotBefore, b.StartedAt, b.FinishedAt, b.FirstStep, b.LiveThrough,
-		string(b.Task), nullID(b.TaskChangeID), b.TaskError, b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes))
+		string(b.Task), nullID(b.TaskChangeID), b.TaskError, b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes, b.ChangeStep))
 }
 
 // CreateBuild keeps a new build, queued at the repo stage on attempt 1 unless
@@ -1266,7 +1726,7 @@ type execQuerier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
-// UpdateBuild writes everything of the build but its ID, project, kind and
+// UpdateBuild writes everything of the build but its ID, project, kind, change step and
 // creation, and renews its lease for as long as its claim gave while it runs.
 // A build no longer running holds none: one written queued (a wait handed
 // back) is let go of, claimable again from its not_before. A spec or change
@@ -1288,6 +1748,11 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 	if b.Step < 0 {
 		return fmt.Errorf("store: a build's step is 1 or later, or 0 for a change; not %d", b.Step)
 	}
+	if b.ChangeStep < 0 || b.ChangeStep > MaxChangeSteps {
+		// Written for a change's steps run alone, as it moves through its
+		// plan's steps; every other build keeps the step it was made with.
+		return fmt.Errorf("store: a change's step is 1 to %d, not %d", MaxChangeSteps, b.ChangeStep)
+	}
 	if !validBuildStatus(b.Status) {
 		return fmt.Errorf("store: %q is no build status", b.Status)
 	}
@@ -1308,6 +1773,7 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 		cost_micros = $12, error = $13, started_at = $14, finished_at = $15, step = $17, not_before = $18,
 		first_step = $19, live_through = $20, task = $21, task_change_id = $22::uuid, task_error = $23,
 		task_seq = $24, tasks_live = $25, last_pr = $26, run_fixes = $27,
+		change_step = CASE WHEN kind = 'steps' AND change_id IS NOT NULL THEN $28 ELSE change_step END,
 		lease_until = CASE WHEN $5 = 'running' THEN clock_timestamp() + lease_for END,
 		lease_owner = CASE WHEN $5 = 'queued' THEN '' ELSE lease_owner END,
 		updated_at = clock_timestamp()
@@ -1317,7 +1783,7 @@ func updateBuild(ctx context.Context, q execQuerier, b Build, holder string) err
 		b.ID, nullID(b.SpecID), nullID(b.ChangeID), b.Attempt, string(b.Status), string(b.Stage), b.RunID,
 		b.PRNumber, b.PRURL, b.MergedSHA, b.Revision, b.CostMicros, b.Error, b.StartedAt, b.FinishedAt, holder,
 		b.Step, b.NotBefore, b.FirstStep, b.LiveThrough, string(b.Task), nullID(b.TaskChangeID), b.TaskError,
-		b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes)
+		b.TaskSeq, b.TasksLive, b.LastPR, b.RunFixes, b.ChangeStep)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -1403,11 +1869,13 @@ func (p *Postgres) finishBuild(ctx context.Context, finished Build, next Build, 
 	if err := updateBuild(ctx, tx, finished, LeaseHolder(ctx)); err != nil {
 		return Build{}, err
 	}
-	if next.Kind == BuildStep || next.Kind == BuildSteps || next.Kind == "" {
+	if (next.Kind == BuildStep || next.Kind == BuildSteps || next.Kind == "") && !next.ChangeRun() {
+		// A change's steps run is its plan's own next step: it gives way to
+		// no other change.
 		c, err := nextAcceptedChange(ctx, tx, projectID)
 		switch {
 		case err == nil:
-			next = Build{ProjectID: projectID, Kind: BuildChange, ChangeID: c.ID}
+			next = Build{ProjectID: projectID, Kind: BuildChange, ChangeID: c.ID, ChangeStep: 1}
 		case !errors.Is(err, ErrNotFound):
 			return Build{}, err
 		}
@@ -1491,38 +1959,136 @@ func (p *Postgres) QueueSpecBuild(ctx context.Context, specID string) (Spec, Bui
 }
 
 // QueueChangeBuild is the customer's accepting a change request, as
-// QueueSpecBuild: the change accepted, its build queued, the project changing.
-// While another build of the project is queued or running, the change is
-// accepted and no build is made: it waits, for the orchestrator to run next
+// QueueSpecBuild: the change accepted, its first step's build queued, the
+// project changing. While another build of the project is queued or
+// running, or another plan is being built, the change is accepted and no
+// build is made: it waits, for the orchestrator to run next
 // (NextAcceptedChange), and the build returned is the one it waits for, which
-// is not the change's (its ChangeID is another's, or none).
+// is not the change's (its ChangeID is another's, or none). An amendment is
+// applied to its plan as it is accepted (acceptChange), and the plan is
+// returned, with its build: the one running, or its next step's, queued
+// where none is.
 func (p *Postgres) QueueChangeBuild(ctx context.Context, changeID string) (ChangeRequest, Build, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return ChangeRequest{}, Build{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	c, err := acceptChange(ctx, tx, changeID)
+	c, amended, err := acceptChange(ctx, tx, changeID)
 	if err != nil {
 		return ChangeRequest{}, Build{}, err
 	}
+	b, err := queuePlanWork(ctx, tx, c, !amended)
+	if err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if b.ChangeID == c.ID && b.Status == BuildQueued {
+		if c, err = readChange(ctx, tx, "SELECT "+changeCols+" FROM changes WHERE id = $1", c.ID); err != nil {
+			return ChangeRequest{}, Build{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ChangeRequest{}, Build{}, mapErr(err)
+	}
+	return c, b, nil
+}
+
+// queuePlanWork is the build a plan accepted (or amended, or resumed) waits
+// for, in tx with the project's row taken: the project's build queued or
+// running; else, where waitForOthers and another plan is being built with no
+// build (one its last build left behind), that plan's next step, queued, c
+// waiting for it; else c's next step, queued, and the project changing.
+func queuePlanWork(ctx context.Context, tx pgx.Tx, c ChangeRequest, waitForOthers bool) (Build, error) {
 	active, err := scanBuild(tx.QueryRow(ctx, "SELECT "+buildCols+` FROM builds
 		WHERE project_id = $1 AND status IN ('queued', 'running') LIMIT 1`, c.ProjectID))
 	switch {
 	case err == nil:
-		if err := tx.Commit(ctx); err != nil {
-			return ChangeRequest{}, Build{}, mapErr(err)
-		}
-		return c, active, nil
+		return active, nil
 	case !errors.Is(err, ErrNotFound):
-		return ChangeRequest{}, Build{}, err
+		return Build{}, err
 	}
-	b, err := insertBuild(ctx, tx, Build{ProjectID: c.ProjectID, Kind: BuildChange, ChangeID: c.ID})
+	plan, step := c, c.NextStep()
+	if waitForOthers {
+		other, err := readChange(ctx, tx, "SELECT "+changeCols+" FROM changes c WHERE project_id = $1 AND status = 'accepted' AND id <> $2 AND "+
+			changeBuilt+" ORDER BY seq LIMIT 1", c.ProjectID, c.ID)
+		switch {
+		case err == nil && other.StepNow == 0 && other.NextStep() > 0:
+			plan, step = other, other.NextStep()
+		case err != nil && !errors.Is(err, ErrNotFound):
+			return Build{}, err
+		}
+	}
+	if step < 1 {
+		step = 1
+	}
+	b, err := insertBuild(ctx, tx, Build{ProjectID: c.ProjectID, Kind: BuildChange, ChangeID: plan.ID, ChangeStep: step})
 	if err != nil {
-		return ChangeRequest{}, Build{}, err
+		return Build{}, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE projects SET status = 'changing', error = '', updated_at = clock_timestamp()
 		WHERE id = $1`, c.ProjectID); err != nil {
+		return Build{}, err
+	}
+	return b, nil
+}
+
+// changeBuilt is SQL's "c has been built": a build made for it, or a steps
+// build that holds it as its task (running, or failed at it).
+const changeBuilt = `(EXISTS (SELECT 1 FROM builds b WHERE b.change_id = c.id)
+	OR EXISTS (SELECT 1 FROM builds b WHERE b.task_change_id = c.id AND b.status IN ('queued', 'running', 'failed')))`
+
+// ErrNotResumable is a plan that cannot be resumed: one not failed (nor
+// left with no build), or done. It is ErrConflict.
+var ErrNotResumable = fmt.Errorf("%w: the plan has no step to build again", ErrConflict)
+
+// ResumeChange builds a failed plan's failed step again, in one transaction:
+// the plan accepted again, the step's build queued, the project changing. A
+// plan accepted whose last build ended with no build after it (none of its
+// steps building, and the project building nothing) is resumed alike.
+// ErrConflict while another build of the project is queued or running;
+// ErrNotResumable for a plan with nothing to build again.
+func (p *Postgres) ResumeChange(ctx context.Context, id string) (ChangeRequest, Build, error) {
+	if !isID(id) {
+		return ChangeRequest{}, Build{}, ErrNotFound
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var projectID string
+	if err := tx.QueryRow(ctx, "SELECT project_id::text FROM changes WHERE id = $1", id).Scan(&projectID); err != nil {
+		return ChangeRequest{}, Build{}, mapErr(err)
+	}
+	if _, err := lockProject(ctx, tx, projectID); err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	c, err := readChange(ctx, tx, "SELECT "+changeCols+" FROM changes WHERE id = $1", id)
+	if err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if !Resumable(c) {
+		return ChangeRequest{}, Build{}, ErrNotResumable
+	}
+	var one int
+	switch err := tx.QueryRow(ctx, "SELECT 1 FROM builds WHERE project_id = $1 AND status IN ('queued', 'running') LIMIT 1", projectID).Scan(&one); {
+	case err == nil:
+		return ChangeRequest{}, Build{}, fmt.Errorf("%w: builds_one_active", ErrConflict)
+	case !errors.Is(mapErr(err), ErrNotFound):
+		return ChangeRequest{}, Build{}, err
+	}
+	b, err := insertBuild(ctx, tx, Build{ProjectID: projectID, Kind: BuildChange, ChangeID: c.ID, ChangeStep: c.NextStep()})
+	if err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'accepted' WHERE id = $1", c.ID); err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE projects SET status = 'changing', error = '', updated_at = clock_timestamp()
+		WHERE id = $1`, projectID); err != nil {
+		return ChangeRequest{}, Build{}, err
+	}
+	if c, err = readChange(ctx, tx, "SELECT "+changeCols+" FROM changes WHERE id = $1", c.ID); err != nil {
 		return ChangeRequest{}, Build{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {

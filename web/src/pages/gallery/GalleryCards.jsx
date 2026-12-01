@@ -125,7 +125,7 @@ export function GalleryEmpty() {
         <Icon name="spark" size={22} />
       </span>
       <h2>The first apps are being built</h2>
-      <p className="muted">Apps made on RAK’s Free plan show here as soon as they’re live.</p>
+      <p className="muted">Apps built with RAK show here as soon as they’re live.</p>
       <Link to={to} className="btn btn-primary btn-md">
         <span>Build yours</span>
       </Link>

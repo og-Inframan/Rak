@@ -945,6 +945,13 @@ func TestQueueingABuildAcceptsAndQueuesTogether(t *testing.T) {
 	if builds := must(st.BuildsOf(ctx, pr.ID)); len(builds) != 2 {
 		t.Fatalf("%d builds: a build was made for the waiting change", len(builds))
 	}
+	// One plan at a time: it waits until the change being built is done.
+	if _, err := st.NextAcceptedChange(ctx, pr.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a change waiting while the one before is built: %v", err)
+	}
+	if err := st.MarkChangeDone(ctx, ch.ID); err != nil {
+		t.Fatal(err)
+	}
 	if next := must(st.NextAcceptedChange(ctx, pr.ID)); next.ID != ch2.ID {
 		t.Fatalf("the change waiting is %s", next.ID)
 	}

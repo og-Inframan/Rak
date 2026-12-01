@@ -261,7 +261,7 @@ func TestEveryToolWithoutAConversationSaysSo(t *testing.T) {
 
 // toolNames are the planner's tools, as tools/list names them.
 var toolNames = []string{"get_project", "ask_questions", "propose_spec", "propose_palettes", "propose_design",
-	"get_reference", "get_build_status", "propose_change"}
+	"get_reference", "get_build_status", "propose_change", "get_image", "list_images", "mark_asset"}
 
 // twoSteps are the steps a spec of the tests is built in.
 var twoSteps = []any{
@@ -335,9 +335,9 @@ func TestProposeSpecsRefusals(t *testing.T) {
 		"no step":          {with(map[string]any{"steps": []any{}}), "steps holds at least 1; this one holds 0."},
 		"a backend of words": {with(map[string]any{"steps": []any{step("a", "b"), map[string]any{"title": "a", "description": "b", "backend": "yes"}}}),
 			"steps[1].backend must be true or false."},
-		// On Pro, step 1 is the frontend alone.
+		// On every plan, step 1 is the frontend alone.
 		"step 1 on the server": {with(map[string]any{"steps": []any{map[string]any{"title": "a", "description": "b", "backend": true}, step("c", "d")}}),
-			"steps[0].backend is true, and on the customer's Pro plan step 1 is the frontend alone (backend false)"},
+			"steps[0].backend is true, and step 1 is the frontend alone (backend false)"},
 		"seven steps": {with(map[string]any{"steps": []any{step("a", "b"), step("a", "b"), step("a", "b"), step("a", "b"),
 			step("a", "b"), step("a", "b"), step("a", "b")}}), "steps holds at most 6; this one holds 7."},
 		"a step not an object":    {with(map[string]any{"steps": []any{"a", step("a", "b")}}), "steps[0] must be an object."},

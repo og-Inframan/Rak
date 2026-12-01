@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -24,9 +25,12 @@ import (
 	sdk "github.com/inframan-tech/inframan-go"
 
 	"github.com/og-inframan/rak/api/cmd/internal/serve"
+	"github.com/og-inframan/rak/api/internal/android"
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/billing"
 	"github.com/og-inframan/rak/api/internal/config"
+	"github.com/og-inframan/rak/api/internal/dataimport"
+	"github.com/og-inframan/rak/api/internal/engine"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/mail"
@@ -36,8 +40,10 @@ import (
 	"github.com/og-inframan/rak/api/internal/previews"
 	"github.com/og-inframan/rak/api/internal/push"
 	"github.com/og-inframan/rak/api/internal/reference"
+	"github.com/og-inframan/rak/api/internal/shots"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/web"
+	"github.com/og-inframan/rak/api/internal/whatsapp"
 )
 
 func main() {
@@ -85,7 +91,8 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		Logger:             log,
 	}, st)
 	wc := webConfig(cfg, log)
-	notifier := newNotifier(cfg, st, log.With("part", "notify"), &wc)
+	bot := newWhatsApp(cfg, st, au, log.With("part", "whatsapp"))
+	notifier := newNotifier(cfg, st, log.With("part", "notify"), &wc, bot)
 	full := planner.NewClient(cfg.PlannerURL)
 	// A Free project's Pro preview is made when its customer asks for it in
 	// "What Go Pro builds next" (internal/previews): two designs, so by the
@@ -96,8 +103,31 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		log.Warn("RAK_PRO_PREVIEW_PROJECTS is 0: no project is made Pro previews")
 	}
 	wc.ProPreviews = pro
-	references(&wc, cfg, log)
+	gh := projectGitHub(cfg, log)
+	references(&wc, cfg, gh, log)
+	androidApps(&wc, cfg, gh, log)
+	if gh != nil {
+		// Set only where there is one: an interface holding a nil App is not
+		// nil.
+		wc.BuilderGitHub = gh
+	}
+	if bot != nil {
+		// A retry's answer to a message sent on WhatsApp is told there too.
+		wc.Answers = bot
+	}
+	// Bring your data: a customer's records sent to their live app, each
+	// import's rows in the background (internal/dataimport).
+	imports := dataimport.NewRunner(dataimport.RunnerConfig{Imports: st, Projects: st, KitSecret: cfg.SessionSecret,
+		Log: log.With("part", "imports")})
+	wc.DataImports = imports
 	h := web.New(wc, st, full, au)
+	// RAK on WhatsApp asks the web API as each person who writes; its own
+	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the
+	// web API's.
+	bot.SetWeb(h)
+	root := http.NewServeMux()
+	bot.Routes(root)
+	root.Handle("/", h)
 
 	engineCtx, stopEngine := context.WithCancel(ctx)
 	var wg sync.WaitGroup
@@ -110,6 +140,11 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		defer wg.Done()
 		pro.Run(engineCtx)
 	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		imports.Run(engineCtx)
+	}()
 	if notifier != nil {
 		wg.Add(1)
 		go func() {
@@ -117,8 +152,15 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 			runNotifier(engineCtx, notifier, log.With("part", "notify"))
 		}()
 	}
+	if bot.On() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runWhatsApp(engineCtx, bot, log.With("part", "whatsapp"))
+		}()
+	}
 
-	srv.Ready(h)
+	srv.Ready(root)
 	err = srv.Wait()
 	stopEngine()
 	done := make(chan struct{})
@@ -135,11 +177,14 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 // it holds work to (docs/plans/plans-and-credits.md).
 func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 	wc := web.Config{
-		MaxProjects:        cfg.MaxProjects,
+		MaxApps:            cfg.MaxApps,
 		Rates:              cfg.Rates,
 		KnativeReady:       cfg.KnativeReady,
 		FullDesignsForLite: cfg.FullDesignsForLite,
 		AdminEmails:        cfg.AdminEmails,
+		// The admin console links a build's run in Inframan's console, which
+		// INFRAMAN_URL is with /api after it.
+		InframanConsoleURL: strings.TrimSuffix(strings.TrimRight(cfg.Inframan.URL, "/"), "/api"),
 		FreeDayCapPaise:    cfg.FreeDayCapPaise,
 		FreeMonthCapPaise:  cfg.FreeMonthCapPaise,
 		// The kit hashes test numbers' codes with the secret it makes app
@@ -171,18 +216,14 @@ func webConfig(cfg config.Config, log *slog.Logger) web.Config {
 	return wc
 }
 
-// references is what the web API reads repositories with, as a customer
-// attaches an existing app to adapt (docs/plans/adapt-existing-app.md):
-// public repositories, asked of GitHub's API with RAK's GitHub App's
-// installation token where the App is configured (its rate limit), else
-// anonymously; private ones with the customer's own token alone; and,
-// through the App, a project's own repository.
-func references(wc *web.Config, cfg config.Config, log *slog.Logger) {
-	reader := &reference.Reader{}
-	wc.References, wc.OwnGitHubOrg = reader, cfg.GitHub.Org
+// projectGitHub is RAK's GitHub App, through which the web API reads a
+// project's own repository and writes an Android app's assetlinks.json to
+// it; nil where it is not configured, or cannot be made.
+func projectGitHub(cfg config.Config, log *slog.Logger) githubapp.GitHub {
 	if cfg.GitHub.AppID == 0 || cfg.GitHub.InstallationID == 0 || len(cfg.GitHub.PrivateKeyPEM) == 0 || cfg.GitHub.Org == "" {
-		log.Warn("RAK's GitHub App is not configured: attached repositories are read anonymously, and a project's own app is not read")
-		return
+		log.Warn("RAK's GitHub App is not configured: attached repositories are read anonymously, a project's own app is not read, " +
+			"and no Android app's assetlinks.json is written")
+		return nil
 	}
 	gh, err := githubapp.NewApp(githubapp.Config{
 		AppID:          cfg.GitHub.AppID,
@@ -191,12 +232,56 @@ func references(wc *web.Config, cfg config.Config, log *slog.Logger) {
 		Org:            cfg.GitHub.Org,
 	})
 	if err != nil {
-		log.Warn("attached repositories are read anonymously: RAK's GitHub App could not be made", "error", err.Error())
+		log.Warn("attached repositories are read anonymously, and no Android app's assetlinks.json is written: "+
+			"RAK's GitHub App could not be made", "error", err.Error())
+		return nil
+	}
+	return gh
+}
+
+// references is what the web API reads repositories with, as a customer
+// attaches an existing app to adapt (docs/plans/adapt-existing-app.md):
+// public repositories, asked of GitHub's API with RAK's GitHub App's
+// installation token where the App is configured (its rate limit), else
+// anonymously; private ones with the customer's own token alone; and,
+// through the App (gh, nil for none), a project's own repository.
+func references(wc *web.Config, cfg config.Config, gh githubapp.GitHub, log *slog.Logger) {
+	reader := &reference.Reader{}
+	wc.References, wc.OwnGitHubOrg = reader, cfg.GitHub.Org
+	if gh == nil {
 		return
 	}
 	wc.ProjectFiles = gh
 	if app, ok := gh.(*githubapp.App); ok {
 		reader.Token = app.Token
+	}
+}
+
+// androidApps is how the web API makes an Android app of a live app
+// (docs/plans/android-app.md): RAK's Android service (ANDROID_URL), the
+// upload keys sealed with a key made from the session secret, and each
+// app's assetlinks.json written through RAK's GitHub App (gh) to the
+// repository's default branch. Without the service or the secret it makes
+// none.
+func androidApps(wc *web.Config, cfg config.Config, gh githubapp.GitHub, log *slog.Logger) {
+	if cfg.AndroidURL == "" {
+		log.Warn("ANDROID_URL is not set: the site makes no Android apps")
+		return
+	}
+	if len(cfg.SessionSecret) == 0 {
+		log.Warn("RAK_SESSION_SECRET is not set: the site makes no Android apps, whose upload keys are sealed with it")
+		return
+	}
+	client, err := android.NewClient(cfg.AndroidURL, nil)
+	if err != nil {
+		log.Warn("the site makes no Android apps: " + err.Error())
+		return
+	}
+	wc.Android = web.AndroidConfig{Service: client, Secret: cfg.SessionSecret, Branch: "main"}
+	if gh != nil {
+		// Set only where there is one: an interface holding a nil App is not
+		// nil.
+		wc.Android.GitHub = gh
 	}
 }
 
@@ -210,11 +295,70 @@ func previewPlanner(wc web.Config, full planner.Client) planner.Client {
 	return full
 }
 
+// newWhatsApp is RAK on WhatsApp (docs/plans/whatsapp.md), through
+// Fast2SMS's WhatsApp API on the account RAK Kit sends codes with: off
+// (bot.On false, its routes saying so) where its settings are not set.
+func newWhatsApp(cfg config.Config, st *store.Postgres, au *auth.Auth, log *slog.Logger) *whatsapp.Bot {
+	for _, p := range cfg.WhatsAppProblems {
+		log.Warn("whatsapp: " + p)
+	}
+	w := cfg.WhatsApp
+	wcfg := whatsapp.Config{
+		PhoneNumberID:    w.PhoneNumberID,
+		Number:           w.Number,
+		WebhookSecret:    []byte(w.WebhookSecret),
+		PublicURL:        cfg.PublicURL,
+		TemplateLanguage: w.TemplateLanguage,
+		Auth:             au,
+		Logger:           log,
+	}
+	if cfg.WhatsAppReady() {
+		wcfg.Sender = whatsapp.NewClient(w.APIKey)
+	} else if len(cfg.WhatsAppProblems) == 0 {
+		log.Info("whatsapp: off: FAST2SMS_API_KEY and RAK_WHATSAPP_WEBHOOK_SECRET are not set")
+	}
+	// Designs as pictures: the shots service takes them, and their addresses
+	// are signed with the session secret, as the bot's sign-in links' are
+	// made from it.
+	switch {
+	case !cfg.WhatsAppReady():
+	case w.ShotsURL == "":
+		log.Warn("whatsapp: SHOTS_URL is not set: designs are sent in words, not as pictures")
+	case len(cfg.SessionSecret) == 0:
+		log.Warn("whatsapp: RAK_SESSION_SECRET is not set: designs are sent in words, not as pictures")
+	default:
+		wcfg.Shots, wcfg.ShotSecret = shots.New(w.ShotsURL), cfg.SessionSecret
+	}
+	return whatsapp.New(wcfg, st)
+}
+
+// runWhatsApp runs the bot until ctx ends, started again a minute after it
+// stops: it is never the end of the web API.
+func runWhatsApp(ctx context.Context, bot *whatsapp.Bot, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("whatsapp: the bot stopped; starting it again", "error", fmt.Sprint(v))
+				}
+			}()
+			if err := bot.Run(ctx); err != nil && ctx.Err() == nil {
+				log.Error("whatsapp: the bot stopped; starting it again", "error", err.Error())
+			}
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
 // newNotifier is the notifier of a customer's moments
-// (docs/plans/live-build/R4.md), with pushes where RAK has its VAPID key and
-// emails where it has its SMTP server, and what the web API offers of them;
-// nil where it has neither.
-func newNotifier(cfg config.Config, st store.Store, log *slog.Logger, wc *web.Config) *notify.Notifier {
+// (docs/plans/live-build/R4.md), with pushes where RAK has its VAPID key,
+// emails where it has its SMTP server and WhatsApp where the bot is on, and
+// what the web API offers of them; nil where it has none.
+func newNotifier(cfg config.Config, st store.Store, log *slog.Logger, wc *web.Config, bot *whatsapp.Bot) *notify.Notifier {
 	for _, p := range cfg.NotifyProblems {
 		log.Warn(p)
 	}
@@ -253,6 +397,9 @@ func newNotifier(cfg config.Config, st store.Store, log *slog.Logger, wc *web.Co
 		}
 	} else {
 		log.Warn("RAK_SMTP_USERNAME and RAK_SMTP_PASSWORD are not both set: RAK sends no emails")
+	}
+	if bot.On() {
+		nc.WhatsApp = bot
 	}
 	n := notify.New(nc, ns)
 	if !n.On() {
@@ -312,7 +459,26 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		log.Error("the orchestrator is not running: RAK's GitHub App could not be made", "error", err.Error())
 		return
 	}
-	engine := orchestrator.New(orchestrator.Config{
+	// A new app's server is rak-engine, its image FROM RAK's own engine
+	// service's, read from what that service serves (docs/plans/engine-switch.md).
+	engineImages := engine.NewImages(client, engine.ImageOptions{
+		InfrastructureID: cfg.Inframan.InfrastructureID,
+		Application:      os.Getenv("INFRAMAN_APP_NAME"),
+	})
+	// A move onto rak-engine checks the app's app.yaml with the engine's
+	// tools (ENGINE_TOOLS_URL); without them a move fails at once.
+	var moves orchestrator.MoveEngine
+	if cfg.EngineToolsURL != "" {
+		tools, err := engine.NewTools(cfg.EngineToolsURL, nil)
+		if err != nil {
+			log.Error("moves onto rak-engine fail at once: the engine's tools' address is not one", "error", err.Error())
+		} else {
+			moves = moveEngine{images: engineImages, tools: tools}
+		}
+	} else {
+		log.Warn("moves onto rak-engine fail at once: ENGINE_TOOLS_URL is not set")
+	}
+	orch := orchestrator.New(orchestrator.Config{
 		InfrastructureID: cfg.Inframan.InfrastructureID,
 		PipelineID:       cfg.Inframan.PipelineID,
 		GitHubAppID:      cfg.Inframan.GitHubAppID,
@@ -327,16 +493,27 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		KnativeReady:     cfg.KnativeReady,
 		PlanSyncEvery:    cfg.PlanSyncEvery,
 		FreeDBInstall:    cfg.FreeDBInstall,
+		EngineImage:      engineImages.Image,
+		// A move onto rak-engine is made with the engine's image and its
+		// tools (the check and the format), RAK's engine service's; with no
+		// tools a move an admin asks for fails at once and changes nothing.
+		MoveEngine: moves,
 	}, st, inframan.NewSDK(client), gh)
 
 	// The plan sync keeps every project's repository in its owner's plan's
-	// shape, beside the builds.
-	go runPlanSync(ctx, engine, log)
+	// shape, beside the builds; the moves onto rak-engine an admin asked
+	// for are started one at a time.
+	go runPlanSync(ctx, orch, log)
+	go runEngineMigrations(ctx, orch, log)
+	// The investigations of reported bugs (docs/plans/haiku-checker.md):
+	// a customer's a change fixes, which its build waits for, and an
+	// operator's from the admin console or its API.
+	go runInvestigations(ctx, orch, log)
 
 	wait := time.Minute
 	for {
 		started := time.Now()
-		err := runOnce(ctx, engine)
+		err := runOnce(ctx, orch)
 		if ctx.Err() != nil {
 			return
 		}
@@ -364,6 +541,46 @@ func runPlanSync(ctx context.Context, engine *orchestrator.Engine, log *slog.Log
 				}
 			}()
 			_ = engine.RunPlanSync(ctx)
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// runInvestigations runs the investigations queued until ctx ends, started
+// again a minute after it stops.
+func runInvestigations(ctx context.Context, engine *orchestrator.Engine, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("the investigations stopped; starting them again", "error", fmt.Sprint(v))
+				}
+			}()
+			_ = engine.RunInvestigations(ctx)
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// runEngineMigrations starts the moves onto rak-engine an admin asked for,
+// one at a time, until ctx ends, started again a minute after it stops.
+func runEngineMigrations(ctx context.Context, engine *orchestrator.Engine, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("the moves onto the engine stopped; starting them again", "error", fmt.Sprint(v))
+				}
+			}()
+			_ = engine.RunEngineMigrations(ctx)
 		}()
 		select {
 		case <-ctx.Done():

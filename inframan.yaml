@@ -28,12 +28,17 @@ services:
     path: api
     port: 8080
     scaling: {type: "off", min_replicas: 1}
-    resources: {cpu_request: "20m", memory_request: "64Mi", cpu_limit: "500m", memory_limit: "256Mi"}
+    # An image a customer attaches in the chat is read and written again
+    # here (web/chat_images.go), one large photo at a time within 96 MiB of
+    # decoding: its limit is the room for that, and GOMEMLIMIT keeps Go's
+    # heap under it.
+    resources: {cpu_request: "20m", memory_request: "64Mi", cpu_limit: "500m", memory_limit: "384Mi"}
     network:
       readiness_probe: {path: /readyz}   # ready once its database is open
       liveness_probe: {path: /healthz}
     build: {method: docker, dockerfile: ./Dockerfile}
     env:
+      GOMEMLIMIT: 320MiB
       INFRAMAN_URL: https://inframan-802407c6.console.inframan.cloud/api
       INFRAMAN_INSTANCE_ID: 802407c6-4d4e-4d03-8f5f-14eff3c4b2cd
       # Prod, where every customer app runs.
@@ -42,7 +47,7 @@ services:
       # back to: /api/auth/google/callback).
       RAK_PUBLIC_URL: https://rak.inframan.live
       RAK_DEV_LOGIN: "false"
-      RAK_MAX_PROJECTS: "5"
+      RAK_MAX_APPS: "5"
       # Plans and credits (docs/plans/plans-and-credits.md). Prod runs
       # Knative, so a Free project's app scales to zero; set "false" to keep
       # every plan's apps always on.
@@ -58,7 +63,7 @@ services:
       # alone, with no server and no database.
       RAK_FREE_DB_INSTALL: rak-free-db
       # The accounts that may use /admin, by email, comma-separated.
-      RAK_ADMIN_EMAILS: ""
+      RAK_ADMIN_EMAILS: prakharsh3@gmail.com
       # The most RAK spends on every Free account together, in rupees: a
       # day, and a calendar month in IST.
       RAK_FREE_DAY_CAP_RUPEES: "500"
@@ -78,8 +83,11 @@ services:
       RAK_PRO_PREVIEW_PROJECTS: "100"
       # "true" builds a new project's steps after the first in one run of its
       # steps agent, each its own pull request, where Inframan lets one run
-      # open several (docs/plans/builder-loop.md); "false", a run each.
-      RAK_STEPS_IN_ONE_RUN: "false"
+      # open several, for a project on the full or Haiku builders (Pro,
+      # Showcase): a light builder's run (Free, Go Live) is held to about one
+      # step's budget, so each of its steps is a run of its own
+      # (docs/plans/builder-loop.md). "false", a run each.
+      RAK_STEPS_IN_ONE_RUN: "true"
       # The GitHub organization customer repositories are made in, RAK's
       # GitHub App (rak-builder) and its installation there, and RAK's Google
       # OAuth client. None is a secret: the app's private key and the
@@ -107,6 +115,17 @@ services:
       RAK_SMTP_USERNAME: rak.notification@gmail.com
       RAK_SMTP_FROM: ""
       RAK_SMTP_FROM_NAME: RAK
+      # RAK's WhatsApp bot (docs/plans/whatsapp.md), through Fast2SMS with
+      # the account's key (FAST2SMS_API_KEY, below). On once
+      # RAK_WHATSAPP_WEBHOOK_SECRET is set, below. The number RAK chats on is
+      # read from Fast2SMS as the api starts, the one connected number of the
+      # account; where it has several, name it here: its phone number ID
+      # (Fast2SMS's WhatsApp, Manage numbers) or the number itself, with its
+      # country code. The language the update templates were submitted in:
+      # "en" unless set.
+      # RAK_WHATSAPP_PHONE_NUMBER_ID: ""
+      RAK_WHATSAPP_NUMBER: "919548590125"
+      # RAK_WHATSAPP_TEMPLATE_LANGUAGE: en
     connections:
       DATABASE_URL: postgres/rak-db
       PLANNER_URL: service/rak/planner
@@ -114,6 +133,16 @@ services:
       # Every design turn of a Pro project, and of a light one where
       # RAK_FULL_DESIGNS_FOR_LITE says, and the Pro previews.
       DESIGNER_URL: service/rak/designer
+      # RAK's engine's tools: a move of a live app onto rak-engine reads
+      # the format from them and checks the app.yaml it is given
+      # (docs/plans/engine-switch.md).
+      ENGINE_TOOLS_URL: service/rak/engine
+      # RAK's picture taker, which draws each design as the picture the
+      # WhatsApp bot sends it as (docs/plans/whatsapp.md).
+      SHOTS_URL: service/rak/shots
+      # RAK's Android service, which packages a live app as an Android app
+      # (docs/plans/android-app.md).
+      ANDROID_URL: service/rak/android
     secrets:
       RAK_GITHUB_APP_PRIVATE_KEY: rak-github-app-private-key
       GOOGLE_CLIENT_SECRET: rak-google-client-secret
@@ -126,6 +155,15 @@ services:
       # `cd api && GOWORK=off go run ./cmd/vapid-keygen -private`, keep it as
       # the infrastructure secret rak-vapid-private-key, then uncomment).
       # RAK_VAPID_PRIVATE_KEY: rak-vapid-private-key
+      # The Fast2SMS key RAK's WhatsApp bot sends with: the account's own,
+      # the kit's too.
+      FAST2SMS_API_KEY: THELAWALA_FAST2SMS_API_KEY
+      # The secret Fast2SMS's webhook carries (make it with
+      # `openssl rand -hex 32`, keep it as the infrastructure secret
+      # rak-whatsapp-webhook-secret, give the webhook the same value as in
+      # docs/plans/whatsapp.md: a release naming a secret Prod does not hold
+      # fails).
+      RAK_WHATSAPP_WEBHOOK_SECRET: rak-whatsapp-webhook-secret
 
   # The MCP server the planners call through their agent gateway (C3), and each
   # project's builders, in this namespace, for their next task
@@ -149,8 +187,88 @@ services:
     build: {method: docker, dockerfile: ./Dockerfile}
     connections:
       DATABASE_URL: postgres/rak-db
+      # RAK's engine's tools, which an engine app's builders call through
+      # rak_check_app_yaml and rak_engine_client (docs/plans/engine-switch.md).
+      ENGINE_TOOLS_URL: service/rak/engine
     secrets:
       RAK_MCP_TOKEN: rak-mcp-token
+
+  # rak-engine (docs/plans/engine-switch.md): the one binary that runs an
+  # app's whole backend from its backend/app.yaml. Every new app's image is
+  # built FROM this service's, pinned by the digest its serving release runs
+  # (the api reads it through Inframan), so a release of it reaches apps
+  # given a server after it, and each app's next release. The service itself
+  # runs the engine's tools: the check, the client and the format the
+  # builders' MCP tools call. No domain: only the mcp server and the api call it.
+  engine:
+    type: web
+    # Recreate: a release stops the old pods before the new start, so a
+    # release never holds two sets of pods on Prod's small nodes.
+    rollout_strategy: recreate
+    path: engine
+    port: 8080
+    scaling: {type: "off", min_replicas: 1}
+    # A check or a client is a file of 1 MiB at most, read and answered.
+    resources: {cpu_request: "10m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "256Mi"}
+    network:
+      readiness_probe: {path: /healthz}
+      liveness_probe: {path: /healthz}
+    # The engine's image with tools for its command (Dockerfile.tools): it
+    # has no shell, and a start command runs through /bin/sh. Each app's
+    # Dockerfile says its own command, serve.
+    build: {method: docker, dockerfile: ./Dockerfile.tools}
+
+  # RAK's picture taker (shots/, docs/plans/whatsapp.md): a design's HTML
+  # in, a JPEG of its first screen at a phone's width out, from one headless
+  # Chromium, which the WhatsApp bot sends each design as. No address: only
+  # the api calls it. Its pages reach public addresses alone (Google Fonts,
+  # Unsplash), never the cluster. Knative's, at zero between pictures: the
+  # api waits the few seconds it takes to start, and its picture is taken
+  # before the message that shows it is sent. Two pictures at once, as its
+  # one replica takes them.
+  shots:
+    type: web
+    path: shots
+    port: 8080
+    scaling: {type: concurrency, min_replicas: 0, max_replicas: 1, target: 2}
+    # Chromium: about 170Mi waiting, 250Mi taking two pictures (measured).
+    # Its CPU may burst to a core: at the chart's default limit of 500m,
+    # Chromium took over 30 s to start on a node just made (2026-11-29), and
+    # the release failed.
+    resources: {cpu_request: "100m", memory_request: "256Mi", cpu_limit: "1", memory_limit: "1Gi"}
+    network:
+      readiness_probe: {path: /healthz}   # ready once Chromium runs
+      # Alive while Chromium starts: the server listens first. On /healthz,
+      # a slow start had the pod stopped before Chromium was up.
+      liveness_probe: {path: /livez}
+    build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [shots]}
+
+  # RAK's Android service (docs/plans/android-app.md): it makes each app's
+  # upload key, and packages a live app as an Android app, a Trusted Web
+  # Activity of its address, with Gradle. No domain: only the api calls it.
+  # It keeps nothing, so it scales to zero while no one downloads an app
+  # (Prod runs Knative: RAK_KNATIVE_READY), to one copy at most, which builds
+  # one app at a time (a second is told it is busy). No rollout strategy: a
+  # release of it holds no pods but the one Knative starts to see it ready.
+  android:
+    type: web
+    path: android
+    port: 8080
+    scaling: {type: concurrency, min_replicas: 0, max_replicas: 1, target: 1}
+    # Gradle and the Android build tools: a build peaks at about 1.3Gi, for
+    # 30 s or so, and the service waits idle between builds (and is at zero
+    # most of the time). Requested low, so it fits a node of Prod's full
+    # application pool, whose GCE quota adds no node (2026-11-29: at 500m and
+    # 1536Mi its first pod never scheduled); the limit holds Gradle's heap
+    # (-Xmx1536m) and its metaspace. Its CPU may burst to the node's two:
+    # left at the chart's default limit of 500m, a build of Sidhpura's app
+    # ran out of its four minutes in dexing (2026-11-29), its node 70% idle.
+    resources: {cpu_request: "50m", memory_request: "384Mi", cpu_limit: "2", memory_limit: "2Gi"}
+    network:
+      readiness_probe: {path: /healthz}
+      liveness_probe: {path: /healthz}
+    # Built from android/ alone, so only a push there releases it.
+    build: {method: docker, dockerfile: ./Dockerfile, watch_paths: [android]}
 
   # RAK Kit (docs/plans/kit.md): Google sign-in, one-time codes by SMS and
   # image uploads, run once for every app RAK builds. Public, at
@@ -225,7 +343,7 @@ services:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_reference, get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change, get_image, list_images, mark_asset]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # Its chat: the questions, the plan and the palettes, and the edits a
       # customer asks of a design in words. Its designs (the palette choice's
@@ -277,7 +395,7 @@ services:
         - name: rak                    # the designer calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_reference, get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change, get_image, list_images, mark_asset]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # A conversation is a design turn or two: three designs of a home
       # screen are about 10,000 output tokens, with a design guide read
@@ -318,7 +436,7 @@ services:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_reference, get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change, get_image, list_images, mark_asset]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # A plan of one step and one design are a few thousand output tokens.
       budget: {conversation: "$0.15", day: "$5", month: "$25"}

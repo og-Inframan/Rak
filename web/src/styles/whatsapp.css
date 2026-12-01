@@ -1,0 +1,295 @@
+/* RAK on WhatsApp (docs/plans/whatsapp.md): the account page's card, and the
+   page a sign-in link from the chat opens. */
+
+.whatsapp-card {
+  display: grid;
+  gap: 12px;
+}
+
+.whatsapp-card p {
+  margin: 0;
+}
+
+.whatsapp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.whatsapp-link {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.whatsapp-number,
+.whatsapp-code {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.whatsapp-code {
+  font-weight: 600;
+  user-select: all;
+}
+
+.whatsapp-signin-card {
+  display: grid;
+  gap: 14px;
+  max-width: 440px;
+  margin: 48px auto;
+}
+
+.whatsapp-signin-card h1 {
+  margin: 0;
+}
+
+/* "Build on WhatsApp": the landing's band, the hero's line and the projects
+   page's strip, each shown only once RAK is on WhatsApp. */
+
+.hero-whatsapp {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 8px 14px;
+  border: 1px solid var(--ok-line);
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-weight: 600;
+  text-decoration: none;
+  animation: rise var(--t-4) var(--ease) 0.65s both;
+}
+
+.hero-whatsapp:hover {
+  border-color: var(--ok-strong);
+  color: var(--ok-strong);
+}
+
+.wa-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 48px;
+  align-items: center;
+}
+
+.wa-band-words {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.wa-band-words .band-lede {
+  margin-top: 0;
+}
+
+.wa-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  padding: 4px 10px;
+  border: 1px solid var(--ok-line);
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wa-points {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wa-points li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+  color: var(--text-2);
+}
+
+.wa-points strong {
+  color: var(--text);
+}
+
+.wa-point-n {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-weight: 700;
+  font-size: 14px;
+}
+
+.wa-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.wa-cta-number {
+  color: var(--text-2);
+  font-size: 15px;
+}
+
+/* The chat, in small */
+
+.wa-chat {
+  max-width: 360px;
+  width: 100%;
+  justify-self: center;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.wa-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--bg-raised);
+  border-bottom: 1px solid var(--border);
+}
+
+.wa-chat-avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 800;
+}
+
+.wa-chat-name {
+  display: grid;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.wa-chat-name span {
+  color: var(--ok);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.wa-chat-body {
+  display: grid;
+  gap: 8px;
+  padding: 16px 14px 18px;
+}
+
+.wa-msg {
+  max-width: 85%;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.wa-msg p {
+  margin: 0;
+}
+
+.wa-you {
+  justify-self: end;
+  border-bottom-right-radius: 4px;
+  background: var(--ok-soft);
+  border: 1px solid var(--ok-line);
+  color: var(--text);
+}
+
+.wa-rak {
+  justify-self: start;
+  border-bottom-left-radius: 4px;
+  background: var(--bubble);
+  border: 1px solid var(--bubble-line);
+  color: var(--bubble-text);
+}
+
+.wa-button {
+  display: block;
+  margin-top: 8px;
+  padding: 7px;
+  border-top: 1px solid var(--bubble-line);
+  color: var(--ok);
+  font-weight: 600;
+  text-align: center;
+}
+
+/* The projects page's strip */
+
+.wa-strip {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px 16px;
+  align-items: center;
+  margin-bottom: 24px;
+  padding: 16px 18px;
+  border: 1px solid var(--ok-line);
+  border-radius: 16px;
+  background: var(--ok-soft);
+}
+
+.wa-strip-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ok);
+}
+
+.wa-strip-words h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+}
+
+.wa-strip-words p {
+  margin: 0;
+}
+
+.wa-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 760px) {
+  .wa-band {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+
+  .wa-strip {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .wa-strip-actions {
+    grid-column: 1 / -1;
+  }
+
+  .wa-strip-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

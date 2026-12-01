@@ -8,6 +8,7 @@ import (
 
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/inframan"
+	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
 )
@@ -24,6 +25,14 @@ import (
 // releases and tests the one it published, through the same stages as any
 // build, and records the step live (taskLive) before the server answers it
 // what comes next. The build's task fields are the state both read.
+//
+// A change's steps after its first are a steps build too, under the same
+// conditions (stepsInOneRun): a change's steps run (store.Build.ChangeRun,
+// queued by planStep as the change's step before goes live), whose tasks
+// are the plan's steps from ChangeStep on, and the fixes of their releases.
+// It builds no step of the spec, and ends once the plan's last step is live
+// (or its next waits for credits): the work after the change is a build of
+// its own, as after a change build.
 
 // agentService is the agent the build runs: a project made before has one
 // builder for everything; a new one's builder builds step 1 and a fix of it,
@@ -65,10 +74,25 @@ func builderServices(services []inframan.Service, slug string) (builder, steps s
 }
 
 // stepsInOneRun says the steps after the first are built in one run: RAK is
-// set to (Config.StepsInOneRun), the project has a steps agent, and the
-// platform lets a run publish several pull requests.
+// set to (Config.StepsInOneRun), the project has a steps agent, not on the
+// light builders, and the platform lets a run publish several pull requests.
+//
+// A light builder's run is held to a budget of about one step's work (the
+// template's light shape, $0.60, where a light step's run costs about $0.45):
+// one run of several steps would reach it partway through its second, which
+// would then be built again from the start. A project on the light builders
+// builds each later step in a run of its own; one whose plan cannot be read
+// now too. The full and the Haiku builders' steps agent has $20 a run.
 func (w *work) stepsInOneRun(ctx context.Context) bool {
 	if !w.e.cfg.StepsInOneRun || w.p.StepsServiceID == "" {
+		return false
+	}
+	plan, err := w.plan(ctx)
+	if err != nil {
+		w.e.cfg.Log.Warn("orchestrator: could not read the owner's plan to plan the steps in one run", "build", w.b.ID, "err", err)
+		return false
+	}
+	if plan.Agents == plans.AgentsLite {
 		return false
 	}
 	return w.platformTakesSeveralPRs(ctx)
@@ -125,13 +149,20 @@ func stepsSpan(b store.Build, sp store.Spec) string {
 
 // task is the steps build's current task as rak_next_task answers it.
 func (w *work) task(ctx context.Context) (buildtask.Answer, error) {
-	sp, err := w.spec(ctx)
-	if err != nil {
-		return buildtask.Answer{}, err
+	var spec *store.Spec
+	if !w.b.ChangeRun() {
+		sp, err := w.spec(ctx)
+		if err != nil {
+			return buildtask.Answer{}, err
+		}
+		spec = &sp
 	}
 	var change *store.ChangeRequest
-	if w.b.TaskChangeID != "" {
-		c, err := w.e.store.Change(ctx, w.b.TaskChangeID)
+	if id := w.b.TaskChangeID; id != "" || w.b.ChangeRun() {
+		if id == "" {
+			id = w.b.ChangeID
+		}
+		c, err := w.e.store.Change(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
 			return buildtask.Answer{}, fail("The change request this build makes is gone.")
 		}
@@ -140,26 +171,51 @@ func (w *work) task(ctx context.Context) (buildtask.Answer, error) {
 		}
 		change = &c
 	}
-	return buildtask.OfBuild(w.b, &sp, change), nil
+	// A project of several apps is told of them, as rak_next_task tells it.
+	if _, err := w.projectApps(ctx); err != nil {
+		return buildtask.Answer{}, err
+	}
+	return buildtask.OfBuild(w.b, spec, change).ForBackend(w.p.Backend).ForApps(buildtask.AppsOf(w.p)), nil
 }
 
 // stepsRunInput is what a steps build's run is asked: the steps it builds,
-// and its first task.
+// and its first task. A change's steps run's are the steps of the change's
+// plan from the one it is at.
 func (w *work) stepsRunInput(ctx context.Context) (string, error) {
-	sp, err := w.spec(ctx)
-	if err != nil {
-		return "", err
-	}
 	t, err := w.task(ctx)
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("This run builds %s of the app, one task at a time, each its own pull request: once you open one, "+
-		"call rak_next_task with it for the next. Your first task:\n\n%s", stepsSpan(w.b, sp), t.Input()), nil
+	const each = ", one task at a time, each its own pull request: once you open one, call rak_next_task with it for the next. " +
+		"Your first task:\n\n"
+	if w.b.ChangeRun() {
+		c, err := w.changeOf(ctx)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("This run builds %s of a change the owner asked for, %q"+each+"%s",
+			changeSpan(*c, store.StepOfChange(w.b)), buildtask.ChangeTitle(*c), t.Input()), nil
+	}
+	sp, err := w.spec(ctx)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("This run builds %s of the app"+each+"%s", stepsSpan(w.b, sp), t.Input()), nil
 }
 
 // taskWords is the steps build's task in a few words, for its events.
 func (w *work) taskWords(ctx context.Context) (string, error) {
+	if w.b.ChangeRun() {
+		c, err := w.changeOf(ctx)
+		if err != nil {
+			return "", err
+		}
+		words := planStepWords(*c, store.StepOfChange(w.b))
+		if w.b.Task == store.TaskFix {
+			return "the fix of " + words, nil
+		}
+		return words, nil
+	}
 	switch w.b.Task {
 	case store.TaskChange:
 		return "the change", nil
@@ -231,6 +287,18 @@ func (w *work) runSteps(ctx context.Context) error {
 			w.b.RunID = ""
 			return w.advance(ctx, store.StageDone)
 		}
+		if pr := newPullRequest(run, w.b.LastPR); pr != nil && pr.Unfinished() {
+			// What the run had of its task when it ended is left in its
+			// pull request, unmerged: the task is built again.
+			words, err := w.taskWords(ctx)
+			if err != nil {
+				return err
+			}
+			if err := w.eventOnce(ctx, fmt.Sprintf("The builder's run ended before it finished %s: what it had is in pull request #%d, "+
+				"which RAK does not merge, so the task is built again.", words, pr.Number)); err != nil {
+				return err
+			}
+		}
 		why := runEnding(run)
 		if w.b.Task == store.TaskFix {
 			// The release of its last pull request failed, and the run ended
@@ -269,7 +337,12 @@ func (w *work) runSteps(ctx context.Context) error {
 // (rak_next_task's published, for the task it is at), or once the run has
 // ended: a pull request it left open while it was given its next task (a
 // commit after its last was merged opens a new one) is not taken for the
-// next task's before the builder has built it.
+// next task's before the builder has built it. Nor is one that holds
+// unfinished work (Inframan's partial publish, as a run nears its time,
+// budget or turns, or is stopped), whoever says it is the task's: RAK never
+// merges half a task. A later publish that is not partial finishes it, and
+// it is taken then; a run that ends with it unfinished ends with its task
+// not done (runSteps).
 func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullRequest, error) {
 	failed := 0
 	for {
@@ -296,7 +369,7 @@ func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullReques
 				// moves it on.
 				return run, nil, nil
 			}
-			if pr := newPullRequest(run, w.b.LastPR); pr != nil && (said || run.Status.Finished()) {
+			if pr := newPullRequest(run, w.b.LastPR); pr != nil && !pr.Unfinished() && (said || run.Status.Finished()) {
 				return run, pr, nil
 			}
 			if run.Status.Finished() {
@@ -333,6 +406,9 @@ func (w *work) taskSaidNone() bool {
 // customer is told nothing; the run is given its next task as taskLive
 // gives it, and the project reads live once it has none.
 func (w *work) taskUnchanged(ctx context.Context) error {
+	if w.b.ChangeRun() {
+		return w.planTaskUnchanged(ctx)
+	}
 	sp, err := w.spec(ctx)
 	if err != nil {
 		return err
@@ -350,6 +426,9 @@ func (w *work) taskUnchanged(ctx context.Context) error {
 	}
 	next, changeID, err := w.nextTask(ctx, sp)
 	if err != nil {
+		return err
+	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
 		return err
 	}
 	if err := w.event(ctx, noneWords, words, sentence(w.b.PublishedNone)); err != nil {
@@ -387,17 +466,29 @@ func newPullRequest(run inframan.Run, last int) *inframan.PullRequest {
 }
 
 // nextTask is what the steps build's run does after the task that went
-// live: a change accepted meanwhile, else the step after the last live,
-// where the owner's plan builds it (builtSteps), else nothing. A step that
+// live: a change of one step accepted meanwhile, else the step after the
+// last live, where it is built (builtSteps), else nothing. A change of
+// several steps is no task of the run: it waits, and its steps are change
+// builds of their own once the run ends (nextBuild). A step that
 // needs a server the app does not have yet is not the run's: the run ends,
 // and the next build gives the app its server before its own run builds the
-// step (declareServer), so the checkout it builds on has it.
+// step (declareServer), so the checkout it builds on has it. Nor is a task
+// its owner's credits do not cover (creditsForNextTask): the run ends, and
+// the next build starts it once they are there, as a run of its own did.
 func (w *work) nextTask(ctx context.Context, sp store.Spec) (store.BuildTask, string, error) {
+	// An image the owner gave meanwhile is put on the repository's main
+	// branch, which the next task's pull request is opened on (assets.go).
+	if err := w.commitAssets(ctx); err != nil {
+		if ctx.Err() != nil {
+			return "", "", err
+		}
+		w.e.cfg.Log.Warn("orchestrator: the owner's images were not put in the repository before the next task", "build", w.b.ID, "err", err)
+	}
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
-	case err == nil:
-		return store.TaskChange, c.ID, nil
-	case !errors.Is(err, store.ErrNotFound):
+	case err == nil && c.StepCount() == 1:
+		return w.ifCredits(ctx, store.TaskChange, c.ID, "The change the owner accepted")
+	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return "", "", err
 	}
 	built, err := w.builtSteps(ctx, sp)
@@ -412,7 +503,18 @@ func (w *work) nextTask(ctx context.Context, sp store.Spec) (store.BuildTask, st
 		return "", "", w.eventOnce(ctx, fmt.Sprintf("%s needs the app's server: RAK gives the app one before a new run builds it.",
 			w.stepWords(sp, w.b.LiveThrough+1)))
 	}
-	return store.TaskStep, "", nil
+	return w.ifCredits(ctx, store.TaskStep, "", w.stepWords(sp, w.b.LiveThrough+1))
+}
+
+// ifCredits is task (of changeID, for a change), what says it, where its
+// owner's credits cover it; else no task, as the run's next, and why.
+func (w *work) ifCredits(ctx context.Context, task store.BuildTask, changeID, what string) (store.BuildTask, string, error) {
+	short, err := w.creditsForNextTask(ctx)
+	if err != nil || short == "" {
+		return task, changeID, err
+	}
+	return "", "", w.eventOnce(ctx, fmt.Sprintf("%s waits for credits: %s. RAK ends this run here, and a new run starts it once they are there.",
+		what, short))
 }
 
 // taskLive records the steps build's task live, its release out and the
@@ -428,6 +530,12 @@ func (w *work) taskLive(ctx context.Context) error {
 	live := w.p.LiveURL
 	if host := webHost(app); host != "" {
 		live = "https://" + host
+	}
+	// Each of the project's apps' address too, as the release gave it, before
+	// the customer is told.
+	w.recordAppURLs(ctx, app)
+	if w.b.ChangeRun() {
+		return w.planTaskLive(ctx, live)
 	}
 	sp, err := w.spec(ctx)
 	if err != nil {
@@ -453,6 +561,9 @@ func (w *work) taskLive(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
+		return err
+	}
 	var change *store.ChangeRequest
 	if next == store.TaskChange {
 		c, err := w.e.store.Change(ctx, changeID)
@@ -460,9 +571,16 @@ func (w *work) taskLive(ctx context.Context) error {
 			return err
 		}
 		change = &c
+		if strings.TrimSpace(c.BugReport) != "" {
+			// The bug it fixes is investigated first: rak_next_task gives
+			// the run the change with what RAK's investigator found.
+			if _, _, err := w.queueInvestigation(ctx, c); err != nil {
+				return err
+			}
+		}
 	}
 	nextStep := min(w.b.LiveThrough+1, total)
-	notice, err := w.taskLiveNotice(ctx, live, next, nextStep, change)
+	notice, err := w.taskLiveNotice(ctx, live, next, nextStep, change, 1)
 	if err != nil {
 		return err
 	}
@@ -524,8 +642,23 @@ func (w *work) stepsReleaseFailed(ctx context.Context, revision int, why, text s
 	if why != "" {
 		msg = fmt.Sprintf("Release %d failed: %s", revision, sentence(why))
 	}
+	if running {
+		// A fix is a task of the run as any is: one its owner's credits do
+		// not cover is a fix build's, which waits for them.
+		short, err := w.creditsForNextTask(ctx)
+		if err != nil {
+			return err
+		}
+		if short != "" {
+			msg += fmt.Sprintf(" Its fix waits for credits: %s.", short)
+			running = false
+		}
+	}
 	if !running {
-		return w.queueFix(ctx, revision, msg)
+		return w.queueFix(ctx, revision, msg, strings.TrimSpace(text))
+	}
+	if err := w.toolsBeforeTask(ctx, store.TaskFix); err != nil {
+		return err
 	}
 	msg += fmt.Sprintf(" RAK asked the builder's run to fix %s (fix %d of %d).", strings.TrimPrefix(words, "the fix of "), w.b.RunFixes+1, w.e.cfg.Fixes)
 	if err := w.event(ctx, "%s", msg); err != nil {
@@ -552,7 +685,9 @@ func (w *work) fixAfterRun(ctx context.Context, why string) error {
 		msg = fmt.Sprintf("The builder's run ended before it fixed the release (%s).", strings.TrimSuffix(why, "."))
 	}
 	w.b.RunID = ""
-	return w.queueFix(ctx, w.b.Revision, msg)
+	// The failure the run was given to fix, its TaskError, is the fix
+	// build's (fixInput).
+	return w.queueFix(ctx, w.b.Revision, msg, "")
 }
 
 // endWithWorkLeft ends a steps build whose run ended with work left, having
@@ -571,14 +706,20 @@ func (w *work) endWithWorkLeft(ctx context.Context, why string) error {
 	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildSucceeded, "", &t
 	announced := w.b // what the customer was told comes next
 	w.b.RunID = ""
-	next, err := w.nextBuild(ctx)
+	// A change's steps run goes on from the plan's step it was at; any other
+	// from the next step not live, a change it was making first.
+	next, err := w.planNext(ctx)
+	if err == nil && next == nil {
+		next, err = w.nextBuild(ctx)
+	}
 	if err != nil {
 		return err
 	}
 	notice := &noticeDraft{quiet: true, announced: func(made store.Build) bool {
 		switch {
-		case made.Kind == store.BuildChange:
-			return announced.Task == store.TaskChange && made.ChangeID == announced.TaskChangeID
+		case made.Kind == store.BuildChange || made.ChangeRun():
+			return announced.Task == store.TaskChange && made.ChangeID == announced.TaskChangeID &&
+				store.StepOfChange(made) == store.StepOfChange(announced)
 		case made.Kind == store.BuildSteps || made.Kind == store.BuildStep:
 			return announced.Task != store.TaskChange && made.Step == announced.Step
 		}
@@ -590,4 +731,168 @@ func (w *work) endWithWorkLeft(ctx context.Context, why string) error {
 		return err
 	}
 	return errDone
+}
+
+// A change's steps run (store.Build.ChangeRun): its tasks are the steps of
+// its change's plan, from ChangeStep on, each moved on as the one before
+// goes live (planTaskLive) or needs no change (planTaskUnchanged).
+
+// nextPlanTask is what a change's steps run does after step k of plan c went
+// live: the plan's next step, where its owner's credits cover it
+// (creditsForNextTask), else nothing. With nothing, the run ends with its
+// summary: after the plan's last step, the work after it is a build of its
+// own (nextBuild), as after a change build; a step short of credits is a new
+// build's (planNext), which waits for them.
+func (w *work) nextPlanTask(ctx context.Context, c store.ChangeRequest, k int) (store.BuildTask, string, error) {
+	if c.Status != store.ChangeAccepted || k >= c.StepCount() {
+		return "", "", nil
+	}
+	return w.ifCredits(ctx, store.TaskChange, c.ID, upperFirst(planStepName(c, k+1))+",")
+}
+
+// planTaskLive records the change's steps run's step live, its release out
+// and the app answering at live: the customer told as a change build's step
+// is told (taskLiveNotice), and the run given the plan's next step, which
+// rak_next_task answers it. The change is done with its last step; the
+// project reads changing while the run has a task, and live once it has
+// none.
+func (w *work) planTaskLive(ctx context.Context, live string) error {
+	c, err := w.changeOf(ctx)
+	if err != nil {
+		return err
+	}
+	k := store.StepOfChange(w.b)
+	if k >= c.StepCount() {
+		if err := w.e.store.MarkChangeDone(ctx, c.ID); err != nil && !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+	}
+	logged := fmt.Sprintf("The change is live at %s.", live)
+	if many(c) {
+		logged = fmt.Sprintf("%s, is live at %s.", planStepName(*c, k), live)
+	}
+	next, changeID, err := w.nextPlanTask(ctx, *c, k)
+	if err != nil {
+		return err
+	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
+		return err
+	}
+	var change *store.ChangeRequest
+	if next != "" {
+		change = c
+		if err := w.writeChanges(ctx); err != nil {
+			return err
+		}
+	}
+	notice, err := w.taskLiveNotice(ctx, live, next, 0, change, k+1)
+	if err != nil {
+		return err
+	}
+	if notice != nil {
+		// Kept before the task moves on: a write that fails leaves the build
+		// at its smoke stage, which tells it again, once, by its key.
+		if _, _, err := w.e.store.AddNotice(ctx, *notice); err != nil {
+			return err
+		}
+	}
+	if err := w.event(ctx, "%s", logged); err != nil {
+		return err
+	}
+	if err := w.updateProject(ctx, func(p *store.Project) {
+		p.LiveURL, p.Error, p.Status = live, "", store.ProjectChanging
+		if next == "" {
+			p.Status = store.ProjectLive
+		}
+	}); err != nil {
+		return err
+	}
+	// The step's end and the next task, in one write: rak_next_task answers
+	// from it.
+	w.b.TasksLive++
+	w.b.LastPR, w.b.PRNumber, w.b.PRURL, w.b.MergedSHA, w.b.Revision = w.b.PRNumber, 0, "", "", 0
+	w.moveToPlanStep(next, changeID, k)
+	return w.advance(ctx, store.StageRun)
+}
+
+// planTaskUnchanged moves the change's steps run on as the builder said its
+// step needed no change (rak_next_task's published.none): the step counted
+// live, the change done with its last. Nothing new went live, so the
+// customer is told nothing; the run is given the plan's next step as
+// planTaskLive gives it.
+func (w *work) planTaskUnchanged(ctx context.Context) error {
+	c, err := w.changeOf(ctx)
+	if err != nil {
+		return err
+	}
+	words, err := w.taskWords(ctx)
+	if err != nil {
+		return err
+	}
+	k := store.StepOfChange(w.b)
+	if k >= c.StepCount() {
+		if err := w.e.store.MarkChangeDone(ctx, c.ID); err != nil && !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+	}
+	next, changeID, err := w.nextPlanTask(ctx, *c, k)
+	if err != nil {
+		return err
+	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
+		return err
+	}
+	if next != "" {
+		if err := w.writeChanges(ctx); err != nil {
+			return err
+		}
+	}
+	if err := w.event(ctx, noneWords, words, sentence(w.b.PublishedNone)); err != nil {
+		return err
+	}
+	if err := w.updateProject(ctx, func(p *store.Project) {
+		p.Error, p.Status = "", store.ProjectChanging
+		if next == "" {
+			p.Status = store.ProjectLive
+		}
+	}); err != nil {
+		return err
+	}
+	w.b.TasksLive++ // counted as done: the run's work is not lost if it ends
+	w.moveToPlanStep(next, changeID, k)
+	return w.write(ctx)
+}
+
+// moveToPlanStep gives the change's steps run its next task after step k
+// (next, of changeID; "" for none): the plan's step after it, or none, its
+// ChangeStep left at k, the last it put live.
+func (w *work) moveToPlanStep(next store.BuildTask, changeID string, k int) {
+	w.b.RunFixes, w.b.TaskError, w.b.Task, w.b.TaskChangeID = 0, "", next, changeID
+	if next != "" {
+		w.b.ChangeStep = k + 1
+	}
+	w.b.TaskSeq++
+}
+
+// writeChanges writes CHANGES.md again before the change's steps run moves
+// on to plan c's next step, as the build of each step writes it before its
+// run: an amendment since lists the steps the plan has now, and a file the
+// same is no commit (PutFiles). One GitHub refuses is said, the run going
+// on: the file is the owner's record, and nothing builds from it.
+func (w *work) writeChanges(ctx context.Context) error {
+	files, message, err := w.changesFile(ctx)
+	if err != nil {
+		return err
+	}
+	refused, err := w.try(ctx, func() error {
+		_, err := w.e.github.PutFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch, files, message)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if refused != nil {
+		return w.eventOnce(ctx, fmt.Sprintf("RAK could not write the change request to CHANGES.md: %s.", cause(refused)))
+	}
+	return nil
 }

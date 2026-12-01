@@ -18,6 +18,7 @@ import (
 	"time"
 
 	sdk "github.com/inframan-tech/inframan-go"
+	"gopkg.in/yaml.v3"
 
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/githubapp"
@@ -25,6 +26,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
 	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
 )
 
 // clock is a clock whose sleeps move it on at once.
@@ -73,16 +75,30 @@ type fakeGitHub struct {
 	messages []string
 	// committed is each commit's paths, in order.
 	committed [][]string
+	// fileReads is every file read, in order.
+	fileReads []string
 }
 
 type ghRepo struct {
 	files map[string][]byte
 	head  string
 	prs   map[int]*ghPR
+	// log is every commit of main, in order, with the paths it changed.
+	log []ghCommit
+	// instructions are the commits of RAK's builder instructions that
+	// change inframan.yaml, which release the builder's application.
+	instructions []string
 }
 
 type ghPR struct {
 	pr githubapp.PullRequest
+	// put is what its merge puts on main, path → content.
+	put map[string][]byte
+}
+
+type ghCommit struct {
+	sha   string
+	paths []string
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -107,12 +123,18 @@ func (g *fakeGitHub) CreateRepo(_ context.Context, name, description string) (gi
 	}
 	if _, ok := g.repos[full]; !ok {
 		g.created++
-		g.repos[full] = &ghRepo{files: map[string][]byte{"README.md": []byte("# init\n")}, head: g.newSHA(), prs: map[int]*ghPR{}}
+		head := g.newSHA()
+		g.repos[full] = &ghRepo{files: map[string][]byte{"README.md": []byte("# init\n")}, head: head, prs: map[int]*ghPR{},
+			log: []ghCommit{{sha: head, paths: []string{"README.md"}}}}
 	}
 	return githubapp.Repo{FullName: full, DefaultBranch: "main", HTMLURL: "https://github.com/" + full}, nil
 }
 
-func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+func (g *fakeGitHub) PutFiles(ctx context.Context, repo, branch string, files map[string][]byte, message string) (string, error) {
+	return g.CommitFiles(ctx, repo, branch, files, nil, message)
+}
+
+func (g *fakeGitHub) CommitFiles(_ context.Context, repo, branch string, files map[string][]byte, remove []string, message string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r, ok := g.repos[repo]
@@ -126,6 +148,16 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 			changed = true
 		}
 	}
+	var gone []string
+	for _, p := range remove {
+		if _, put := files[p]; put {
+			continue
+		}
+		if _, there := r.files[p]; there {
+			gone = append(gone, p)
+			changed = true
+		}
+	}
 	if !changed {
 		return r.head, nil
 	}
@@ -134,11 +166,23 @@ func (g *fakeGitHub) PutFiles(_ context.Context, repo, branch string, files map[
 		r.files[p] = c
 		paths = append(paths, p)
 	}
+	for _, p := range gone {
+		delete(r.files, p)
+		paths = append(paths, "-"+p)
+	}
 	sort.Strings(paths)
 	g.messages = append(g.messages, message)
 	g.committed = append(g.committed, paths)
 	g.commits++
 	r.head = g.newSHA()
+	var touched []string
+	for _, p := range paths {
+		touched = append(touched, strings.TrimPrefix(p, "-"))
+	}
+	r.log = append(r.log, ghCommit{sha: r.head, paths: touched})
+	if message == instructionsMessage || message == checkerMessage || message == builderToolsMessage {
+		r.instructions = append(r.instructions, r.head)
+	}
 	return r.head, nil
 }
 
@@ -188,15 +232,59 @@ func (g *fakeGitHub) MergePullRequest(_ context.Context, repo string, number int
 	pr.pr.State, pr.pr.Merged, pr.pr.MergeSHA = "closed", true, sha
 	pr.pr.Title = title
 	g.repos[repo].head = sha
+	g.repos[repo].log = append(g.repos[repo].log, ghCommit{sha: sha, paths: append([]string(nil), pr.pr.Files...)})
+	for path, content := range pr.put {
+		g.repos[repo].files[path] = content
+	}
 	return sha, nil
 }
 
-// File is a file's content on main.
-func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte, error) {
+// BranchHead is the commit main is at.
+func (g *fakeGitHub) BranchHead(_ context.Context, repo, branch string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r, ok := g.repos[repo]
 	if !ok || branch != "main" {
+		return "", &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/git/ref/heads/" + branch, Status: 404, Message: "Not Found"}
+	}
+	return r.head, nil
+}
+
+// ChangedFiles are the paths main's commits after base, to head, changed.
+func (g *fakeGitHub) ChangedFiles(_ context.Context, repo, base, head string) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.repos[repo]
+	if !ok {
+		return nil, &githubapp.Error{Status: 404, Message: "Not Found"}
+	}
+	from, to := -1, -1
+	for i, c := range r.log {
+		if c.sha == base {
+			from = i
+		}
+		if c.sha == head {
+			to = i
+		}
+	}
+	if from < 0 || to < from {
+		return nil, fmt.Errorf("fake GitHub: %s is not after %s", head, base)
+	}
+	out := []string{}
+	for _, c := range r.log[from+1 : to+1] {
+		out = append(out, c.paths...)
+	}
+	return out, nil
+}
+
+// File is a file's content on main (and at a commit's SHA, read as main's
+// files now).
+func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.fileReads = append(g.fileReads, path)
+	r, ok := g.repos[repo]
+	if !ok || (branch != "main" && len(branch) != 40) {
 		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
 	}
 	content, ok := r.files[path]
@@ -207,6 +295,17 @@ func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte,
 }
 
 // mergedSHAs is the repository's merges, in order.
+// instructionSHAs are the commits of the builders' instructions that release
+// the builder's application.
+func (g *fakeGitHub) instructionSHAs(repo string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if r, ok := g.repos[repo]; ok {
+		return append([]string(nil), r.instructions...)
+	}
+	return nil
+}
+
 func (g *fakeGitHub) mergedSHAs(repo string) []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -247,6 +346,16 @@ type runScript struct {
 	// none is the builder's word, as the run ends, that its task needed
 	// no change (rak_next_task's published.none).
 	none string
+	// summary is the run's own report, as it ends.
+	summary string
+	// paths are its pull request's files, where set (else files of the
+	// fake's own), and put what its merge puts on main.
+	paths []string
+	put   map[string][]byte
+	// where and screens are what the builder says of its pull request's
+	// change (rak_next_task's published.where and .screens).
+	where   string
+	screens []string
 }
 
 var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true, files: 12, polls: 3,
@@ -260,9 +369,13 @@ var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true
 type fakeRun struct {
 	id, service, input string
 	script             runScript
-	looks              int
-	pr                 *inframan.PullRequest
-	stopped            bool
+	// checker is a run of the checker: as it ends, the platform's
+	// checkerEnd reports for it, as rak_report_check or
+	// rak_report_investigation would.
+	checker, reported bool
+	looks             int
+	pr                *inframan.PullRequest
+	stopped           bool
 	// steps is a steps build's run, which works through its tasks as the
 	// builder does: asks rak_next_task's answer (buildtask.Next), builds,
 	// opens a pull request a task, asks again.
@@ -291,6 +404,21 @@ type stepsRun struct {
 	// as Inframan adds a commit to the run's pull request while it is open.
 	strayAt int
 	open    *inframan.PullRequest
+	// partialAt is the run nearing a limit (its time, its budget) as it
+	// builds its partialAt-th task (from 1): Inframan's runtime has it
+	// publish what it has as unfinished work (a draft, partial), and the run
+	// ends as end. saysPartial has the builder also tell RAK it published it
+	// (rak_next_task's published), as one following its loop may, and
+	// finishPartial has it go on instead, its next publish finishing the
+	// same pull request (no longer partial).
+	partialAt     int
+	saysPartial   bool
+	finishPartial bool
+	partialDone   bool
+	// noneAt has the builder say its noneAt-th task (from 1) needs no change
+	// (rak_next_task's published.none), opening no pull request, and ask
+	// for the next.
+	noneAt int
 
 	// What the run has done: the tasks it was given, in order, and the
 	// pull requests it opened.
@@ -351,6 +479,9 @@ type fakePlatform struct {
 	// failed or never; releaseAfter is how many looks a release is pending.
 	releases     []string
 	releaseAfter int
+	// skipReleases is Inframan skipping every merge's release after the
+	// application was made, as one that changes nothing the app runs.
+	skipReleases bool
 	releaseLooks map[string]int
 	webHost      string
 	// onAgent is called (unlocked) as an agent is looked at, with how many
@@ -379,7 +510,19 @@ type fakePlatform struct {
 	onTask func(n int, a buildtask.Answer)
 	// stopped is every run stopped, in order.
 	stopped []string
+	// builderRelease is how a release of the builder's instructions goes:
+	// succeeded unless set, failed, or pending.
+	builderRelease string
+	// checkerEnd is called (with the platform's lock held: it may use the
+	// store) as a checker's run ends, with its ID and input: what it
+	// reported. checkerScript is how its runs go (a success of 220,000
+	// micros, a look long, unless set).
+	checkerEnd    func(runID, input string)
+	checkerScript *runScript
 }
+
+// checkerServiceOf is the checker's service ID in the fake.
+func checkerServiceOf(slug string) string { return "svc-" + slug + "-checker" }
 
 type fakeApp struct {
 	app  inframan.Application
@@ -469,10 +612,19 @@ func (f *fakePlatform) Application(_ context.Context, appID string) (inframan.Ap
 func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 	app := a.app
 	app.Services = append([]inframan.Service{}, a.app.Services...)
+	if a.builderOnly {
+		// The checker, once RAK's commit declares it and Inframan has
+		// released it.
+		slug := strings.TrimSuffix(app.Name, "-builder")
+		if strings.Contains(f.gh.file(a.repo, "inframan.yaml"), "\n      "+template.CheckerAgent(slug)+":\n") {
+			app.Services = append(app.Services, inframan.Service{ID: checkerServiceOf(slug), Name: template.CheckerAgent(slug), Type: "agent"})
+		}
+	}
 	if !a.builderOnly {
 		web := inframan.Service{ID: "svc-" + app.Name + "-web", Name: "web", Type: "web"}
 		if f.servedLocked(a) {
 			web.AutoDomainHost = f.hostOf(app.Name)
+			web.AutoDomainHosts = f.moreHostsOf(a.repo, app.Name)
 		}
 		if file := f.gh.file(a.repo, "inframan.yaml"); file == "" || strings.Contains(file, "\n      api:\n") {
 			app.Services = append(app.Services, inframan.Service{ID: "svc-" + app.Name + "-api", Name: "api", Type: "web"})
@@ -480,6 +632,43 @@ func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 		app.Services = append(app.Services, web)
 	}
 	return app
+}
+
+// moreHostsOf are the more addresses Inframan gives the app's web service,
+// by name, as its repository's inframan.yaml names them (auto_domain_names):
+// <name>-<app>.prod-1234abcd.inframan.live each; nil for none.
+func (f *fakePlatform) moreHostsOf(repo, app string) map[string]string {
+	var doc map[string]any
+	if yaml.Unmarshal([]byte(f.gh.file(repo, "inframan.yaml")), &doc) != nil {
+		return nil
+	}
+	web, _ := dig(doc, "applications", app, "services", "web").(map[string]any)
+	if web == nil {
+		web, _ = dig(doc, "services", "web").(map[string]any)
+	}
+	names, _ := web["auto_domain_names"].([]any)
+	var out map[string]string
+	for _, n := range names {
+		if s, ok := n.(string); ok {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[s] = s + "-" + app + ".prod-1234abcd.inframan.live"
+		}
+	}
+	return out
+}
+
+// dig is the value at path of a decoded document.
+func dig(doc any, path ...string) any {
+	for _, p := range path {
+		m, ok := doc.(map[string]any)
+		if !ok {
+			return nil
+		}
+		doc = m[p]
+	}
+	return doc
 }
 
 func (f *fakePlatform) hostOf(name string) string {
@@ -547,6 +736,15 @@ func (f *fakePlatform) RunAgent(_ context.Context, serviceID, input string) (inf
 		return inframan.Run{}, err
 	}
 	f.calls = append(f.calls, "RunAgent "+serviceID)
+	if strings.HasSuffix(serviceID, "-checker") {
+		script := runScript{status: inframan.RunSucceeded, cost: 220_000, polls: 1}
+		if f.checkerScript != nil {
+			script = *f.checkerScript
+		}
+		r := &fakeRun{id: fmt.Sprintf("run-%d", len(f.runs)+1), service: serviceID, input: input, script: script, checker: true}
+		f.runs = append(f.runs, r)
+		return f.viewLocked(r), nil
+	}
 	script := success
 	if len(f.scripts) > 0 {
 		script = f.scripts[0]
@@ -595,9 +793,16 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 	if r.looks <= r.script.polls && !r.stopped {
 		return out
 	}
-	out.Status, out.Error, out.CostMicros = r.script.status, r.script.err, r.script.cost
+	out.Status, out.Error, out.CostMicros, out.Summary = r.script.status, r.script.err, r.script.cost, r.script.summary
 	if r.stopped {
 		out.Status = inframan.RunCancelled
+	}
+	if r.checker {
+		if !r.reported && f.checkerEnd != nil {
+			r.reported = true
+			f.checkerEnd(r.id, r.input)
+		}
+		return out
 	}
 	if r.script.none != "" {
 		ctx := context.Background()
@@ -616,10 +821,22 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 				}
 			}
 			pr := f.gh.openPR(repo, r.script.files)
+			f.gh.mu.Lock()
 			if r.script.title != "" {
-				f.gh.mu.Lock()
 				f.gh.repos[repo].prs[pr.Number].pr.Title = r.script.title
-				f.gh.mu.Unlock()
+			}
+			if len(r.script.paths) > 0 {
+				f.gh.repos[repo].prs[pr.Number].pr.Files = append([]string(nil), r.script.paths...)
+			}
+			f.gh.repos[repo].prs[pr.Number].put = r.script.put
+			f.gh.mu.Unlock()
+			if r.script.where != "" || len(r.script.screens) > 0 {
+				// The builder tells RAK's MCP server of its pull request.
+				ctx := context.Background()
+				if b, err := f.st.BuildOfRun(ctx, r.id); err == nil {
+					_ = f.st.PublishTask(ctx, b.ID, b.ReportSeq(), pr.Number)
+					_ = f.st.PublishWhere(ctx, b.ID, b.ReportSeq(), r.script.where, r.script.screens)
+				}
 			}
 			r.pr = &pr
 		}
@@ -672,12 +889,36 @@ func (f *fakePlatform) stepLocked(r *fakeRun) {
 		if sr.working > 0 {
 			return
 		}
+		if sr.partialAt > 0 && sr.partialAt == len(sr.tasks) && !sr.partialDone {
+			// Near a limit: what the task has so far, published unfinished.
+			sr.partialDone = true
+			pr := f.gh.openPR(f.repoOfLocked(r.service), sr.files)
+			pr.Seq, pr.Partial, pr.Draft = len(sr.prs)+1, true, true
+			sr.prs = append(sr.prs, pr)
+			if sr.saysPartial {
+				_ = f.st.PublishTask(ctx, b.ID, sr.seq, pr.Number)
+				sr.published = pr.Number
+			}
+			if sr.finishPartial {
+				sr.open, sr.working = &pr, sr.work
+				return
+			}
+			sr.ended, sr.status = true, sr.end
+			return
+		}
 		var pr inframan.PullRequest
 		if open := sr.open; open != nil {
-			// The run's pull request is still open: the work goes into it.
+			// The run's pull request is still open: the work goes into it,
+			// finished (a publish that is not partial).
 			sr.open = nil
 			if got, err := f.gh.prLocked(f.repoOfLocked(r.service), open.Number); err == nil && got.State == "open" {
 				pr = *open
+				pr.Partial, pr.Draft = false, false
+				for i := range sr.prs {
+					if sr.prs[i].Number == pr.Number {
+						sr.prs[i].Partial, sr.prs[i].Draft = false, false
+					}
+				}
 			}
 		}
 		if pr.Number == 0 {
@@ -720,6 +961,10 @@ func (f *fakePlatform) stepLocked(r *fakeRun) {
 		sr.open = &pr
 	}
 	sr.seq = b.TaskSeq
+	if sr.noneAt == len(sr.tasks) {
+		_ = f.st.PublishNone(ctx, b.ID, b.TaskSeq, "The app does it already.")
+		return
+	}
 	sr.working = sr.work
 }
 
@@ -729,7 +974,8 @@ func (f *fakePlatform) stepsViewLocked(r *fakeRun) inframan.Run {
 	out := inframan.Run{ID: r.id, Status: inframan.RunRunning, SeveralPRs: true}
 	switch {
 	case r.stopped:
-		out.Status = inframan.RunCancelled
+		// A run stopped says what it spent as it ends, as any run does.
+		out.Status, out.CostMicros = inframan.RunCancelled, sr.cost
 	case sr.ended:
 		out.Status, out.CostMicros = sr.status, sr.cost
 	}
@@ -823,14 +1069,24 @@ func (f *fakePlatform) Releases(_ context.Context, appID string) ([]inframan.Rel
 		return nil, &sdk.Error{Status: 404, Message: "application not found"}
 	}
 	if a.builderOnly {
-		// Its first release; no merge changes its section, so none releases it.
-		return []inframan.Release{{Revision: 1, Status: "succeeded"}}, nil
+		// Its first release; no merge changes its section, so none releases
+		// it. RAK's commits of the builders' instructions do, each as
+		// builderRelease says (succeeded unless set).
+		out := []inframan.Release{{Revision: 1, Status: "succeeded"}}
+		for i, sha := range f.gh.instructionSHAs(a.repo) {
+			status := "succeeded"
+			if f.builderRelease != "" {
+				status = f.builderRelease
+			}
+			out = append([]inframan.Release{{Revision: i + 2, Commit: sha[:7], Status: status}}, out...)
+		}
+		return out, nil
 	}
 	out := []inframan.Release{}
 	shas := f.gh.mergedSHAs(a.repo)
 	// The merges after it was made, each a push that releases it.
 	from := a.mergesAtCreate
-	for i := len(shas) - 1; i >= from; i-- {
+	for i := len(shas) - 1; i >= from && !f.skipReleases; i-- {
 		out = append(out, inframan.Release{Revision: i - from + 2, Commit: shas[i][:7], Status: f.releaseStatusLocked(i, shas[i], true)})
 	}
 	// Its first release, as it was made, names no commit: the starter's,
@@ -843,6 +1099,23 @@ func (f *fakePlatform) Releases(_ context.Context, appID string) ([]inframan.Rel
 	}
 	out = append(out, inframan.Release{Revision: 1, Status: first})
 	return out, nil
+}
+
+func (f *fakePlatform) SkippedRelease(_ context.Context, appID, commit string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "SkippedRelease "+appID)
+	a, ok := f.apps[appID]
+	if !ok || !f.skipReleases {
+		return false, nil
+	}
+	shas := f.gh.mergedSHAs(a.repo)
+	for i := a.mergesAtCreate; i < len(shas); i++ {
+		if shas[i] == commit {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // callsWith is what was asked of the platform that begins with prefix.
@@ -900,7 +1173,12 @@ type env struct {
 	pf     *fakePlatform
 	smoke  *httptest.Server
 	health atomic.Int32 // what /api/health answers
-	page   atomic.Int32 // what / answers
+	// healthBodies are what /api/health says, one an ask, the last kept:
+	// none, it says nothing.
+	healthMu     sync.Mutex
+	healthBodies []string
+	page         atomic.Int32 // what / answers
+	schema       atomic.Int32 // what /api/_schema answers (200 where unset)
 	// pathsMu guards paths, every path the smoke stage asked, in order.
 	pathsMu sync.Mutex
 	paths   []string
@@ -911,9 +1189,23 @@ type env struct {
 	real    bool
 	// stepsInOneRun is Config.StepsInOneRun.
 	stepsInOneRun bool
-	// freeDB is Config.FreeDBInstall.
+	// freeDB is Config.FreeDBInstall: the shared Postgres every app's
+	// server uses, testSharedDB as on Prod; "" for a RAK with none.
 	freeDB string
+	// engineImage is what Config.EngineImage answers (testEngineImage
+	// where ""), and engineErr its error where set.
+	engineImage string
+	engineErr   error
+	engineReads atomic.Int32
 }
+
+// testSharedDB is the shared Postgres install every app's server uses, as
+// RAK_FREE_DB_INSTALL names it on Prod.
+const testSharedDB = "rak-free-apps"
+
+// testEngineImage is RAK's engine's image as its engine service serves it.
+const testEngineImage = "asia-south1-docker.pkg.dev/og-inframan/prod-f498af8b-registry/engine:019c91af658d45cc@sha256:" +
+	"b4f7fb808552e88f4ab04a421f3858fdb8a0fa43657966d3343900511caa242d"
 
 const specMarkdown = "# Ana's Bakery\n\nCustomers order cakes online; Ana sees the orders.\n"
 
@@ -936,7 +1228,14 @@ func newEnv(t *testing.T) *env {
 // newBareEnv is a project, chatting, and everything a build reaches.
 func newBareEnv(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, clock: newClock()}
+	// A Pro project's steps are checked (plans.Plan.Checker), which these
+	// tests are not about: they leave them unchecked, and the tests of the
+	// checker put a project on a plan they check (Showcase), or check Pro's
+	// (TestAProProjectsStepIsChecked).
+	checks := planChecks
+	planChecks = func(p plans.Plan) bool { return p.Checker && p.ID != plans.Pro }
+	t.Cleanup(func() { planChecks = checks })
+	e := &env{t: t, clock: newClock(), freeDB: testSharedDB}
 	e.health.Store(200)
 	e.page.Store(200)
 	e.st = storefake.New(e.clock.Now)
@@ -951,7 +1250,27 @@ func newBareEnv(t *testing.T) *env {
 		case "/":
 			w.WriteHeader(int(e.page.Load()))
 		case "/api/health":
+			e.healthMu.Lock()
+			body := ""
+			if len(e.healthBodies) > 0 {
+				body = e.healthBodies[0]
+				if len(e.healthBodies) > 1 {
+					e.healthBodies = e.healthBodies[1:]
+				}
+			}
+			e.healthMu.Unlock()
 			w.WriteHeader(int(e.health.Load()))
+			_, _ = w.Write([]byte(body))
+		case "/healthz":
+			w.WriteHeader(200)
+		case "/api/_schema":
+			if code := e.schema.Load(); code != 0 && code != 200 {
+				w.WriteHeader(int(code))
+				_, _ = w.Write([]byte(`{"error":"starting"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"collections":{"products":{},"orders":{}}}`))
 		default:
 			w.WriteHeader(404)
 		}
@@ -997,6 +1316,16 @@ func (e *env) config(worker string) Config {
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",
 		KitURL: testKitURL, KitKeySecret: []byte(testKitSecret),
+		EngineImage: func(context.Context) (string, error) {
+			e.engineReads.Add(1)
+			if e.engineErr != nil {
+				return "", e.engineErr
+			}
+			if e.engineImage != "" {
+				return e.engineImage, nil
+			}
+			return testEngineImage, nil
+		},
 		Now: e.clock.Now, Sleep: e.clock.Sleep,
 		HTTP: e.smoke.Client(),
 		SmokeURL: func(host, path string) string {

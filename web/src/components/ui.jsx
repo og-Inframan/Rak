@@ -66,14 +66,15 @@ export function Skeleton({ width = '100%', height = 14, radius, className = '' }
 /**
  * Where a refusal of the plan or its credits points (docs/plans/
  * plans-and-credits.md, Web API): out of credits says Go Pro, unless the
- * customer is on Pro already; the plan's limits and RAK's own cap on Free
- * point to the plans. Null for any other error.
+ * customer is on Pro already; the plan's limits, RAK's own cap on Free and
+ * a thing the plan doesn't have (an Android app's 402 plan) point to the
+ * plans. Null for any other error.
  * @returns {{ to: string, label: string } | null}
  */
 export function refusalLink(error) {
   if (!error || typeof error !== 'object') return null;
   if (error.code === 'out_of_credits') return error.data?.plan === 'pro' ? null : { to: '/account', label: 'Go Pro' };
-  if (error.code === 'plan_limit' || error.code === 'rak_busy') return { to: '/pricing', label: 'See the plans' };
+  if (error.code === 'plan_limit' || error.code === 'rak_busy' || error.code === 'plan') return { to: '/pricing', label: 'See the plans' };
   return null;
 }
 

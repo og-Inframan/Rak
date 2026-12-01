@@ -1,5 +1,7 @@
 // What the backend's states are called on screen.
 
+import { changeName, changeStepOfBuild, changeSteps } from './changes.js';
+
 /** A project's status (store.ProjectStatus) in words, with its tone. */
 export const PROJECT_STATUS = {
   chatting: { label: 'Planning', tone: 'neutral' },
@@ -30,7 +32,7 @@ export function humanize(word) {
  * The hosting is waited for only at the end, in "Putting it live".
  */
 export const BUILD_STEPS = [
-  { key: 'repository', label: 'Making your repository', stages: ['repo'] },
+  { key: 'repository', label: 'Setting up your project', stages: ['repo'] },
   { key: 'builder', label: 'Getting the builder ready', stages: ['app', 'builder'] },
   { key: 'writing', label: 'Writing your app', stages: ['go', 'run'] },
   { key: 'checking', label: 'Checking it', stages: ['pull_request', 'merge'] },
@@ -118,22 +120,47 @@ export function stepLabel(build, spec) {
  * builds them task by task, each live as it goes. `task` is what it is at:
  * a step (`step`), a change the owner accepted meanwhile (`change`, with
  * `task_change_id`), or a fix of a release that failed (`fix`); none once
- * nothing is left.
+ * nothing is left. A steps build with a `change_id` is a change's steps run
+ * instead (isChangeRun), which builds no step of the spec.
  */
 export function isStepsRun(build) {
-  return Boolean(build) && build.kind === 'steps';
+  return Boolean(build) && build.kind === 'steps' && !build.change_id;
 }
 
-/** Whether a build makes a change: a change build, a fix of one, or a steps run at one. */
+/**
+ * A change's steps run (kind steps, with a `change_id`): one run builds the
+ * steps of the change's plan after its first, from `change_step`, each its
+ * own pull request, live as it goes; it is told as a change build of the
+ * step it is at.
+ */
+export function isChangeRun(build) {
+  return Boolean(build) && build.kind === 'steps' && Boolean(build.change_id);
+}
+
+/** Whether a build makes a change: a change build, a fix of one, a change's steps run, or a steps run at a change. */
 export function buildsChange(build) {
   if (!build) return false;
-  if (build.kind === 'change' || (build.kind === 'fix' && build.change_id)) return true;
+  if (build.kind === 'change' || (build.kind === 'fix' && build.change_id) || isChangeRun(build)) return true;
   return isStepsRun(build) && (build.task === 'change' || (build.task === 'fix' && Boolean(build.task_change_id)));
 }
 
-/** Whether a build fixes a release that failed: a fix build, or a steps run at a fix. */
+/**
+ * Whether a build waits for credits: the orchestrator could not start it for
+ * credits (its error "out_of_credits: <sentence>"). A step after the first
+ * is handed back, queued, and starts by itself once credits come; a first
+ * build that could not start ended failed.
+ */
+export function waitsForCredits(build) {
+  return (
+    Boolean(build) &&
+    (build.status === 'failed' || build.status === 'queued') &&
+    /^\s*out_of_credits:/.test(String(build.error || ''))
+  );
+}
+
+/** Whether a build fixes a release that failed: a fix build, or a steps run (or a change's) at a fix. */
 export function buildsFix(build) {
-  return Boolean(build) && (build.kind === 'fix' || (isStepsRun(build) && build.task === 'fix'));
+  return Boolean(build) && (build.kind === 'fix' || ((isStepsRun(build) || isChangeRun(build)) && build.task === 'fix'));
 }
 
 /** How many of the plan's steps a steps run has put live, with those before its first. */
@@ -159,13 +186,31 @@ export function stepsRunLine(build, spec) {
   return `One run builds ${span}; ${liveWords}.`;
 }
 
-/** A build's kind (store.BuildKind) as the title of its progress. */
-export function buildTitle(build, spec) {
+/**
+ * The change plan's step a build builds, in words: "Seller portal: step 2 of
+ * 4"; "" for a build of no change, or a change of one step. `change` is the
+ * plan the build makes (its change_id), where the page has it.
+ */
+export function changeStepLabel(build, change) {
+  if (!change || !build) return '';
+  if (change.id !== (build.change_id || build.task_change_id)) return '';
+  const steps = changeSteps(change);
+  if (steps.length < 2) return '';
+  const n = Math.min(changeStepOfBuild(build), steps.length);
+  return `${changeName(change)}: step ${n} of ${steps.length}`;
+}
+
+/** A build's kind (store.BuildKind) as the title of its progress; `change` is the plan it makes. */
+export function buildTitle(build, spec, change = null) {
   const step = stepLabel(build, spec);
   const fixing = (s) => `Fixing ${s.charAt(0).toLowerCase()}${s.slice(1)}`;
+  const plan = changeStepLabel(build, change);
+  if (plan && !isStepsRun(build)) return buildsFix(build) ? `Fixing ${plan}` : plan;
   switch (build?.kind) {
     case 'change':
       return 'Making your change';
+    case 'move_to_engine':
+      return 'Moving your app to RAK’s new engine';
     case 'fix':
       return step ? fixing(step) : 'Fixing your app';
     case 'steps':
@@ -183,9 +228,9 @@ const BUILDS_A_STEP = new Set(['initial', 'step', 'fix', 'steps']);
 /**
  * Where each of the spec's steps is: live (a build of it, or of a later one,
  * succeeded, or a change that built it), building (the active build builds it), failed (the newest build
- * built it and failed, and nothing runs), or later. Null for a spec with no
- * steps.
- * @returns {Array<{n: number, title: string, description: string, state: 'live' | 'building' | 'failed' | 'later'}> | null}
+ * built it and failed, and nothing runs), waiting (the newest build of it
+ * waits for credits), or later. Null for a spec with no steps.
+ * @returns {Array<{n: number, title: string, description: string, state: 'live' | 'building' | 'failed' | 'waiting' | 'later'}> | null}
  */
 export function stepsProgress(spec, builds = [], active = null) {
   const steps = specSteps(spec);
@@ -203,9 +248,13 @@ export function stepsProgress(spec, builds = [], active = null) {
   }
   const building = isActiveBuild(active) && ofSteps(active) && (!isStepsRun(active) || active.task) ? stepOfBuild(active) : 0;
   let failed = 0;
+  let waiting = 0;
   if (!isActiveBuild(active)) {
     const newest = [...builds].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
-    if (newest?.status === 'failed' && ofSteps(newest) && stepOfBuild(newest) > live) failed = stepOfBuild(newest);
+    if (newest?.status === 'failed' && ofSteps(newest) && stepOfBuild(newest) > live) {
+      if (waitsForCredits(newest)) waiting = stepOfBuild(newest);
+      else failed = stepOfBuild(newest);
+    }
   }
   return steps.map((s, i) => {
     const n = i + 1;
@@ -213,6 +262,7 @@ export function stepsProgress(spec, builds = [], active = null) {
     if (n <= live) state = 'live';
     else if (n === building) state = 'building';
     else if (n === failed) state = 'failed';
+    else if (n === waiting) state = 'waiting';
     return { n, title: s.title ?? '', description: s.description ?? '', state };
   });
 }
@@ -283,10 +333,14 @@ export function timeLeftWords(seconds) {
 
 /**
  * What going live is called, for the moment the preview says so: "Step 2 is
- * live", "Your change is live", "Your app is live".
+ * live", "Your change is live", "Your app is live". A change plan's step is
+ * its step of the plan (`changeStep` of `changeSteps`).
  */
-export function liveMomentWords({ step = 0, change = false, spec = null } = {}) {
-  if (change) return 'Your change is live';
+export function liveMomentWords({ step = 0, change = false, spec = null, changeStep = 0, changeSteps: ofSteps = 0 } = {}) {
+  if (change) {
+    if (ofSteps > 1 && changeStep > 0 && changeStep < ofSteps) return `Step ${changeStep} of ${ofSteps} is live`;
+    return 'Your change is live';
+  }
   if (step > 0 && specSteps(spec).length) return `Step ${step} is live`;
   return 'Your app is live';
 }
@@ -297,7 +351,7 @@ export function stageNowWords(build) {
   if (build.status === 'queued' && (!build.stage || build.stage === 'repo')) return 'Waiting for a builder';
   switch (build.stage) {
     case 'repo':
-      return 'Making your repository';
+      return 'Setting up your project';
     case 'app':
     case 'builder':
       return 'Getting the builder ready';

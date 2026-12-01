@@ -2,12 +2,13 @@ package orchestrator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/og-inframan/rak/api/internal/buildtask"
+	"github.com/og-inframan/rak/api/internal/engine"
 	"github.com/og-inframan/rak/api/internal/inframan"
-	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
 )
@@ -19,13 +20,22 @@ import (
 // (store.Step.Backend). Before the builder builds the first that does, RAK
 // commits the backend's declaration to the app's inframan.yaml
 // (template.ApplyBackend): web becomes the app's one server, with RAK Kit's
-// settings and its database, its own on a paid plan, and on Free a
-// database of its own on the Postgres every Free app shares
-// (Config.FreeDBInstall), or no server at all while that is not set. A
+// settings and its database: on every plan a database of its own on the
+// Postgres every app shares (Config.FreeDBInstall), or no server at all
+// while that is not set. A
 // project made before has its api already, and is given nothing.
 //
-// A plan's MaxSteps is how many of a spec's steps are built: a Free
-// project's step 1 goes live, and its later steps wait for a paid plan.
+// The server RAK gives now is rak-engine (docs/plans/engine-switch.md;
+// template.ApplyEngineBackend): web built FROM the engine's image, the
+// backend the app's backend/app.yaml, and the project's backend recorded as
+// engine before its commit, so a stage begun again gives the same. A project
+// whose app has a Go backend (store.BackendGo, every app with a server
+// before the engine) keeps it, and is given ApplyBackend's where it lacks
+// one; one found with a server RAK never recorded is recorded as Go.
+//
+// Every step of a spec is built, on every plan, as far as the owner's
+// credits pay: a step that cannot start for them waits, and starts once
+// they come (credits.go).
 
 // serverNeed is what a step's build does about the app's server.
 type serverNeed int
@@ -43,20 +53,17 @@ const (
 	// serverFrontend is a step of the frontend alone in an app built
 	// frontend first: its run never builds or tests the backend.
 	serverFrontend
+	// serverEngine is serverGiven of an app whose server is rak-engine, as
+	// the step's input says it.
+	serverEngine
 )
 
 // backend is what the app's server is given on its owner's plan; ok is false
 // where the plan gives no server.
 func (w *work) backend(ctx context.Context) (b template.Backend, ok bool, err error) {
-	plan, err := w.plan(ctx)
-	if err != nil {
-		return template.Backend{}, false, err
-	}
-	shared := ""
-	if plan.ID == plans.Free {
-		if shared = w.e.cfg.FreeDBInstall; shared == "" {
-			return template.Backend{}, false, nil
-		}
+	shared := w.e.cfg.FreeDBInstall
+	if shared == "" {
+		return template.Backend{}, false, nil
 	}
 	vars, err := w.templateVars()
 	if err != nil {
@@ -131,22 +138,58 @@ func (w *work) declareServer(ctx context.Context) error {
 		return nil
 	}
 	if api, err := w.appHasAPI(ctx); err != nil || api {
-		// A project made before has its server, an api of its own.
-		return err
+		if err != nil {
+			return err
+		}
+		// A project made before has its server, an api of its own: Go.
+		return w.setBackend(ctx, store.BackendGo)
 	}
 	file, err := w.inframanYAML(ctx)
 	if err != nil {
 		return err
 	}
-	out, changed, err := template.ApplyBackend(file, w.p.Slug, backend)
-	if err != nil {
-		return fail("RAK could not give the app its server: %s.", strings.TrimPrefix(err.Error(), "template: "))
+	if w.p.Backend == store.BackendNone {
+		has, err := template.HasServer(file, w.p.Slug)
+		if err != nil {
+			return fail("RAK could not give the app its server: %s.", strings.TrimPrefix(err.Error(), "template: "))
+		}
+		if has {
+			// A server RAK gave before it kept which it was: Go's.
+			return w.setBackend(ctx, store.BackendGo)
+		}
 	}
-	if !changed {
-		return nil
+	files := map[string][]byte{}
+	var remove []string
+	if w.p.Backend == store.BackendGo {
+		out, changed, err := template.ApplyBackend(file, w.p.Slug, backend)
+		if err != nil {
+			return fail("RAK could not give the app its server: %s.", strings.TrimPrefix(err.Error(), "template: "))
+		}
+		if !changed {
+			return nil
+		}
+		files[shapeFile] = out
+	} else {
+		image, err := w.engineImage(ctx)
+		if err != nil {
+			return err
+		}
+		srv, changed, err := template.ApplyEngineBackend(file, w.p.Slug, backend, image)
+		if err != nil {
+			return fail("RAK could not give the app its server: %s.", strings.TrimPrefix(err.Error(), "template: "))
+		}
+		if !changed {
+			return nil
+		}
+		// Recorded before the commit: a stage begun again after it finds the
+		// server declared, and an engine app's.
+		if err := w.setBackend(ctx, store.BackendEngine); err != nil {
+			return err
+		}
+		files, remove = srv.Files, srv.Remove
 	}
 	refused, err := w.try(ctx, func() error {
-		_, err := w.e.github.PutFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch, map[string][]byte{shapeFile: out}, serverCommitMessage)
+		_, err := w.e.github.CommitFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch, files, remove, serverCommitMessage)
 		return err
 	})
 	if refused != nil {
@@ -156,6 +199,42 @@ func (w *work) declareServer(ctx context.Context) error {
 		return err
 	}
 	return w.event(ctx, "Gave the app its server and a database: %s needs them.", w.stepWords(sp, n))
+}
+
+// setBackend records what the app has for a server, where it is not that.
+func (w *work) setBackend(ctx context.Context, b store.Backend) error {
+	if w.p.Backend == b {
+		return nil
+	}
+	if err := w.e.store.SetProjectBackend(ctx, w.p.ID, b); err != nil {
+		return err
+	}
+	w.p.Backend = b
+	return nil
+}
+
+// engineImage is the image an engine app's image is made FROM: RAK's engine
+// service's, pinned by its digest (Config.EngineImage). One RAK's engine does
+// not serve yet fails the build, saying so.
+func (w *work) engineImage(ctx context.Context) (string, error) {
+	if w.e.cfg.EngineImage == nil {
+		return "", fail("RAK could not give the app its server: RAK's engine is not set up.")
+	}
+	var image string
+	refused, err := w.try(ctx, func() error {
+		var err error
+		image, err = w.e.cfg.EngineImage(ctx)
+		return err
+	})
+	switch {
+	case refused != nil:
+		return "", fail("RAK could not read its engine's image: %s.", cause(refused))
+	case errors.Is(err, engine.ErrNotReleased):
+		return "", fail("RAK could not give the app its server: %s. Build again once it is.", strings.TrimPrefix(err.Error(), "engine: "))
+	case err != nil:
+		return "", err
+	}
+	return image, nil
 }
 
 // serverCommitMessage is the commit that gives the app its server.
@@ -264,21 +343,17 @@ func (w *work) stepInputFor(ctx context.Context, sp store.Spec, n int) (string, 
 			need = serverFrontend
 		}
 	}
+	if need == serverGiven && w.p.Backend == store.BackendEngine {
+		need = serverEngine
+	}
 	return stepInput(sp, n, need), nil
 }
 
-// builtSteps is how many of sp's steps the owner's plan builds: all of them,
-// or the plan's MaxSteps where that is fewer.
-func (w *work) builtSteps(ctx context.Context, sp store.Spec) (int, error) {
-	plan, err := w.plan(ctx)
-	if err != nil {
-		return 0, err
-	}
-	n := len(stepsOf(sp))
-	if plan.MaxSteps > 0 && plan.MaxSteps < n {
-		return plan.MaxSteps, nil
-	}
-	return n, nil
+// builtSteps is how many of sp's steps are built: every one, as far as the
+// owner's credits pay, on every plan; a spec accepted before change plans
+// keeps building what its owner's plan built then (Spec.BuiltSteps).
+func (w *work) builtSteps(_ context.Context, sp store.Spec) (int, error) {
+	return sp.BuiltSteps(), nil
 }
 
 // serverLine is what a step's input says of the app's server.
@@ -286,6 +361,8 @@ func serverLine(need serverNeed) string {
 	switch need {
 	case serverGiven:
 		return " " + buildtask.ServerLine
+	case serverEngine:
+		return " " + buildtask.EngineServerLine
 	case serverWithheld:
 		return " " + buildtask.NoServerLine
 	case serverFrontend:

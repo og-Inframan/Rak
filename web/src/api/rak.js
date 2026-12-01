@@ -109,6 +109,28 @@ export async function acceptChange(projectId, changeId) {
   return { build: body?.build ?? null, change: body?.change ?? null, waitsFor: body?.waits_for ?? null };
 }
 
+/**
+ * A failed change plan builds its failed step again: its build starts
+ * ({build}), and the plan reads accepted again ({change}). Refused (409)
+ * while another build runs, and (402) for credits.
+ * @returns {Promise<{build: object | null, change: object | null}>}
+ */
+export async function resumeChange(projectId, changeId) {
+  const body = await request(`/api/projects/${p(projectId)}/changes/${p(changeId)}/resume`, { method: 'POST' });
+  return { build: body?.build ?? null, change: body?.change ?? null };
+}
+
+/**
+ * The project's change plans, newest first, each with its steps' progress:
+ * what has been built since the app went live (docs/plans/change-plans.md).
+ * @returns {Promise<object[]>}
+ */
+export async function listChanges(projectId) {
+  const body = await request(`/api/projects/${p(projectId)}/changes`);
+  const list = Array.isArray(body) ? body : body?.changes;
+  return Array.isArray(list) ? list.filter((c) => c && typeof c === 'object') : [];
+}
+
 /** Where a design card's page is, for an iframe: the api serves it sandboxed. */
 export function designURL(projectId, messageId) {
   return `/api/projects/${p(projectId)}/designs/${p(messageId)}`;
@@ -180,7 +202,7 @@ export async function getBuildEvents(projectId, buildId, after = 0, { activityAf
 
 // --- The chat ----------------------------------------------------------------
 
-const EVENTS = new Set(['message', 'text', 'tool', 'spec', 'change', 'card', 'build', 'credits', 'done', 'error']);
+const EVENTS = new Set(['message', 'retry', 'text', 'tool', 'spec', 'change', 'card', 'build', 'credits', 'done', 'error']);
 
 function nameOf(event, payload) {
   if (event.type !== 'message') return event.type;
@@ -221,8 +243,19 @@ function creditsOf(payload) {
   return { balance: Number.isFinite(balance) ? balance : Number(words), balance_words: words || (Math.floor(balance * 10) / 10).toFixed(1) };
 }
 
-async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
-  const res = await send(`/api/projects/${p(projectId)}/messages`, {
+async function streamAnswer(projectId, body, on = {}, opts = {}) {
+  return streamEvents(`/api/projects/${p(projectId)}/messages`, body, on, opts);
+}
+
+/**
+ * Posts body to path and reads the planner's answer it streams, as
+ * streamAnswer does: the chat's messages, a retry of the last of them, and
+ * an admin's retry for a customer. A retry's stream begins with retry
+ * {retry, message, replaced} (onRetry): the retry, the customer's message
+ * asked again, and the IDs of the messages of the answer it replaced.
+ */
+export async function streamEvents(path, body, on = {}, { signal } = {}) {
+  const res = await send(path, {
     method: 'POST',
     body,
     accept: 'text/event-stream',
@@ -257,6 +290,13 @@ async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
     switch (name) {
       case 'message':
         if (payload?.message) on.onMessage?.(payload.message);
+        break;
+      case 'retry':
+        on.onRetry?.({
+          retry: payload?.retry ?? null,
+          message: payload?.message ?? null,
+          replaced: Array.isArray(payload?.replaced) ? payload.replaced.filter((id) => typeof id === 'number') : [],
+        });
         break;
       case 'text': {
         let delta = '';
@@ -306,9 +346,96 @@ async function streamAnswer(projectId, body, on = {}, { signal } = {}) {
   return { outcome: outcome ?? 'cut' };
 }
 
-/** Sends the customer's words, and streams the answer (streamAnswer). */
-export function sendMessage(projectId, text, on, opts) {
-  return streamAnswer(projectId, { text }, on, opts);
+/**
+ * Sends the customer's words, and streams the answer (streamAnswer). `images`
+ * are the IDs of images uploaded for it (uploadImage), which it carries; the
+ * words may be empty where it carries some.
+ */
+export function sendMessage(projectId, text, on, opts, images = []) {
+  const body = { text };
+  if (images?.length) body.images = images;
+  return streamAnswer(projectId, body, on, opts);
+}
+
+// --- Retry (api/internal/web/retry.go) ---------------------------------------
+
+/**
+ * The project's last message as the chat shows its Retry, or null where the
+ * customer has said nothing yet: {message_id, reply_id (0 where no answer
+ * came), allowed, code, reason (why not, in words)}. A read that fails is
+ * null: the chat offers no Retry then.
+ */
+export async function getRetry(projectId, { signal } = {}) {
+  const body = await request(`/api/projects/${p(projectId)}/retry`, { signal });
+  const r = body?.retry;
+  if (!r || typeof r !== 'object' || typeof r.message_id !== 'number') return null;
+  return {
+    message_id: r.message_id,
+    reply_id: typeof r.reply_id === 'number' ? r.reply_id : 0,
+    allowed: Boolean(r.allowed),
+    code: typeof r.code === 'string' ? r.code : '',
+    reason: typeof r.reason === 'string' ? r.reason : '',
+  };
+}
+
+/**
+ * Asks the planner again for its answer to the customer's last message
+ * (messageId, which must be the last), and streams the new answer as a
+ * message's streams, after retry (onRetry). It costs what a message costs.
+ * A refusal before the stream (answering, retry_running, answer_building,
+ * answer_built, not_last, 402, 429…) rejects with its ApiError.
+ */
+export function retryLastMessage(projectId, messageId, on, opts) {
+  return streamEvents(`/api/projects/${p(projectId)}/messages/retry`, { message_id: messageId }, on, opts);
+}
+
+// --- Images in the chat (api/internal/web/chat_images.go) --------------------
+
+/** The largest image RAK takes, before it is made smaller (web.MaxImageUpload). */
+export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+/** The most images one message carries (store.MaxImagesPerMessage). */
+export const MAX_IMAGES = 4;
+
+/**
+ * Uploads one image for the project's next message. RAK reads it by what it
+ * is, writes it again smaller with nothing of its file but its pixels (no
+ * location), and answers it: {id, name, width, height, url, thumb_url,
+ * sent}. One RAK cannot take is refused with its ApiError (not_an_image,
+ * image_too_large, images_rate_limited, images_full).
+ * @param {File|Blob} file
+ */
+export async function uploadImage(projectId, file, { signal } = {}) {
+  const form = new FormData();
+  form.append('file', file, file.name || 'image.jpg');
+  const body = await request(`/api/projects/${p(projectId)}/images`, { method: 'POST', body: form, signal });
+  return body?.image ?? null;
+}
+
+/** An image's address, or its thumbnail's. */
+export function imageURL(projectId, imageId, { thumb = false } = {}) {
+  return `/api/projects/${p(projectId)}/images/${p(imageId)}${thumb ? '?size=thumb' : ''}`;
+}
+
+/**
+ * The app's walkthrough: every screen, how to reach it and what it does, with
+ * a picture of each (api/internal/web/walkthrough.go). null before it has one:
+ * it comes with the app's next change. Each screen's image_url and thumb_url
+ * are its picture's, owner's alone.
+ */
+export async function getWalkthrough(projectId, { signal } = {}) {
+  const body = await request(`/api/projects/${p(projectId)}/walkthrough`, { signal });
+  return body?.walkthrough ?? null;
+}
+
+/** A walkthrough picture's address by its ID (a live note's screens carry it), or its thumbnail's. */
+export function walkthroughImageURL(projectId, imageId, { thumb = false } = {}) {
+  return `/api/projects/${p(projectId)}/walkthrough/images/${p(imageId)}${thumb ? '?size=thumb' : ''}`;
+}
+
+/** The project's images that were sent, each with what it is in the app (asset_use, asset_url, in_app). */
+export async function listImages(projectId, { signal } = {}) {
+  const body = await request(`/api/projects/${p(projectId)}/images`, { signal });
+  return Array.isArray(body?.images) ? body.images : [];
 }
 
 /**
@@ -457,9 +584,9 @@ export async function giveAdminCredits(userId, credits, note) {
 
 /**
  * A page of RAK's gallery of what it has built, for anyone: the newest live
- * apps first, `limit` of them (24 at most), after `cursor`. `next` is the
- * cursor of the page after, null at the end.
- * @returns {Promise<{apps: Array<{slug: string, name: string, description: string, live_url: string, live_at: string, has_preview: boolean}>, next: string | null, total: number}>}
+ * apps first, featured ones before the rest, `limit` of them (24 at most),
+ * after `cursor`. `next` is the cursor of the page after, null at the end.
+ * @returns {Promise<{apps: Array<{slug: string, name: string, description: string, live_url: string, live_at: string, has_preview: boolean, featured: boolean}>, next: string | null, total: number}>}
  */
 export async function getGallery({ cursor, limit, signal } = {}) {
   const q = new URLSearchParams();
@@ -488,5 +615,14 @@ export async function getAdminGallery() {
 /** Hides an app from the gallery, or shows it again; answers its row as it is now. */
 export async function setGalleryHidden(projectId, hidden) {
   const body = await request(`/api/admin/projects/${p(projectId)}/gallery`, { method: 'POST', body: { hidden } });
+  return body?.app ?? null;
+}
+
+/**
+ * Features an app in the gallery, whatever its owner's plan, or stops
+ * featuring it; answers its row as it is now. A hide wins over a feature.
+ */
+export async function setGalleryFeatured(projectId, featured) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/gallery/featured`, { method: 'POST', body: { featured } });
   return body?.app ?? null;
 }

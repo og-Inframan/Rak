@@ -6,6 +6,7 @@ import { buy } from '../api/razorpay.js';
 import { Page } from '../components/Layout.jsx';
 import Icon from '../components/Icon.jsx';
 import NotificationsCard from '../components/NotificationsCard.jsx';
+import WhatsAppCard from '../components/WhatsAppCard.jsx';
 import { Badge, Button, ButtonLink, Card, ErrorNote, Skeleton } from '../components/ui.jsx';
 import { timeAgo } from '../lib/format.js';
 import {
@@ -340,9 +341,9 @@ export default function Account() {
               </h2>
               <p>{planTimeWords(account)}</p>
               <p className="muted small">{nextCreditsWords(account, plans.data?.plans)}</p>
-              {account.projects ? (
+              {account.apps ? (
                 <p className="muted small">
-                  Apps: {account.projects.count} of {account.projects.max}.
+                  Apps: {account.apps.count} of {account.apps.max}, across your projects.
                 </p>
               ) : null}
               {account.plan?.gallery ? (
@@ -356,6 +357,7 @@ export default function Account() {
             </Card>
             <CreditsCard account={account} />
             <NotificationsCard />
+            <WhatsAppCard />
           </div>
           <div className="account-col">
             <UpgradeCard account={account} plans={plans} onPaid={onPaid} />

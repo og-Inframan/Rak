@@ -193,7 +193,11 @@ export function sayNo({ storage } = {}) {
 export function momentOfNotice(notice) {
   if (!notice || notice.id == null) return null;
   const data = notice.data ?? {};
-  const sentence = notice.text || data.sentence || '';
+  let sentence = notice.text || data.sentence || '';
+  // A live note's way to what changed, step by step, is the chat's to show,
+  // not a moment's.
+  const guide = typeof data.guide === 'string' ? data.guide.trim() : '';
+  if (guide && sentence.trimEnd().endsWith(guide)) sentence = sentence.trimEnd().slice(0, -guide.length).trimEnd();
   const base = {
     key: `notice:${notice.id}`,
     url: typeof data.url === 'string' ? data.url : '',
@@ -202,6 +206,10 @@ export function momentOfNotice(notice) {
     title: typeof data.title === 'string' ? data.title : '',
     next: data.next ?? null,
     sentence,
+    // A change plan's step (docs/plans/change-plans.md): which of how many, and the plan's title.
+    changeStep: Number(data.change_step ?? (data.build_kind === 'change' ? data.step : 0)) || 0,
+    changeSteps: Number(data.change_steps ?? (data.build_kind === 'change' ? data.steps : 0)) || 0,
+    plan: typeof (data.change_title ?? data.plan_title) === 'string' ? (data.change_title ?? data.plan_title) : '',
   };
   switch (data.event) {
     case 'live':
@@ -209,6 +217,9 @@ export function momentOfNotice(notice) {
     case 'all_live':
       return { ...base, kind: MOMENT.DONE };
     case 'change_live':
+    case 'change_step_live':
+    case 'change_done':
+    case 'plan_live':
       return { ...base, kind: MOMENT.CHANGE_LIVE };
     case 'failed':
       return { ...base, kind: MOMENT.FAILED, credits: /waits for credits/i.test(sentence) };
@@ -275,6 +286,31 @@ export function momentWords(m, { project = '' } = {}) {
       };
     }
     case MOMENT.CHANGE_LIVE:
+      if (m.changeSteps > 1 && m.changeStep > 0 && m.changeStep < m.changeSteps) {
+        // A step of a change plan, with steps still to build.
+        const of = `Step ${m.changeStep} of ${m.changeSteps}`;
+        const what = m.title || of;
+        return {
+          title: `✨ ${of} is live`,
+          body: `${what} is up in ${app}. Step ${m.changeStep + 1} is on its way.`,
+          tab: `✨ ${of} is live — RAK`,
+          heading: `${of} is live!`,
+          text: `${what} is up for your customers${m.plan ? `, part of ${m.plan}` : ''}. Step ${m.changeStep + 1} is on its way.`,
+          action: m.url ? 'open' : null,
+          celebrate: true,
+        };
+      }
+      if (m.changeSteps > 1) {
+        return {
+          title: '✨ Your change is live',
+          body: `${m.plan || 'Your change'} is built: all ${m.changeSteps} steps are live in ${app}.`,
+          tab: '✨ Your change is live — RAK',
+          heading: 'Your change is live!',
+          text: `All ${m.changeSteps} steps${m.plan ? ` of ${m.plan}` : ''} are live. Tell the planner if anything else should change.`,
+          action: m.url ? 'open' : null,
+          celebrate: 'big',
+        };
+      }
       return {
         title: '✨ Your change is live',
         body: `${app} is up to date. Tap to see it.`,

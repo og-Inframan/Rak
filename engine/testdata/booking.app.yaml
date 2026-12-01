@@ -1,0 +1,205 @@
+# Glow Studio: a salon's appointments. Customers book a service with a
+# stylist at a time; the stylist confirms it, marks it done or a no-show,
+# and the owner sees the day. A request nobody confirms in 4 hours lapses.
+
+app: glow-studio
+timezone: Asia/Kolkata
+currency: INR
+
+auth:
+  sign_in: [phone_otp, google]
+  admin_pin: ADMIN_PIN
+
+roles:
+  owner:
+    from: staff                          # ADMIN_STAFF
+  stylist:
+    from: stylists                       # a stylists row whose phone or email is theirs
+    match: [phone, email]
+    scope: { stylist: slug }             # me.scope.stylist: their row's slug, its key
+  customer:
+    from: signed_in
+    profile: customers                   # made at first sign-in
+
+collections:
+
+  studio:
+    singleton: true
+    fields:
+      name: { type: text, required: "Enter the studio's name.", max: 80 }
+      phone: { type: phone, country: IN }
+      address: { type: text, max: 200 }
+      opens_at: { type: time_of_day, default: "10:00" }
+      closes_at: { type: time_of_day, default: "20:00" }
+    access: { get: anyone, update: owner }
+    seed: { name: Glow Studio, address: "12 MG Road, Agra" }
+
+  services:
+    key: slug
+    fields:
+      slug: { type: slug, from: name }
+      name: { type: text, required: "Enter the service's name.", max: 60 }
+      minutes: { type: int, min: 15, max: 480, default: 30, message: "A service takes 15 minutes to 8 hours." }
+      price: { type: money, min: 0, message: "Enter a price of ₹0 or more." }
+      active: { type: bool, default: true }
+    order: name
+    access:
+      list: { anyone: { where: active }, owner: all }
+      get: { anyone: { where: active }, owner: all }
+      create: owner
+      update: owner
+      delete: owner
+    seed:
+      columns: [name, minutes, price]
+      rows:
+        - [Haircut, 30, 300]
+        - [Hair colour, 90, 1500]
+        - [Manicure, 45, 400]
+
+  stylists:
+    key: slug                            # a ref to a stylist holds their slug
+    fields:
+      slug: { type: slug, from: name }
+      name: { type: text, required: "Enter the stylist's name.", max: 80 }
+      phone: { type: phone, country: IN, required: "Enter the stylist's 10-digit mobile number.",
+               unique: "That mobile number is already a stylist's." }
+      email: { type: email, lower: true }
+      photo: { type: photo }
+      active: { type: bool, default: true }
+    access:
+      list: { anyone: { where: active }, owner: all }
+      get: { anyone: { where: active }, owner: all }
+      create: owner
+      update:
+        owner: all
+        stylist: { where: "slug == me.scope.stylist", fields: [photo] }
+      delete: owner
+
+  customers:
+    profile_of: users
+    fields:
+      name: { type: text, required: "Please tell us your name.", max: 80 }
+      phone: { type: phone, country: IN }
+      email: { type: email, readonly: true }
+    access:
+      get: { customer: { where: "id == me.profile" }, owner: all }
+      update: { customer: { where: "id == me.profile", fields: [name, phone] } }
+
+  appointments:
+    owner: { field: customer, is: me.profile }    # a customer's rows are their own
+    key: [stylist, starts_at]                     # one appointment a stylist a time
+    fields:
+      code: { type: sequence, prefix: "GS-", start: 101 }
+      customer: { type: ref, to: customers }
+      service: { type: ref, to: services, required: "Choose a service.", message: "That service was not found." }
+      stylist: { type: ref, to: stylists, required: "Choose a stylist.", message: "That stylist was not found." }
+      starts_at: { type: timestamp, required: "Choose a time." }
+      note: { type: text, max: 200, message: "The note is too long (200 letters at most)." }
+      price: { type: money, default: "=service.price" }
+      cancel_reason: { type: text, max: 200 }
+      reminder_sent_at: { type: timestamp, optional: true }
+    computed:
+      today: "date(starts_at) == now.date"
+    rules:
+      - check: "starts_at > now.at"
+        message: "Choose a time that has not passed."
+      - check: "service.active && stylist.active"
+        message: "That service or stylist is not taking bookings."
+    timestamps: true
+    flows:
+      status:
+        initial: requested
+        history: appointment_events
+        transitions:
+          confirm:  { from: requested, to: confirmed, by: [stylist, owner] }
+          done:     { from: confirmed, to: done, by: [stylist, owner] }
+          no_show:  { from: confirmed, to: no_show, by: [stylist, owner] }
+          cancel:
+            to: cancelled
+            by:
+              customer:
+                from: [requested, confirmed]
+                refused: "This appointment can no longer be cancelled. Please call the studio."
+                set: { cancel_reason: "Cancelled by the customer" }
+              stylist, owner:
+                from: [requested, confirmed]
+                input: { reason: { type: text, required: "Write a reason for cancelling.", cut: 200 } }
+                set: { cancel_reason: "=input.reason" }
+          lapse:
+            to: cancelled
+            by:
+              system:
+                from: requested
+                after: 4h                 # in requested this long: nobody confirmed it
+                set: { cancel_reason: "Not confirmed in time" }
+        refused: "This appointment cannot move to that status now."
+    actions:
+      reminder_sent:
+        by: [stylist, owner]
+        set: { reminder_sent_at: "=now" }
+    access:
+      list:
+        customer: { order: -starts_at, limit: 100 }
+        stylist: { where: "stylist == me.scope.stylist", order: starts_at, limit: 200 }
+        owner: { order: starts_at, limit: 200 }
+      get:
+        customer: { by: code }
+        stylist: { where: "stylist == me.scope.stylist" }
+        owner: all
+      create: customer
+      expand: [service, stylist, appointment_events]
+    filters:
+      upcoming: "status in ['requested', 'confirmed'] && starts_at >= now.day"
+      past: "status in ['done', 'no_show', 'cancelled']"
+
+  appointment_events:
+    fields:
+      appointment: { type: ref, to: appointments, on_delete: cascade }
+      status: { type: text }
+      at: { type: timestamp, default: "=now" }
+    access: { via: appointment }
+
+views:
+  booking:                                 # the booking page's one read
+    by: anyone
+    include:
+      services: { where: active, order: name, fields: [slug, name, minutes, price] }
+      stylists: { where: active, order: name, fields: [slug, name, photo] }
+      studio: {}
+
+reports:
+  today:
+    by: [owner, stylist]
+    scope: { stylist: "stylist == me.scope.stylist" }
+    values:
+      booked: "appointments.filter(a, a.starts_at >= now.day && a.status in ['requested', 'confirmed']).size()"
+      to_confirm: "appointments.filter(a, a.status == 'requested').size()"
+      takings_this_month: "appointments.filter(a, a.starts_at >= now.month && a.status == 'done').map(a, a.price).sum()"
+    lists:
+      next:
+        from: appointments
+        where: "status in ['requested', 'confirmed'] && starts_at >= now.day"
+        order: starts_at
+        limit: 20
+        fields: [code, starts_at, status, service.name as service, stylist.name as stylist, customer.name as customer]
+
+exports:
+  appointments:
+    from: appointments
+    by: owner
+    range: { field: starts_at, max_days: 92, message: "Choose the first and the last day to export." }
+    format: csv
+    file: "appointments-{from}-to-{to}.csv"
+    columns:
+      Code: code
+      Date: "date(starts_at)"
+      Time: "time(starts_at)"
+      Service: service.name
+      Stylist: stylist.name
+      Customer: customer.name
+      Price: price
+      Status: status
+      Cancel reason: cancel_reason
+
+uploads:
+  by: [owner, stylist]

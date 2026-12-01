@@ -31,7 +31,7 @@ func TestTheAPIsSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != 8080 || c.MaxProjects != 5 || c.DevLogin || !c.GoogleEnabled() {
+	if c.Port != 8080 || c.MaxApps != 5 || c.DevLogin || !c.GoogleEnabled() {
 		t.Fatalf("defaults: %+v", c)
 	}
 	if c.PublicURL != "https://rak.example" || c.PlannerURL != "http://planner-v3-00001.rak.svc.cluster.local" {
@@ -160,6 +160,61 @@ func TestTheMCPServersSettings(t *testing.T) {
 	}
 	if _, err := LoadMCP(env(map[string]string{"DATABASE_URL": "postgres://db/rak", "RAK_MCP_TOKEN": "short"})); err == nil {
 		t.Fatal("a short token")
+	}
+}
+
+// The MCP server reads the engine service's address where its connection
+// gives it, and refuses one that is not an address; unset, it has none.
+func TestTheMCPServerReadsTheEnginesAddress(t *testing.T) {
+	m := map[string]string{"DATABASE_URL": "postgres://db/rak", "RAK_MCP_TOKEN": strings.Repeat("t", 40)}
+	if c, err := LoadMCP(env(m)); err != nil || c.EngineToolsURL != "" {
+		t.Fatalf("unset: %q %v", c.EngineToolsURL, err)
+	}
+	m["ENGINE_TOOLS_URL"] = "http://engine-v3-00001.rak.svc.cluster.local"
+	if c, err := LoadMCP(env(m)); err != nil || c.EngineToolsURL != m["ENGINE_TOOLS_URL"] {
+		t.Fatalf("the connection: %q %v", c.EngineToolsURL, err)
+	}
+	for _, bad := range []string{"engine:8080", "ftp://engine", "http://", "http://engine?x=1"} {
+		m["ENGINE_TOOLS_URL"] = bad
+		if _, err := LoadMCP(env(m)); err == nil || !strings.Contains(err.Error(), "ENGINE_TOOLS_URL") {
+			t.Errorf("%q was taken: %v", bad, err)
+		}
+	}
+}
+
+// The api reads the engine service's address too, which a move onto the
+// engine checks an app's app.yaml with; unset, it has none.
+func TestTheAPIReadsTheEnginesAddress(t *testing.T) {
+	m := apiEnv()
+	if c, err := LoadAPI(env(m)); err != nil || c.EngineToolsURL != "" {
+		t.Fatalf("unset: %q %v", c.EngineToolsURL, err)
+	}
+	m["ENGINE_TOOLS_URL"] = "http://engine-v3-00001.rak.svc.cluster.local"
+	if c, err := LoadAPI(env(m)); err != nil || c.EngineToolsURL != m["ENGINE_TOOLS_URL"] {
+		t.Fatalf("the connection: %q %v", c.EngineToolsURL, err)
+	}
+	m["ENGINE_TOOLS_URL"] = "engine:8080"
+	if _, err := LoadAPI(env(m)); err == nil || !strings.Contains(err.Error(), "ENGINE_TOOLS_URL") {
+		t.Errorf("%q was taken: %v", m["ENGINE_TOOLS_URL"], err)
+	}
+}
+
+// The api reads the Android service's address, which packages a live app as
+// an Android app (docs/plans/android-app.md); unset, it makes none.
+func TestTheAPIReadsTheAndroidServicesAddress(t *testing.T) {
+	m := apiEnv()
+	if c, err := LoadAPI(env(m)); err != nil || c.AndroidURL != "" {
+		t.Fatalf("unset: %q %v", c.AndroidURL, err)
+	}
+	m["ANDROID_URL"] = "http://android-v1-00001.rak.svc.cluster.local/"
+	if c, err := LoadAPI(env(m)); err != nil || c.AndroidURL != "http://android-v1-00001.rak.svc.cluster.local" {
+		t.Fatalf("the connection: %q %v", c.AndroidURL, err)
+	}
+	for _, bad := range []string{"android:8080", "ftp://android", "http://android?x=1"} {
+		m["ANDROID_URL"] = bad
+		if _, err := LoadAPI(env(m)); err == nil || !strings.Contains(err.Error(), "ANDROID_URL") {
+			t.Errorf("%q was taken: %v", bad, err)
+		}
 	}
 }
 

@@ -95,7 +95,8 @@ type Config struct {
 	// StepsInOneRun builds a new project's steps after the first in one run
 	// of its steps agent, each published as its own pull request
 	// (RAK_STEPS_IN_ONE_RUN; docs/plans/builder-loop.md), where the platform
-	// lets a run publish several. Off, or before the platform does, each
+	// lets a run publish several and the project is not on the light
+	// builders. Off, before the platform does, or on the light builders, each
 	// later step is a run of its own on the steps agent.
 	StepsInOneRun bool
 	// DesignWait is how long a background build waits at go for the
@@ -104,6 +105,10 @@ type Config struct {
 	// that waits holds no worker.
 	DesignWait time.Duration
 	HandBack   time.Duration
+	// CreditWait is how long a build that waits for credits is let go of
+	// between two looks at its owner's credits (5 minutes): it starts once
+	// they come, holding no worker meanwhile.
+	CreditWait time.Duration
 
 	// Plans and credits (docs/plans/plans-and-credits.md). Rates turn a
 	// run's cost into the credits it is charged (plans.DefaultRates where
@@ -115,11 +120,26 @@ type Config struct {
 	KnativeReady  bool
 	PlanSyncEvery time.Duration
 	PlanSyncBatch int
-	// FreeDBInstall is the Postgres install every Free app's server shares,
-	// each with a database of its own (RAK_FREE_DB_INSTALL): a Free app given
-	// a server connects to it. Empty, a Free app is given no server, and a
-	// step that needs one is built as the frontend alone (server.go).
+	// EngineImage is the image an engine app's image is made FROM: RAK's
+	// engine service's, pinned by its digest (engine.Images.Image;
+	// docs/plans/engine-switch.md). An error that is engine.ErrNotReleased
+	// says the service serves none yet. Nil, an app is given no engine.
+	EngineImage func(ctx context.Context) (string, error)
+	// FreeDBInstall is the Postgres install every app's server shares, on
+	// every plan, each with a database of its own (RAK_FREE_DB_INSTALL): an
+	// app given a server connects to it. Empty, an app is given no server,
+	// and a step that needs one is built as the frontend alone (server.go).
 	FreeDBInstall string
+
+	// Moves onto rak-engine (move.go; docs/plans/engine-switch.md, part M).
+	// MoveEngine is the engine's image and tools a move is made with
+	// (api/internal/engine, part T's): nil, and a move fails at once saying
+	// RAK cannot move apps yet. RowCounts reads a moved app's rows; nil, and
+	// the import's own count checks, which the engine ran as it started,
+	// stand for it. MoveEvery is how often the next move is looked for (30 s).
+	MoveEngine MoveEngine
+	RowCounts  RowCounter
+	MoveEvery  time.Duration
 
 	// Now and Sleep are the clock (time.Now, and a timer that ctx ends).
 	Now   func() time.Time
@@ -189,6 +209,9 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 	if cfg.HandBack <= 0 {
 		cfg.HandBack = 5 * time.Second
 	}
+	if cfg.CreditWait <= 0 {
+		cfg.CreditWait = 5 * time.Minute
+	}
 	if cfg.Rates == (plans.Rates{}) {
 		cfg.Rates = plans.DefaultRates
 	}
@@ -197,6 +220,9 @@ func New(cfg Config, st store.Store, p inframan.Platform, gh githubapp.GitHub) *
 	}
 	if cfg.PlanSyncBatch <= 0 {
 		cfg.PlanSyncBatch = 5
+	}
+	if cfg.MoveEvery <= 0 {
+		cfg.MoveEvery = 30 * time.Second
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

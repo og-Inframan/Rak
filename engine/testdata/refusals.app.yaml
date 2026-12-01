@@ -1,0 +1,107 @@
+# What a live Go app moving onto the engine refuses in its own words, where
+# one sentence per field or rule cannot say it: Apni Dukaan's quick price
+# change, a request that changes nothing, a range too long to export, a
+# wrong delivery code, a cancel that names the order's state, a shop name
+# no slug can be made of. The conformance suite runs it over HTTP
+# (conformance/refusals_app_test.go).
+
+app: refusals
+timezone: Asia/Kolkata
+currency: INR
+
+roles:
+  owner:
+    from: staff
+  customer:
+    from: signed_in
+    profile: customers
+
+collections:
+
+  customers:
+    profile_of: users
+    fields:
+      name: { type: text, max: 80 }
+
+  shops:
+    fields:
+      slug: { type: slug, from: name, unique: true, max_tries: 3, taken_message: "Choose a different name for the shop." }
+      name: { type: text, required: "Enter the shop's name.", max: 80 }
+    access: { list: anyone, get: anyone, create: owner, update: owner }
+
+  products:
+    empty_message: "Nothing to change."
+    fields:
+      shop: { type: ref, to: shops }
+      name: { type: text, required: "Enter the product's name.", max: 80 }
+      price: { type: money, min_exclusive: 0, max: 100000, message: "Enter a price above ₹0." }
+      mrp: { type: money, optional: true }
+      stock_count: { type: int, min: 0, default: 0, message: "Stock must be 0 or more." }
+    rules:
+      - check: "mrp == null || mrp >= price"
+        message: "The MRP cannot be less than the price."
+    access: { list: anyone, get: anyone, create: owner, update: owner }
+    actions:
+      # The list's quick change (PATCH /api/admin/products/{id} in the Go
+      # code): its own sentences, not the product form's.
+      quick_change:
+        by: owner
+        input:
+          price: { type: money, optional: true }
+          stock_count: { type: int, optional: true, min: 0, message: "Stock must be 0 or more." }
+        empty_message: true
+        checks:
+          - check: "input.price == null || input.price > 0"
+            message: "Price 0 se zyada hona chahiye."
+          - check: "input.price == null || mrp == null || input.price <= mrp"
+            message: "Price MRP se zyada nahi ho sakta."
+        set:
+          price: "=input.price == null ? price : input.price"
+          stock_count: "=input.stock_count == null ? stock_count : input.stock_count"
+
+  orders:
+    owner: { field: customer, is: me.profile }
+    fields:
+      customer: { type: ref, to: customers }
+      shop: { type: ref, to: shops, required: true }
+      item: { type: text, required: true }
+      delivery_otp: { type: random_digits, length: 4 }
+      cancel_reason: { type: text, max: 200 }
+    timestamps: true
+    flows:
+      status:
+        initial: pending
+        refused: "This order cannot move to that status now."
+        transitions:
+          deliver:
+            from: pending
+            to: delivered
+            by: owner
+            input: { otp: { type: text, required: "Enter the customer's 4-digit OTP." } }
+            checks:
+              - check: "input.otp == delivery_otp"
+                message: "Customer ka 4 ank ka OTP galat hai."
+          cancel:
+            from: pending
+            to: cancelled
+            by: owner
+            refused: "This order is already {status} and cannot be cancelled."
+            input: { reason: { type: text, required: "Write a reason for cancelling.", cut: 200 } }
+            set: { cancel_reason: "=input.reason" }
+    access:
+      list: [owner, customer]
+      get: [owner, customer]
+      create: customer
+
+exports:
+  orders:
+    from: orders
+    by: owner
+    range: { field: created_at, max_days: 366,
+             message: "Choose a from and a to date, the first not after the second.",
+             too_long: "Choose a range of one year or less." }
+    format: csv
+    file: "orders-{from}-to-{to}.csv"
+    columns:
+      Item: item
+      Status: status

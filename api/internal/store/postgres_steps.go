@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -49,8 +50,37 @@ func (p *Postgres) publish(ctx context.Context, buildID string, seq, pr int, non
 	if !isID(buildID) {
 		return ErrNotFound
 	}
-	tag, err := p.pool.Exec(ctx, `UPDATE builds SET published_pr = $3, published_seq = $2, published_none = $4
+	tag, err := p.pool.Exec(ctx, `UPDATE builds SET published_pr = $3, published_seq = $2, published_none = $4,
+		published_where = '', published_screens = '{}'
 		WHERE id = $1 AND (CASE WHEN kind = 'steps' THEN task_seq ELSE attempt END) = $2`, buildID, seq, pr, none)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		var one int
+		if err := p.pool.QueryRow(ctx, "SELECT 1 FROM builds WHERE id = $1", buildID).Scan(&one); err != nil {
+			return mapErr(err)
+		}
+	}
+	return nil
+}
+
+// PublishWhere keeps where the builder said task seq's change is found, and
+// the walkthrough's screens on the way to it, while the build's task is
+// still seq, as publish keeps a report.
+func (p *Postgres) PublishWhere(ctx context.Context, buildID string, seq int, where string, screens []string) error {
+	if !isID(buildID) {
+		return ErrNotFound
+	}
+	if seq <= 0 {
+		return errors.New("store: where a task's change is found is a task's, 1 or more")
+	}
+	where, screens, err := WhereOf(where, screens)
+	if err != nil {
+		return fmt.Errorf("store: %w", err)
+	}
+	tag, err := p.pool.Exec(ctx, `UPDATE builds SET published_where = $3, published_screens = $4
+		WHERE id = $1 AND (CASE WHEN kind = 'steps' THEN task_seq ELSE attempt END) = $2`, buildID, seq, where, screens)
 	if err != nil {
 		return mapErr(err)
 	}

@@ -5,12 +5,13 @@ import { AuthProvider, RequireAuth, useAuth } from './auth/AuthContext.jsx';
 import { Header, Page } from './components/Layout.jsx';
 import { Button, ErrorNote, Skeleton } from './components/ui.jsx';
 import Account from './pages/Account.jsx';
-import Admin from './pages/Admin.jsx';
 import BuiltWithRAK from './pages/BuiltWithRAK.jsx';
+import { FROM_ROCKET_ALIAS, FROM_ROCKET_PATH } from './pages/fromRocket.js';
 import Landing from './pages/Landing.jsx';
 import Pricing from './pages/Pricing.jsx';
 import Projects from './pages/Projects.jsx';
 import SignIn from './pages/SignIn.jsx';
+import WhatsAppSignIn, { WHATSAPP_SIGNIN_PATH } from './pages/WhatsAppSignIn.jsx';
 
 // A project's page brings the Markdown renderer: it loads when first opened. A
 // release replaces the built files, so a page left open across one may ask for
@@ -30,6 +31,14 @@ const ProjectPage = lazy(() =>
     return new Promise(() => {});
   }),
 );
+
+// "Moving from Rocket?" (pages/fromRocket.js): a page few open, loaded when
+// first opened.
+const FromRocket = lazy(() => import('./pages/FromRocket.jsx'));
+
+// The admin console is RAK's staff's alone: it loads when first opened, and
+// no customer's page carries it.
+const Admin = lazy(() => import('./pages/Admin.jsx'));
 
 /** A page that throws while drawing says so in place, rather than going blank. */
 class PageBoundary extends Component {
@@ -121,8 +130,18 @@ function Shell() {
             <Routes>
               <Route path="/" element={<Home />} />
               <Route path="/signin" element={auth.status === 'loading' ? <PageLoading /> : <SignIn />} />
+              <Route path={WHATSAPP_SIGNIN_PATH} element={<WhatsAppSignIn />} />
               <Route path="/pricing" element={<Pricing />} />
               <Route path="/built-with-rak" element={<BuiltWithRAK />} />
+              <Route
+                path={FROM_ROCKET_PATH}
+                element={
+                  <Suspense fallback={<PageLoading />}>
+                    <FromRocket />
+                  </Suspense>
+                }
+              />
+              <Route path={FROM_ROCKET_ALIAS} element={<Navigate to={FROM_ROCKET_PATH} replace />} />
               <Route
                 path="/account"
                 element={
@@ -132,10 +151,12 @@ function Shell() {
                 }
               />
               <Route
-                path="/admin"
+                path="/admin/*"
                 element={
                   <RequireAuth fallback={<PageLoading />}>
-                    <Admin />
+                    <Suspense fallback={<PageLoading />}>
+                      <Admin />
+                    </Suspense>
                   </RequireAuth>
                 }
               />
@@ -147,8 +168,9 @@ function Shell() {
                   </RequireAuth>
                 }
               />
+              {/* A project's sections are screens of its page: /projects/:id/walkthrough and the rest. */}
               <Route
-                path="/projects/:id"
+                path="/projects/:id/*"
                 element={
                   <RequireAuth fallback={<PageLoading />}>
                     <Suspense fallback={<PageLoading />}>

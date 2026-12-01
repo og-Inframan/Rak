@@ -77,7 +77,7 @@ function AccountMenu({ user, onSignOut }) {
         className="avatar-btn"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Account: ${user.name || user.email}`}
+        aria-label={`Account: ${user.name || user.email || 'signed in'}`}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="avatar" aria-hidden="true">
@@ -88,7 +88,8 @@ function AccountMenu({ user, onSignOut }) {
         <div className="menu" role="menu">
           <div className="menu-who">
             <strong>{user.name || 'Signed in'}</strong>
-            <span>{user.email}</span>
+            {/* An account made on WhatsApp has no email. */}
+            <span>{user.email || 'On WhatsApp'}</span>
           </div>
           <Link to="/projects" role="menuitem" className="menu-item menu-item-phone">
             Projects
@@ -101,7 +102,7 @@ function AccountMenu({ user, onSignOut }) {
           </Link>
           {account?.admin ? (
             <Link to="/admin" role="menuitem" className="menu-item">
-              Accounts
+              Admin
             </Link>
           ) : null}
           <button

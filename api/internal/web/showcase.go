@@ -24,7 +24,9 @@ import (
 // Built with RAK (docs/plans/live-build/R5.md): RAK's gallery of what it has
 // built, for every visitor. Every live app of an owner on a plan whose apps
 // are shown (plans.Plan.Gallery: Free) is in it, newest first, unless RAK's
-// staff hid it; nothing of its owner is said.
+// staff hid it; and every live app RAK's staff featured, whatever its owner's
+// plan, before the rest. A hide wins over a feature. Nothing of its owner is
+// said.
 //
 // The gallery is read once a minute in each process, however many visitors
 // ask, and each design's page once until it is pushed out: RAK's database has
@@ -71,6 +73,8 @@ type galleryItem struct {
 	LiveAt      time.Time `json:"live_at"`
 	// HasPreview says its design is served at /api/showcase/{slug}/preview.
 	HasPreview bool `json:"has_preview"`
+	// Featured says RAK's staff featured it: it comes before the rest.
+	Featured bool `json:"featured"`
 }
 
 // galleryEntry is an item and where its design is, which is not said.
@@ -123,7 +127,7 @@ var (
 	errGalleryCursor = errors.New("web: the gallery's cursor could not be read")
 )
 
-// list is the gallery, newest first: the one kept, or read again once it is
+// list is the gallery, featured first and then newest first: the one kept, or read again once it is
 // a minute old. Visitors who ask while it is read wait for that one read.
 // A read that fails keeps the one before (said in the log), or fails each
 // visitor for galleryRetry without asking the database again.
@@ -160,7 +164,7 @@ func (g *gallery) list(ctx context.Context) ([]galleryEntry, map[string]int, err
 }
 
 // forget has the next visitor read the gallery again: a staff member's hide
-// is shown in this process at once (another's within galleryTTL).
+// or feature is shown in this process at once (another's within galleryTTL).
 func (g *gallery) forget() {
 	g.mu.Lock()
 	g.readAt, g.failedAt, g.failure = time.Time{}, time.Time{}, nil
@@ -168,8 +172,8 @@ func (g *gallery) forget() {
 }
 
 // galleryShows says whether a project is in the gallery at now: shown by the
-// store's rule (live, not hidden, its owner's plan's apps shown) at an
-// address a browser opens.
+// store's rule (live, not hidden, featured or its owner's plan's apps shown)
+// at an address a browser opens.
 func galleryShows(p store.GalleryProject, now time.Time) bool {
 	return p.Shown(now) && webAddress(p.LiveURL)
 }
@@ -180,8 +184,8 @@ func webAddress(v string) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil
 }
 
-// galleryEntries is what of rows the gallery shows, newest live first, and
-// where each slug is.
+// galleryEntries is what of rows the gallery shows, featured first and then
+// newest live first, and where each slug is.
 func galleryEntries(rows []store.GalleryProject, now time.Time) ([]galleryEntry, map[string]int) {
 	out := []galleryEntry{}
 	for _, p := range rows {
@@ -191,7 +195,7 @@ func galleryEntries(rows []store.GalleryProject, now time.Time) ([]galleryEntry,
 		out = append(out, galleryEntry{
 			item: galleryItem{
 				Slug: p.Slug, Name: p.Name, Description: oneLine(p.Summary), LiveURL: p.LiveURL,
-				LiveAt: p.LiveAt.UTC(), HasPreview: p.HasDesign,
+				LiveAt: p.LiveAt.UTC(), HasPreview: p.HasDesign, Featured: p.Featured(),
 			},
 			projectID: p.ProjectID, specID: p.SpecID, messageID: p.DesignMessageID,
 		})
@@ -204,8 +208,12 @@ func galleryEntries(rows []store.GalleryProject, now time.Time) ([]galleryEntry,
 	return out, bySlug
 }
 
-// galleryBefore is the gallery's order: newest live first, then by slug.
+// galleryBefore is the gallery's order: featured first, then newest live
+// first, then by slug.
 func galleryBefore(a, b galleryItem) bool {
+	if a.Featured != b.Featured {
+		return a.Featured
+	}
 	at, bt := a.LiveAt.UnixMicro(), b.LiveAt.UnixMicro()
 	if at != bt {
 		return at > bt
@@ -239,16 +247,26 @@ func oneLine(summary string) string {
 	return strings.TrimRight(cut, " ,;:-–—") + "…"
 }
 
-// galleryCursor is where a page of the gallery ends: the last app's live time
-// and slug, so the next page starts after it even where the gallery was read
-// again between the two.
+// galleryCursor is where a page of the gallery ends: whether the last app is
+// featured, its live time and its slug, so the next page starts after it even
+// where the gallery was read again between the two. A featured one's is
+// written "f" first; a cursor from before features reads as not featured.
 type galleryCursor struct {
-	micro int64
-	slug  string
+	featured bool
+	micro    int64
+	slug     string
+}
+
+func cursorOf(it galleryItem) galleryCursor {
+	return galleryCursor{featured: it.Featured, micro: it.LiveAt.UnixMicro(), slug: it.Slug}
 }
 
 func (c galleryCursor) String() string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(c.micro, 10) + "." + c.slug))
+	v := strconv.FormatInt(c.micro, 10) + "." + c.slug
+	if c.featured {
+		v = "f" + v
+	}
+	return base64.RawURLEncoding.EncodeToString([]byte(v))
 }
 
 func parseGalleryCursor(v string) (galleryCursor, error) {
@@ -256,16 +274,20 @@ func parseGalleryCursor(v string) (galleryCursor, error) {
 	if err != nil {
 		return galleryCursor{}, errGalleryCursor
 	}
-	micro, slug, ok := strings.Cut(string(raw), ".")
+	s, featured := strings.CutPrefix(string(raw), "f")
+	micro, slug, ok := strings.Cut(s, ".")
 	n, err := strconv.ParseInt(micro, 10, 64)
 	if !ok || err != nil || slug == "" {
 		return galleryCursor{}, errGalleryCursor
 	}
-	return galleryCursor{micro: n, slug: slug}, nil
+	return galleryCursor{featured: featured, micro: n, slug: slug}, nil
 }
 
 // after says whether an app comes after the cursor in the gallery's order.
 func (c galleryCursor) after(it galleryItem) bool {
+	if it.Featured != c.featured {
+		return c.featured
+	}
 	if at := it.LiveAt.UnixMicro(); at != c.micro {
 		return at < c.micro
 	}
@@ -375,6 +397,7 @@ func (s *Server) showcaseRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/showcase/{slug}/preview", s.handleGalleryPreview)
 	m.Handle("GET /api/admin/gallery", s.admin(s.handleAdminGallery))
 	m.Handle("POST /api/admin/projects/{projectId}/gallery", s.admin(s.handleAdminGalleryHide))
+	m.Handle("POST /api/admin/projects/{projectId}/gallery/featured", s.admin(s.handleAdminGalleryFeature))
 }
 
 // handleGallery is a page of the gallery, for anyone: up to 24 apps (limit
@@ -417,8 +440,7 @@ func (s *Server) handleGallery(w http.ResponseWriter, r *http.Request) {
 	}
 	var next *string
 	if end < len(entries) && end > start {
-		last := entries[end-1].item
-		c := galleryCursor{micro: last.LiveAt.UnixMicro(), slug: last.Slug}.String()
+		c := cursorOf(entries[end-1].item).String()
 		next = &c
 	}
 	writeJSONAs(w, http.StatusOK, "public, max-age=60", map[string]any{"apps": apps, "next": next, "total": len(entries)})
@@ -487,7 +509,7 @@ func (s *Server) galleryOf(ctx context.Context, pr store.Project) map[string]boo
 // ---- Admin ----
 
 // adminGalleryApp is a live app as RAK's admins see it in the gallery: whose
-// it is, whether it is shown, and whether staff hid it.
+// it is, whether it is shown, and whether staff hid or featured it.
 type adminGalleryApp struct {
 	ProjectID   string     `json:"project_id"`
 	Name        string     `json:"name"`
@@ -501,6 +523,8 @@ type adminGalleryApp struct {
 	Shown       bool       `json:"shown"`
 	Hidden      bool       `json:"hidden"`
 	HiddenAt    *time.Time `json:"hidden_at"`
+	Featured    bool       `json:"featured"`
+	FeaturedAt  *time.Time `json:"featured_at"`
 }
 
 func adminGalleryAppOf(p store.GalleryProject, now time.Time) adminGalleryApp {
@@ -509,6 +533,7 @@ func adminGalleryAppOf(p store.GalleryProject, now time.Time) adminGalleryApp {
 		LiveURL: p.LiveURL, LiveAt: p.LiveAt.UTC(), HasPreview: p.HasDesign,
 		Owner: adminUser{ID: p.OwnerID, Email: p.OwnerEmail, Name: p.OwnerName},
 		Plan:  p.Account(now).Plan, Shown: galleryShows(p, now), Hidden: p.HiddenAt != nil, HiddenAt: p.HiddenAt,
+		Featured: p.Featured(), FeaturedAt: p.FeaturedAt,
 	}
 }
 
@@ -566,6 +591,45 @@ func (s *Server) handleAdminGalleryHide(w http.ResponseWriter, r *http.Request) 
 		s.log.Info("an admin hid an app from the gallery", "admin", admin.ID, "project", p.ProjectID)
 	} else {
 		s.log.Info("an admin showed an app in the gallery again", "admin", admin.ID, "project", p.ProjectID)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"app": adminGalleryAppOf(p, now)})
+}
+
+// handleAdminGalleryFeature features an app in the gallery, or stops
+// featuring it: {"featured": true|false}. A featured app is shown whatever
+// plan its owner is on, before the rest, unless it is hidden: a hide wins.
+func (s *Server) handleAdminGalleryFeature(w http.ResponseWriter, r *http.Request) {
+	if s.gallery.st == nil {
+		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
+		return
+	}
+	var body struct {
+		Featured *bool `json:"featured"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Featured == nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "Say whether the app is featured: {\"featured\": true} or false.")
+		return
+	}
+	ctx := r.Context()
+	now := s.cfg.Now()
+	p, err := s.gallery.st.SetGalleryFeatured(ctx, r.PathValue("projectId"), *body.Featured, now)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "There is no such app.")
+		return
+	}
+	if err != nil {
+		s.failed(w, "an app could not be featured in the gallery", err)
+		return
+	}
+	s.gallery.forget()
+	admin, _ := auth.UserFrom(ctx)
+	if *body.Featured {
+		s.log.Info("an admin featured an app in the gallery", "admin", admin.ID, "project", p.ProjectID)
+	} else {
+		s.log.Info("an admin stopped featuring an app in the gallery", "admin", admin.ID, "project", p.ProjectID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"app": adminGalleryAppOf(p, now)})
 }

@@ -1,0 +1,394 @@
+/* Moving from Rocket? The landing's December banner, and the page it leads to
+   (pages/FromRocket.jsx). The page is a landing of its own: the hero, bands,
+   questions, closing and footer are the landing's; what is here is its own. */
+
+/* The banner: a small notice above the landing's question, until 2027. */
+
+.rocket-banner {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  margin-bottom: 22px;
+  padding-left: 16px;
+  border: 1px solid var(--info-line);
+  border-radius: 999px;
+  background: var(--info-soft);
+  box-shadow: var(--rim);
+  animation: rise var(--t-4) var(--ease) 0.05s both;
+}
+
+.rocket-banner-link {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 44px;
+  padding: 6px 0;
+  font-size: 15px;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.rocket-banner-q {
+  color: var(--info);
+  font-weight: 650;
+}
+
+.rocket-banner-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.rocket-banner-link:hover .rocket-banner-go {
+  color: var(--accent-ink);
+}
+
+.rocket-banner-close {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-left: 4px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.rocket-banner-close:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+/* The page's hero: the question as a quiet label, and the move in a chat. */
+
+.mover-kicker {
+  display: inline-flex;
+  align-items: center;
+  margin-bottom: 18px;
+  padding: 4px 12px;
+  border: 1px solid var(--info-line);
+  border-radius: 999px;
+  background: var(--info-soft);
+  color: var(--info);
+  font-size: 14px;
+  font-weight: 650;
+  animation: rise var(--t-4) var(--ease) 0.05s both;
+}
+
+.from-rocket .hero-title {
+  max-width: 14ch;
+}
+
+.mover-offer {
+  margin-top: 16px;
+  padding: 10px 16px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-weight: 650;
+}
+
+.mover-chat-figure {
+  display: grid;
+  gap: 12px;
+  justify-items: center;
+  margin: 0;
+  animation: rise var(--t-4) var(--ease) 0.5s both;
+}
+
+.mover-chat-figure figcaption {
+  font-size: 14px;
+  color: var(--text-3);
+}
+
+.mover-chat {
+  width: 100%;
+  max-width: 380px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--rim), var(--shadow-lg);
+  overflow: hidden;
+}
+
+.mover-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  background: var(--bg-raised);
+  border-bottom: 1px solid var(--border);
+}
+
+.mover-chat-avatar {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 800;
+}
+
+.mover-chat-name {
+  display: grid;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.mover-chat-name span {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.mover-chat-body {
+  display: grid;
+  gap: 8px;
+  padding: 16px 14px 18px;
+}
+
+.mover-msg {
+  max-width: 88%;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 16px;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+.mover-you {
+  justify-self: end;
+  border: 1px solid var(--bubble-line);
+  border-bottom-right-radius: 5px;
+  background: var(--bubble);
+  color: var(--bubble-text);
+}
+
+.mover-rak {
+  justify-self: start;
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.mover-file,
+.mover-live {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.mover-file > span:last-child,
+.mover-live > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+
+.mover-file span span {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.mover-file-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface-3);
+  color: var(--accent-ink);
+}
+
+.mover-live-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--ok-strong);
+}
+
+.mover-url {
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Rocket's two dates, each a stall with its day large. */
+
+.mover-dates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+
+.mover-date {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--rim), var(--shadow-sm);
+}
+
+.mover-date-day {
+  display: grid;
+  justify-items: center;
+  min-width: 72px;
+  padding: 10px 8px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+
+.mover-date-day b {
+  font-family: var(--display);
+  font-size: 40px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.mover-date-day span {
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+
+.mover-date-words h3 {
+  font-size: 21px;
+}
+
+.mover-date-words p {
+  margin-top: 8px;
+  color: var(--text-2);
+}
+
+.mover-dates-note {
+  max-width: 62ch;
+  margin-top: 24px;
+  font-size: 17px;
+}
+
+.mover-source {
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--text-3);
+}
+
+/* What RAK reads, under the steps. */
+
+.mover-reads {
+  max-width: 780px;
+  margin-top: 44px;
+}
+
+.mover-reads h3 {
+  font-size: 21px;
+}
+
+.mover-reads p {
+  color: var(--text-2);
+}
+
+/* Who it is for: three stalls. */
+
+.mover-who {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
+}
+
+.mover-who-card h3 {
+  font-size: 22px;
+}
+
+.mover-who-card p {
+  color: var(--text-2);
+}
+
+/* What RAK gives: each with its icon. */
+
+.mover-gives {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  border-top: 1px solid var(--border);
+}
+
+.mover-give {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 16px;
+  padding: 22px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.mover-give-icon {
+  margin-top: 2px;
+  color: var(--accent-ink);
+}
+
+.mover-give h3 {
+  font-size: 19px;
+}
+
+.mover-give p {
+  margin-top: 6px;
+  max-width: 52ch;
+  color: var(--text-2);
+}
+
+@media (min-width: 640px) {
+  .mover-dates {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 720px) {
+  .mover-gives {
+    grid-template-columns: 1fr 1fr;
+    column-gap: 56px;
+    border-top: 0;
+  }
+
+  .mover-give:nth-child(-n + 2) {
+    border-top: 1px solid var(--border);
+  }
+}
+
+@media (min-width: 960px) {
+  .mover-who {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .mover-chat-figure {
+    justify-self: end;
+  }
+
+  .mover-chat {
+    max-width: 420px;
+  }
+}

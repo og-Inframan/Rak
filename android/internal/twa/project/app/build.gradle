@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The app's own values, written by the Android service for each build: its package,
+// version, address and the upload key it is signed with. Read as UTF-8; the service
+// writes every character past ASCII as a \u escape anyway.
+def readProperties(String name) {
+    def props = new Properties()
+    rootProject.file(name).withReader('UTF-8') { props.load(it) }
+    return props
+}
+def twa = readProperties('twa.properties')
+def signing = readProperties('signing.properties')
+
+android {
+    // The R class's package. It is the same for every app; the app's own package is
+    // applicationId below.
+    namespace = 'live.inframan.twa'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = twa.getProperty('applicationId')
+        // androidbrowserhelper 2.8.0's own minimum.
+        minSdk = 24
+        // What Google Play requires of new apps and updates since 31 August 2026.
+        targetSdk = 36
+        versionCode = Integer.parseInt(twa.getProperty('versionCode'))
+        versionName = twa.getProperty('versionName')
+        manifestPlaceholders = [hostName: twa.getProperty('hostName')]
+    }
+
+    signingConfigs {
+        upload {
+            storeFile = file(signing.getProperty('storeFile'))
+            storeType = 'pkcs12'
+            storePassword = signing.getProperty('password')
+            keyAlias = signing.getProperty('alias')
+            // A PKCS#12 keystore keeps its key under the store's password.
+            keyPassword = signing.getProperty('password')
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.upload
+            // No R8: the app has no code of its own, and shrinking
+            // androidbrowserhelper and its libraries saves the file a megabyte
+            // or so while it is most of a build's time; on a node with little
+            // CPU to spare it ran past the build's four minutes (2026-11-29).
+            minifyEnabled = false
+            shrinkResources = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds = false
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

@@ -1,0 +1,218 @@
+# A partner portal, as a live Go app says it (Apni Dukaan's partner.go):
+# people who signed in (Google or a phone) apply to keep a shop or to
+# deliver; the owner approves, making a shop for a new shopkeeper (closed,
+# 07:00–22:00) or linking the one they keep, or rejects with a reason;
+# delivery partners go online and offline, take a packed delivery order
+# first come, move it out and deliver it; each reads their deliveries today
+# and the cash on delivery they hold, the owner every partner's; and anyone
+# signed in reads who they are to the portal (new, pending, rejected,
+# shopkeeper, delivery, owner). The conformance suite runs it over HTTP
+# (conformance/partners_app_test.go).
+
+app: partners
+timezone: Asia/Kolkata
+currency: INR
+
+roles:
+  owner:
+    from: staff
+  shopkeeper:
+    from: partner_accounts
+    match: [user]                        # the RAK Kit user who applied, whatever their phone
+    where: "role == 'shopkeeper' && status == 'approved'"
+    scope: { shop: shop, partner: id }   # me.scope.partner: their own partner_accounts row
+  delivery:
+    from: partner_accounts
+    match: [user]
+    where: "role == 'delivery' && status == 'approved'"
+    scope: { partner: id }
+  member:
+    from: signed_in                      # anyone signed in, a partner or not
+    profile: customers
+
+collections:
+
+  customers:
+    profile_of: users
+    fields:
+      name: { type: text, max: 80 }
+
+  shops:
+    fields:
+      slug: { type: slug, from: name, unique: true, max_tries: 50, taken_message: "Choose a different name for the shop." }
+      name: { type: text, required: "Enter the shop's name.", max: 80 }
+      is_open: { type: bool, default: true }
+      opens_at: { type: time_of_day, default: "07:00" }
+      closes_at: { type: time_of_day, default: "22:00" }
+    access:
+      list: anyone
+      get: anyone
+      create: owner
+      update:
+        owner: all
+        shopkeeper: { where: "id == me.scope.shop", fields: [is_open, opens_at, closes_at] }
+
+  partner_accounts:
+    owner: { field: user, is: me.id }    # a signed-in person's rows are their own alone
+    fields:
+      user: { type: user, unique: "You have already applied. We will call you soon." }
+      role: { type: enum, values: [shopkeeper, delivery], required: "Choose shopkeeper or delivery partner." }
+      name: { type: text, required: "Enter your name.", max: 80 }
+      phone: { type: text, required: "Enter a phone number we can call you on.", max: 20 }
+      shop: { type: ref, to: shops, optional: true, message: "That shop was not found." }
+      shop_name: { type: text, max: 80 }
+      online: { type: bool, default: false }
+      reject_reason: { type: text, max: 200 }
+      decided_at: { type: timestamp, optional: true }
+    rules:
+      - check: "role != 'shopkeeper' || shop != null || shop_name != ''"
+        message: "Name your shop, or choose the shop you keep."
+    timestamps: true
+    flows:
+      status:
+        initial: pending
+        refused: "This request is already {status}."
+        transitions:
+          approve:
+            from: pending
+            to: approved
+            by: owner
+            input:
+              shop: { type: ref, to: shops, optional: true, message: "That shop was not found." }
+            create:
+              new_shop:                  # a new shopkeeper's shop, made closed, 07:00–22:00
+                into: shops
+                when: "role == 'shopkeeper' && input.shop == null && shop == null"
+                set: { name: "=shop_name", is_open: false, opens_at: "07:00", closes_at: "22:00" }
+            set:
+              shop: "=input.shop != null ? input.shop : (created.new_shop != null ? created.new_shop : shop)"
+              decided_at: "=now"
+          reject:
+            from: pending
+            to: rejected
+            by: owner
+            input: { reason: { type: text, required: "Write why the request is turned down.", cut: 200 } }
+            set: { reject_reason: "=input.reason", decided_at: "=now" }
+    actions:
+      set_online:                        # a delivery partner's switch
+        by: delivery
+        input: { online: { type: bool, required: "Say online or offline." } }
+        set: { online: "=input.online" }
+    access:
+      list:
+        member: all                      # their own request, whatever its status
+        owner: { order: -created_at }
+      get: [member, owner]
+      create: member
+      update:
+        owner: { fields: [name, phone] }
+        delivery: { where: "id == me.scope.partner", fields: [phone] }
+    filters:
+      pending: "status == 'pending'"
+      approved: "status == 'approved'"
+
+  orders:
+    fields:
+      order_code: { type: sequence, prefix: "AD-", start: 1001 }
+      shop: { type: ref, to: shops, required: "Choose the shop." }
+      customer_name: { type: text, required: "Enter the customer's name.", max: 80 }
+      fulfilment: { type: enum, values: [delivery, pickup], required: "Choose delivery or pickup." }
+      payment_method: { type: enum, values: [cod, upi], required: "Choose how they pay." }
+      grand_total: { type: money, min: 0 }
+      delivery_partner: { type: ref, to: partner_accounts, optional: true, on_delete: set_null }
+      taken_at: { type: timestamp, optional: true }
+      delivered_at: { type: timestamp, optional: true }
+    timestamps: true
+    flows:
+      status:
+        initial: pending
+        refused: "This order cannot move to that status now."
+        transitions:
+          pack: { from: pending, to: packed, by: [owner, shopkeeper] }
+          out:
+            from: packed
+            to: out_for_delivery
+            by:
+              owner, shopkeeper: {}
+              delivery:
+                when: "delivery_partner == me.scope.partner"
+                refused: "This order is not yours: take it first."
+          delivered:
+            from: out_for_delivery
+            to: delivered
+            set: { delivered_at: "=now" }
+            by:
+              owner, shopkeeper: {}
+              delivery:
+                when: "delivery_partner == me.scope.partner"
+                refused: "This order is not yours."
+    actions:
+      take:                              # first come: the first partner to take it has it
+        by: delivery
+        when: "status == 'packed' && fulfilment == 'delivery' && delivery_partner == null"
+        refused: "Another partner has taken this order."
+        set: { delivery_partner: "=me.scope.partner", taken_at: "=now" }
+    access:
+      list:
+        owner: { order: -created_at }
+        shopkeeper: { where: "shop == me.scope.shop", order: -created_at }
+        delivery:                        # the orders waiting for a partner, and their own
+          where: "fulfilment == 'delivery' && (delivery_partner == me.scope.partner || (status == 'packed' && delivery_partner == null))"
+          order: -created_at
+      get:
+        owner: all
+        shopkeeper: { where: "shop == me.scope.shop" }
+        delivery:                        # every packed one, so the second to take it is told; and their own
+          where: "fulfilment == 'delivery' && (status == 'packed' || delivery_partner == me.scope.partner)"
+      create: owner
+    filters:
+      open: "status == 'packed' && fulfilment == 'delivery' && delivery_partner == null"
+      mine: "delivery_partner == me.scope.partner"
+      today: "taken_at >= now.day"
+
+views:
+  delivery_board:                        # a delivery partner's first read: what waits, and theirs today
+    by: delivery
+    include:
+      orders:
+        where: "fulfilment == 'delivery' && ((status == 'packed' && delivery_partner == null) || (delivery_partner == me.scope.partner && taken_at >= now.day))"
+        order: -created_at
+        fields: [id, order_code, status, shop.name as shop, grand_total, payment_method, delivery_partner]
+
+reports:
+  deliveries:                            # theirs today, or every partner's for the owner (?partner=)
+    by: [delivery, owner]
+    scope:
+      delivery: "delivery_partner == me.scope.partner"
+      owner: "input.partner == null || delivery_partner == input.partner"
+    values:
+      taken_today: "orders.filter(o, o.taken_at >= now.day).size()"
+      delivered_today: "orders.filter(o, o.status == 'delivered' && o.delivered_at >= now.day).size()"
+      cod_cash_today: "orders.filter(o, o.status == 'delivered' && o.payment_method == 'cod' && o.delivered_at >= now.day).map(o, o.grand_total).sum()"
+    lists:
+      today:
+        from: orders
+        where: "taken_at >= now.day"
+        order: -taken_at
+        fields: [id, order_code, status, shop.name as shop, grand_total, payment_method, delivery_partner.name as partner]
+      partners:
+        only: owner
+        from: partner_accounts
+        where: "role == 'delivery' && status == 'approved'"
+        order: name
+        fields:
+          id: id
+          name: name
+          online: online
+          delivered_today: "orders.filter(o, o.delivery_partner == record.id && o.status == 'delivered' && o.delivered_at >= now.day).size()"
+          cod_cash_today: "orders.filter(o, o.delivery_partner == record.id && o.status == 'delivered' && o.payment_method == 'cod' && o.delivered_at >= now.day).map(o, o.grand_total).sum()"
+
+  partner_me:                            # who am I to the portal: new, pending, rejected, shopkeeper, delivery or owner
+    by: member
+    scope: { member: "user == me.id" }   # their own request, whatever its status
+    values:
+      state: "'owner' in me.roles ? 'owner' : 'shopkeeper' in me.roles ? 'shopkeeper' : 'delivery' in me.roles ? 'delivery' : partner_accounts.size() == 0 ? 'new' : partner_accounts[0].status"
+    lists:
+      account:
+        from: partner_accounts
+        fields: [id, role, name, phone, status, reject_reason, shop.name as shop, online]

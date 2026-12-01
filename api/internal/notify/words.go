@@ -2,7 +2,9 @@
 // looking (docs/plans/live-build/R4.md): a step live, the app live, a build
 // that failed for good or waits for credits, and the planner waiting on them
 // (a question, palettes or designs to choose from). It tells them by a push
-// to their phone or browser (Web Push) and by email, best effort: it reads
+// to their phone or browser (Web Push), by email, and on WhatsApp where they
+// linked a number (internal/whatsapp, docs/plans/whatsapp.md), best effort:
+// it reads
 // the moments from the conversation the orchestrator and the planner write,
 // so a build is never slowed or failed by it.
 package notify
@@ -31,6 +33,11 @@ type Words struct {
 	// is one.
 	URL     string `json:"url"`
 	LiveURL string `json:"live_url,omitempty"`
+	// Where is where to find what went live, in a line, and Steps the way
+	// to it, screen by screen, in words (a live moment whose note says
+	// them): the email says them after its Text, and the push its Where.
+	Where string   `json:"where,omitempty"`
+	Steps []string `json:"steps,omitempty"`
 }
 
 // Classify is what a message tells, and the notice's card where it is one:
@@ -47,8 +54,12 @@ func Classify(src store.MomentSource) (store.MomentKind, *store.NoticeCard) {
 			return store.MomentLive, &card
 		case store.NoticeAllLive:
 			return store.MomentAllLive, &card
-		case store.NoticeChangeLive:
+		case store.NoticeChangeLive, store.NoticeChangeStepLive:
+			// A change live, or a step of a change plan.
 			return store.MomentChangeLive, &card
+		case store.NoticeMoved:
+			// RAK moved the app onto its engine (orchestrator.movedNotice).
+			return store.MomentMoved, &card
 		case store.NoticeFailed:
 			// A build that could not start for credits is told as a
 			// failed one, in its own words (orchestrator.creditsNotice).
@@ -86,6 +97,8 @@ func WordsFor(kind store.MomentKind, src store.MomentSource, card *store.NoticeC
 		switch {
 		case card.Next.Step > 0:
 			next = fmt.Sprintf(" Now RAK is on step %d.", card.Next.Step)
+		case card.Next.ChangeSteps > 1 && card.Next.ChangeStep > 1:
+			next = fmt.Sprintf(" Now RAK is on step %d of your change.", card.Next.ChangeStep)
 		case card.Next.Change != "":
 			next = " Now RAK is making your change."
 		}
@@ -129,6 +142,14 @@ func WordsFor(kind store.MomentKind, src store.MomentSource, card *store.NoticeC
 		w.Heading = w.Title
 		w.Text = fmt.Sprintf("%s has your change now. Have a look and see how it feels.%s", name, next)
 		w.Button = "See it"
+		if card != nil && card.Event == store.NoticeChangeStepLive && card.ChangeSteps > 1 {
+			// A step of the change, with more of it to come.
+			w.Title = fmt.Sprintf("Step %d of %d of your change is live ✅", card.ChangeStep, card.ChangeSteps)
+			w.Body = fmt.Sprintf("%s has it now. Take a look.%s", name, next)
+			w.Subject = fmt.Sprintf("%s: step %d of %d of your change is live ✅", name, card.ChangeStep, card.ChangeSteps)
+			w.Heading = w.Title
+			w.Text = fmt.Sprintf("%s has the next part of your change now. Have a look.%s", name, next)
+		}
 	case store.MomentFailed:
 		w.Title = fmt.Sprintf("%s hit a snag 🛠️", name)
 		if w.LiveURL != "" {
@@ -143,6 +164,16 @@ func WordsFor(kind store.MomentKind, src store.MomentSource, card *store.NoticeC
 			w.Text = w.Body
 		}
 		w.Button = "See what happened"
+	case store.MomentMoved:
+		w.Title = fmt.Sprintf("%s has moved to RAK's new engine 🚀", name)
+		w.Body = "It works as before, with all its data. Have a look."
+		w.Subject = w.Title
+		w.Heading = "Your app has moved 🚀"
+		w.Text = oneLine(sentenceOf(src, card), 600)
+		if w.Text == "" {
+			w.Text = fmt.Sprintf("RAK moved %s onto its new engine. It works as before, with all its data.", name)
+		}
+		w.Button = "See it"
 	case store.MomentCredits:
 		w.Title = fmt.Sprintf("%s is waiting for credits ⏳", name)
 		w.Body = "The builder needs a few more credits to go on. Open it to see your options."
@@ -176,7 +207,28 @@ func WordsFor(kind store.MomentKind, src store.MomentSource, card *store.NoticeC
 		w.Heading = w.Title
 		w.Text = w.Body
 	}
+	if card != nil && (kind == store.MomentLive || kind == store.MomentAllLive || kind == store.MomentChangeLive) {
+		w.withWhere(*card)
+	}
 	return w
+}
+
+// withWhere is the words of a live moment with where to find what went
+// live and the way to it, as its note says them: the push's body ends with
+// where, and the email says both after its words.
+func (w *Words) withWhere(card store.NoticeCard) {
+	if where := oneLine(strings.TrimRight(card.Where, "."), 200); where != "" {
+		w.Where = where
+		w.Body = strings.TrimSpace(w.Body + " Find it: " + oneLine(where, 120) + ".")
+	}
+	for i, sc := range card.Screens {
+		how := strings.TrimRight(strings.Join(sc.How, " → "), ".")
+		line := fmt.Sprintf("%d. %s: %s.", i+1, oneLine(sc.Title, 80), oneLine(how, 300))
+		if say := oneLine(sc.Say, 300); say != "" {
+			line += " " + say
+		}
+		w.Steps = append(w.Steps, line)
+	}
 }
 
 // sentenceOf is what the notice told the customer in the chat.

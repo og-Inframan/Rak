@@ -1,0 +1,301 @@
+/* A live app's Android app (docs/plans/android-app.md): the card on the
+   project's page. One column everywhere; its two downloads side by side only
+   where the page is wide and the card has the whole of it. */
+
+.android-card p {
+  margin: 0;
+}
+
+.android-quiet {
+  gap: 8px;
+}
+
+.android-quiet .card-title {
+  font-size: 20px;
+}
+
+/* Which of the project's apps the card shows the Android app of, where it
+   has more than one (docs/plans/several-apps.md): the viewer's segmented
+   control, its choices wrapping onto a second line on a narrow card. */
+.android-apps {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 26px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.android-apps .seg {
+  min-width: 0;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.android-apps .seg:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* Another app's Android app being read: the picker stays above it. */
+.android-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Each part of the card, under a seam. */
+.android-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.android-heading {
+  font-size: 15px;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.android-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.android-row .btn {
+  margin-right: -8px;
+}
+
+/* The app as it sits on the phone: its tile and the name under it. */
+.android-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--rim);
+}
+
+.android-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 17px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-family: var(--display);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), var(--shadow-sm);
+}
+
+.android-facts {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+
+.android-facts dt {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+.android-facts dd {
+  margin: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+/* Fields: the package name and Play's key. */
+.android-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.android-mono {
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+input.android-mono {
+  font-size: 16px;
+}
+
+.android-inline {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.android-inline .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.android-fixed {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* The two downloads, each as wide as the card. */
+.android-downloads {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.android-downloads .btn {
+  width: 100%;
+  white-space: normal;
+  text-align: center;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.android-building,
+.android-saved {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.android-building {
+  color: var(--accent-soft-text);
+}
+
+.android-saved {
+  color: var(--ok);
+}
+
+/* The files RAK keeps, newest of each kind: a day each. */
+.android-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.android-files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.android-saved .android-mono {
+  color: var(--text);
+}
+
+/* Whether the site says the app is its own. */
+.android-links {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.android-links-label {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.android-links p {
+  grid-column: 1 / -1;
+}
+
+.android-plan-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.android-plan-link:hover {
+  text-decoration: underline;
+}
+
+/* How to publish, step by step. */
+.android-guide {
+  gap: 4px;
+}
+
+.android-guide .disclosure {
+  margin-top: -6px;
+}
+
+.android-guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: settle var(--t-3) var(--ease) both;
+}
+
+.android-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  padding-left: 22px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.android-steps li::marker {
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+/* On a phone every button is as wide as the card. */
+@media (max-width: 559px) {
+  .android-inline {
+    flex-direction: column;
+  }
+
+  .android-inline .btn,
+  .android-row .btn {
+    width: 100%;
+  }
+
+  .android-row .btn {
+    margin-right: 0;
+  }
+}
+
+/* Where the card has the whole page's width (a tablet), the downloads sit side by side. */
+@media (min-width: 560px) and (max-width: 959px) {
+  .android-downloads {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

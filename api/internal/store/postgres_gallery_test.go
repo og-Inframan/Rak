@@ -186,3 +186,51 @@ func TestAnAppIsShownWhileItsOwnerIsOnFree(t *testing.T) {
 		t.Fatal("back on Free, the app is shown")
 	}
 }
+
+// Staff feature any live app, on any plan: it is shown, before the apps not
+// featured; a hide still takes it out.
+func TestStaffFeatureAnAppInTheGallery(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	rosie := newUser(t, st, "rosie-featured@example.com")
+	sam := newUser(t, st, "sam-featured@example.com")
+	bakery := liveProject(t, st, rosie, "Rosie's Bakery", "Cakes.", "", now.Add(-48*time.Hour))
+	salon := liveProject(t, st, sam, "Studio Noor", "Bookings.", "", now.Add(-time.Hour))
+	until := now.Add(30 * 24 * time.Hour)
+	must2(st.SetPlan(ctx, sam.ID, plans.Pro, &until, now))
+	if g := must(st.GalleryProject(ctx, salon.ID)); g.Shown(now) || g.Featured() {
+		t.Fatalf("a Pro owner's app, not featured %+v", g)
+	}
+
+	g := must(st.SetGalleryFeatured(ctx, bakery.ID, true, now))
+	if g.FeaturedAt == nil || !g.FeaturedAt.Equal(now) || !g.Featured() || !g.Shown(now) {
+		t.Fatalf("featured %+v", g)
+	}
+	// Featured again, it keeps when it was first featured.
+	if g := must(st.SetGalleryFeatured(ctx, bakery.ID, true, now.Add(time.Hour))); !g.FeaturedAt.Equal(now) {
+		t.Fatalf("featured twice %v", g.FeaturedAt)
+	}
+	// The older app, featured, comes first.
+	if got := must(st.GalleryProjects(ctx)); len(got) != 2 || got[0].ProjectID != bakery.ID || got[1].ProjectID != salon.ID {
+		t.Fatalf("featured first %+v", got)
+	}
+	// A paid owner's app, featured, is shown.
+	if g := must(st.SetGalleryFeatured(ctx, salon.ID, true, now)); !g.Shown(now) {
+		t.Fatalf("a Pro owner's app, featured %+v", g)
+	}
+	// Hidden wins.
+	must(st.SetGalleryHidden(ctx, salon.ID, true, now))
+	if g := must(st.GalleryProject(ctx, salon.ID)); g.Shown(now) || !g.Featured() {
+		t.Fatalf("featured and hidden %+v", g)
+	}
+	g = must(st.SetGalleryFeatured(ctx, bakery.ID, false, now))
+	if g.FeaturedAt != nil || g.Featured() || !g.Shown(now) {
+		t.Fatalf("no longer featured, a Free owner's app %+v", g)
+	}
+	for _, id := range []string{newID(), "nope"} {
+		if _, err := st.SetGalleryFeatured(ctx, id, true, now); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("SetGalleryFeatured(%q): %v", id, err)
+		}
+	}
+}

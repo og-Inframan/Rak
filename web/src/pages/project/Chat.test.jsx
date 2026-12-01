@@ -82,14 +82,19 @@ describe('the chat', () => {
     await act(async () => stream.gate());
     expect(await within(log).findByText('Lovely! What do you bake?')).toBeInTheDocument();
 
-    // The spec shows beside the chat before the answer ends.
+    // The spec is the page's before the answer ends: the side bar says it waits, and the chat opens it.
     await act(async () => stream.gate());
-    const state = screen.getByRole('complementary', { name: 'Your app' });
+    expect(await screen.findByRole('link', { name: /What we’re building.*waiting for you/ })).toBeInTheDocument();
+    expect(within(log).getByText(/Wrote plan v1/)).toBeInTheDocument();
+    await user.click(within(log).getByRole('button', { name: 'Review the plan' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/spec');
+    const state = document.querySelector('.project-main');
     expect(await within(state).findByRole('heading', { name: 'Cake orders' })).toBeInTheDocument();
     // No Build it: palettes, then a design, come first.
     expect(within(state).queryByRole('button', { name: 'Build it' })).not.toBeInTheDocument();
     expect(within(state).getByText('Palettes come next')).toBeInTheDocument();
-    expect(within(log).getByText(/Wrote plan v1/)).toBeInTheDocument();
+    // The conversation goes on beside it, where it was.
+    expect(screen.getByRole('log')).toBe(log);
 
     // Done: the answer stays, and the project is read again.
     await act(async () => stream.gate());

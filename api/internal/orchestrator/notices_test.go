@@ -403,3 +403,68 @@ func TestTheNoticesWords(t *testing.T) {
 		t.Errorf("a long change is %q", long)
 	}
 }
+
+// withAndroid is a store with the project's Android apps: downloaded says
+// whether the owner downloaded one.
+type withAndroid struct {
+	store.Store
+	downloaded bool
+}
+
+func (s withAndroid) AndroidAppsOf(_ context.Context, projectID string) ([]store.AndroidApp, error) {
+	a := store.AndroidApp{ProjectID: projectID, PackageID: "live.inframan.bakery"}
+	if s.downloaded {
+		at := time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)
+		a.LockedAt = &at
+	}
+	return []store.AndroidApp{a}, nil
+}
+
+// A change that goes live tells an owner who downloaded the project's
+// Android app that it has the change too, at once: it opens the live app.
+// One who only opened the Android card, and a store with no Android apps,
+// are told nothing of it.
+func TestALiveNoticeSaysTheAndroidAppIsUpdatedToo(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		st    func(e *env) store.Store
+		tells bool
+	}{
+		{"downloaded", func(e *env) store.Store { return withAndroid{Store: e.st, downloaded: true} }, true},
+		{"never downloaded", func(e *env) store.Store { return withAndroid{Store: e.st} }, false},
+		{"no Android apps kept", func(e *env) store.Store { return e.st }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.runAll(e.engine("w0"))
+			ctx := context.Background()
+			ch, _ := e.st.ProposeChange(ctx, e.project.ID, "Show prices in rupees.")
+			ch, _ = e.st.AcceptChange(ctx, ch.ID)
+			if _, err := e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildChange, ChangeID: ch.ID}); err != nil {
+				t.Fatal(err)
+			}
+			eng := New(e.config("w1"), tc.st(e), e.pf, e.gh)
+			for i := 0; i < 20; i++ {
+				ok, err := eng.RunOnce(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ok {
+					break
+				}
+			}
+			got := e.noticeTexts()
+			want := "Your change is live: " + liveURL + "."
+			if tc.tells {
+				want += " " + androidUpdatedWords
+			}
+			if len(got) == 0 || got[len(got)-1] != want {
+				t.Fatalf("the notices are %q", got)
+			}
+		})
+	}
+}
+
+// RAK's own store has the projects' Android apps, so a live notice can tell
+// their owners.
+var _ androidAppsOf = (*store.Postgres)(nil)

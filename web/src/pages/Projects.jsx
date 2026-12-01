@@ -10,6 +10,7 @@ import { Badge, Button, ErrorNote, Skeleton } from '../components/ui.jsx';
 import { displayURL, safeHref, timeAgo } from '../lib/format.js';
 import { projectLimit } from '../lib/plans.js';
 import { projectStatus } from '../lib/words.js';
+import WhatsAppStrip from '../components/WhatsAppStrip.jsx';
 
 const NAME_MAX = 80;
 
@@ -284,6 +285,8 @@ export default function Projects() {
           ) : null}
         </div>
       </div>
+
+      <WhatsAppStrip />
 
       {error ? (
         <ErrorNote error={error} title="Your projects didn't load." onRetry={load} />
