@@ -309,8 +309,18 @@
   --lb-scale: calc(var(--loop-w) * 0.37 / 390);
 }
 
+/* A phone: the tall loop a little narrower than its card, so the stages on
+   its left and right edges (each centred on the tube) stay inside the card
+   rather than over its border. */
+@media (max-width: 440px) {
+  .sdlc-loop.is-tall {
+    --loop-inset: 36px;
+    width: calc(100% - var(--loop-inset));
+  }
+}
+
 /* A narrow phone: smaller labels, so they clear the app in the middle. */
-@media (max-width: 380px) {
+@media (max-width: 420px) {
   .sdlc-stage {
     gap: 5px;
     padding: 3px 8px 3px 4px;

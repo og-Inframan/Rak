@@ -6,7 +6,7 @@ import (
 )
 
 // Online payments' connections (payments.go) on Postgres: app_payments
-// (migration 0035), one row a project.
+// (migration 0050), one row a project.
 
 var _ AppPayments = (*Postgres)(nil)
 

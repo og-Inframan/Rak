@@ -176,10 +176,13 @@ func TestValidateRefuses(t *testing.T) {
 			"collections.orders.flows.status.transitions.cancel.by.owner, cashier", "'cashier' is no role"},
 		{"from not among the states", [][2]string{{"dispatch: { from: packed,", "dispatch: { from: packd,"}},
 			"collections.orders.flows.status.transitions.dispatch.from", "'packd' is not a state of status: no transition goes there"},
-		{"to not among the enum's states", [][2]string{{"      whatsapp_bill_sent_at:", "      status: { type: enum, values: [pending, confirmed, cancelled] }\n      whatsapp_bill_sent_at:"}},
-			"collections.orders.flows.status.transitions.pack.to", "'packed' is not a state of status: its field orders.status is an enum of"},
-		{"flow field not an enum", [][2]string{{"      whatsapp_bill_sent_at:", "      status: { type: text }\n      whatsapp_bill_sent_at:"}},
-			"collections.orders.flows.status", "orders has a field status that is a text; a flow's field is its state: make it an enum"},
+		// A field of a flow's name, enum or not, is a second column of the
+		// flow's state, which the store's tables refuse (Ghar ka Tiffin's
+		// kitchens and riders: the boot never migrated).
+		{"an enum field of the flow's name", [][2]string{{"      whatsapp_bill_sent_at:", "      status: { type: enum, values: [pending, confirmed, cancelled] }\n      whatsapp_bill_sent_at:"}},
+			"collections.orders.flows.status", "orders has a field status, and a flow keeps its state in a column of its own name, which the engine adds: leave the field out."},
+		{"a text field of the flow's name", [][2]string{{"      whatsapp_bill_sent_at:", "      status: { type: text }\n      whatsapp_bill_sent_at:"}},
+			"collections.orders.flows.status", "orders has a field status, and a flow keeps its state in a column of its own name"},
 		{"enum default not a value", [][2]string{{"default: hinglish", "default: hinglsh"}},
 			"collections.customers.fields.language.default", "'hinglsh' is not one of the values of language: 'hinglish' and 'hindi'."},
 		{"a bool for an enum", [][2]string{{"values: [\"\", customer, shop, system], default: \"\"", "values: [\"\", customer, shop, system], default: true"}},

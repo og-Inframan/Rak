@@ -4,6 +4,7 @@
 
 import { request } from './client.js';
 import { androidBuildOf, androidOf, appQuery } from './android.js';
+import { streamEvents } from './rak.js';
 
 const p = (id) => encodeURIComponent(id);
 
@@ -72,9 +73,51 @@ export async function getBuildEvents(projectId, buildId) {
   return Array.isArray(body?.events) ? body.events : [];
 }
 
-/** A project's conversation, for a reason that is kept in the audit log first. */
+/**
+ * A project's conversation, for a reason that is kept in the audit log first:
+ * {messages, cut, retries, retry}. A message a retry replaced is in its
+ * place with replaced_at and replaced_by (the retry); retries are who asked
+ * again, and when; retry is whether the last message may be asked again now
+ * (null where the customer has said nothing).
+ */
 export function readConversation(projectId, reason) {
   return request(`/api/admin/projects/${p(projectId)}/conversation`, { method: 'POST', body: { reason } });
+}
+
+/**
+ * Asks the planner again for its answer to the customer's last message, on
+ * their behalf, for a reason the audit log keeps with who asked: RAK pays,
+ * and the customer sees the answer as any other. Streams it as the chat's
+ * answers stream (streamEvents); a refusal before the stream rejects.
+ */
+export function retryConversation(projectId, messageId, reason, on, opts) {
+  return streamEvents(`/api/admin/projects/${p(projectId)}/conversation/retry`, { message_id: messageId, reason }, on, opts);
+}
+
+/**
+ * The change the planner proposed and the customer has not accepted yet:
+ * {change, plan, balance}, change null where there is none. balance is the
+ * owner's credits left, which pay for it once accepted.
+ */
+export async function getPendingChange(projectId, { signal } = {}) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/changes/pending`, { signal });
+  return { change: body?.change ?? null, plan: body?.plan ?? '', balance: Number(body?.balance) || 0 };
+}
+
+/**
+ * Accepts the change on the customer's behalf, as their own accept does: the
+ * same checks and refusals (rejected with the customer's ApiError), and the
+ * customer's credits pay. Kept in the audit log; the chat says RAK support
+ * accepted it. Resolves to {build, change, waitsFor, amended}.
+ */
+export async function acceptChangeForCustomer(projectId, changeId) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/changes/${p(changeId)}/accept`, { method: 'POST' });
+  return {
+    build: body?.build ?? null,
+    change: body?.change ?? null,
+    waitsFor: body?.waits_for ?? null,
+    amended: body?.amended === true,
+  };
 }
 
 /** The builds running and queued, and a page of failures: {since: 1d|7d|30d, page}. */
@@ -145,4 +188,46 @@ export async function startAdminAndroidBuild(projectId, kind, { app = '' } = {})
     body: { kind },
   });
   return { app: androidOf(body), build: androidBuildOf(body?.build), started: body?.started === true };
+}
+
+/**
+ * Asks RAK's investigator to find why something in a project's app is
+ * broken (docs/plans/haiku-checker.md, mode 2): it runs the app's engine in
+ * its own run with test people signed in, reproduces it, finds its cause and
+ * reports it, changing nothing. RAK pays; the reason, if any, is kept in the
+ * audit log. The answer is {investigation}, queued.
+ */
+export function startInvestigation(projectId, complaint, reason) {
+  const body = { complaint };
+  if (reason) body.reason = reason;
+  return request(`/api/admin/projects/${p(projectId)}/investigations`, { method: 'POST', body });
+}
+
+/** A project's investigations, newest first: {investigations}. */
+export function listInvestigations(projectId, { signal } = {}) {
+  return request(`/api/admin/projects/${p(projectId)}/investigations`, { signal });
+}
+
+/** One investigation, with its report once there is one: {investigation}. */
+export function getInvestigation(investigationId, { signal } = {}) {
+  return request(`/api/admin/investigations/${p(investigationId)}`, { signal });
+}
+
+/**
+ * A project's walkthrough as the admin console reads it: {walkthrough} (null
+ * for none; its pictures at the console's routes), {run}, the newest run that
+ * makes it (null for none: state running, done or failed with error), and
+ * {refusal}, {code, message} where a run cannot start now (null where it can).
+ */
+export function getAdminWalkthrough(projectId, { signal } = {}) {
+  return request(`/api/admin/projects/${p(projectId)}/walkthrough`, { signal });
+}
+
+/**
+ * Starts a run of the project's builder that shoots every screen of every app
+ * and makes the whole walkthrough, or makes it again, with why (kept in the
+ * audit log). RAK pays. The answer is {run}, running.
+ */
+export function startWalkthrough(projectId, reason) {
+  return request(`/api/admin/projects/${p(projectId)}/walkthrough`, { method: 'POST', body: { reason } });
 }

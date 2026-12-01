@@ -33,6 +33,11 @@ type Words struct {
 	// is one.
 	URL     string `json:"url"`
 	LiveURL string `json:"live_url,omitempty"`
+	// Where is where to find what went live, in a line, and Steps the way
+	// to it, screen by screen, in words (a live moment whose note says
+	// them): the email says them after its Text, and the push its Where.
+	Where string   `json:"where,omitempty"`
+	Steps []string `json:"steps,omitempty"`
 }
 
 // Classify is what a message tells, and the notice's card where it is one:
@@ -202,7 +207,28 @@ func WordsFor(kind store.MomentKind, src store.MomentSource, card *store.NoticeC
 		w.Heading = w.Title
 		w.Text = w.Body
 	}
+	if card != nil && (kind == store.MomentLive || kind == store.MomentAllLive || kind == store.MomentChangeLive) {
+		w.withWhere(*card)
+	}
 	return w
+}
+
+// withWhere is the words of a live moment with where to find what went
+// live and the way to it, as its note says them: the push's body ends with
+// where, and the email says both after its words.
+func (w *Words) withWhere(card store.NoticeCard) {
+	if where := oneLine(strings.TrimRight(card.Where, "."), 200); where != "" {
+		w.Where = where
+		w.Body = strings.TrimSpace(w.Body + " Find it: " + oneLine(where, 120) + ".")
+	}
+	for i, sc := range card.Screens {
+		how := strings.TrimRight(strings.Join(sc.How, " → "), ".")
+		line := fmt.Sprintf("%d. %s: %s.", i+1, oneLine(sc.Title, 80), oneLine(how, 300))
+		if say := oneLine(sc.Say, 300); say != "" {
+			line += " " + say
+		}
+		w.Steps = append(w.Steps, line)
+	}
 }
 
 // sentenceOf is what the notice told the customer in the chat.

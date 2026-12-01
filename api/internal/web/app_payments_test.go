@@ -83,7 +83,7 @@ func newPaymentsRig(t *testing.T, plan plans.ID) *paymentsRig {
 	logs := &syncBuffer{}
 	pr := &paymentsRig{secrets: sec, keys: keys, gh: gh, logs: logs, engine: nowEngine}
 	pr.rig = newRig(t, options{plan: plan, logger: slog.New(slog.NewTextHandler(logs, nil)),
-		payments: PaymentsConfig{Secrets: sec, InfrastructureID: "infra-1", GitHub: gh, Keys: keys,
+		payments: AppPaymentsConfig{Secrets: sec, InfrastructureID: "infra-1", GitHub: gh, Keys: keys,
 			EngineImage: func(context.Context) (string, error) { return pr.engine, pr.engineErr }}})
 	return pr
 }
@@ -127,9 +127,9 @@ func (r *paymentsRig) file(pr store.Project, path string) string {
 }
 
 type paymentsAnswerJSON struct {
-	Payments paymentsView `json:"payments"`
-	Error    string       `json:"error"`
-	Code     string       `json:"code"`
+	Payments appPaymentsView `json:"payments"`
+	Error    string          `json:"error"`
+	Code     string          `json:"code"`
 }
 
 func (c *customer) payments(method, projectID string, body any) (int, paymentsAnswerJSON) {

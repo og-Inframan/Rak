@@ -72,6 +72,19 @@ type emailData struct {
 	Account     string
 }
 
+// StepLines are the way's steps without their numbers: the email's list
+// numbers them.
+func (d emailData) StepLines() []string {
+	out := make([]string, 0, len(d.Steps))
+	for _, s := range d.Steps {
+		if i := strings.Index(s, ". "); i > 0 && i < 4 {
+			s = s[i+2:]
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 // emailHTML is RAK's look in an email: the night, a lit stall of a card, the
 // lamp's amber on its one button. Inline styles and a table, as every mail
 // client reads them.
@@ -86,6 +99,14 @@ var emailHTML = template.Must(template.New("email").Parse(`<!doctype html>
 <p style="margin:0 0 6px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:13px;color:#988f83;">{{.Name}}</p>
 <h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-weight:600;font-size:28px;line-height:1.2;color:#f4ede1;">{{.Heading}}</h1>
 <p style="margin:0 0 24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;color:#b8b0a3;">{{.Text}}</p>
+{{- if .Where}}
+<p style="margin:0 0 10px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;color:#f4ede1;">Where to find it: {{.Where}}.</p>
+{{- end}}
+{{- if .Steps}}
+<ol style="margin:0 0 24px;padding-left:22px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55;color:#b8b0a3;">
+{{- range .StepLines}}<li style="margin:0 0 6px;">{{.}}</li>{{end}}
+</ol>
+{{- end}}
 <table role="presentation" cellpadding="0" cellspacing="0"><tr><td style="border-radius:999px;background:#ffb547;">
 <a href="{{.URL}}" style="display:inline-block;padding:13px 24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;font-weight:700;color:#1a1206;text-decoration:none;border-radius:999px;">{{.Button}}</a>
 </td></tr></table>
@@ -108,6 +129,15 @@ func Email(w Words, name, to, publicURL, unsubscribe string, id string) (mail.Me
 	var text strings.Builder
 	text.WriteString(w.Heading + "\n\n")
 	text.WriteString(w.Text + "\n\n")
+	if w.Where != "" {
+		text.WriteString("Where to find it: " + w.Where + ".\n")
+	}
+	for _, s := range w.Steps {
+		text.WriteString(s + "\n")
+	}
+	if w.Where != "" || len(w.Steps) > 0 {
+		text.WriteString("\n")
+	}
 	text.WriteString(w.Button + ": " + w.URL + "\n\n")
 	text.WriteString("-- \nRAK. You get this because RAK is building your app.\n")
 	text.WriteString("Stop these emails: " + unsubscribe + "\n")

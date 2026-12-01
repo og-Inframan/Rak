@@ -185,7 +185,7 @@ type options struct {
 	android AndroidConfig
 	// payments is how the web API connects an app's Razorpay account
 	// (payments_test.go).
-	payments PaymentsConfig
+	payments AppPaymentsConfig
 	// admins are the admin console's emails (Config.AdminEmails).
 	admins []string
 }

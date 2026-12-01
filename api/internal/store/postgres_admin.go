@@ -337,11 +337,15 @@ func scanAdminBuilds(rows pgx.Rows, limit int) ([]AdminBuild, bool, error) {
 			&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt,
 			&b.FirstStep, &b.LiveThrough, &task, &b.TaskChangeID, &b.TaskError, &b.TaskSeq, &b.TasksLive,
 			&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone, &b.ChangeStep,
+			&b.PublishedWhere, &b.PublishedScreens,
 			&a.ProjectName, &a.ProjectSlug, &a.BuilderServiceID, &a.StepsServiceID,
 			&a.OwnerID, &a.OwnerEmail, &a.OwnerName, &a.CreditsMilli); err != nil {
 			return nil, false, err
 		}
 		b.Kind, b.Status, b.Stage, b.Task = BuildKind(kind), BuildStatus(status), BuildStage(stage), BuildTask(task)
+		if len(b.PublishedScreens) == 0 {
+			b.PublishedScreens = nil
+		}
 		out = append(out, a)
 	}
 	if err := rows.Err(); err != nil {

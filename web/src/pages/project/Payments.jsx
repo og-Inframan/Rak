@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { connectPayments, disconnectPayments, getPayments, keyMode, newWebhookSecret } from '../../api/payments.js';
+import { connectPayments, disconnectPayments, getPayments, keyMode, newWebhookSecret } from '../../api/appPayments.js';
 import Icon from '../../components/Icon.jsx';
 import { Badge, Button, Card, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import '../../styles/payments.css';
@@ -186,15 +186,18 @@ function WebhookSteps({ card, webhookSecret }) {
 
 /**
  * Online payments of a live app through its owner's own Razorpay account
- * (rak/api/internal/web/payments.go): customers pay an order in the app with
- * UPI, a card, netbanking or a wallet, into the owner's account. Go Live and
- * Pro; a Free app's card says what Go Live adds. RAK keeps only that it is
- * connected, the keys' mode and when.
+ * (rak/api/internal/web/app_payments.go), the project page's Payments
+ * section: customers pay an order in the app with UPI, a card, netbanking or
+ * a wallet, into the owner's account. Go Live and Pro; a Free app's card says
+ * what Go Live adds. RAK keeps only that it is connected, the keys' mode and
+ * when. It is the project's main app's: where the project has other apps,
+ * `mainApp` names it. Where the api has no such route, `nothing` is shown.
  */
-export default function Payments({ projectId }) {
+export default function Payments({ projectId, mainApp = '', nothing = null }) {
   const titleId = useId();
   const [card, setCard] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [gone, setGone] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [editing, setEditing] = useState(false);
   const [justSecret, setJustSecret] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -202,26 +205,52 @@ export default function Payments({ projectId }) {
   const [disconnectError, setDisconnectError] = useState(null);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
       setCard(await getPayments(projectId));
-      setFailed(false);
-    } catch {
-      // The card is left out where it cannot be read: the page goes on.
-      setFailed(true);
+    } catch (err) {
+      if (err?.status === 401) return;
+      // An api from before online payments has no such route: nothing to show.
+      if (err?.status === 404) setGone(true);
+      else setLoadError(err);
     }
   }, [projectId]);
 
   useEffect(() => {
     setCard(null);
+    setGone(false);
     load();
   }, [load]);
 
-  if (failed || card?.reason === 'not_set_up') return null;
+  if (gone) return nothing;
+  if (loadError) {
+    return (
+      <Card className="payments-card" aria-labelledby={titleId}>
+        <Kicker />
+        <h2 id={titleId} className="card-title">
+          Online payments
+        </h2>
+        <ErrorNote error={loadError} title="Your online payments didn't load." onRetry={load} compact />
+      </Card>
+    );
+  }
   if (!card) {
     return (
-      <Card className="payments-card" aria-label="Loading online payments">
+      <Card className="payments-card" aria-busy="true" aria-label="Loading online payments">
         <Skeleton width="40%" height={14} />
         <Skeleton width="80%" height={14} />
+      </Card>
+    );
+  }
+
+  if (card.reason === 'not_set_up') {
+    return (
+      <Card className="payments-card payments-quiet" aria-labelledby={titleId}>
+        <Kicker />
+        <h2 id={titleId} className="card-title">
+          Online payments
+        </h2>
+        <p className="muted small">Online payments aren’t set up on this RAK yet.</p>
       </Card>
     );
   }
@@ -265,6 +294,11 @@ export default function Payments({ projectId }) {
       <h2 id={titleId} className="card-title">
         Online payments
       </h2>
+      {mainApp ? (
+        <p className="muted small">
+          Customers pay in <strong>{mainApp}</strong>, your project’s main app.
+        </p>
+      ) : null}
       {card.reason === 'no_server' ? (
         <p className="muted small">
           Customers can pay online once your app saves orders: connect Razorpay here after the step that saves them is

@@ -59,6 +59,10 @@ func (d *noticeDraft) notice(made store.Build, change *store.ChangeRequest) *sto
 		card.Next = next
 		sentence = strings.TrimSpace(sentence + " " + words)
 	}
+	if card.Guide != "" {
+		// The way to what went live, screen by screen, after all of it.
+		sentence = strings.TrimSpace(sentence) + "\n\n" + card.Guide
+	}
 	card.Sentence = sentence
 	data, err := json.Marshal(card)
 	if err != nil {
@@ -327,6 +331,9 @@ func (w *work) liveNotice(ctx context.Context, live string, next *store.Build) (
 			d.said = fmt.Sprintf("Your app is live: %s.", live)
 		}
 	}
+	// Where to find what went live, screen by screen, as the builder said
+	// and the walkthrough read at the merge has it.
+	d.withGuide(w.liveGuide(ctx))
 	if w.androidAppInHand(ctx) {
 		d.said += " " + androidUpdatedWords
 	}

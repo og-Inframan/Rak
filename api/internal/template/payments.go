@@ -13,7 +13,7 @@ import (
 )
 
 // Online payments through the app owner's own Razorpay account
-// (web/payments.go; the engine's FORMAT.md, Payments). As the owner
+// (web/app_payments.go; the engine's FORMAT.md, Payments). As the owner
 // connects Razorpay on the project page, RAK keeps the three keys as
 // Inframan infrastructure secrets named for the app, and commits two edits
 // the builders keep as they are: web's `secrets:` naming each secret under

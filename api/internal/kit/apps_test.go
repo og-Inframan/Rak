@@ -122,7 +122,7 @@ func TestTheMemoryAppDirectory(t *testing.T) {
 }
 
 // An app's origins are its live address's and each of its project's apps'
-// (projects.apps' url), each once, in their order; an app with no address
+// (the apps table's url), each once, in their order; an app with no address
 // yet adds none, and a list that does not read leaves the live address's.
 func TestAnAppsOriginsAreEveryAppsAddress(t *testing.T) {
 	apps := `[{"name":"partner","title":"Partner app","for":"Shops.","url":"https://Partner-shop.prod.example/x"},` +

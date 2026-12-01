@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Online payments of a project's app (web/payments.go): its owner's own
+// Online payments of a project's app (web/app_payments.go): its owner's own
 // Razorpay account connected on the project page. RAK keeps only that it is
 // connected, the keys' mode and when; the keys are Inframan's, as the
 // infrastructure's secrets the app's web service names, and never pass

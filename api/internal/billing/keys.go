@@ -10,8 +10,10 @@ import (
 )
 
 // A customer's own Razorpay keys, which RAK checks before it keeps them
-// for their app (web/payments.go): a read of the account's orders, which
-// moves no money and answers 401 to keys Razorpay does not know.
+// for their app (web/app_payments.go): a read of the account's orders, which
+// moves no money and answers 401 to keys Razorpay does not know. It is
+// handed the owner's keys alone, never RAK's own (Razorpay, config.Razorpay),
+// which only sell RAK's plans and credits.
 
 // ErrKeysRefused is Razorpay refusing a key id and secret.
 var ErrKeysRefused = errors.New("billing: Razorpay refused the key id and secret")

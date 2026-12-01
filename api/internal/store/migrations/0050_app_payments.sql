@@ -1,5 +1,5 @@
 -- Online payments of a project's app through its owner's own Razorpay
--- account (rak/web/payments.go): that one is connected, its mode (the keys'
+-- account (rak/web/app_payments.go): that one is connected, its mode (the keys'
 -- test or live) and when. Never the keys: Inframan keeps them, as the
 -- infrastructure's secrets the app's web service names. One a project,
 -- deleted with it.

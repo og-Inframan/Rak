@@ -1560,17 +1560,13 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			}
 		}
 	}
-	// A declared field of the flow's name is its state, an enum of its states.
-	var states map[string]bool
-	if ff := c.Field(f.Name); ff != nil {
-		if ff.Type != TypeEnum {
-			v.add(path, "%s has a field %s that is %s; a flow's field is its state: make it an enum of the flow's states, or leave it out.", c.Name, f.Name, article(ff.Type))
-		} else {
-			states = map[string]bool{}
-			for _, s := range ff.Values {
-				states[s] = true
-			}
-		}
+	// The flow's state is a column of the flow's name, which the engine adds
+	// (with <flow>_since): a field of that name would be a second column of
+	// it, which the store's tables refuse (store.Tables), so the boot would
+	// never migrate.
+	if c.Field(f.Name) != nil {
+		v.add(path, "%s has a field %s, and a flow keeps its state in a column of its own name, which the engine adds: leave the field out. "+
+			"The flow's states are the words its initial and its steps name.", c.Name, f.Name)
 	}
 	reach := reached(c, f)
 	for _, o := range c.Flows {
@@ -1594,12 +1590,6 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 			v.add(p, "Name %s.", what)
 			return
 		}
-		if states != nil {
-			if !states[s] {
-				v.add(p, "%s is not a state of %s: its field %s.%s is an enum of %s.", quote(s), f.Name, c.Name, f.Name, listWords(quoted(c.Field(f.Name).Values)))
-			}
-			return
-		}
 		if !reach[s] && reachKnown {
 			var known []string
 			for _, x := range f.States {
@@ -1617,11 +1607,6 @@ func (v *validator) flow(path string, c *Collection, f *Flow) {
 		v.add(ip, "Say the state a row starts in: initial: <state>.")
 	case f.Initial.IsExpr():
 		v.expr(ip, f.Initial.Expr)
-		if states != nil {
-			for _, s := range initialStates(f.Initial) {
-				state(ip, s, "the state it starts in")
-			}
-		}
 	default:
 		if s, ok := f.Initial.Literal.(string); !ok {
 			v.add(ip, "A state is a word, not %v.", f.Initial.Literal)

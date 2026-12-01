@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { USER, accountBody, json, mockFetch, project, renderApp } from '../../test/helpers.jsx';
+import { USER, accountBody, atPhoneWidth, json, mockFetch, project, renderApp } from '../../test/helpers.jsx';
 import { keyIdNote } from './Payments.jsx';
-import { keyMode, newWebhookSecret } from '../../api/payments.js';
+import { keyMode, newWebhookSecret } from '../../api/appPayments.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 const LIVE = 'https://web-rosies-bakery.example.live';
+const SECTION = '/projects/p1/payments';
 
 const card = (over = {}) => ({
   available: true,
@@ -19,17 +20,18 @@ const card = (over = {}) => ({
   ...over,
 });
 
-function routes(payments, extra = {}) {
+function routes(payments, extra = {}, projectOver = {}) {
   return {
     'GET /api/me': json({ user: USER }),
     'GET /api/account': json(accountBody()),
-    'GET /api/projects/p1': json({ project: project({ status: 'live', live_url: LIVE }), builds: [] }),
+    'GET /api/projects/p1': json({ project: project({ status: 'live', live_url: LIVE, ...projectOver }), builds: [] }),
     'GET /api/projects/p1/messages': json({ messages: [] }),
-    'GET /api/projects/p1/payments': json({ payments }),
+    'GET /api/projects/p1/payments': typeof payments === 'function' ? payments : json({ payments }),
     ...extra,
   };
 }
 
+const at = () => screen.getByTestId('location').textContent;
 const panel = async () => within(await screen.findByRole('region', { name: 'Online payments' }));
 
 describe('online payments', () => {
@@ -43,9 +45,41 @@ describe('online payments', () => {
     expect(newWebhookSecret()).toMatch(/^[A-Za-z0-9]{24}$/);
   });
 
+  it('is a section of a live app’s page: a tile at home on a phone, opening its own screen', async () => {
+    atPhoneWidth(390);
+    const { calls } = mockFetch(routes(card()));
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    const home = within(await screen.findByRole('region', { name: 'Your app' }));
+    // Nothing of it is read until it is opened.
+    expect(calls.some((c) => c.url.endsWith('/payments'))).toBe(false);
+    await user.click(home.getByRole('link', { name: 'Online payments' }));
+    expect(at()).toBe(SECTION);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Online payments' })).toHaveFocus();
+    expect((await panel()).getByRole('form', { name: 'Connect Razorpay' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(at()).toBe('/projects/p1');
+  });
+
+  it('is in the side bar on a desktop', async () => {
+    mockFetch(routes(card()));
+    renderApp(SECTION);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Online payments' })).toBeInTheDocument();
+    const nav = within(screen.getByRole('navigation', { name: 'Your project' }));
+    expect(nav.getByRole('link', { name: 'Online payments' })).toHaveAttribute('aria-current', 'page');
+    expect(await panel()).toBeTruthy();
+  });
+
+  it('is not there before the app is live', async () => {
+    mockFetch(routes(card(), {}, { status: 'building', live_url: '' }));
+    renderApp(SECTION);
+    expect(await screen.findByRole('heading', { name: 'Here once your app is live' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Online payments' })).toBeNull();
+  });
+
   it('shows a Free app what Go Live adds', async () => {
     mockFetch(routes(card({ available: false, reason: 'plan', plan: 'go_live', plan_name: 'Go Live' })));
-    renderApp('/projects/p1');
+    renderApp(SECTION);
     const p = await panel();
     expect(p.getByText(/Go Live lets customers pay in your app/)).toBeInTheDocument();
     expect(p.getByRole('link', { name: /See the plans/ })).toHaveAttribute('href', '/pricing');
@@ -59,7 +93,7 @@ describe('online payments', () => {
           json({ payments: card({ connected: true, mode: 'test', provider: 'razorpay', connected_at: '2026-11-30T08:00:00Z' }) }),
       }),
     );
-    renderApp('/projects/p1');
+    renderApp(SECTION);
     const p = await panel();
     const user = userEvent.setup();
     await user.type(p.getByLabelText('Key id'), 'rzp_test_AbCdEf123456');
@@ -89,7 +123,7 @@ describe('online payments', () => {
         ),
       }),
     );
-    renderApp('/projects/p1');
+    renderApp(SECTION);
     const p = await panel();
     const user = userEvent.setup();
     await user.type(p.getByLabelText('Key id'), 'rzp_live_AbCdEf123456');
@@ -105,7 +139,7 @@ describe('online payments', () => {
         'DELETE /api/projects/p1/payments': json({ payments: card() }),
       }),
     );
-    renderApp('/projects/p1');
+    renderApp(SECTION);
     const p = await panel();
     expect(p.getByText('Live mode')).toBeInTheDocument();
     const user = userEvent.setup();
@@ -116,9 +150,44 @@ describe('online payments', () => {
     expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(1);
   });
 
-  it('says an app with no server yet connects later, and shows nothing where it is not set up', async () => {
+  it('says an app with no server yet connects later', async () => {
     mockFetch(routes(card({ available: false, reason: 'no_server' })));
-    renderApp('/projects/p1');
+    renderApp(SECTION);
     expect((await panel()).getByText(/once your app saves orders/)).toBeInTheDocument();
+  });
+
+  it('names the main app where the project has others', async () => {
+    mockFetch(
+      routes(card(), {}, { apps: [{ name: 'partner', title: 'Delivery partner', url: `${LIVE}/partner` }] }),
+    );
+    renderApp(SECTION);
+    expect((await panel()).getByText(/your project’s main app/)).toHaveTextContent("Customers pay in Rosie's Bakery");
+  });
+
+  it('says where online payments are not set up, and shows nothing where the api has none', async () => {
+    mockFetch(routes(card({ available: false, reason: 'not_set_up' })));
+    const view = renderApp(SECTION);
+    expect((await panel()).getByText('Online payments aren’t set up on this RAK yet.')).toBeInTheDocument();
+    view.unmount();
+
+    mockFetch(routes(() => json({ error: 'There is no such API route.', code: 'not_found' }, { status: 404 })));
+    renderApp(SECTION);
+    expect(await screen.findByRole('heading', { name: 'No online payments here yet' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Online payments' })).toBeNull();
+  });
+
+  it('says it did not load, and tries again', async () => {
+    let tries = 0;
+    mockFetch(
+      routes(() => {
+        tries += 1;
+        return tries === 1 ? json({ error: 'Something went wrong.', code: 'internal' }, { status: 500 }) : json({ payments: card() });
+      }),
+    );
+    renderApp(SECTION);
+    const p = await panel();
+    expect(await p.findByText("Your online payments didn't load.")).toBeInTheDocument();
+    await userEvent.setup().click(p.getByRole('button', { name: /Try again/ }));
+    expect(await p.findByRole('form', { name: 'Connect Razorpay' })).toBeInTheDocument();
   });
 });

@@ -126,6 +126,12 @@ func GoStarterPaths() ([]string, error) {
 	return out, err
 }
 
+// GoStarterAdminDoor are the Go starter's door to its admin page in the
+// frontend (AdminGate, which asks the Go backend who gets in), taken out
+// with its backend: an engine app's /admin is the engine's, which answers
+// /admin and every path under it, so a page behind the door never shows.
+var GoStarterAdminDoor = []string{"frontend/src/components/AdminGate.jsx", "frontend/src/components/AdminGate.test.jsx"}
+
 // engineEnv is web's env as the engine's server: RAK Kit's settings, RAK's
 // origin (which may frame the pages; the Go starter compiles it in) and the
 // engine's pool.
@@ -147,8 +153,9 @@ type EngineServer struct {
 // (the same settings, connections and database, and RAK's origin and the
 // engine's pool beside them), the root Dockerfile FROM image (the engine's,
 // pinned by its digest), the starting backend/app.yaml and .rak/engine.md;
-// the Go starter's backend/ taken out. changed is false where the app has its
-// server already, so a stage begun again gives it nothing twice.
+// the Go starter's backend/ taken out, and its door to the admin page
+// (GoStarterAdminDoor). changed is false where the app has its server
+// already, so a stage begun again gives it nothing twice.
 func ApplyEngineBackend(file []byte, app string, b Backend, image string) (srv EngineServer, changed bool, err error) {
 	for _, name := range []string{VarKitURL, VarKitKey, VarRAKOrigin} {
 		if err := checkVar(name, b.Vars[name]); err != nil {
@@ -183,7 +190,7 @@ func ApplyEngineBackend(file []byte, app string, b Backend, image string) (srv E
 	for name, raw := range format {
 		srv.Files[name] = raw
 	}
-	for _, p := range gone {
+	for _, p := range append(gone, GoStarterAdminDoor...) {
 		if _, put := srv.Files[p]; !put {
 			srv.Remove = append(srv.Remove, p)
 		}

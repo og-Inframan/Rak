@@ -1,7 +1,8 @@
 // A live app's online payments through its owner's own Razorpay account
-// (rak/api/internal/web/payments.go): the card's state, the keys connected
+// (rak/api/internal/web/app_payments.go): the card's state, the keys connected
 // (checked with Razorpay, kept by Inframan, never by RAK) and disconnected.
-// The routes are the signed-in owner's project only.
+// The routes are the signed-in owner's project only. RAK's own checkout, for
+// its plans and credits into RAK's account, is razorpay.js, apart.
 
 import { request } from './client.js';
 

@@ -631,3 +631,46 @@ func TestTheAdmin(t *testing.T) {
 		t.Fatalf("/administrator: %s", body)
 	}
 }
+
+// TestHealthSaysAFailedBoot: a boot that stopped for good (the app's tables
+// cannot be made to match its file) is "failed" with its error, so RAK
+// fails the release and hands the error to its builder; one still trying
+// is "starting", and says no error.
+func TestHealthSaysAFailedBoot(t *testing.T) {
+	var mu sync.Mutex
+	state := BootState{}
+	app, err := newServer(func() backend { return nil }, Options{Log: quiet, Boot: func() BootState {
+		mu.Lock()
+		defer mu.Unlock()
+		return state
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := do(t, app, "GET", "/api/health", nil)
+	want(t, a, 200)
+	if got := a.json(t); got["database"] != "starting" || got["error"] != nil {
+		t.Fatalf("health while the boot tries: %v", got)
+	}
+	why := "core: migrating: store: the tables cannot be changed to match the app: collections.kitchens.flows.status: " +
+		"the flow's state is a column named status, which is taken"
+	mu.Lock()
+	state = BootState{Failed: true, Error: why}
+	mu.Unlock()
+	a = do(t, app, "GET", "/api/health", nil)
+	want(t, a, 200)
+	if got := a.json(t); got["status"] != "ok" || got["database"] != "failed" || got["error"] != why {
+		t.Fatalf("health once the boot failed: %v", got)
+	}
+	// The API still says the app is not there yet.
+	want(t, do(t, app, "GET", "/api/c/kitchens", nil), 503)
+	want(t, do(t, app, "GET", "/healthz", nil), 200)
+
+	// A long error is cut.
+	mu.Lock()
+	state = BootState{Failed: true, Error: strings.Repeat("x", maxBootError+50)}
+	mu.Unlock()
+	if got := do(t, app, "GET", "/api/health", nil).json(t)["error"].(string); len([]rune(got)) != maxBootError+1 {
+		t.Fatalf("a long error: %d runes", len([]rune(got)))
+	}
+}

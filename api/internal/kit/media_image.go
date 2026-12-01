@@ -56,6 +56,18 @@ func notAnImage() *imageRefusal {
 // mediaMaxSide on its longest side, upright (a JPEG's EXIF orientation
 // applied), as a PNG where it has transparency and a JPEG otherwise.
 func processImage(ctx context.Context, src []byte) (*mediaImage, error) {
+	return processImageWith(ctx, src, imageLimits{maxSide: mediaMaxSide, maxPixels: mediaMaxPixels, memory: mediaMemory})
+}
+
+// imageLimits are what processImageWith holds an image to: its longest side
+// written, the most pixels it reads, and the memory its decodes share.
+type imageLimits struct {
+	maxSide, maxPixels int
+	memory             *memoryBudget
+}
+
+// processImageWith is processImage held to l.
+func processImageWith(ctx context.Context, src []byte, l imageLimits) (*mediaImage, error) {
 	format := sniffImage(src)
 	if format == "" {
 		return nil, notAnImage()
@@ -64,10 +76,10 @@ func processImage(ctx context.Context, src []byte) (*mediaImage, error) {
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
 		return nil, notAnImage()
 	}
-	if px := int64(cfg.Width) * int64(cfg.Height); px > mediaMaxPixels {
+	if px := int64(cfg.Width) * int64(cfg.Height); px > int64(l.maxPixels) {
 		return nil, &imageRefusal{http.StatusRequestEntityTooLarge, "too_large",
 			fmt.Sprintf("The image is %d×%d, %.1f megapixels; the most is %d.",
-				cfg.Width, cfg.Height, float64(px)/1e6, mediaMaxPixels/1_000_000)}
+				cfg.Width, cfg.Height, float64(px)/1e6, l.maxPixels/1_000_000)}
 	}
 	var facts jpegFacts
 	if format == "jpeg" {
@@ -77,7 +89,7 @@ func processImage(ctx context.Context, src []byte) (*mediaImage, error) {
 	// Decoding takes memory in proportion to the pixels, whatever the file's
 	// size: wait for room for this one rather than let a few large ones at
 	// once take the kit down.
-	release, err := mediaMemory.acquire(ctx, decodeEstimate(format, cfg, facts, src))
+	release, err := l.memory.acquire(ctx, decodeEstimate(format, cfg, facts, src))
 	if err != nil {
 		return nil, err
 	}
@@ -88,12 +100,12 @@ func processImage(ctx context.Context, src []byte) (*mediaImage, error) {
 		return nil, notAnImage()
 	}
 	b := img.Bounds()
-	if b.Dx() <= 0 || b.Dy() <= 0 || int64(b.Dx())*int64(b.Dy()) > mediaMaxPixels {
+	if b.Dx() <= 0 || b.Dy() <= 0 || int64(b.Dx())*int64(b.Dy()) > int64(l.maxPixels) {
 		return nil, notAnImage()
 	}
 
 	transparent := !isOpaque(img)
-	out := fitImage(img, mediaMaxSide)
+	out := fitImage(img, l.maxSide)
 	if facts.orientation > 1 && facts.orientation <= 8 {
 		out = orientImage(toRGBA(out), facts.orientation)
 	}

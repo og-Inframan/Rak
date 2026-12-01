@@ -321,6 +321,12 @@ func (e *Engine) Boot(ctx context.Context) error {
 			}
 			for i, row := range c.Seed {
 				if _, err := e.create(ctx, tx, System, c, Record(row), true); err != nil {
+					var r *Refusal
+					if errors.As(err, &r) {
+						// The file's own row the engine refuses: every boot
+						// refuses it again.
+						return &SeedError{Row: i + 1, Message: refusalText(err)}
+					}
 					return fmt.Errorf("row %d: %s", i+1, refusalText(err))
 				}
 			}
@@ -332,6 +338,16 @@ func (e *Engine) Boot(ctx context.Context) error {
 	}
 	return nil
 }
+
+// SeedError is a seed row of the file the engine refuses as it boots (a rule,
+// a required field, a ref to no row): the file's to fix, so a boot that
+// meets it again meets it on every try.
+type SeedError struct {
+	Row     int // from 1
+	Message string
+}
+
+func (e *SeedError) Error() string { return fmt.Sprintf("row %d: %s", e.Row, e.Message) }
 
 func refusalText(err error) string {
 	var r *Refusal

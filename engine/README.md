@@ -45,7 +45,7 @@ are path segments; a row may also be named by its key or a grant's `by`.
 | Route | Core | |
 |---|---|---|
 | `GET /healthz` | | `ok`, as text: the server is up (it never asks the database) |
-| `GET /api/health` | | `{"status": "ok", "database": "ready\|starting", "app"}`, 200 whether or not the engine has booted |
+| `GET /api/health` | | `{"status": "ok", "database": "ready\|starting\|failed", "app", "error"}`, 200 whether or not the engine has booted; `error`, with `failed`, is why the boot stopped for good |
 | `GET /api/_schema` | `Schema(me)` | the app as this person may use it: what the admin and the client read (below) |
 | `GET /api/me` | `Me` | `{"signed_in", "user": {"id", "name", "email", "phone"} \| null, "name", "roles", "scope", "profile", "pin", "staff"}`: `pin` the admin PIN opened the request, `staff` one of the person's roles is a staff role |
 | `GET /api/c/:coll` | `List` | `?filter=&q=&sort=-created_at,name&limit=&after=` and `?<field>=<value>` (`?order=` is a field's value: `order_items?order=<id>`) |
@@ -64,6 +64,7 @@ are path segments; a row may also be named by its key or a grant's `by`.
 | `POST /api/c/:coll/:id/pay/verify` | `VerifyPayment` | Checkout's answer, its signature checked and the payment read back: the row, paid |
 | `POST /api/payments/razorpay/webhook` | `PaymentWebhook` | Razorpay's events, checked by `X-Razorpay-Signature` |
 | `POST /api/_timers` | `RunTimers` | only with `ENGINE_TEST_TIMERS=1`: `{"advance_minutes": 31}` or `{"at": "<RFC 3339>"}`, answers `{"ran", "at"}` |
+| `GET`/`POST /api/_local/signin` | RAK Kit | only with `ENGINE_LOCAL_SIGNIN=1`, on loopback: `?persona=customer` signs a test person in (below) |
 | `/api/auth/*`, `/api/uploads/*` | RAK Kit | phone code and Google sign-in; photo uploads |
 | `POST /api/admin/uploads/ticket` | RAK Kit | the upload ticket, where the template's admin pages ask for it (with the PIN in its header) |
 | `/admin/*` | | the auto-admin |
@@ -73,6 +74,20 @@ Sign-in is RAK Kit's session cookie. With `ENGINE_TEST_AUTH=1` (tests only)
 a request names its person in `X-Test-User: {"email": "…", "phone": "…",
 "name": "…"}` instead. `X-Admin-PIN` with the app's admin PIN makes a
 request the staff's.
+
+**Test sign-in on a run's own machine** (`ENGINE_LOCAL_SIGNIN=1`, `api/local.go`;
+the template's `.rak/engine.sh` sets it): real sign-in is a phone's code or
+Google's, which a builder's or a checker's run cannot do, so an engine run
+locally signs in named test people: `GET /api/_local/signin?persona=<p>`
+(`customer`, `customer2`, `delivery`, `shopkeeper`, `owner`) makes a session of
+RAK Kit's, as a phone's sign-in does, sets its cookie and answers
+`{"persona", "name", "phone", "token", "cookie", "staff"}`; with `&next=/path`
+it sends a browser on, signed in. The owner is the app's staff: ADMIN_STAFF is
+its phone where it names no one. It is never an app people use: serve listens
+on loopback alone with it (and with `ENGINE_TEST_AUTH`), refuses an
+`ENGINE_HOST` that is not loopback and an app given `RAK_KIT_KEY` (a released
+one), and the route is not there for a request that did not come from
+loopback or came through a proxy.
 
 ### What a row says it may do: `_can`
 
@@ -159,13 +174,20 @@ The file is the argument, else `-app`, else `ENGINE_APP`, else
 | `ENGINE_DB_MAX_CONNS` | the engine's pool, Postgres's default unset |
 | `RAK_ORIGIN` | the origin that may frame the pages (RAK's live view). The template baked it into its server; here it is a variable the app's image or inframan.yaml sets |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | the owner's Razorpay keys, which RAK puts in web's secrets as they connect Razorpay (`payments/`; FORMAT.md's Payments). Unset, the app takes no payment online; set wrong, it is logged and the app runs without it |
+| `ENGINE_HOST` | the address to listen on, every one unset (loopback, `127.0.0.1`, with a test sign-in on) |
 | `ENGINE_TEST_AUTH`, `ENGINE_TEST_TIMERS` | tests only: `X-Test-User`, and `POST /api/_timers` |
+| `ENGINE_LOCAL_SIGNIN` | a run's own machine only: the test people's sign-in, above; refused beyond loopback |
 
 It listens at once and answers `GET /healthz` (`ok`) and `GET /api/health`
 (`"database": "starting"`) while it waits for Postgres, trying again from
 one second, doubling to thirty, for about ten minutes before it exits for
 the platform to start it again; the rest of the API answers 503 `starting`
-until the engine has booted.
+until the engine has booted. A boot the app's own file refuses on this
+database (its tables cannot be made to match the app: a field's type
+changed under rows that hold it, an enum's rows hold a value it no longer
+lists; or a seed row is refused) is never tried again: the server serves
+on, and `/api/health` answers `"database": "failed"` with the boot's
+`error`, which RAK reads to fail the release and give its builder the error.
 
 **Import once.** `ENGINE_IMPORT_SQL` names an SQL file that moves an app's
 old rows into the engine's tables (`app.<collection>`, FORMAT.md's "How rows
@@ -193,7 +215,10 @@ COPY backend/import.sql /app/import.sql
 `{"app_yaml": "<the file>"}` (1 MiB at most): `{"problems": [{"path",
 "message"}]}`, the same as `rak-engine check`, empty for a good file; and
 `{"client": "<TypeScript>"}`, or 422 with the problems. `GET /v1/format`
-is `{"markdown": "<FORMAT.md>"}`, `GET /healthz` `ok`.
+is `{"markdown": "<FORMAT.md>"}`, `GET /healthz` `ok`. `GET /v1/binary` is
+the tools' own `rak-engine`, gzipped (Range taken, `X-Engine-Sha256` the
+gzip's): what a builder's or a checker's run boots its app on, through RAK's
+`rak_engine_binary` and the template's `.rak/engine.sh`.
 
 ## Rules every part keeps
 

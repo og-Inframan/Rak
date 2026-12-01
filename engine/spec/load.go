@@ -1301,15 +1301,12 @@ func (p *parser) export(path, name string, n *yaml.Node) *Export {
 
 var quotedWord = regexp.MustCompile(`'([^'\\]*)'|"([^"\\]*)"`)
 
-// flowStates are a flow's states in the order the file first names them.
-// Where the collection declares the flow's field as an enum, they are its
-// values. Otherwise: the initial state (a literal; for an expression, the
-// quoted words it may answer, never one it compares with), then each
-// transition's from and to, then the on_enter states.
+// flowStates are a flow's states in the order the file first names them:
+// the initial state (a literal; for an expression, the quoted words it may
+// answer, never one it compares with), then each transition's from and to,
+// then the on_enter states. (A collection declares no field of a flow's
+// name: Validate refuses one, as the store's tables do.)
 func flowStates(f *Flow, c *Collection) []string {
-	if ff := c.Field(f.Name); ff != nil && ff.Type == TypeEnum && len(ff.Values) > 0 {
-		return append([]string(nil), ff.Values...)
-	}
 	var out []string
 	seen := map[string]bool{}
 	add := func(s string) {

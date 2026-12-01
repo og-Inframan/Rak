@@ -1,8 +1,16 @@
 /* A live app's online payments through its owner's own Razorpay account:
-   the card on the project's page. One column everywhere. */
+   the card of the project's Payments section. One column everywhere. */
 
 .payments-card p {
   margin: 0;
+}
+
+.payments-quiet {
+  gap: 8px;
+}
+
+.payments-quiet .card-title {
+  font-size: 20px;
 }
 
 .payments-form {
@@ -85,6 +93,12 @@
 .payments-plan-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-weight: 600;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  font-weight: 700;
+}
+
+.payments-plan-link:hover {
+  text-decoration: underline;
 }

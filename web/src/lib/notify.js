@@ -193,7 +193,11 @@ export function sayNo({ storage } = {}) {
 export function momentOfNotice(notice) {
   if (!notice || notice.id == null) return null;
   const data = notice.data ?? {};
-  const sentence = notice.text || data.sentence || '';
+  let sentence = notice.text || data.sentence || '';
+  // A live note's way to what changed, step by step, is the chat's to show,
+  // not a moment's.
+  const guide = typeof data.guide === 'string' ? data.guide.trim() : '';
+  if (guide && sentence.trimEnd().endsWith(guide)) sentence = sentence.trimEnd().slice(0, -guide.length).trimEnd();
   const base = {
     key: `notice:${notice.id}`,
     url: typeof data.url === 'string' ? data.url : '',

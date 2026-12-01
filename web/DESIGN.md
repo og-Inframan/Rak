@@ -217,7 +217,7 @@ One flame on a warm night: amber is the only accent, the neutrals are warm-tinte
 
 ## Layout
 
-Phone first. Content sits in a gutter of 20px, 32px from 720px; the landing's bands are 1240px wide with 72px above and below. On a phone every band is one column and the hero's demo follows its words; from 960px the hero and the ideas section set words beside their stage, and the examples run three across. The project screen is the chat, edge to edge on a phone, beside the plan and the build from 960px. Rhythm comes from a 12px stack inside cards and 34–44px between groups. The header is 64px, transparent over the landing's lights and solid elsewhere.
+Phone first. Content sits in a gutter of 20px, 32px from 720px; the landing's bands are 1240px wide with 72px above and below. On a phone every band is one column and the hero's demo follows its words; from 960px the hero and the ideas section set words beside their stage, and the examples run three across. A project before its first build is its chat, edge to edge on a phone. Once it has an app, a phone opens it on a home screen: the app's state on top (its build, what went wrong, or its live address), then round tiles in a four-column grid under short headings, each opening its part as a screen of its own with a back arrow; the chat waits behind a round button at the bottom right and opens over the whole screen. From 960px the parts are a side bar (a rail of icons to 1180px), the chosen one in the middle and the chat docked on the right, closed to the same button if the person wants. Rhythm comes from a 12px stack inside cards and 34–44px between groups. The header is 64px, transparent over the landing's lights and solid elsewhere.
 
 ## Elevation & Depth
 

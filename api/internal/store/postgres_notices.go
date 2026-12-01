@@ -12,13 +12,14 @@ import (
 // ---- Notices (notice.go) ----
 
 // MessagesAfter is the project's messages after afterID, oldest first, at
-// most MaxMessagesAfter; kind "" is every kind.
+// most MaxMessagesAfter; kind "" is every kind. A message a retry replaced is
+// left out.
 func (p *Postgres) MessagesAfter(ctx context.Context, projectID string, afterID int64, kind MessageKind) ([]Message, error) {
 	if !isID(projectID) {
 		return []Message{}, nil
 	}
 	rows, err := p.pool.Query(ctx, "SELECT "+messageCols+` FROM messages
-		WHERE project_id = $1 AND id > $2 AND ($3 = '' OR kind = $3) ORDER BY id LIMIT $4`,
+		WHERE project_id = $1 AND id > $2 AND ($3 = '' OR kind = $3) AND `+inTranscript+` ORDER BY id LIMIT $4`,
 		projectID, afterID, string(kind), MaxMessagesAfter)
 	if err != nil {
 		return nil, err

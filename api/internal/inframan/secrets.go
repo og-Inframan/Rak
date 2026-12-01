@@ -8,7 +8,7 @@ import (
 	sdk "github.com/inframan-tech/inframan-go"
 )
 
-// An app's own keys (its owner's Razorpay account: web/payments.go) are
+// An app's own keys (its owner's Razorpay account: web/app_payments.go) are
 // kept as Inframan infrastructure secrets, which the app's inframan.yaml
 // names in web's secrets: and Inframan puts in its environment at deploy
 // time. A value passes through RAK's process once, on its way to Inframan,

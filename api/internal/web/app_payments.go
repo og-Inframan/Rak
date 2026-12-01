@@ -18,7 +18,7 @@ import (
 
 // Online payments of a customer's app, through their own Razorpay account
 // (the engine's payments: FORMAT.md, Payments). The project page's Payments
-// card connects it: the key id, the key secret and the webhook secret,
+// section connects it: the key id, the key secret and the webhook secret,
 // checked with Razorpay, kept by Inframan as the infrastructure's secrets
 // named for the app (template.PaymentSecretsOf), and committed to the app's
 // repository as RAK's own edit: web's secrets: naming them in
@@ -28,13 +28,17 @@ import (
 // (store.AppPayments): never a key, in its database, its logs or a chat.
 // Disconnecting commits both out, and asks Inframan to forget the secrets.
 //
-// It is the paid plans' (plans.Plan.Payments) and an app whose server is
-// rak-engine's: the engine is what takes the payments.
+// It is the paid plans' (plans.Plan.Payments) and the project's main app,
+// whose server is rak-engine's: the engine is what takes the payments.
+//
+// It is apart from RAK's own payments (billing.go, config.Razorpay), which
+// sell RAK's plans and credits into RAK's account: nothing here reads RAK's
+// keys, and nothing there reads an owner's.
 
-// PaymentsConfig is how the web API connects an app's Razorpay account; its
+// AppPaymentsConfig is how the web API connects an app's Razorpay account; its
 // zero value connects none, and the card says online payments are not set
 // up here.
-type PaymentsConfig struct {
+type AppPaymentsConfig struct {
 	// Secrets is where the keys are kept: Inframan's infrastructure secrets.
 	Secrets inframan.Secrets
 	// InfrastructureID is the infrastructure every project runs on.
@@ -60,15 +64,15 @@ type KeyChecker interface {
 
 // Why an app's payments cannot be connected now: the card's reason.
 const (
-	paymentsNotSetUp = "not_set_up"
-	paymentsPlan     = "plan"
-	paymentsNoServer = "no_server"
+	appPaymentsNotSetUp = "not_set_up"
+	appPaymentsPlan     = "plan"
+	appPaymentsNoServer = "no_server"
 )
 
 // Commit messages of RAK's own edits.
 const (
-	paymentsOnCommit  = "RAK: online payments with the owner's Razorpay account"
-	paymentsOffCommit = "RAK: online payments with Razorpay taken out"
+	appPaymentsOnCommit  = "RAK: online payments with the owner's Razorpay account"
+	appPaymentsOffCommit = "RAK: online payments with Razorpay taken out"
 )
 
 // appWebhookPath is where the engine takes Razorpay's webhook.
@@ -83,31 +87,31 @@ var (
 	secretRE = regexp.MustCompile(`^[\x21-\x7e]{6,128}$`)
 )
 
-func (s *Server) paymentsRoutes(m *http.ServeMux) {
+func (s *Server) appPaymentsRoutes(m *http.ServeMux) {
 	user := s.auth.RequireUser
-	m.Handle("GET /api/projects/{id}/payments", user(s.ownProject(s.handleGetPayments)))
-	m.Handle("PUT /api/projects/{id}/payments", user(s.ownProject(s.handlePutPayments)))
-	m.Handle("DELETE /api/projects/{id}/payments", user(s.ownProject(s.handleDeletePayments)))
+	m.Handle("GET /api/projects/{id}/payments", user(s.ownProject(s.handleGetAppPayments)))
+	m.Handle("PUT /api/projects/{id}/payments", user(s.ownProject(s.handlePutAppPayments)))
+	m.Handle("DELETE /api/projects/{id}/payments", user(s.ownProject(s.handleDeleteAppPayments)))
 }
 
-// paymentsSetUp says the web API can connect an app's payments.
-func (s *Server) paymentsSetUp() bool {
+// appPaymentsSetUp says the web API can connect an app's payments.
+func (s *Server) appPaymentsSetUp() bool {
 	c := s.cfg.AppPayments
 	_, ok := s.store.(store.AppPayments)
 	return ok && c.Secrets != nil && c.GitHub != nil && c.InfrastructureID != ""
 }
 
-func (s *Server) paymentsBranch() string {
+func (s *Server) appPaymentsBranch() string {
 	if b := s.cfg.AppPayments.Branch; b != "" {
 		return b
 	}
 	return "main"
 }
 
-// paymentsView is the card.
-type paymentsView struct {
+// appPaymentsView is the card.
+type appPaymentsView struct {
 	// Available says a connection can be made or changed now; Reason why
-	// not (paymentsPlan, paymentsNotSetUp, paymentsNoServer), Plan the
+	// not (appPaymentsPlan, appPaymentsNotSetUp, appPaymentsNoServer), Plan the
 	// cheapest plan with payments where it is the plan.
 	Available bool     `json:"available"`
 	Reason    string   `json:"reason,omitempty"`
@@ -124,39 +128,39 @@ type paymentsView struct {
 	WebhookEvents []string `json:"webhook_events"`
 }
 
-// paymentsReason is why the project's payments cannot be connected now,
+// appPaymentsReason is why the project's payments cannot be connected now,
 // "" where they can.
-func (s *Server) paymentsReason(ctx context.Context, pr store.Project) (string, error) {
-	if !s.paymentsSetUp() {
-		return paymentsNotSetUp, nil
+func (s *Server) appPaymentsReason(ctx context.Context, pr store.Project) (string, error) {
+	if !s.appPaymentsSetUp() {
+		return appPaymentsNotSetUp, nil
 	}
 	a, err := s.store.Account(ctx, pr.UserID, s.cfg.Now())
 	if err != nil {
 		return "", err
 	}
 	if !plans.Of(a.Plan).Payments {
-		return paymentsPlan, nil
+		return appPaymentsPlan, nil
 	}
 	if pr.Backend != store.BackendEngine || pr.RepoFullName == "" {
-		return paymentsNoServer, nil
+		return appPaymentsNoServer, nil
 	}
 	return "", nil
 }
 
-func paymentsPlanOf() plans.Plan {
+func appPaymentsPlanOf() plans.Plan {
 	p, _ := plans.CheapestWith(func(p plans.Plan) bool { return p.Payments })
 	return p
 }
 
-// paymentsAnswer is the project's card.
-func (s *Server) paymentsAnswer(ctx context.Context, pr store.Project) (paymentsView, error) {
-	reason, err := s.paymentsReason(ctx, pr)
+// appPaymentsAnswer is the project's card.
+func (s *Server) appPaymentsAnswer(ctx context.Context, pr store.Project) (appPaymentsView, error) {
+	reason, err := s.appPaymentsReason(ctx, pr)
 	if err != nil {
-		return paymentsView{}, err
+		return appPaymentsView{}, err
 	}
-	v := paymentsView{Available: reason == "", Reason: reason, WebhookEvents: appWebhookEvents}
-	if reason == paymentsPlan {
-		p := paymentsPlanOf()
+	v := appPaymentsView{Available: reason == "", Reason: reason, WebhookEvents: appWebhookEvents}
+	if reason == appPaymentsPlan {
+		p := appPaymentsPlanOf()
 		v.Plan, v.PlanName = p.ID, p.Name
 	}
 	if base, _ := liveBase(pr.LiveURL); base != nil {
@@ -167,7 +171,7 @@ func (s *Server) paymentsAnswer(ctx context.Context, pr store.Project) (payments
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 		case err != nil:
-			return paymentsView{}, err
+			return appPaymentsView{}, err
 		default:
 			at := c.ConnectedAt
 			v.Connected, v.Provider, v.Mode, v.ConnectedAt = true, c.Provider, c.Mode, &at
@@ -176,8 +180,8 @@ func (s *Server) paymentsAnswer(ctx context.Context, pr store.Project) (payments
 	return v, nil
 }
 
-func (s *Server) handleGetPayments(w http.ResponseWriter, r *http.Request) {
-	v, err := s.paymentsAnswer(r.Context(), projectOf(r))
+func (s *Server) handleGetAppPayments(w http.ResponseWriter, r *http.Request) {
+	v, err := s.appPaymentsAnswer(r.Context(), projectOf(r))
 	if err != nil {
 		s.failed(w, "a project's payments could not be read", err)
 		return
@@ -185,43 +189,43 @@ func (s *Server) handleGetPayments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"payments": v})
 }
 
-// refusePayments answers why the project's payments cannot be connected
+// refuseAppPayments answers why the project's payments cannot be connected
 // now, and says whether it did.
-func (s *Server) refusePayments(w http.ResponseWriter, reason string) bool {
+func (s *Server) refuseAppPayments(w http.ResponseWriter, reason string) bool {
 	switch reason {
 	case "":
 		return false
-	case paymentsNotSetUp:
-		writeError(w, http.StatusServiceUnavailable, paymentsNotSetUp, "Online payments are not set up here yet.")
-	case paymentsPlan:
-		p := paymentsPlanOf()
+	case appPaymentsNotSetUp:
+		writeError(w, http.StatusServiceUnavailable, appPaymentsNotSetUp, "Online payments are not set up here yet.")
+	case appPaymentsPlan:
+		p := appPaymentsPlanOf()
 		writeJSON(w, http.StatusPaymentRequired, map[string]any{
 			"error": fmt.Sprintf("Online payments come with %s: upgrade to take payments in your app.", p.Name),
-			"code":  paymentsPlan, "plan": p.ID, "upgrade": true,
+			"code":  appPaymentsPlan, "plan": p.ID, "upgrade": true,
 		})
-	case paymentsNoServer:
-		writeError(w, http.StatusConflict, paymentsNoServer,
+	case appPaymentsNoServer:
+		writeError(w, http.StatusConflict, appPaymentsNoServer,
 			"Your app takes payments once it has its server: connect Razorpay after the step that saves orders is live.")
 	}
 	return true
 }
 
-// building says a build of the project is under way: RAK's commit then
+// buildingNow says a build of the project is under way: RAK's commit then
 // would race the builder's own pull request.
-func building(pr store.Project) bool {
+func buildingNow(pr store.Project) bool {
 	return pr.Status == store.ProjectBuilding || pr.Status == store.ProjectChanging
 }
 
-type paymentsRequest struct {
+type appPaymentsRequest struct {
 	KeyID         string `json:"key_id"`
 	KeySecret     string `json:"key_secret"`
 	WebhookSecret string `json:"webhook_secret"`
 }
 
-func (s *Server) handlePutPayments(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePutAppPayments(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pr := projectOf(r)
-	var in paymentsRequest
+	var in appPaymentsRequest
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -241,15 +245,15 @@ func (s *Server) handlePutPayments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mode := m[1]
-	reason, err := s.paymentsReason(ctx, pr)
+	reason, err := s.appPaymentsReason(ctx, pr)
 	if err != nil {
 		s.failed(w, "the customer's plan could not be read", err)
 		return
 	}
-	if s.refusePayments(w, reason) {
+	if s.refuseAppPayments(w, reason) {
 		return
 	}
-	if building(pr) {
+	if buildingNow(pr) {
 		writeError(w, http.StatusConflict, "building", "Connect Razorpay once the build under way has finished.")
 		return
 	}
@@ -296,7 +300,7 @@ func (s *Server) handlePutPayments(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.commitPayments(ctx, pr, ss, true, image); err != nil {
+	if err := s.commitAppPayments(ctx, pr, ss, true, image); err != nil {
 		s.log.Error("payments: the app's files could not be given its payments", "project", pr.ID, "error", err.Error())
 		writeError(w, http.StatusBadGateway, "commit_failed", "RAK could not switch payments on in your app just now. Try again in a minute.")
 		return
@@ -306,7 +310,7 @@ func (s *Server) handlePutPayments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("payments: Razorpay connected", "project", pr.ID, "mode", mode)
-	v, err := s.paymentsAnswer(ctx, pr)
+	v, err := s.appPaymentsAnswer(ctx, pr)
 	if err != nil {
 		s.failed(w, "a project's payments could not be read", err)
 		return
@@ -314,14 +318,14 @@ func (s *Server) handlePutPayments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"payments": v})
 }
 
-func (s *Server) handleDeletePayments(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleDeleteAppPayments(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pr := projectOf(r)
-	if !s.paymentsSetUp() {
-		s.refusePayments(w, paymentsNotSetUp)
+	if !s.appPaymentsSetUp() {
+		s.refuseAppPayments(w, appPaymentsNotSetUp)
 		return
 	}
-	if building(pr) {
+	if buildingNow(pr) {
 		writeError(w, http.StatusConflict, "building", "Disconnect Razorpay once the build under way has finished.")
 		return
 	}
@@ -331,7 +335,7 @@ func (s *Server) handleDeletePayments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if pr.RepoFullName != "" {
-		if err := s.commitPayments(ctx, pr, ss, false, ""); err != nil {
+		if err := s.commitAppPayments(ctx, pr, ss, false, ""); err != nil {
 			s.log.Error("payments: the app's payments could not be taken out of its files", "project", pr.ID, "error", err.Error())
 			writeError(w, http.StatusBadGateway, "commit_failed", "RAK could not switch payments off in your app just now. Try again in a minute.")
 			return
@@ -351,7 +355,7 @@ func (s *Server) handleDeletePayments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("payments: Razorpay disconnected", "project", pr.ID)
-	v, err := s.paymentsAnswer(ctx, pr)
+	v, err := s.appPaymentsAnswer(ctx, pr)
 	if err != nil {
 		s.failed(w, "a project's payments could not be read", err)
 		return
@@ -359,14 +363,14 @@ func (s *Server) handleDeletePayments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"payments": v})
 }
 
-// commitPayments commits the project's inframan.yaml and backend/app.yaml
+// commitAppPayments commits the project's inframan.yaml and backend/app.yaml
 // with its payments on (web's secrets naming ss, app.yaml's switch) or off,
 // in one commit; nothing where all are so already. A file not there is
 // left: an app with no app.yaml has no engine to switch. Turned on with an
-// engine image (PaymentsConfig.EngineImage), the root Dockerfile is moved
+// engine image (AppPaymentsConfig.EngineImage), the root Dockerfile is moved
 // onto it in the same commit.
-func (s *Server) commitPayments(ctx context.Context, pr store.Project, ss []template.PaymentSecret, on bool, image string) error {
-	gh, branch := s.cfg.AppPayments.GitHub, s.paymentsBranch()
+func (s *Server) commitAppPayments(ctx context.Context, pr store.Project, ss []template.PaymentSecret, on bool, image string) error {
+	gh, branch := s.cfg.AppPayments.GitHub, s.appPaymentsBranch()
 	files := map[string][]byte{}
 	shape, err := gh.File(ctx, pr.RepoFullName, branch, "inframan.yaml")
 	if err != nil {
@@ -420,9 +424,9 @@ func (s *Server) commitPayments(ctx context.Context, pr store.Project, ss []temp
 	if len(files) == 0 {
 		return nil
 	}
-	msg := paymentsOnCommit
+	msg := appPaymentsOnCommit
 	if !on {
-		msg = paymentsOffCommit
+		msg = appPaymentsOffCommit
 	}
 	_, err = gh.PutFiles(ctx, pr.RepoFullName, branch, files, msg)
 	return err
