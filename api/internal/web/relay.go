@@ -19,8 +19,11 @@ import (
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
-// MaxMessage is the longest a customer's message may be, in characters.
-const MaxMessage = 4000
+// MaxMessage is the longest a customer's message may be, in characters: room
+// for a whole spec pasted in (a 20,000-character one is about 5,000 tokens,
+// read from the model's cache after its first turn). The planners take a
+// message of the seed below and this (inframan.yaml, message_chars).
+const MaxMessage = 20000
 
 // A conversation started again after the planner lost one is seeded with the
 // newest messages of the transcript, as many as fit.
@@ -148,7 +151,8 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "empty_message", "A message needs some text.")
 			return
 		case utf8.RuneCountInString(text) > MaxMessage:
-			writeError(w, http.StatusBadRequest, "message_too_long", fmt.Sprintf("A message can be %d characters at most.", MaxMessage))
+			writeError(w, http.StatusBadRequest, "message_too_long",
+				fmt.Sprintf("A message can be %s characters at most. Send a longer one in two parts.", thousands(MaxMessage)))
 			return
 		}
 		msg = store.Message{ProjectID: pr.ID, Role: store.RoleUser, Text: text}
@@ -914,4 +918,13 @@ func (s *stream) keepAlive(every time.Duration) (stop func()) {
 			s.close()
 		})
 	}
+}
+
+// thousands is n with a comma between its thousands: 20,000.
+func thousands(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }

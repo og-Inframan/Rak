@@ -129,7 +129,7 @@ func (p *Postgres) SetWhatsAppOptOut(ctx context.Context, phone string, out bool
 
 func (p *Postgres) HoldWhatsAppText(ctx context.Context, phone, text string, now time.Time) error {
 	tag, err := p.pool.Exec(ctx, `UPDATE whatsapp_numbers SET held_text = $2, held_at = $3 WHERE phone = $1`,
-		phone, cutRunes(text, 8000), dbTime(now))
+		phone, cutRunes(text, MaxWhatsAppText), dbTime(now))
 	if err != nil {
 		return mapErr(err)
 	}
@@ -377,7 +377,7 @@ func (p *Postgres) EnqueueWhatsApp(ctx context.Context, m WhatsAppInbound, limit
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO whatsapp_inbox (id, phone, name, kind, text, reply_id, sent_at, received_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING`,
-		m.ID, m.Phone, cutRunes(strings.TrimSpace(m.Name), 200), string(m.Kind), cutRunes(m.Text, 8000),
+		m.ID, m.Phone, cutRunes(strings.TrimSpace(m.Name), 200), string(m.Kind), cutRunes(m.Text, MaxWhatsAppText),
 		cutRunes(m.ReplyID, 300), m.SentAt, at)
 	if err != nil {
 		return "", mapErr(err)

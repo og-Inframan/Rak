@@ -116,9 +116,10 @@ func (b *Bot) text(ctx context.Context, p person, text string) string {
 	return note
 }
 
-// maxMessage is the longest a message the planner is sent may be (the web's
-// MaxMessage).
-const maxMessage = 4000
+// maxMessage is the longest a message the planner is sent may be: the web's
+// MaxMessage, so a whole spec pasted into WhatsApp reaches the planner as it
+// does from the web. A longer one is cut, never refused.
+const maxMessage = 20000
 
 // reply answers a tap of one of RAK's buttons or list rows, by its ID.
 func (b *Bot) reply(ctx context.Context, p person, m store.WhatsAppInbound) string {

@@ -29,7 +29,10 @@ import { useSettleIn } from './settle.js';
 import { dropAnswer, fromSaved, isCard, isNotice, mergeNotices, newestID, nextKey, orderTurns, readCards } from './transcript.js';
 import { ComposerImages, ImagePicker, MessageImages, useChatImages } from './ChatImages.jsx';
 
-export const MESSAGE_MAX = 4000;
+export const MESSAGE_MAX = 20000;
+
+/** A number as people here write it: 20,000. */
+const count = (n) => n.toLocaleString('en-IN');
 
 /**
  * How often the page looks for RAK's notices while a build runs, and how
@@ -824,7 +827,7 @@ export default function Chat({
   };
 
   const tooLong = text.length > MESSAGE_MAX;
-  const nearLimit = text.length > MESSAGE_MAX - 400;
+  const nearLimit = text.length > MESSAGE_MAX - 2000;
   const empty = items && items.length === 0 && !draft;
   const viewingItem = viewing ? (cardData.get(viewing.item.id) ?? viewing.item) : null;
   const viewingDesigns = viewing ? viewing.designs.map((d) => cardData.get(d.id) ?? d) : [];
@@ -1007,7 +1010,11 @@ export default function Chat({
           />
         </div>
         <p id={hintId} className={`composer-hint${tooLong ? ' is-error' : ''}`}>
-          {nearLimit ? `${text.length} of ${MESSAGE_MAX} characters` : 'Enter sends · Shift+Enter for a new line'}
+          {tooLong
+            ? `Too long to send: ${count(text.length)} of ${count(MESSAGE_MAX)} characters. Cut it down, or send it in two parts.`
+            : nearLimit
+              ? `${count(text.length)} of ${count(MESSAGE_MAX)} characters`
+              : 'Enter sends · Shift+Enter for a new line'}
         </p>
       </form>
     </section>
