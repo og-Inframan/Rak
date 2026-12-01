@@ -1,0 +1,71 @@
+# A shop that takes payment online through Razorpay, on its owner's own
+# account: an order placed with payment_method online waits for its
+# payment, Razorpay's word takes it to paid (or payment_failed, from which
+# it may be paid again), and the owner's refund step refunds it. A cash
+# order is marked paid by the owner, and refunded by hand.
+app: payments-example
+timezone: Asia/Kolkata
+currency: INR
+
+roles:
+  owner: { from: staff }
+  customer: { from: signed_in, profile: customers }
+
+payments:
+  provider: razorpay
+
+collections:
+  customers:
+    profile_of: users
+    fields: { name: text }
+  products:
+    fields:
+      name: { type: text, required: true }
+      price: { type: money, min_exclusive: 0 }
+    access: { list: anyone, get: anyone, create: owner, update: owner }
+  orders:
+    owner: { field: customer, is: me.profile }
+    fields:
+      order_code: { type: sequence, prefix: "OR-", start: 1001 }
+      customer: { type: ref, to: customers }
+      payment_method: { type: enum, values: [online, cod], required: "Choose how you pay." }
+    checkout:
+      by: customer
+      lines:
+        into: order_items
+        product: products
+        snapshot: [name, price]
+      require:
+        - check: "items.size() > 0"
+          message: "Your cart is empty."
+      totals:
+        grand_total: "lines.map(l, l.price * l.qty).sum()"
+      answer: [order_code, grand_total]
+    pay:
+      by: customer
+      amount: grand_total
+      when: "payment_status == 'awaiting_payment' || payment_status == 'payment_failed'"
+      refused: "Order {order_code} is {payment_status}: it is not paid online now."
+      flow: payment_status
+      paid: paid
+      failed: payment_failed
+      refund: refund
+      description: "Order {order_code}"
+    flows:
+      payment_status:
+        initial: "=payment_method == 'online' ? 'awaiting_payment' : 'cod_due'"
+        transitions:
+          online_paid: { from: [awaiting_payment, payment_failed], to: paid, by: system }
+          online_failed: { from: awaiting_payment, to: payment_failed, by: system }
+          cod_paid: { from: cod_due, to: paid, by: owner }
+          refund: { from: paid, to: refunded, by: owner }
+          refunded_elsewhere: { from: paid, to: refunded, by: system }
+    access: { list: [customer, owner], get: [customer, owner], expand: [order_items] }
+  order_items:
+    fields:
+      order: { type: ref, to: orders, on_delete: cascade }
+      product: { type: ref, to: products, on_delete: set_null }
+      name: text
+      price: money
+      quantity: { type: int, min: 1 }
+    access: { via: order }

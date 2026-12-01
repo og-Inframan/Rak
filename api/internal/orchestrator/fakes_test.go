@@ -81,6 +81,9 @@ type fakeGitHub struct {
 	// (restore_test.go reads them).
 	snaps   map[string]map[string][]byte
 	parents map[string]string
+	// bySHA has File read a commit's own files at its SHA, as GitHub does;
+	// unset, a SHA reads main's files now.
+	bySHA bool
 }
 
 type ghRepo struct {
@@ -304,7 +307,11 @@ func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte,
 	if !ok || (branch != "main" && len(branch) != 40) {
 		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
 	}
-	content, ok := r.files[path]
+	files := r.files
+	if snap, at := g.snaps[branch]; g.bySHA && at {
+		files = snap
+	}
+	content, ok := files[path]
 	if !ok {
 		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
 	}

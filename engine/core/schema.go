@@ -18,6 +18,10 @@ type SchemaDoc struct {
 
 	// Auth is how a person signs in to the app (added, additive).
 	Auth AuthDoc `json:"auth"`
+
+	// Payments is how the app takes payment online, where it declares
+	// payments or a collection is paid for (added, additive; payments.go).
+	Payments *PaymentsDoc `json:"payments,omitempty"`
 }
 
 // AuthDoc is how a person signs in (added, additive).

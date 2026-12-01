@@ -19,6 +19,7 @@ import Chat from './Chat.jsx';
 import { ChatBar, ChatFab, useDockClosed } from './ChatDock.jsx';
 import GoProNext, { GoProThanks } from './GoProNext.jsx';
 import Moments, { useMoments } from './Moments.jsx';
+import Payments from './Payments.jsx';
 import { BuildHistory, ChangeNote, HomeTiles, LiveLine, ProjectNav, SectionEmpty } from './ProjectHome.jsx';
 import {
   HASH_SECTIONS,
@@ -707,6 +708,20 @@ export default function ProjectPage() {
         />
       ) : null;
       break;
+    case 'payments':
+      content = view.live ? (
+        <Payments
+          key={`payments-${project.id}`}
+          projectId={project.id}
+          mainApp={project.apps?.length ? project.name : ''}
+          nothing={
+            <SectionEmpty icon="card" title="No online payments here yet">
+              Your app can take payments online, into your own Razorpay account, once RAK offers it here.
+            </SectionEmpty>
+          }
+        />
+      ) : null;
+      break;
     case 'data':
       content = view.live ? <BringYourData key={`data-${project.id}`} projectId={project.id} /> : null;
       break;
@@ -734,7 +749,8 @@ export default function ProjectPage() {
       content = null;
   }
   if (content === null && section && section !== 'build') {
-    const afterLive = section === 'walkthrough' || section === 'versions' || section === 'android' || section === 'data';
+    const afterLive =
+      section === 'walkthrough' || section === 'versions' || section === 'android' || section === 'payments' || section === 'data';
     content = (
       <SectionEmpty
         icon={current?.icon ?? 'doc'}

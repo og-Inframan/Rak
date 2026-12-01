@@ -33,6 +33,41 @@ type App struct {
 	Exports     []*Export
 	Uploads     Uploads
 	Hooks       map[string]*Hook // none yet: the escape hatch, later
+	// Payments is how the app takes payment online (payments:), nil where
+	// it takes none: the provider its owner connected. RAK writes it as
+	// the owner connects their own account; a collection's Pay says what is
+	// paid for. Added additively.
+	Payments *Payments
+}
+
+// Payments is the app's online payments: Provider is the gateway
+// (PaymentsRazorpay), its keys in the server's environment.
+type Payments struct {
+	Provider string
+}
+
+// PaymentsRazorpay is Razorpay, the one provider there is.
+const PaymentsRazorpay = "razorpay"
+
+// Pay says a collection's rows are paid for online (a collection's pay:):
+// a person of By pays a row's Amount while When holds, through the app's
+// Payments; the engine takes Flow to Paid when the provider says the money
+// came, to Failed when a payment failed, and the step Refund, a person's,
+// refunds it. Added additively.
+type Pay struct {
+	By     []string // who may pay a row they can see; the checkout's by where unset
+	Amount string   // an expression over the row: rupees with paise, above zero
+	When   string   // a condition on the row: it may be paid now
+	// Refused is the sentence where When does not hold ("This cannot be
+	// paid online now." where unset).
+	Refused string
+	Flow    string // the flow a payment moves
+	Paid    string // the state of Flow a payment that came takes the row to, by a system step
+	Failed  string // the state a failed payment takes it to, by a system step; "" for none
+	Refund  string // a transition of Flow, a person's, whose step refunds the payment; "" for none
+	// Description is what the payment page says it is for: a template over
+	// the row ("Order {order_code}").
+	Description string
 }
 
 // Auth is how people sign in, through RAK Kit.
@@ -68,18 +103,21 @@ type Collection struct {
 	// (categories by slug, a wishlist row by customer and product). A
 	// collection always has an `id` too. A ref to a collection with a
 	// single-field Key holds that key's value; any other ref holds the id.
-	Key        []string
-	Singleton  bool   // one row only (business details)
-	ProfileOf  string // "users": each row is a person's profile, with a hidden `user` field
-	Owner      *Owner // rows belong to the person who made them
-	Fields     []*Field
-	Computed   []*NamedExpr // values worked out on read, never stored
-	Rules      []*Rule      // checked on every create and update, in order
-	Limits     *Limits
-	Access     Access
-	Actions    []*Action
-	Flows      []*Flow
-	Checkout   *Checkout
+	Key       []string
+	Singleton bool   // one row only (business details)
+	ProfileOf string // "users": each row is a person's profile, with a hidden `user` field
+	Owner     *Owner // rows belong to the person who made them
+	Fields    []*Field
+	Computed  []*NamedExpr // values worked out on read, never stored
+	Rules     []*Rule      // checked on every create and update, in order
+	Limits    *Limits
+	Access    Access
+	Actions   []*Action
+	Flows     []*Flow
+	Checkout  *Checkout
+	// Pay is how a row is paid for online (pay:), nil where it is not.
+	// Added additively.
+	Pay        *Pay
 	Filters    []*NamedExpr // named filters a list may be asked for (?filter=new)
 	Order      []string     // default list order, "position", "-id"
 	Timestamps bool         // created_at and updated_at; every collection has created_at

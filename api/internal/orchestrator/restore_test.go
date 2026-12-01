@@ -12,6 +12,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
 )
 
 // Going back to an earlier version (restore.go), with the fakes' GitHub
@@ -379,6 +380,57 @@ func TestAGoingBackWhoseServerCannotBootPutsEverythingBack(t *testing.T) {
 		if v.Undone() || v.Kind == store.VersionRestore {
 			t.Fatalf("a version %+v", v)
 		}
+	}
+}
+
+// Online payments connected after a version (RAK's own edit of app.yaml,
+// web/app_payments.go) stay on when the app goes back to it: its keys are in
+// inframan.yaml, which is kept, and RAK says it is connected.
+func TestAGoingBackKeepsTheAppsPaymentsAsTheyAreNow(t *testing.T) {
+	e := newEnv(t)
+	e.changedApp()
+	ctx := context.Background()
+	repo := "rak-apps/bakery"
+	on, changed, err := template.ApplyPaymentsSwitch([]byte(e.gh.file(repo, template.AppYAMLPath)))
+	if err != nil || !changed {
+		t.Fatalf("the switch: %v %v", changed, err)
+	}
+	// The owner connects their Razorpay account, and a change goes live after.
+	if _, err := e.gh.PutFiles(ctx, repo, "main", map[string][]byte{template.AppYAMLPath: on}, "RAK: online payments on"); err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := e.st.ProposeChange(ctx, e.project.ID, "Show prices in rupees.")
+	ch, _ = e.st.AcceptChange(ctx, ch.ID)
+	e.build, _ = e.st.CreateBuild(ctx, store.Build{ProjectID: e.project.ID, Kind: store.BuildChange, ChangeID: ch.ID})
+	e.gh.mu.Lock()
+	e.gh.repos[repo].files["frontend/src/Prices.jsx"] = []byte("export default function Prices() {}\n")
+	e.gh.bySHA = true
+	e.gh.mu.Unlock()
+	e.runAll(e.engine("w2"))
+	vs := e.versionsNow()
+	if len(vs) != 3 {
+		t.Fatalf("versions %+v", vs)
+	}
+	reviews := vs[1]
+	then := e.gh.snaps[reviews.Commit][template.AppYAMLPath]
+	if len(then) == 0 || bytes.Contains(then, []byte("payments")) {
+		t.Fatalf("the version gone back to has app.yaml %q", then)
+	}
+	_, b, err := e.st.QueueRestore(ctx, e.project.ID, reviews.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.build = b
+	e.runAll(e.engine("w3"))
+	if p, b := e.reload(); b.Status != store.BuildSucceeded || p.Status != store.ProjectLive {
+		t.Fatalf("the going back %+v, project %+v (%v)", b, p, e.messages(b.ID))
+	}
+	want, _, _ := template.ApplyPaymentsSwitch(then)
+	if got := e.gh.file(repo, template.AppYAMLPath); got != string(want) {
+		t.Fatalf("app.yaml after going back:\n%s\nwant:\n%s", got, want)
+	}
+	if e.gh.file(repo, "frontend/src/Prices.jsx") != "" {
+		t.Fatal("the change after the version is still there")
 	}
 }
 

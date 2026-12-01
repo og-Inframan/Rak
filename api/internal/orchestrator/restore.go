@@ -20,8 +20,9 @@ import (
 //     the release stays fixed while the next one is made;
 //   - merge: main made the version's code again in one commit on top of it
 //     (Restorer), every file as the version's commit has it but those RAK
-//     keeps current (restoreKeep), which stay as they are, and CHANGES.md,
-//     which says what was undone; nothing of the history is rewritten;
+//     keeps current (restoreKeep), which stay as they are, CHANGES.md,
+//     which says what was undone, and app.yaml's payments switch, as main
+//     has it now (keepPaymentsSwitch); nothing of the history is rewritten;
 //   - release: the push released as any merge is;
 //   - smoke: the visitors given the newest release again (mode latest), so
 //     the releases after it serve as they come, and the app asked as after
@@ -285,6 +286,9 @@ func (w *work) restoreCommit(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := w.keepPaymentsSwitch(ctx, commit, files); err != nil {
+		return err
+	}
 	gh := w.e.github.(Restorer)
 	var sha string
 	var changed bool
@@ -324,6 +328,61 @@ func (w *work) restoreCommit(ctx context.Context) error {
 		return err
 	}
 	return w.advance(ctx, store.StageRelease)
+}
+
+// keepPaymentsSwitch gives the earlier version's backend/app.yaml the
+// payments switch main's has now (files, the going back's own, holds it
+// where it differs). The switch, `payments: { provider: razorpay }`, is
+// RAK's own edit of app.yaml as the owner connects their Razorpay account
+// on the project page, and takes out as they disconnect
+// (web/app_payments.go), never a version's: its keys stay in inframan.yaml,
+// which a going back keeps, so the app takes payments after it exactly
+// when RAK says it is connected.
+func (w *work) keepPaymentsSwitch(ctx context.Context, commit string, files map[string][]byte) error {
+	read := func(ref string) ([]byte, bool, error) {
+		var raw []byte
+		refused, err := w.try(ctx, func() error {
+			var err error
+			raw, err = w.e.github.File(ctx, w.p.RepoFullName, ref, template.AppYAMLPath)
+			return err
+		})
+		switch {
+		case refused != nil && isNotFound(refused):
+			return nil, false, nil
+		case refused != nil:
+			return nil, false, fail("RAK could not read %s to keep the app's online payments: %s.", template.AppYAMLPath, cause(refused))
+		case err != nil:
+			return nil, false, err
+		}
+		return raw, true, nil
+	}
+	now, ok, err := read(w.e.cfg.Branch)
+	if err != nil || !ok {
+		return err // no app.yaml: no engine, and no payments to keep
+	}
+	then, ok, err := read(commit)
+	if err != nil || !ok {
+		return err
+	}
+	// RemovePaymentsSwitch changes app.yaml only where it has payments; one
+	// it cannot read has none of RAK's, which writes it into a file it can.
+	_, on, err := template.RemovePaymentsSwitch(now)
+	on = on && err == nil
+	if !on {
+		// Off now: an earlier version's switch is taken out, where it can be.
+		if out, changed, err := template.RemovePaymentsSwitch(then); err == nil && changed {
+			files[template.AppYAMLPath] = out
+		}
+		return nil
+	}
+	out, changed, err := template.ApplyPaymentsSwitch(then)
+	if err != nil {
+		return fail("RAK could not keep the app's online payments on in the earlier version: %v", err)
+	}
+	if changed {
+		files[template.AppYAMLPath] = out
+	}
+	return nil
 }
 
 // restoreServeLatest gives the visitors the newest release again, once the

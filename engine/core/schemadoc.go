@@ -27,6 +27,7 @@ func (e *Engine) Schema(me Me) SchemaDoc {
 		Auth:        AuthDoc{SignIn: signInOf(app)},
 	}
 	doc.Me.Staff = StaffOf(app, me)
+	doc.Payments = e.Payments()
 	ty := e.schemaTypes()
 	for _, c := range app.Collections {
 		if cd, ok := e.collectionDoc(me, c); ok {
