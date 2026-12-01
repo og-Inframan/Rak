@@ -13,12 +13,12 @@ import (
 // waits for a build.
 
 // MessageByID is one of the project's messages, a design's HTML left out;
-// ErrNotFound for another project's, or none.
+// ErrNotFound for another project's, or none, or one a retry replaced.
 func (p *Postgres) MessageByID(ctx context.Context, projectID string, id int64) (Message, error) {
 	if !isID(projectID) || id <= 0 {
 		return Message{}, ErrNotFound
 	}
-	return scanMessage(p.pool.QueryRow(ctx, "SELECT "+messageCols+" FROM messages WHERE project_id = $1 AND id = $2",
+	return scanMessage(p.pool.QueryRow(ctx, "SELECT "+messageCols+" FROM messages WHERE project_id = $1 AND id = $2 AND "+inTranscript,
 		projectID, id))
 }
 
@@ -83,7 +83,9 @@ func (p *Postgres) QueueDesignBuild(ctx context.Context, specID string, d Chosen
 	}
 	if d.MessageID != 0 {
 		var data []byte
-		err := tx.QueryRow(ctx, `SELECT data FROM messages WHERE project_id = $1 AND id = $2 AND kind = 'design'`,
+		// A design of an answer a retry replaced is no design to build with.
+		err := tx.QueryRow(ctx, `SELECT data FROM messages WHERE project_id = $1 AND id = $2 AND kind = 'design'
+			AND `+inTranscript,
 			s.ProjectID, d.MessageID).Scan(&data)
 		if err != nil {
 			return Spec{}, Build{}, mapErr(err)

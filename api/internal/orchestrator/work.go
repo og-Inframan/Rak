@@ -2,8 +2,10 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -294,10 +296,10 @@ func (w *work) firstBuild(ctx context.Context) (bool, error) {
 // projectStarted puts the project in the status of the build it is having. A
 // background build leaves it as it is: the customer has not built yet.
 func (w *work) projectStarted(ctx context.Context) error {
-	if w.background() || w.moving() || w.restoring() || w.waitingForCredits() {
-		// A move is RAK's own: the app reads as live while it runs, as it
-		// does while it goes back to an earlier version. A build waiting for
-		// credits leaves the project saying so.
+	if w.background() || w.moving() || w.shooting() || w.restoring() || w.waitingForCredits() {
+		// A move, and a walkthrough, are RAK's own: the app reads as live
+		// while they run, as it does while it goes back to an earlier
+		// version. A build waiting for credits leaves the project saying so.
 		return nil
 	}
 	first, err := w.firstBuild(ctx)
@@ -327,6 +329,11 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 	if w.restoring() {
 		// So does a going back that did not.
 		return w.restoreFailed(ctx, sentence)
+	}
+	if w.shooting() {
+		// A walkthrough that did not make it leaves the app, and the last
+		// walkthrough, as they were.
+		return w.walkthroughFailed(ctx, sentence)
 	}
 	if err := w.refreshSpec(ctx); err != nil {
 		return err
@@ -406,7 +413,7 @@ func (w *work) fail(ctx context.Context, sentence string) error {
 // would build on for nothing. Best effort: a run that cannot be stopped ends
 // within its own time and budget.
 func (w *work) stopRun(ctx context.Context) {
-	if (w.b.Kind != store.BuildSteps && !w.moving()) || w.b.RunID == "" {
+	if (w.b.Kind != store.BuildSteps && !w.moving() && !w.shooting()) || w.b.RunID == "" {
 		return
 	}
 	if o, ok := w.e.infra.(runOwner); ok {
@@ -423,7 +430,7 @@ func (w *work) stopRun(ctx context.Context) {
 		w.e.cfg.Log.Warn("orchestrator: could not stop the steps build's run", "build", w.b.ID, "run", w.b.RunID, "err", err)
 		return
 	}
-	if !w.moving() {
+	if !w.moving() && !w.shooting() {
 		w.chargeStopped(ctx)
 	}
 }
@@ -548,6 +555,13 @@ func (w *work) repo(ctx context.Context) error {
 	}
 	if w.restoring() {
 		return w.restorePrepare(ctx)
+	}
+	if w.shooting() {
+		// The builder shoots the app as its repository has it.
+		if w.p.RepoFullName == "" || w.p.LiveURL == "" {
+			return fail("The app has no repository, or is not live: there is nothing to walk through.")
+		}
+		return w.advance(ctx, store.StageApp)
 	}
 	if w.b.Kind == store.BuildFix || w.b.Kind == store.BuildStep || (w.b.Kind == store.BuildSteps && !w.b.ChangeRun()) {
 		// The fix, and the steps after the first, are the builder's: the
@@ -1048,6 +1062,14 @@ func (w *work) pullRequest(ctx context.Context) error {
 		if err := w.movePullRequest(ctx, pr.HeadSHA); err != nil {
 			return err
 		}
+	case w.shooting():
+		if err := walkthroughPullRequest(pr.Files); err != nil {
+			return err
+		}
+		if err := w.event(ctx, "The builder's walkthrough pull request #%d changes %d files of %s.", w.b.PRNumber,
+			len(pr.Files), store.WalkthroughDir); err != nil {
+			return err
+		}
 	default:
 		n := "files"
 		if len(pr.Files) == 1 {
@@ -1065,7 +1087,7 @@ const merges = 6
 
 func (w *work) merge(ctx context.Context) error {
 	if w.b.MergedSHA != "" {
-		return w.advance(ctx, store.StageRelease)
+		return w.advance(ctx, w.afterMerge())
 	}
 	if w.restoring() {
 		return w.restoreCommit(ctx)
@@ -1129,7 +1151,17 @@ func (w *work) merged(ctx context.Context, sha string) error {
 	if err := w.event(ctx, "Merged the builder's pull request #%d.", w.b.PRNumber); err != nil {
 		return err
 	}
-	return w.advance(ctx, store.StageRelease)
+	return w.advance(ctx, w.afterMerge())
+}
+
+// afterMerge is the stage after a merge: the release of it, but for a
+// walkthrough's, which changes .rak/walkthrough alone, a file no service
+// builds from, and so releases nothing: it is done once merged.
+func (w *work) afterMerge() store.BuildStage {
+	if w.shooting() {
+		return store.StageDone
+	}
+	return store.StageRelease
 }
 
 // titleSteps is the last step of the spec a pull request's title says it
@@ -1360,16 +1392,27 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 			return err
 		}
 	}
+	return w.fixRelease(ctx, r.Revision, why, text, "")
+}
+
+// fixRelease is a release that failed (or put the app out with its server
+// never ready): while the release's fixes are not spent, the builder is
+// given its failure, text, to fix (why is its line the customer reads);
+// after them the build fails. handed is the failure a fix build is given
+// in place of Inframan's record of the release ("" to read that): a
+// release that succeeded has no failed step to read.
+func (w *work) fixRelease(ctx context.Context, revision int, why, text, handed string) error {
 	if w.restoring() {
-		// A going back is not fixed by the builder: the app goes back to
-		// what it was (restoreFailed).
+		// A going back is not fixed by the builder, whether its release
+		// failed or its server never came up: the app goes back to what it
+		// was (restoreFailed).
 		if why != "" {
 			return fail("The release of the earlier version failed: %s", sentence(why))
 		}
 		return fail("The release of the earlier version failed.")
 	}
 	if w.b.Kind == store.BuildSteps {
-		return w.stepsReleaseFailed(ctx, r.Revision, why, text)
+		return w.stepsReleaseFailed(ctx, revision, why, text)
 	}
 	fixes, err := w.fixesSoFar(ctx)
 	if err != nil {
@@ -1377,33 +1420,47 @@ func (w *work) releaseFailed(ctx context.Context, r inframan.Release) error {
 	}
 	if fixes >= w.e.cfg.Fixes {
 		if why != "" {
-			return fail("The app's release %d failed, and RAK's %d fixes did not mend it: %s", r.Revision, fixes, sentence(why))
+			return fail("The app's release %d failed, and RAK's %d fixes did not mend it: %s", revision, fixes, sentence(why))
 		}
-		return fail("The app's release %d failed, and RAK's %d fixes did not mend it.", r.Revision, fixes)
+		return fail("The app's release %d failed, and RAK's %d fixes did not mend it.", revision, fixes)
 	}
-	msg := fmt.Sprintf("Release %d failed.", r.Revision)
+	msg := fmt.Sprintf("Release %d failed.", revision)
 	if why != "" {
-		msg = fmt.Sprintf("Release %d failed: %s", r.Revision, sentence(why))
+		msg = fmt.Sprintf("Release %d failed: %s", revision, sentence(why))
 	}
-	return w.queueFix(ctx, r.Revision, msg)
+	return w.queueFix(ctx, revision, msg, handed)
 }
 
 // queueFix ends the build whose release failed (msg says how) and queues its
 // fix build in one write, the builder given what went wrong: the same work,
 // for the project, which keeps the status of the build it is having. A
-// steps build's is of the task it was at: a step, or a change.
-func (w *work) queueFix(ctx context.Context, revision int, msg string) error {
+// steps build's is of the task it was at: a step, or a change. handed is
+// what the fix build's builder is given of the failure where it is not
+// Inframan's record of the release (fixInput): the app's server never
+// became ready, and why; "" for a release that failed.
+func (w *work) queueFix(ctx context.Context, revision int, msg, handed string) error {
 	fixes, err := w.fixesSoFar(ctx)
 	if err != nil {
 		return err
 	}
 	msg += fmt.Sprintf(" RAK asked the builder to fix it (fix %d of %d).", fixes+1, w.e.cfg.Fixes)
+	return w.endForFix(ctx, revision, msg, handed)
+}
+
+// endForFix ends the build and queues its fix build in one write, msg the
+// event and the build's error, handed (where not "") the failure the fix's
+// builder is given, kept as the ended build's TaskError, which fixInput
+// reads.
+func (w *work) endForFix(ctx context.Context, revision int, msg, handed string) error {
 	if err := w.event(ctx, "%s", msg); err != nil {
 		return err
 	}
 	w.stopRun(ctx)
 	t := w.now()
 	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, msg, &t
+	if handed != "" {
+		w.b.TaskError = handed
+	}
 	fix := store.Build{
 		ProjectID: w.b.ProjectID, Kind: store.BuildFix, SpecID: w.b.SpecID, ChangeID: w.b.ChangeID,
 		Step: stepOf(w.b), Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo,
@@ -1477,6 +1534,11 @@ func (w *work) fixesSoFar(ctx context.Context) (int, error) {
 	for _, b := range bs {
 		switch b.Kind {
 		case store.BuildFix:
+			if buildtask.IsCheckIssues(b.TaskError) {
+				// A fix of what RAK's checker found (check.go), its release
+				// live: no release failed, and its fixes are counted apart.
+				continue
+			}
 			n++
 		case store.BuildSteps:
 			// The fixes its run made of the task it ended at.
@@ -1510,7 +1572,7 @@ func (w *work) smokePaths(ctx context.Context, app inframan.Application) ([]stri
 		}
 	}
 	if has {
-		return []string{"/", "/api/health"}, nil
+		return []string{"/", healthPath}, nil
 	}
 	return []string{"/"}, nil
 }
@@ -1532,6 +1594,9 @@ func (w *work) smoke(ctx context.Context) error {
 	var paths []string
 	failed := 0
 	why := "its web service still had no address"
+	// server is what the app's server last said of itself where it was not
+	// ready: its health answered, its database still starting.
+	var server *serverHealth
 	for {
 		app, err := w.e.infra.Application(ctx, w.p.AppID)
 		switch {
@@ -1550,20 +1615,29 @@ func (w *work) smoke(ctx context.Context) error {
 					}
 				}
 				ok := true
+				server = nil
 				for _, path := range paths {
-					if good, said := w.ask(ctx, host, path); !good {
-						ok, why = false, said
+					good, said, h := w.ask(ctx, host, path)
+					if h != nil && h.failed() {
+						// The server said its boot stopped for good: a fix,
+						// now, with its error.
+						return w.serverNotReady(ctx, host, *h)
+					}
+					if !good {
+						ok, why, server = false, said, h
 						break
 					}
 				}
 				if ok {
-					if w.b.Kind == store.BuildSteps {
-						return w.taskLive(ctx)
-					}
-					return w.advance(ctx, store.StageDone)
+					return w.answered(ctx)
 				}
 			}
 			if w.now().Sub(start) >= w.e.cfg.SmokeWait {
+				if server != nil {
+					// Its pages answer, and its server never did: the release
+					// is not live, and its builder is given why.
+					return w.serverNotReady(ctx, webHost(app), *server)
+				}
 				return fail("The app was released, but after %s %s.", minutes(w.e.cfg.SmokeWait), why)
 			}
 		}
@@ -1573,25 +1647,75 @@ func (w *work) smoke(ctx context.Context) error {
 	}
 }
 
+// answered moves the build on once the app answers as the smoke stage asks
+// it: the step checked (check.go, where its plan has a checker), then live.
+func (w *work) answered(ctx context.Context) error {
+	if handled, err := w.checkStep(ctx); handled || err != nil {
+		return err
+	}
+	if w.b.Kind == store.BuildSteps {
+		return w.taskLive(ctx)
+	}
+	return w.advance(ctx, store.StageDone)
+}
+
+// serverHealth is what an app's /api/health says of its server: the
+// engine's "ready", "starting" while it boots, "failed" with its error once
+// its boot stopped for good; the Go starter's "starting", "up" or "down".
+type serverHealth struct {
+	Database string `json:"database"`
+	Error    string `json:"error"`
+}
+
+// starting says the server has not booted: its data calls answer 503.
+func (h serverHealth) starting() bool { return h.Database == "starting" }
+
+// failed says the server's boot stopped for good, and will not boot without
+// a new release.
+func (h serverHealth) failed() bool { return h.Database == "failed" }
+
+// maxHealthBody is the most of a health answer read.
+const maxHealthBody = 64 << 10
+
 // ask says whether the app answers path with 200, and what it said where not.
-func (w *work) ask(ctx context.Context, host, path string) (bool, string) {
+// The app's /api/health is ready only once its server has booted: a 200
+// that says its database is starting, or its boot failed, is not, and h is
+// what it said.
+func (w *work) ask(ctx context.Context, host, path string) (ok bool, said string, h *serverHealth) {
 	url := w.e.cfg.SmokeURL(host, path)
 	shown := "https://" + host + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return false, shown + " still could not be asked"
+		return false, shown + " still could not be asked", nil
 	}
 	req.Header.Set("User-Agent", "rak-smoke")
 	resp, err := w.e.cfg.HTTP.Do(req)
 	if err != nil {
-		return false, shown + " still did not answer"
+		return false, shown + " still did not answer", nil
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Sprintf("%s still answered %d, not 200", shown, resp.StatusCode)
+		return false, fmt.Sprintf("%s still answered %d, not 200", shown, resp.StatusCode), nil
 	}
-	return true, ""
+	if path != healthPath {
+		return true, "", nil
+	}
+	var got serverHealth
+	if body, err := io.ReadAll(io.LimitReader(resp.Body, maxHealthBody)); err != nil || json.Unmarshal(body, &got) != nil {
+		// A health that says nothing of its server is taken as it answered.
+		return true, "", nil
+	}
+	switch {
+	case got.failed():
+		return false, shown + " said the app's server could not start", &got
+	case got.starting():
+		return false, shown + " still said the app's database was starting", &got
+	}
+	return true, "", nil
 }
+
+// healthPath is the app's server's own health.
+const healthPath = "/api/health"
 
 func (w *work) done(ctx context.Context) error {
 	if w.moving() {
@@ -1599,6 +1723,9 @@ func (w *work) done(ctx context.Context) error {
 	}
 	if w.restoring() {
 		return w.restoreDone(ctx)
+	}
+	if w.shooting() {
+		return w.walkthroughDone(ctx)
 	}
 	var app inframan.Application
 	refused, err := w.try(ctx, func() error {

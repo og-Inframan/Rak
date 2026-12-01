@@ -39,9 +39,11 @@ import (
 // applyInstructions and builderFiles are the template's, which the tests
 // replace.
 var (
-	applyInstructions = template.ApplyInstructions
-	builderFiles      = template.BuilderFiles
-	engineFiles       = template.EngineFiles
+	applyInstructions   = template.ApplyInstructions
+	applyBuilderTools   = template.ApplyBuilderTools
+	builderToolsMissing = template.BuilderToolsMissing
+	builderFiles        = template.BuilderFiles
+	engineFiles         = template.EngineFiles
 )
 
 // instructionsMessage is the commit's message; skipCI is added where

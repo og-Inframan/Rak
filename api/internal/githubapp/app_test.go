@@ -281,6 +281,32 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.json(w, 200, map[string]any{"sha": found[0]})
+	case r.Method == http.MethodGet && strings.HasPrefix(rest, "compare/"):
+		base, head, _ := strings.Cut(strings.TrimPrefix(rest, "compare/"), "...")
+		if _, ok := repo.commits[base]; !ok {
+			f.json(w, 404, map[string]string{"message": "Not Found"})
+			return
+		}
+		status := "diverged"
+		for c := head; c != ""; c = repo.commits[c].parent {
+			if c == base {
+				status = "ahead"
+				break
+			}
+		}
+		files := []map[string]string{}
+		was, is := repo.trees[repo.commits[base].tree], repo.trees[repo.commits[head].tree]
+		for p, b := range is {
+			if was[p] != b {
+				files = append(files, map[string]string{"filename": p})
+			}
+		}
+		for p := range was {
+			if _, ok := is[p]; !ok {
+				files = append(files, map[string]string{"filename": p})
+			}
+		}
+		f.json(w, 200, map[string]any{"status": status, "files": files})
 	case r.Method == http.MethodGet && strings.HasPrefix(rest, "git/commits/"):
 		c, ok := repo.commits[strings.TrimPrefix(rest, "git/commits/")]
 		if !ok {

@@ -116,13 +116,19 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, "builds could not be read", err)
 		return
 	}
-	if builds == nil {
-		builds = []store.Build{}
+	// An admin's walkthrough of the app is RAK's own work, never a build of
+	// the customer's: it is not shown as one.
+	shown := make([]store.Build, 0, len(builds))
+	for _, b := range builds {
+		if b.Kind != store.BuildWalkthrough {
+			shown = append(shown, b)
+		}
 	}
-	out["builds"] = builds // newest first
+	out["builds"] = shown // newest first
 	// The build is the one queued or running; with none, there is none.
 	active, err := s.store.ActiveBuild(ctx, pr.ID)
 	switch {
+	case err == nil && active.Kind == store.BuildWalkthrough:
 	case err == nil:
 		out["build"] = active
 	case !errors.Is(err, store.ErrNotFound):
@@ -307,8 +313,49 @@ func (s *Server) designToBuild(ctx context.Context, projectID string, spec store
 // accepted: the plan's steps not started are replaced, and the plan, so
 // changed, is answered as change, with amended true.
 func (s *Server) handleAcceptChange(w http.ResponseWriter, r *http.Request) {
+	s.acceptChange(w, r, projectOf(r), acceptByCustomer)
+}
+
+// changeAcceptance is who accepts a change to a live app: the notes RAK
+// keeps in the project's chat of it, and what is done once it is accepted,
+// before the answer (nil for nothing).
+type changeAcceptance struct {
+	// amended is the note of an amendment applied to its plan; waits, of a
+	// change accepted to run once the build under way is done; started, of
+	// a change whose build is queued.
+	amended, waits, started string
+	accepted                func(ctx context.Context, pr store.Project, a acceptedChange)
+}
+
+// acceptedChange is what accepting a change came to: the change asked for,
+// the change answered (an amendment's plan), the build queued or waited
+// for, and which of the three it was.
+type acceptedChange struct {
+	asked   string
+	change  store.ChangeRequest
+	build   store.Build
+	outcome string
+}
+
+// What accepting a change came to.
+const (
+	changeStarted = "started"
+	changeWaits   = "waits"
+	changeAmended = "amended"
+)
+
+// acceptByCustomer is the customer accepting their own change.
+var acceptByCustomer = changeAcceptance{
+	amended: "Change accepted: the steps left of the change being built are replaced with it.",
+	waits:   "Change accepted: it runs once the build under way is done.",
+	started: "Change started.",
+}
+
+// acceptChange accepts the {changeId} change to pr as by says, with the
+// customer's checks, refusals and queueing (handleAcceptChange): the owner's
+// plan and credits pay, whoever accepts it.
+func (s *Server) acceptChange(w http.ResponseWriter, r *http.Request, pr store.Project, by changeAcceptance) {
 	ctx := r.Context()
-	pr := projectOf(r)
 	change, err := s.store.Change(ctx, r.PathValue("changeId"))
 	if errors.Is(err, store.ErrNotFound) || (err == nil && change.ProjectID != pr.ID) {
 		writeError(w, http.StatusNotFound, "change_not_found", "This project has no such change request.")
@@ -354,22 +401,33 @@ func (s *Server) handleAcceptChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := changeView(change, s.agentsOf(ctx, pr))
-	if change.ID != asked {
+	done := acceptedChange{asked: asked, change: change, build: build}
+	switch {
+	case change.ID != asked:
 		// An amendment, applied to its plan.
-		s.note(ctx, pr.ID, "Change accepted: the steps left of the change being built are replaced with it.")
+		done.outcome = changeAmended
+	case build.ChangeID != change.ID:
+		done.outcome = changeWaits
+	default:
+		done.outcome = changeStarted
+	}
+	if by.accepted != nil {
+		by.accepted(ctx, pr, done)
+	}
+	switch done.outcome {
+	case changeAmended:
+		s.note(ctx, pr.ID, by.amended)
 		s.log.Info("amendment applied", "project", pr.ID, "amendment", asked, "change", change.ID, "build", build.ID)
 		writeJSON(w, http.StatusAccepted, map[string]any{"change": view, "amended": true, "build": build})
-		return
-	}
-	if build.ChangeID != change.ID {
-		s.note(ctx, pr.ID, "Change accepted: it runs once the build under way is done.")
+	case changeWaits:
+		s.note(ctx, pr.ID, by.waits)
 		s.log.Info("change accepted to wait", "project", pr.ID, "change", change.ID, "waits_for", build.ID)
 		writeJSON(w, http.StatusAccepted, map[string]any{"change": view, "waits_for": build})
-		return
+	default:
+		s.note(ctx, pr.ID, by.started)
+		s.log.Info("build queued", "project", pr.ID, "build", build.ID, "kind", build.Kind)
+		writeJSON(w, http.StatusAccepted, map[string]any{"change": view, "build": build})
 	}
-	s.note(ctx, pr.ID, "Change started.")
-	s.log.Info("build queued", "project", pr.ID, "build", build.ID, "kind", build.Kind)
-	writeJSON(w, http.StatusAccepted, map[string]any{"change": view, "build": build})
 }
 
 // acceptChangeAndQueue is QueueChangeBuild for a store without it: the change

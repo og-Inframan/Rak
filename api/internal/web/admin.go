@@ -43,6 +43,12 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	m.Handle("GET /api/admin/projects/{projectId}/builds", s.admin(s.handleAdminProjectBuilds))
 	m.Handle("GET /api/admin/projects/{projectId}/builds/{buildId}/events", s.admin(s.handleAdminBuildEvents))
 	m.Handle("POST /api/admin/projects/{projectId}/conversation", s.admin(s.handleAdminConversation))
+	// The planner asked again for its answer to the customer's last message,
+	// on their behalf (retry.go).
+	m.Handle("POST /api/admin/projects/{projectId}/conversation/retry", s.admin(s.handleAdminRetry))
+	// The planner's pending change, accepted on the customer's behalf, their
+	// credits paying (admin_changes.go).
+	s.adminChangeRoutes(m)
 	// A live app's Android app, as its owner builds it (android_admin.go):
 	// of the app ?app= names, its main app's where none.
 	m.Handle("GET /api/admin/projects/{projectId}/android", s.admin(s.adminProject(s.androidOfApp(s.handleGetAndroid))))
@@ -55,6 +61,9 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	m.Handle("POST /api/admin/migrations/engine", s.admin(s.handleAdminMoveToEngine))
 	m.Handle("GET /api/admin/migrations/engine", s.admin(s.handleAdminMoves))
 	m.Handle("GET /api/admin/migrations/engine/{moveId}", s.admin(s.handleAdminMove))
+	s.adminInvestigationRoutes(m)
+	// The app's walkthrough, read, and made whole or again (walkthrough.go).
+	s.adminWalkthroughRoutes(m)
 }
 
 // ---- Who may, and what is kept of what they do ----
@@ -88,6 +97,16 @@ func (s *Server) admin(next http.HandlerFunc) http.Handler {
 		}
 		mark := &auditMark{}
 		ctx = context.WithValue(ctx, auditKey{}, mark)
+		if isUpload(r) {
+			// An upload (files of a customer's records) is read by its
+			// handler alone, which keeps its own audit row.
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next(rec, r.WithContext(ctx))
+			if !mark.done && rec.status < 300 {
+				s.auditRequest(ctx, r, nil)
+			}
+			return
+		}
 		// The body is read once here and handed on as it was, for the audit
 		// row of a handler that writes none.
 		body, err := io.ReadAll(io.LimitReader(r.Body, 128<<10+1))
@@ -122,6 +141,10 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 	r.wrote = true
 	return r.ResponseWriter.Write(b)
 }
+
+// Unwrap is the writer it records, so an answer streamed through it (an
+// admin's retry) is flushed as it is written.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 // adminStore is the store's admin console, nil where it keeps none.
 func (s *Server) adminStore() store.Admin {
@@ -962,6 +985,8 @@ func buildTitle(b store.Build) string {
 		return "Moving to rak-engine"
 	case b.Kind == store.BuildRestore:
 		return "Going back to an earlier version"
+	case b.Kind == store.BuildWalkthrough:
+		return "Making the walkthrough"
 	case b.Kind == store.BuildFix && b.ChangeID != "":
 		return "Fixing a change"
 	case b.Kind == store.BuildFix:
@@ -1194,11 +1219,20 @@ type adminMessage struct {
 	Kind      store.MessageKind `json:"kind"`
 	Text      string            `json:"text"`
 	CreatedAt time.Time         `json:"created_at"`
+	// ReplacedAt is when a retry replaced it, and ReplacedBy that retry: a
+	// part of an answer the customer no longer sees.
+	ReplacedAt *time.Time `json:"replaced_at,omitempty"`
+	ReplacedBy int64      `json:"replaced_by,omitempty"`
+	// ViaWhatsApp is a customer's message sent on WhatsApp.
+	ViaWhatsApp bool `json:"via_whatsapp,omitempty"`
 }
 
 // handleAdminConversation is a project's conversation with the planner, the
 // customer's own words: given only for a reason, which is kept in the audit
-// log first. Where it cannot be kept, nothing is given.
+// log first. Where it cannot be kept, nothing is given. The answers retries
+// replaced are in their places, marked, with the retries (who asked, and
+// when), and whether the last message may be asked again now (retry, null
+// where there is nothing to ask again).
 func (s *Server) handleAdminConversation(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var body struct {
@@ -1222,10 +1256,27 @@ func (s *Server) handleAdminConversation(w http.ResponseWriter, r *http.Request)
 		s.failed(w, "a project could not be read", err)
 		return
 	}
-	msgs, err := s.store.Messages(ctx, pr.ID, conversationMessages+1)
+	read := s.store.Messages
+	rs := s.retryStore()
+	if rs != nil {
+		read = rs.MessagesWithReplaced
+	}
+	msgs, err := read(ctx, pr.ID, conversationMessages+1)
 	if err != nil {
 		s.failed(w, "a conversation could not be read", err)
 		return
+	}
+	retries := []store.ChatRetry{}
+	var retry *retryState
+	if rs != nil {
+		if retries, err = rs.RetriesOf(ctx, pr.ID, conversationMessages); err != nil {
+			s.failed(w, "a conversation's retries could not be read", err)
+			return
+		}
+		if retry, err = s.adminRetryState(ctx, pr); err != nil {
+			s.failed(w, "a conversation's last message could not be read", err)
+			return
+		}
 	}
 	cut := len(msgs) > conversationMessages
 	if cut {
@@ -1241,9 +1292,10 @@ func (s *Server) handleAdminConversation(w http.ResponseWriter, r *http.Request)
 	}
 	out := make([]adminMessage, 0, len(msgs))
 	for _, m := range msgs {
-		out = append(out, adminMessage{ID: m.ID, Role: m.Role, Kind: m.Kind, Text: m.Text, CreatedAt: m.CreatedAt})
+		out = append(out, adminMessage{ID: m.ID, Role: m.Role, Kind: m.Kind, Text: m.Text, CreatedAt: m.CreatedAt,
+			ReplacedAt: m.ReplacedAt, ReplacedBy: m.ReplacedBy, ViaWhatsApp: m.ViaWhatsApp})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"messages": out, "cut": cut})
+	writeJSON(w, http.StatusOK, map[string]any{"messages": out, "cut": cut, "retries": s.adminRetries(retries), "retry": retry})
 }
 
 // ---- Builds, payments and the audit log ----

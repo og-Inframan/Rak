@@ -188,3 +188,41 @@ func (e *ImportError) Error() string {
 }
 
 func (e *ImportError) Unwrap() error { return e.Err }
+
+// Importing is what a transaction of a store that keeps imports may do
+// (pg and mem; added additively): which rows an import RAK ran wrote, so
+// the whole import can be undone, the rows it made known by the id they
+// had in the app they came from, and a sequence moved past the numbers
+// the rows brought. core.ImportRows and core.UndoImport use it.
+type Importing interface {
+	// LogImported keeps that an import wrote a row: made it (Made), or
+	// changed it (Before: the fields it changed, as they were before the
+	// import first changed them). The same import, collection, row and
+	// source a second time is kept once, as it was first kept.
+	LogImported(ctx context.Context, r ImportedRow) error
+	// ImportedRows are the rows the import wrote, in the order it first
+	// wrote them; none for an import that wrote none.
+	ImportedRows(ctx context.Context, importID string) ([]ImportedRow, error)
+	// SourceRow is the id of the row of coll the import wrote for source,
+	// "" where it wrote none.
+	SourceRow(ctx context.Context, importID, coll, source string) (string, error)
+	// ForgetImport forgets every row the import wrote: its undo is done.
+	ForgetImport(ctx context.Context, importID string) error
+	// AdvanceSequence moves a sequence on to at least value: the next row
+	// made takes a number after it. It never moves a sequence back.
+	AdvanceSequence(ctx context.Context, name string, value int64) error
+}
+
+// ImportedRow is one row an import wrote.
+type ImportedRow struct {
+	Import     string
+	Collection string
+	ID         string
+	// Source is the row's id in the app it came from, as the import named
+	// it ("" for none).
+	Source string
+	// Made says the import made the row; else it changed a row that was
+	// there, and Before holds the fields it changed, as they were.
+	Made   bool
+	Before Row
+}

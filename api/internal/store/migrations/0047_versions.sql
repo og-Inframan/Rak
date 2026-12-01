@@ -4,10 +4,14 @@
 -- main that version's code again in one commit and releases it. The versions
 -- after the one gone back to are marked undone, as are the changes they were
 -- of: the planner and the builders read them so.
+--
+-- (Numbered 0047: the next after 0046, 0048 to 0050 being other tracks'.)
 
+-- A going back is a build of its own kind, beside every kind there is
+-- (0046's walkthrough among them).
 ALTER TABLE builds DROP CONSTRAINT builds_kind_check;
 ALTER TABLE builds ADD CONSTRAINT builds_kind_check
-    CHECK (kind IN ('initial', 'step', 'change', 'fix', 'steps', 'move_to_engine', 'restore'));
+    CHECK (kind IN ('initial', 'step', 'change', 'fix', 'steps', 'move_to_engine', 'walkthrough', 'restore'));
 
 CREATE TABLE versions (
     id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -612,7 +612,8 @@ func (w *work) moveChecks(ctx context.Context) error {
 // /api/_schema), and what it said where not.
 func (w *work) askMove(ctx context.Context, host, path string) (bool, string) {
 	if path != "/api/_schema" {
-		return w.ask(ctx, host, path)
+		ok, said, _ := w.ask(ctx, host, path)
+		return ok, said
 	}
 	shown := "https://" + host + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, w.e.cfg.SmokeURL(host, path), nil)

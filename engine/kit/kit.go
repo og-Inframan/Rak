@@ -264,6 +264,16 @@ func (k *Kit) TestUser(ctx context.Context, name, email, phone string) (User, er
 	return k.store.TestUser(ctx, strings.TrimSpace(name), strings.ToLower(strings.TrimSpace(email)), strings.TrimSpace(phone))
 }
 
+// ImportUser is the user an import brings in (Store.ImportUser): found by
+// email (lower-cased), else by phone (+91XXXXXXXXXX), made with no password
+// where there is none. made says it was made now.
+func (k *Kit) ImportUser(ctx context.Context, name, email, phone string) (User, bool, error) {
+	if err := k.ensureSchema(ctx); err != nil {
+		return User{}, false, err
+	}
+	return k.store.ImportUser(ctx, strings.TrimSpace(name), strings.ToLower(strings.TrimSpace(email)), strings.TrimSpace(phone))
+}
+
 // originOf is s's scheme://host, lower-cased, or "" where s is no http(s)
 // URL with a host.
 func originOf(s string) string {

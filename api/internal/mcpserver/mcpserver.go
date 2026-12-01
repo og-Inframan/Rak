@@ -280,8 +280,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if slug, ok := callerOf(r).builder(); ok {
 			listed = builderTools
 			if s.engineApp(r.Context(), slug) {
-				listed = append(append([]tool{}, builderTools...), engineTools...)
+				listed = append(append(append([]tool{}, builderTools...), engineTools...), engineBinaryTool)
 			}
+		} else if _, ok := callerOf(r).checker(); ok {
+			listed = checkerTools
 		}
 		result := map[string]any{"tools": listed}
 		if stateless {
@@ -392,12 +394,17 @@ var tools = []tool{
 			"the project, the palette the customer chose and the design they built with), the newest build (status, " +
 			"stage, the step it builds as step 2 of 4, pull request, error), the newest change (change: its id, title, " +
 			"overview, status, the apps it adds or renames, its steps each with its state, pending, building, " +
-			"waiting_credits, live or failed, and step_now, the step being built) and the change plans accepted, newest " +
-			"first (changes: each its steps' titles and states; a step a going back undid reads undone), the app's versions, " +
-			"newest first (versions: each step or change that went live, which is live now, and which a going back to an " +
-			"earlier version undid), and going_back while the customer's going back to one is under way, so you can say " +
-			"what is built and what is left. Call it " +
-			"first in a conversation, and whenever the customer asks how things stand.",
+			"waiting_credits, live or failed, and step_now, the step being built), the change plans accepted, newest " +
+			"first (changes: each its steps' titles and states; a step a going back undid reads undone), so you can say " +
+			"what is built and what is left, the app's versions, newest first (versions: each step or change that went " +
+			"live, which is live now, and which a going back to an earlier version undid), and going_back while the " +
+			"customer's going back to one is under way, RAK's " +
+			"investigations of the app's reported bugs, newest first, the customer's and RAK's own alike (investigations: " +
+			"each its id, when, who asked, what was reported, its status, the cause and fix it found, and used_by, the " +
+			"changes whose builder was given it), and the app's walkthrough where it has one (walkthrough: its sections, " +
+			"and each screen's id, section, title, how to reach it from its section's start, what it does and its path), " +
+			"which is where every screen of the app is: when the customer asks where something is, give its path from " +
+			"there. Call it first in a conversation, and whenever the customer asks how things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -500,7 +507,12 @@ var tools = []tool{
 			"page or a section is never an app, and a step that builds an app's pages names the app. A plan stopped at a " +
 			"step that failed can be amended too. Only for a live app, which includes one whose later steps are being " +
 			"built: a change accepted then waits, and runs before the steps left. It refuses a change that only asks for a " +
-			"step of the spec that is live already (get_project's live_steps), and says why.",
+			"step of the spec that is live already (get_project's live_steps), and says why. With bug_report, the change " +
+			"fixes something the customer reported broken: put their report in their own words (what they did, what " +
+			"happened, what should have), and RAK's investigator reproduces it before the builder fixes it. Read " +
+			"get_project's investigations first: where one is of the same problem, add its cause and fix to bug_report " +
+			"and name it with investigation_id, and the builder is given its finding (reused, not investigated again, " +
+			"where the app's code has not changed since).",
 		InputSchema: json.RawMessage(proposeChangeSchema),
 	},
 }
@@ -513,7 +525,9 @@ const proposeChangeSchema = `{"type":"object","properties":{
 "description":{"type":"string","minLength":1,"maxLength":2000,"description":"What the step adds or changes, as the builder should read it: the pages by name and path, what each shows and does, the data it keeps, how the admin page changes."}},
 "required":["title","description"],"additionalProperties":false}},
 "amends":{"type":"string","description":"The id of the plan being made (get_project's change.id), or stopped at a step that failed, whose steps not started yet these steps replace once the customer accepts them. Leave it out for a new change."},
-"apps":{"type":"array","maxItems":4,"description":"The apps the change gives the project besides its main one, once the customer accepts it: each a separate entry point for a different group of people doing a different job, at its own address and, on a plan with Android apps, with its own Android app, sharing the app's server, data and sign-in. One that has the name of one of the project's (get_project's project.apps) gives it this title and sentence; the project's others stay as they are. Four in all at most. Leave it out for a change that adds none; the steps that build a new app's pages name it.","items":` + appItemSchema + `}},
+"apps":{"type":"array","maxItems":4,"description":"The apps the change gives the project besides its main one, once the customer accepts it: each a separate entry point for a different group of people doing a different job, at its own address and, on a plan with Android apps, with its own Android app, sharing the app's server, data and sign-in. One that has the name of one of the project's (get_project's project.apps) gives it this title and sentence; the project's others stay as they are. Four in all at most. Leave it out for a change that adds none; the steps that build a new app's pages name it.","items":` + appItemSchema + `},
+"bug_report":{"type":"string","minLength":1,"maxLength":2000,"description":"Where the change fixes something the customer reported broken: their report, in their own words (who they were, what they did, what happened, what should have), and the cause and fix of an earlier investigation of the same problem where get_project's investigations has one. RAK's investigator reproduces it before the builder fixes it. Leave it out for a change that adds or changes something."},
+"investigation_id":{"type":"string","description":"With bug_report: the id of the earlier investigation of the same problem (get_project's investigations), one that reported. Its finding is the change's lead, given to the builder, and is reused as it is where the app's code has not changed since. Leave it out where none is of the same problem."}},
 "required":["description"],"additionalProperties":false}`
 
 const askQuestionsSchema = `{"type":"object","properties":{
@@ -575,9 +589,15 @@ var builderTools = []tool{
 	{
 		Name: "next_task",
 		Description: "Tells RAK what you just published and answers your next task: call it once each task's pull request " +
-			"is open, with published (its number and a line of what it did), or with published.none (why) when the task " +
-			"needed no change, as what it asks is in the app already. A pull request that built several steps of SPEC.md " +
-			"is titled for them: \"Steps 3-5: …\". It answers task: step (a step of SPEC.md to " +
+			"is open, with published (the task's task_id, its number and a line of what it did), or with published.none " +
+			"(why) when the task needed no change, as what it asks is in the app already. Each task it answers has a " +
+			"task_id: name it in what you publish of that task, as RAK takes a publish only of the task it is at. After a " +
+			"restart (a run begins again from its input when its pod is replaced) call it with {} first, for your current " +
+			"task, before you do anything your input says. A pull request that built several steps of SPEC.md " +
+			"is titled for them: \"Steps 3-5: …\". With a pull request, say where the owner finds its change " +
+			"(published.where, a line) and the walkthrough's screens on the way to it (published.screens, their ids in " +
+			"order), as .rak/walkthrough.md says: RAK shows them the way, screen by screen, once it is live. " +
+			"It answers task: step (a step of SPEC.md to " +
 			"build), change (a change the owner asked for), fix (a release failed: its error is quoted), wait (RAK is still " +
 			"putting your last pull request live: call it again with {}), or done (end the run with your summary), and " +
 			"what_to_do, the task in words. It can take a few minutes: RAK puts the last task live before it gives the next.",
@@ -586,15 +606,18 @@ var builderTools = []tool{
 }
 
 const nextTaskSchema = `{"type":"object","properties":{
-"published":{"type":"object","description":"The pull request you just opened for your task ({\"pr\": …}), or why the task needed no change ({\"none\": \"…\"}).","properties":{
+"published":{"type":"object","description":"The pull request you just opened for your task ({\"task_id\": …, \"pr\": …}), or why the task needed no change ({\"task_id\": …, \"none\": \"…\"}).","properties":{
+"task_id":{"type":"string","maxLength":40,"description":"The task's id, as rak_next_task (or your run's input) gave it: RAK takes what you publish only of the task it is at now."},
 "pr":{"type":"integer","minimum":1,"description":"Its number."},
 "summary":{"type":"string","maxLength":600,"description":"What it did, in a line."},
-"none":{"type":"string","minLength":1,"maxLength":600,"description":"Instead of pr: why the task needed no change, in a line (what it asks is in the app already)."}},
+"none":{"type":"string","minLength":1,"maxLength":600,"description":"Instead of pr: why the task needed no change, in a line (what it asks is in the app already)."},
+"where":{"type":"string","maxLength":300,"description":"Where the owner finds what the pull request changed, in a line: \"/admin → Partner accounts → Pending\". An admin path is /admin and the tile to press, or /admin/c/<collection>: never /admin/<page>."},
+"screens":{"type":"array","maxItems":6,"items":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]*$","maxLength":48},"description":"The ids of the screens of .rak/walkthrough.json on the way to what changed, in order, the first its part of the app's start: the steps the owner follows, each with its picture."}},
 "additionalProperties":false}},
 "additionalProperties":false}`
 
 func toolNamed(name string) (tool, bool) {
-	for _, list := range [][]tool{tools, builderTools, engineTools} {
+	for _, list := range [][]tool{tools, builderTools, engineTools, checkerTools} {
 		for _, t := range list {
 			if t.Name == name {
 				return t, true
@@ -644,8 +667,24 @@ const (
 )
 
 func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage) map[string]any {
+	if slug, ok := c.checker(); ok {
+		return s.checkerCall(ctx, c, slug, t, raw)
+	}
 	slug, builder := c.builder()
 	switch {
+	case isCheckerTool(t):
+		return refusal(NotTheCheckers)
+	case t.Name == engineBinaryTool.Name && !builder:
+		return refusal(NotAnEngineAppsBuilders)
+	case t.Name == engineBinaryTool.Name:
+		if !s.engineApp(ctx, slug) {
+			return refusal(NotAnEngineApp)
+		}
+		args, why := argsOf(raw)
+		if why != "" {
+			return refusal(why)
+		}
+		return s.engineBinary(ctx, args)
 	case isEngineTool(t) && !builder:
 		return refusal(NotAnEngineAppsBuilders)
 	case isEngineTool(t):
@@ -692,6 +731,8 @@ func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage
 		return refusal(unreadable)
 	}
 	switch t.Name {
+	case "get_image", "list_images", "mark_asset":
+		return s.imageCall(ctx, c, project, t.Name, args)
 	case "get_build_status":
 		return s.getBuildStatus(ctx, project)
 	case "ask_questions":
@@ -746,6 +787,9 @@ func text(args map[string]any, name string, max int) (string, string) {
 	}
 	if n := utf8.RuneCountInString(s); n > max {
 		return "", name + " is at most " + strconv.Itoa(max) + " characters; this one is " + strconv.Itoa(n) + "."
+	}
+	if why := markupProblem(name, s); why != "" {
+		return "", why
 	}
 	return s, ""
 }
@@ -885,6 +929,9 @@ func (s *server) projectLive(ctx context.Context, projectID string, b *store.Bui
 func (s *server) newestBuild(ctx context.Context, projectID string) (b store.Build, ok bool, move *store.Build, err error) {
 	active, err := s.store.ActiveBuild(ctx, projectID)
 	switch {
+	case err == nil && active.Kind == store.BuildWalkthrough:
+		// RAK's walkthrough of the app: its own work, never the customer's
+		// build, and nothing the planner tells of.
 	case err == nil && active.Kind == store.BuildRestore:
 		// Going back to an earlier version is no build of the app:
 		// get_project's going_back says it.
@@ -901,7 +948,7 @@ func (s *server) newestBuild(ctx context.Context, projectID string) (b store.Bui
 	}
 	var newest *store.Build
 	for i := range builds {
-		if builds[i].Kind == store.BuildMoveToEngine || builds[i].Kind == store.BuildRestore {
+		if k := builds[i].Kind; k == store.BuildMoveToEngine || k == store.BuildWalkthrough || k == store.BuildRestore {
 			continue
 		}
 		if newest == nil || builds[i].CreatedAt.After(newest.CreatedAt) {
@@ -998,6 +1045,13 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 	if err != nil {
 		return refusal(unreadable)
 	}
+	// RAK's investigations of the app's reported bugs, newest first, each
+	// with the changes that used it.
+	if invs, err := s.investigationsOf(ctx, p, plans); err != nil {
+		return refusal(unreadable)
+	} else if len(invs) > 0 {
+		out["investigations"] = invs
+	}
 	if len(plans) > 0 {
 		// The plans accepted, newest first: their steps' titles and states.
 		if len(plans) > maxListedChanges {
@@ -1019,7 +1073,69 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 	if !s.addVersions(ctx, p.ID, out) {
 		return refusal(unreadable)
 	}
+	if wt := s.walkthroughOf(ctx, p.ID); wt != nil {
+		out["walkthrough"] = wt
+	}
 	return result(out)
+}
+
+// walkthroughView is the app's walkthrough as the planner reads it: its
+// words alone, no picture.
+type walkthroughView struct {
+	Version  int                      `json:"version"`
+	Sections []walkthroughSectionView `json:"sections"`
+	Screens  []walkthroughScreenView  `json:"screens"`
+	Note     string                   `json:"note"`
+}
+
+type walkthroughSectionView struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	App   string `json:"app,omitempty"`
+	Start string `json:"start,omitempty"`
+}
+
+type walkthroughScreenView struct {
+	ID      string   `json:"id"`
+	Section string   `json:"section"`
+	Title   string   `json:"title"`
+	How     []string `json:"how"`
+	Say     string   `json:"say"`
+	URLPath string   `json:"url_path,omitempty"`
+	Role    string   `json:"role,omitempty"`
+}
+
+// walkthroughNote is what the planner is told of the walkthrough.
+const walkthroughNote = "Every screen of the app as it is live, how to reach it from its section's start and what it does. " +
+	"Give the customer a path from here, as it says it; never make one up. An admin path is /admin and the tile to " +
+	"press, or /admin/c/<collection>: there is no /admin/<page>."
+
+// walkthroughOf is the project's walkthrough as the planner reads it; nil
+// for none, or a store that keeps none (a read that fails is logged: the
+// rest of the project is read without it).
+func (s *server) walkthroughOf(ctx context.Context, projectID string) *walkthroughView {
+	ws, ok := s.store.(store.Walkthroughs)
+	if !ok {
+		return nil
+	}
+	w, err := ws.LatestWalkthrough(ctx, projectID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			s.log.Warn("mcp: get_project: the walkthrough could not be read", "project", projectID, "err", err)
+		}
+		return nil
+	}
+	v := &walkthroughView{Version: w.Version, Note: walkthroughNote,
+		Sections: make([]walkthroughSectionView, 0, len(w.Manifest.Sections)),
+		Screens:  make([]walkthroughScreenView, 0, len(w.Manifest.Screens))}
+	for _, sec := range w.Manifest.Sections {
+		v.Sections = append(v.Sections, walkthroughSectionView{ID: sec.ID, Title: sec.Title, App: sec.App, Start: sec.Start})
+	}
+	for _, sc := range w.Manifest.Screens {
+		v.Screens = append(v.Screens, walkthroughScreenView{ID: sc.ID, Section: sc.Section, Title: sc.Title, How: sc.How,
+			Say: sc.Say, URLPath: sc.URLPath, Role: sc.Role})
+	}
+	return v
 }
 
 // stepWords is what a build builds, as the customer reads it: "step 2 of 4:

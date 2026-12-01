@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { GO_LIVE, USER, accountBody, build, json, mockFetch, project, renderApp } from '../../test/helpers.jsx';
+import { GO_LIVE, USER, accountBody, atPhoneWidth, build, json, mockFetch, project, renderApp } from '../../test/helpers.jsx';
 import { currentBuild } from './Project.jsx';
+import { projectView, sectionsOf } from './sections.js';
 import Versions, { VERSIONS_POLL_MS, VERSIONS_SHOWN, undoneBy, versionTitle } from './Versions.jsx';
 
 /** A version as GET /api/projects/{id}/versions writes it. */
@@ -194,6 +195,24 @@ describe('the Versions card', () => {
 describe('on the project page', () => {
   const restoring = build({ id: 'b9', kind: 'restore', spec_id: '', status: 'running', stage: 'merge' });
   const built = build({ id: 'b1', status: 'succeeded', stage: 'done' });
+  const LIVE = 'https://web-rosies-bakery.example.live';
+
+  /** The project page's routes, for a live app going back to its step 2. */
+  function goingBack(versions = answer(LIST, { id: 'rs1', status: 'running', version_id: 'v2', to: 'Step 2 of 3: Pick a time', build_id: 'b9', created_at: '2026-11-25T11:00:00Z' }, true)) {
+    return {
+      'GET /api/me': json({ user: USER }),
+      'GET /api/account': json(accountBody({ plan: GO_LIVE })),
+      'GET /api/projects/p1': json({
+        project: project({ status: 'live', live_url: LIVE }),
+        builds: [restoring, built],
+        build: restoring,
+      }),
+      'GET /api/projects/p1/messages': json({ messages: [] }),
+      'GET /api/projects/p1/android': json({ android: { available: false, reason: 'plan' } }),
+      'GET /api/projects/p1/changes': json({ changes: [] }),
+      'GET /api/projects/p1/versions': json(versions),
+    };
+  }
 
   it('is no build of the app while it goes back', () => {
     expect(currentBuild({ build: restoring, builds: [restoring, built] })).toBe(built);
@@ -201,28 +220,53 @@ describe('on the project page', () => {
     expect(currentBuild({ builds: [restoring] })).toBeNull();
   });
 
-  it('shows a live app its versions', async () => {
-    mockFetch({
-      'GET /api/me': json({ user: USER }),
-      'GET /api/account': json(accountBody({ plan: GO_LIVE })),
-      'GET /api/projects/p1': json({
-        project: project({ status: 'live', live_url: 'https://web-rosies-bakery.example.live' }),
-        builds: [restoring, built],
-        build: restoring,
-      }),
-      'GET /api/projects/p1/messages': json({ messages: [] }),
-      'GET /api/projects/p1/android': json({ android: { available: false, reason: 'plan' } }),
-      'GET /api/projects/p1/changes': json({ changes: [] }),
-      'GET /api/projects/p1/versions': json(
-        answer(LIST, { id: 'rs1', status: 'running', version_id: 'v2', to: 'Step 2 of 3: Pick a time', build_id: 'b9', created_at: '2026-11-25T11:00:00Z' }, true),
-      ),
-    });
-    renderApp('/projects/p1');
+  it('is a section of a live app, its tile lit while the app goes back', () => {
+    const live = { project: project({ status: 'live', live_url: LIVE }), builds: [built] };
+    const ids = (data) => sectionsOf(projectView(data)).map((s) => s.id);
+    expect(ids(live)).toContain('versions');
+    expect(ids({ project: project({ status: 'building', live_url: '' }), build: build({ status: 'running' }), builds: [] })).not.toContain(
+      'versions',
+    );
+    expect(sectionsOf(projectView(live)).find((s) => s.id === 'versions').badge).toBeNull();
+    const back = sectionsOf(projectView({ ...live, build: restoring, builds: [restoring, built] }));
+    expect(back.find((s) => s.id === 'versions').badge).toEqual({ tone: 'progress', words: 'going back now' });
+    // The going back is no build of the app: no Progress section for it.
+    expect(back.map((s) => s.id)).not.toContain('build');
+  });
+
+  it('shows a live app its versions in their own section', async () => {
+    mockFetch(goingBack());
+    renderApp('/projects/p1/versions');
     const c = await card();
     expect(await c.findByRole('status')).toHaveTextContent('Going back to “Step 2 of 3: Pick a time”');
     expect(c.getAllByRole('listitem')).toHaveLength(3);
-    // The Android card beside it keeps its own place.
     expect(screen.getAllByRole('region', { name: 'Versions' })).toHaveLength(1);
+    // Its own link in the side bar on a desktop, as the section shown.
+    const nav = within(screen.getByRole('navigation', { name: 'Your project' }));
+    const link = nav.getAllByRole('link').find((a) => a.getAttribute('href') === '/projects/p1/versions');
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(link).toHaveTextContent('going back now');
+    // Not told as a build of the app.
     expect(screen.queryByText('Going back to an earlier version')).not.toBeInTheDocument();
+  });
+
+  it('puts a tile on a phone’s home screen, lit while the app goes back', async () => {
+    atPhoneWidth(390);
+    mockFetch(goingBack());
+    renderApp('/projects/p1');
+    const yourApp = within(await screen.findByRole('region', { name: 'Your app' }));
+    const tile = yourApp.getByRole('link', { name: /Versions/ });
+    expect(tile).toHaveAttribute('href', '/projects/p1/versions');
+    expect(tile).toHaveTextContent('going back now');
+    // The home screen says nothing of a build: the app is live while it goes back.
+    expect(screen.queryByRole('region', { name: 'Versions' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Going back to an earlier version')).not.toBeInTheDocument();
+  });
+
+  it('says where versions come from while the app has none', async () => {
+    mockFetch(goingBack(answer([])));
+    renderApp('/projects/p1/versions');
+    expect(await screen.findByText('No versions yet')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Versions' })).not.toBeInTheDocument();
   });
 });

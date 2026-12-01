@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 
@@ -67,11 +68,13 @@ func (g *fakeGitHub) RestoreFiles(_ context.Context, repo, branch, from string, 
 	if same {
 		return r.head, false, nil
 	}
+	paths := changedPaths(r.files, want)
 	r.files = want
 	g.messages = append(g.messages, message)
 	g.commits++
 	sha := g.newSHA()
 	g.moveHead(r, sha)
+	r.log = append(r.log, ghCommit{sha: sha, paths: paths})
 	n := g.nextPR
 	g.nextPR++
 	r.prs[n] = &ghPR{pr: githubapp.PullRequest{Number: n, State: "closed", Merged: true, MergeSHA: sha, Title: message}}
@@ -88,6 +91,7 @@ func (g *fakeGitHub) RevertHead(_ context.Context, repo, branch, sha, message st
 		return "", &githubapp.Error{Status: 409, Message: "main has moved on"}
 	}
 	parent := g.snaps[g.parents[sha]]
+	was := r.files
 	r.files = map[string][]byte{}
 	for p, c := range parent {
 		r.files[p] = c
@@ -96,7 +100,26 @@ func (g *fakeGitHub) RevertHead(_ context.Context, repo, branch, sha, message st
 	g.commits++
 	back := g.newSHA()
 	g.moveHead(r, back)
+	r.log = append(r.log, ghCommit{sha: back, paths: changedPaths(was, r.files)})
 	return back, nil
+}
+
+// changedPaths are the paths a commit from was to is changes, in order: the
+// fake's log of main keeps them (ChangedFiles reads it).
+func changedPaths(was, is map[string][]byte) []string {
+	var out []string
+	for p, c := range is {
+		if old, ok := was[p]; !ok || !bytes.Equal(old, c) {
+			out = append(out, p)
+		}
+	}
+	for p := range was {
+		if _, ok := is[p]; !ok {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Revisions, ServeRevision and ServeLatest are the fake's inframan.Traffic:
@@ -309,9 +332,60 @@ func TestAGoingBackThatDoesNotGoLivePutsEverythingBack(t *testing.T) {
 	}
 }
 
+// A going back whose release is out but whose server never boots (the
+// earlier app.yaml refused by the engine, say) is no release to fix: the
+// builder is not run, and the app is put back as it was.
+func TestAGoingBackWhoseServerCannotBootPutsEverythingBack(t *testing.T) {
+	e := newEnv(t)
+	e.changedApp()
+	ctx := context.Background()
+	repo := "rak-apps/bakery"
+	vs := e.versionsNow()
+	head := e.gh.repos[repo].head
+	files := map[string]string{}
+	for p, c := range e.gh.snaps[head] {
+		files[p] = string(c)
+	}
+	e.healthMu.Lock()
+	e.healthBodies = []string{`{"status":"ok","database":"failed","error":"` + tiffinBoot + `"}`}
+	e.healthMu.Unlock()
+	_, b, err := e.st.QueueRestore(ctx, e.project.ID, vs[1].ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.build = b
+	runs := len(e.pf.inputs())
+	e.runAll(e.engine("w2"))
+	p, b := e.reload()
+	if b.Status != store.BuildFailed || p.Status != store.ProjectLive ||
+		!strings.Contains(b.Error, "The release of the earlier version failed: the app's server could not start") ||
+		!strings.Contains(b.Error, "RAK put main back as it was.") {
+		t.Fatalf("the going back %+v, project %+v (%v)", b, p, e.messages(b.ID))
+	}
+	for _, other := range e.builds() {
+		if other.Kind == store.BuildFix {
+			t.Fatalf("a going back was given to the builder to fix: %s", e.kinds())
+		}
+	}
+	if len(e.pf.inputs()) != runs {
+		t.Fatal("the builder ran for a going back")
+	}
+	for path, c := range files {
+		if e.gh.file(repo, path) != c {
+			t.Fatalf("%s is not as it was", path)
+		}
+	}
+	for _, v := range e.versionsNow() {
+		if v.Undone() || v.Kind == store.VersionRestore {
+			t.Fatalf("a version %+v", v)
+		}
+	}
+}
+
 func TestGoingBackKeepsWhatRAKKeepsCurrent(t *testing.T) {
 	keep := restoreKeep(store.Project{Backend: store.BackendEngine})
-	for _, want := range []string{"inframan.yaml", ".rak/", "SPEC.md", "CHANGES.md", "frontend/src/rak/apps.js", "frontend/src/rak/apps.json", "Dockerfile"} {
+	for _, want := range []string{"inframan.yaml", ".rak/", "SPEC.md", "CHANGES.md", "frontend/src/rak/apps.js", "frontend/src/rak/apps.json", "Dockerfile",
+		"frontend/public/uploads/"} {
 		found := false
 		for _, k := range keep {
 			found = found || k == want
@@ -327,6 +401,11 @@ func TestGoingBackKeepsWhatRAKKeepsCurrent(t *testing.T) {
 	}
 	if androidAssetLinks != android.AssetLinksPath {
 		t.Fatalf("the Android link is %s, not %s", androidAssetLinks, android.AssetLinksPath)
+	}
+	// The owner's images are committed once (assets.go), and listed in
+	// .rak/uploads.md, which is kept: they are kept with it.
+	if !strings.HasPrefix(store.AssetsManifest, ".rak/") {
+		t.Fatalf("the images' list %s is not under .rak/, which a going back keeps", store.AssetsManifest)
 	}
 }
 

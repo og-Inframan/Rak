@@ -645,13 +645,17 @@ const messageCols = `id, project_id::text, role, kind, text,
 	CASE WHEN kind = 'design' AND data IS NOT NULL
 		THEN (data - 'html') || jsonb_build_object('has_html', COALESCE(data->>'html', '') <> '')
 		ELSE data END AS data,
-	created_at`
+	created_at, replaced_at, COALESCE(replaced_by, 0), via_whatsapp`
+
+// inTranscript is the condition of a message still in the transcript: one
+// no retry replaced (retries.go).
+const inTranscript = "replaced_at IS NULL"
 
 func scanMessage(row pgx.Row) (Message, error) {
 	var m Message
 	var role, kind string
 	var data []byte
-	err := row.Scan(&m.ID, &m.ProjectID, &role, &kind, &m.Text, &data, &m.CreatedAt)
+	err := row.Scan(&m.ID, &m.ProjectID, &role, &kind, &m.Text, &data, &m.CreatedAt, &m.ReplacedAt, &m.ReplacedBy, &m.ViaWhatsApp)
 	m.Role, m.Kind = MessageRole(role), MessageKind(kind)
 	if len(data) > 0 {
 		m.Data = json.RawMessage(data)
@@ -682,8 +686,17 @@ func checkMessage(m *Message) error {
 	var role MessageRole
 	switch m.Kind {
 	case KindText:
-		if len(bytes.TrimSpace(m.Data)) > 0 && string(bytes.TrimSpace(m.Data)) != "null" {
-			return errors.New("store: a text message carries no data")
+		if data := bytes.TrimSpace(m.Data); len(data) > 0 && string(data) != "null" {
+			// The customer's words may carry images (images.go), and nothing
+			// else.
+			if m.Role != RoleUser {
+				return errors.New("store: a text message carries no data")
+			}
+			if err := checkMessageImages(data); err != nil {
+				return err
+			}
+			m.Data = json.RawMessage(data)
+			return nil
 		}
 		m.Data = nil
 		return nil
@@ -725,6 +738,7 @@ func nullJSON(raw []byte) any {
 
 // AddMessage keeps a message of the project's transcript; its ID and time are
 // the store's. It is returned as Messages reads it: a design's HTML left out.
+// A customer's message keeps whether it was sent on WhatsApp.
 func (p *Postgres) AddMessage(ctx context.Context, m Message) (Message, error) {
 	if !isID(m.ProjectID) {
 		return Message{}, ErrNotFound
@@ -732,24 +746,37 @@ func (p *Postgres) AddMessage(ctx context.Context, m Message) (Message, error) {
 	if err := checkMessage(&m); err != nil {
 		return Message{}, err
 	}
-	return scanMessage(p.pool.QueryRow(ctx, `INSERT INTO messages (project_id, user_id, role, kind, text, data)
-		SELECT id, user_id, $2, $3, $4, $5::jsonb FROM projects WHERE id = $1 RETURNING `+messageCols,
-		m.ProjectID, string(m.Role), string(m.Kind), m.Text, nullJSON(m.Data)))
+	if m.ViaWhatsApp && m.Role != RoleUser {
+		return Message{}, errors.New("store: only the customer's message is sent on WhatsApp")
+	}
+	return scanMessage(p.pool.QueryRow(ctx, `INSERT INTO messages (project_id, user_id, role, kind, text, data, via_whatsapp)
+		SELECT id, user_id, $2, $3, $4, $5::jsonb, $6 FROM projects WHERE id = $1 RETURNING `+messageCols,
+		m.ProjectID, string(m.Role), string(m.Kind), m.Text, nullJSON(m.Data), m.ViaWhatsApp))
 }
 
 // Messages is the project's transcript, oldest first: all of it with limit 0,
-// else its newest limit messages.
+// else its newest limit messages. A message a retry replaced is left out.
 func (p *Postgres) Messages(ctx context.Context, projectID string, limit int) ([]Message, error) {
+	return p.messages(ctx, projectID, limit, true)
+}
+
+// messages is the project's messages, oldest first, its newest limit (0 is
+// all); only those still in the transcript where transcript says so.
+func (p *Postgres) messages(ctx context.Context, projectID string, limit int, transcript bool) ([]Message, error) {
 	if !isID(projectID) {
 		return []Message{}, nil
+	}
+	where := "project_id = $1"
+	if transcript {
+		where += " AND " + inTranscript
 	}
 	var rows pgx.Rows
 	var err error
 	if limit > 0 {
 		rows, err = p.pool.Query(ctx, `SELECT * FROM (SELECT `+messageCols+` FROM messages
-			WHERE project_id = $1 ORDER BY id DESC LIMIT $2) newest ORDER BY id`, projectID, limit)
+			WHERE `+where+` ORDER BY id DESC LIMIT $2) newest ORDER BY id`, projectID, limit)
 	} else {
-		rows, err = p.pool.Query(ctx, "SELECT "+messageCols+" FROM messages WHERE project_id = $1 ORDER BY id", projectID)
+		rows, err = p.pool.Query(ctx, "SELECT "+messageCols+" FROM messages WHERE "+where+" ORDER BY id", projectID)
 	}
 	if err != nil {
 		return nil, err
@@ -768,15 +795,19 @@ func (p *Postgres) Messages(ctx context.Context, projectID string, limit int) ([
 
 // CustomerMessagesSince is how many messages the customer has sent (role
 // user, across their projects) since a time, and when the oldest of them was
-// sent: what the web API's hourly limit counts across replicas.
+// sent: what the web API's hourly limit counts across replicas. A retry the
+// customer asked for (retries.go) counts as a message; an admin's does not.
 func (p *Postgres) CustomerMessagesSince(ctx context.Context, userID string, since time.Time) (int, time.Time, error) {
 	if !isID(userID) {
 		return 0, time.Time{}, nil
 	}
 	var n int
 	var oldest *time.Time
-	err := p.pool.QueryRow(ctx, `SELECT count(*), min(created_at) FROM messages
-		WHERE user_id = $1 AND role = 'user' AND created_at > $2`, userID, since).Scan(&n, &oldest)
+	err := p.pool.QueryRow(ctx, `SELECT count(*), min(at) FROM (
+			SELECT created_at AS at FROM messages WHERE user_id = $1 AND role = 'user' AND created_at > $2
+			UNION ALL
+			SELECT started_at FROM chat_retries WHERE user_id = $1 AND NOT by_admin AND started_at > $2
+		) sent`, userID, since).Scan(&n, &oldest)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
@@ -1092,14 +1123,14 @@ func newestProposedSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error)
 // ---- Change requests ----
 
 const changeCols = `id::text, project_id::text, title, description, steps, status, COALESCE(amends::text, ''), created_at,
-	replaced_from, replaced_at, accepted_at, apps, undone_from, undone_at`
+	replaced_from, replaced_at, accepted_at, apps, bug_report, COALESCE(investigation_id::text, ''), undone_from, undone_at`
 
 func scanChange(row pgx.Row) (ChangeRequest, error) {
 	var c ChangeRequest
 	var status string
 	var steps, apps []byte
 	err := row.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Description, &steps, &status, &c.Amends, &c.CreatedAt,
-		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps, &c.UndoneFrom, &c.UndoneAt)
+		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps, &c.BugReport, &c.InvestigationID, &c.UndoneFrom, &c.UndoneAt)
 	if err != nil {
 		return ChangeRequest{}, mapErr(err)
 	}
@@ -1162,7 +1193,7 @@ func (p *Postgres) ProposeChange(ctx context.Context, projectID, description str
 // and supersedes the one proposed before it. A plan of no steps is one step,
 // its description the change's.
 func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan ChangePlan) (ChangeRequest, error) {
-	if !isID(projectID) || (plan.Amends != "" && !isID(plan.Amends)) {
+	if !isID(projectID) || (plan.Amends != "" && !isID(plan.Amends)) || (plan.InvestigationID != "" && !isID(plan.InvestigationID)) {
 		return ChangeRequest{}, ErrNotFound
 	}
 	plan = plan.Clean()
@@ -1194,6 +1225,15 @@ func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan
 			return ChangeRequest{}, ErrNotFound
 		}
 	}
+	if plan.InvestigationID != "" {
+		var of string
+		if err := tx.QueryRow(ctx, "SELECT project_id::text FROM investigations WHERE id = $1", plan.InvestigationID).Scan(&of); err != nil {
+			return ChangeRequest{}, mapErr(err)
+		}
+		if of != projectID {
+			return ChangeRequest{}, ErrNotFound
+		}
+	}
 	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'superseded' WHERE project_id = $1 AND status = 'proposed'", projectID); err != nil {
 		return ChangeRequest{}, err
 	}
@@ -1201,9 +1241,11 @@ func (p *Postgres) ProposeChangePlan(ctx context.Context, projectID string, plan
 	if err != nil {
 		return ChangeRequest{}, err
 	}
-	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status, apps)
-		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed', $7::jsonb FROM changes WHERE project_id = $2
-		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends), apps))
+	c, err := scanChange(tx.QueryRow(ctx, `INSERT INTO changes (id, project_id, seq, title, description, steps, amends, status, apps, bug_report,
+		investigation_id)
+		SELECT $1, $2, COALESCE(MAX(seq), 0) + 1, $3, $4, $5::jsonb, $6, 'proposed', $7::jsonb, $8, $9 FROM changes WHERE project_id = $2
+		RETURNING `+changeCols, newID(), projectID, plan.Title, plan.Description, string(stepsJSON), nullID(plan.Amends), apps, plan.BugReport,
+		nullID(plan.InvestigationID)))
 	if err != nil {
 		return ChangeRequest{}, err
 	}
@@ -1399,7 +1441,8 @@ const buildCols = `id::text, project_id::text, kind, COALESCE(spec_id::text, '')
 	step, attempt, status, stage, run_id, pr_number, pr_url, merged_sha, revision, cost_micros, error,
 	not_before, started_at, finished_at, created_at, updated_at,
 	first_step, live_through, task, COALESCE(task_change_id::text, ''), task_error, task_seq, tasks_live,
-	last_pr, run_fixes, published_pr, published_seq, published_none, change_step`
+	last_pr, run_fixes, published_pr, published_seq, published_none, change_step,
+	published_where, published_screens`
 
 func scanBuild(row pgx.Row) (Build, error) {
 	var b Build
@@ -1408,14 +1451,18 @@ func scanBuild(row pgx.Row) (Build, error) {
 		&b.RunID, &b.PRNumber, &b.PRURL, &b.MergedSHA, &b.Revision, &b.CostMicros, &b.Error,
 		&b.NotBefore, &b.StartedAt, &b.FinishedAt, &b.CreatedAt, &b.UpdatedAt,
 		&b.FirstStep, &b.LiveThrough, &task, &b.TaskChangeID, &b.TaskError, &b.TaskSeq, &b.TasksLive,
-		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone, &b.ChangeStep)
+		&b.LastPR, &b.RunFixes, &b.PublishedPR, &b.PublishedSeq, &b.PublishedNone, &b.ChangeStep,
+		&b.PublishedWhere, &b.PublishedScreens)
+	if len(b.PublishedScreens) == 0 {
+		b.PublishedScreens = nil
+	}
 	b.Kind, b.Status, b.Stage, b.Task = BuildKind(kind), BuildStatus(status), BuildStage(stage), BuildTask(task)
 	return b, mapErr(err)
 }
 
 func validKind(k BuildKind) bool {
 	switch k {
-	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps, BuildMoveToEngine, BuildRestore:
+	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps, BuildMoveToEngine, BuildWalkthrough, BuildRestore:
 		return true
 	}
 	return false
@@ -1485,6 +1532,8 @@ func checkBuild(b *Build) error {
 		return fmt.Errorf("store: a change build builds no step, not step %d", b.Step)
 	case b.Kind == BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
 		return errors.New("store: a move to the engine builds no step, spec or change")
+	case b.Kind == BuildWalkthrough && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("store: a walkthrough builds no step, spec or change")
 	case b.Kind == BuildRestore && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
 		return errors.New("store: a going back builds no step, spec or change")
 	case b.Kind == BuildSteps && b.ChangeID == "" && b.Step < 2:

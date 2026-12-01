@@ -29,6 +29,7 @@ import (
 //	POST /v1/check  {"app_yaml": "..."} → 200 {"problems": [{"path", "message"}]}, [] for a good file
 //	POST /v1/client {"app_yaml": "..."} → 200 {"client": "<typescript>"}, or 422 {"problems": [...]}
 //	GET  /v1/format                     → 200 {"markdown": "..."}: FORMAT.md, the whole file format
+//	GET  /v1/binary                     → 200 this rak-engine, gzipped (Range taken; X-Engine-Sha256 the gzip's)
 //	GET  /healthz                       → 200 ok
 //
 // A body is one JSON object of at most 1 MiB, and is never logged; any
@@ -104,6 +105,9 @@ func toolsHandler(log *slog.Logger) http.Handler {
 	mux.Handle("/v1/format", only(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"markdown": engine.Format})
 	}))
+	mux.Handle("/v1/binary", only(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		serveBinary(w, r, log)
+	}))
 	mux.Handle("/v1/check", only(http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 		data, ok := readAppYAML(w, r)
 		if !ok {
@@ -135,7 +139,7 @@ func toolsHandler(log *slog.Logger) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"client": string(src)})
 	}))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, "There is nothing at "+r.URL.Path+": the tools are POST /v1/check, POST /v1/client and GET /v1/format.")
+		writeError(w, http.StatusNotFound, "There is nothing at "+r.URL.Path+": the tools are POST /v1/check, POST /v1/client, GET /v1/format and GET /v1/binary.")
 	}))
 	return recoverJSON(log, mux)
 }

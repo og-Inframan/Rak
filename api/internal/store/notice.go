@@ -60,6 +60,31 @@ type NoticeCard struct {
 	Next *NoticeNext `json:"next,omitempty"`
 	// Sentence is what the customer is told: the message's Text.
 	Sentence string `json:"sentence"`
+	// Where is where to find what went live, in a line, as the builder said
+	// it ("/admin → Partner accounts → Pending"); "" where it said none.
+	Where string `json:"where,omitempty"`
+	// Screens are the walkthrough's screens on the way to it, in order: the
+	// steps the customer follows, each with its picture. Guide is them in
+	// words, as Sentence ends with them ("" for none), and Walkthrough the
+	// version of the project's walkthrough they are of.
+	Screens     []NoticeScreen `json:"screens,omitempty"`
+	Guide       string         `json:"guide,omitempty"`
+	Walkthrough int            `json:"walkthrough,omitempty"`
+}
+
+// NoticeScreen is a screen of the app on the way to what went live: a step
+// of the path to it, as the walkthrough has it.
+type NoticeScreen struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	// How is the way to it, from the screen before it (from its part of the
+	// app's start, for the first), a short line a step; Say what it does.
+	How []string `json:"how"`
+	Say string   `json:"say"`
+	// Section is its part of the app's title ("Admin").
+	Section string `json:"section,omitempty"`
+	// ImageID is its picture (WalkthroughImage), 0 for none.
+	ImageID int64 `json:"image_id,omitempty"`
 }
 
 // NoticeNext is the build a notice says comes next: a step, or a change.

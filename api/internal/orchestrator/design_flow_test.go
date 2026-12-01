@@ -193,7 +193,7 @@ func TestTheBackgroundBuildWaitsAtGoAndBuildsWithTheDesign(t *testing.T) {
 		t.Fatalf("the builder was asked %q", in)
 	}
 	// It starts from the code map, and its own sections of SPEC.md.
-	if in := e.pf.inputs()[0]; !strings.Contains(in, " "+buildtask.StepStart(e.spec, 1)+"\n\n(RAK build ") ||
+	if in := e.pf.inputs()[0]; !strings.Contains(in, " "+buildtask.StepStart(e.spec, 1)+taskLines(1)+"\n\n(RAK build ") ||
 		!strings.Contains(in, "`sh .rak/map.sh`") {
 		t.Fatalf("the builder's start is not the code map's: %q", in)
 	}

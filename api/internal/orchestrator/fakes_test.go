@@ -26,6 +26,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
 	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
 )
 
 // clock is a clock whose sleeps move it on at once.
@@ -74,6 +75,8 @@ type fakeGitHub struct {
 	messages []string
 	// committed is each commit's paths, in order.
 	committed [][]string
+	// fileReads is every file read, in order.
+	fileReads []string
 	// snaps is each commit's files, and parents each commit's parent
 	// (restore_test.go reads them).
 	snaps   map[string]map[string][]byte
@@ -84,6 +87,8 @@ type ghRepo struct {
 	files map[string][]byte
 	head  string
 	prs   map[int]*ghPR
+	// log is every commit of main, in order, with the paths it changed.
+	log []ghCommit
 	// instructions are the commits of RAK's builder instructions that
 	// change inframan.yaml, which release the builder's application.
 	instructions []string
@@ -91,6 +96,13 @@ type ghRepo struct {
 
 type ghPR struct {
 	pr githubapp.PullRequest
+	// put is what its merge puts on main, path → content.
+	put map[string][]byte
+}
+
+type ghCommit struct {
+	sha   string
+	paths []string
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -128,7 +140,9 @@ func (g *fakeGitHub) CreateRepo(_ context.Context, name, description string) (gi
 	}
 	if _, ok := g.repos[full]; !ok {
 		g.created++
-		g.repos[full] = &ghRepo{files: map[string][]byte{"README.md": []byte("# init\n")}, head: g.newSHA(), prs: map[int]*ghPR{}}
+		head := g.newSHA()
+		g.repos[full] = &ghRepo{files: map[string][]byte{"README.md": []byte("# init\n")}, head: head, prs: map[int]*ghPR{},
+			log: []ghCommit{{sha: head, paths: []string{"README.md"}}}}
 	}
 	return githubapp.Repo{FullName: full, DefaultBranch: "main", HTMLURL: "https://github.com/" + full}, nil
 }
@@ -178,7 +192,12 @@ func (g *fakeGitHub) CommitFiles(_ context.Context, repo, branch string, files m
 	g.committed = append(g.committed, paths)
 	g.commits++
 	g.moveHead(r, g.newSHA())
-	if message == instructionsMessage {
+	var touched []string
+	for _, p := range paths {
+		touched = append(touched, strings.TrimPrefix(p, "-"))
+	}
+	r.log = append(r.log, ghCommit{sha: r.head, paths: touched})
+	if message == instructionsMessage || message == checkerMessage || message == builderToolsMessage {
 		r.instructions = append(r.instructions, r.head)
 	}
 	return r.head, nil
@@ -229,16 +248,60 @@ func (g *fakeGitHub) MergePullRequest(_ context.Context, repo string, number int
 	sha := g.newSHA()
 	pr.pr.State, pr.pr.Merged, pr.pr.MergeSHA = "closed", true, sha
 	pr.pr.Title = title
+	for path, content := range pr.put {
+		g.repos[repo].files[path] = content
+	}
 	g.moveHead(g.repos[repo], sha)
+	g.repos[repo].log = append(g.repos[repo].log, ghCommit{sha: sha, paths: append([]string(nil), pr.pr.Files...)})
 	return sha, nil
 }
 
-// File is a file's content on main.
-func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte, error) {
+// BranchHead is the commit main is at.
+func (g *fakeGitHub) BranchHead(_ context.Context, repo, branch string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	r, ok := g.repos[repo]
 	if !ok || branch != "main" {
+		return "", &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/git/ref/heads/" + branch, Status: 404, Message: "Not Found"}
+	}
+	return r.head, nil
+}
+
+// ChangedFiles are the paths main's commits after base, to head, changed.
+func (g *fakeGitHub) ChangedFiles(_ context.Context, repo, base, head string) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	r, ok := g.repos[repo]
+	if !ok {
+		return nil, &githubapp.Error{Status: 404, Message: "Not Found"}
+	}
+	from, to := -1, -1
+	for i, c := range r.log {
+		if c.sha == base {
+			from = i
+		}
+		if c.sha == head {
+			to = i
+		}
+	}
+	if from < 0 || to < from {
+		return nil, fmt.Errorf("fake GitHub: %s is not after %s", head, base)
+	}
+	out := []string{}
+	for _, c := range r.log[from+1 : to+1] {
+		out = append(out, c.paths...)
+	}
+	return out, nil
+}
+
+// File is a file's content on main (and at a commit's SHA, read as main's
+// files now).
+func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.fileReads = append(g.fileReads, path)
+	r, ok := g.repos[repo]
+	if !ok || (branch != "main" && len(branch) != 40) {
 		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
 	}
 	content, ok := r.files[path]
@@ -302,6 +365,14 @@ type runScript struct {
 	none string
 	// summary is the run's own report, as it ends.
 	summary string
+	// paths are its pull request's files, where set (else files of the
+	// fake's own), and put what its merge puts on main.
+	paths []string
+	put   map[string][]byte
+	// where and screens are what the builder says of its pull request's
+	// change (rak_next_task's published.where and .screens).
+	where   string
+	screens []string
 }
 
 var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true, files: 12, polls: 3,
@@ -315,9 +386,13 @@ var success = runScript{status: inframan.RunSucceeded, cost: 2_920_000, pr: true
 type fakeRun struct {
 	id, service, input string
 	script             runScript
-	looks              int
-	pr                 *inframan.PullRequest
-	stopped            bool
+	// checker is a run of the checker: as it ends, the platform's
+	// checkerEnd reports for it, as rak_report_check or
+	// rak_report_investigation would.
+	checker, reported bool
+	looks             int
+	pr                *inframan.PullRequest
+	stopped           bool
 	// steps is a steps build's run, which works through its tasks as the
 	// builder does: asks rak_next_task's answer (buildtask.Next), builds,
 	// opens a pull request a task, asks again.
@@ -455,7 +530,16 @@ type fakePlatform struct {
 	// builderRelease is how a release of the builder's instructions goes:
 	// succeeded unless set, failed, or pending.
 	builderRelease string
+	// checkerEnd is called (with the platform's lock held: it may use the
+	// store) as a checker's run ends, with its ID and input: what it
+	// reported. checkerScript is how its runs go (a success of 220,000
+	// micros, a look long, unless set).
+	checkerEnd    func(runID, input string)
+	checkerScript *runScript
 }
+
+// checkerServiceOf is the checker's service ID in the fake.
+func checkerServiceOf(slug string) string { return "svc-" + slug + "-checker" }
 
 type fakeApp struct {
 	app  inframan.Application
@@ -545,6 +629,14 @@ func (f *fakePlatform) Application(_ context.Context, appID string) (inframan.Ap
 func (f *fakePlatform) appViewLocked(a *fakeApp) inframan.Application {
 	app := a.app
 	app.Services = append([]inframan.Service{}, a.app.Services...)
+	if a.builderOnly {
+		// The checker, once RAK's commit declares it and Inframan has
+		// released it.
+		slug := strings.TrimSuffix(app.Name, "-builder")
+		if strings.Contains(f.gh.file(a.repo, "inframan.yaml"), "\n      "+template.CheckerAgent(slug)+":\n") {
+			app.Services = append(app.Services, inframan.Service{ID: checkerServiceOf(slug), Name: template.CheckerAgent(slug), Type: "agent"})
+		}
+	}
 	if !a.builderOnly {
 		web := inframan.Service{ID: "svc-" + app.Name + "-web", Name: "web", Type: "web"}
 		if f.servedLocked(a) {
@@ -661,6 +753,15 @@ func (f *fakePlatform) RunAgent(_ context.Context, serviceID, input string) (inf
 		return inframan.Run{}, err
 	}
 	f.calls = append(f.calls, "RunAgent "+serviceID)
+	if strings.HasSuffix(serviceID, "-checker") {
+		script := runScript{status: inframan.RunSucceeded, cost: 220_000, polls: 1}
+		if f.checkerScript != nil {
+			script = *f.checkerScript
+		}
+		r := &fakeRun{id: fmt.Sprintf("run-%d", len(f.runs)+1), service: serviceID, input: input, script: script, checker: true}
+		f.runs = append(f.runs, r)
+		return f.viewLocked(r), nil
+	}
 	script := success
 	if len(f.scripts) > 0 {
 		script = f.scripts[0]
@@ -713,6 +814,13 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 	if r.stopped {
 		out.Status = inframan.RunCancelled
 	}
+	if r.checker {
+		if !r.reported && f.checkerEnd != nil {
+			r.reported = true
+			f.checkerEnd(r.id, r.input)
+		}
+		return out
+	}
 	if r.script.none != "" {
 		ctx := context.Background()
 		if b, err := f.st.BuildOfRun(ctx, r.id); err == nil && b.ReportedNone() == "" {
@@ -730,10 +838,22 @@ func (f *fakePlatform) viewLocked(r *fakeRun) inframan.Run {
 				}
 			}
 			pr := f.gh.openPR(repo, r.script.files)
+			f.gh.mu.Lock()
 			if r.script.title != "" {
-				f.gh.mu.Lock()
 				f.gh.repos[repo].prs[pr.Number].pr.Title = r.script.title
-				f.gh.mu.Unlock()
+			}
+			if len(r.script.paths) > 0 {
+				f.gh.repos[repo].prs[pr.Number].pr.Files = append([]string(nil), r.script.paths...)
+			}
+			f.gh.repos[repo].prs[pr.Number].put = r.script.put
+			f.gh.mu.Unlock()
+			if r.script.where != "" || len(r.script.screens) > 0 {
+				// The builder tells RAK's MCP server of its pull request.
+				ctx := context.Background()
+				if b, err := f.st.BuildOfRun(ctx, r.id); err == nil {
+					_ = f.st.PublishTask(ctx, b.ID, b.ReportSeq(), pr.Number)
+					_ = f.st.PublishWhere(ctx, b.ID, b.ReportSeq(), r.script.where, r.script.screens)
+				}
 			}
 			r.pr = &pr
 		}
@@ -1070,8 +1190,12 @@ type env struct {
 	pf     *fakePlatform
 	smoke  *httptest.Server
 	health atomic.Int32 // what /api/health answers
-	page   atomic.Int32 // what / answers
-	schema atomic.Int32 // what /api/_schema answers (200 where unset)
+	// healthBodies are what /api/health says, one an ask, the last kept:
+	// none, it says nothing.
+	healthMu     sync.Mutex
+	healthBodies []string
+	page         atomic.Int32 // what / answers
+	schema       atomic.Int32 // what /api/_schema answers (200 where unset)
 	// pathsMu guards paths, every path the smoke stage asked, in order.
 	pathsMu sync.Mutex
 	paths   []string
@@ -1121,6 +1245,13 @@ func newEnv(t *testing.T) *env {
 // newBareEnv is a project, chatting, and everything a build reaches.
 func newBareEnv(t *testing.T) *env {
 	t.Helper()
+	// A Pro project's steps are checked (plans.Plan.Checker), which these
+	// tests are not about: they leave them unchecked, and the tests of the
+	// checker put a project on a plan they check (Showcase), or check Pro's
+	// (TestAProProjectsStepIsChecked).
+	checks := planChecks
+	planChecks = func(p plans.Plan) bool { return p.Checker && p.ID != plans.Pro }
+	t.Cleanup(func() { planChecks = checks })
 	e := &env{t: t, clock: newClock(), freeDB: testSharedDB}
 	e.health.Store(200)
 	e.page.Store(200)
@@ -1136,7 +1267,17 @@ func newBareEnv(t *testing.T) *env {
 		case "/":
 			w.WriteHeader(int(e.page.Load()))
 		case "/api/health":
+			e.healthMu.Lock()
+			body := ""
+			if len(e.healthBodies) > 0 {
+				body = e.healthBodies[0]
+				if len(e.healthBodies) > 1 {
+					e.healthBodies = e.healthBodies[1:]
+				}
+			}
+			e.healthMu.Unlock()
 			w.WriteHeader(int(e.health.Load()))
+			_, _ = w.Write([]byte(body))
 		case "/healthz":
 			w.WriteHeader(200)
 		case "/api/_schema":

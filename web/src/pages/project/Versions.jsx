@@ -188,11 +188,13 @@ function RestoreState({ restore, live }) {
 /**
  * Versions: every step and change of the app that went live, newest first,
  * which is live now, and Go back to this version on the earlier ones. The
- * customer's own project's alone; every plan has it.
+ * customer's own project's alone; every plan has it. Its own section of the
+ * project (/projects/:id/versions) once the app is live.
  * `onChanged` is called once a going back has begun and once it has ended,
- * for the page to read the project again.
+ * for the page to read the project again; `nothing` is shown in the card's
+ * place while the app has no version yet.
  */
-export default function Versions({ projectId, refreshKey = '', onChanged }) {
+export default function Versions({ projectId, refreshKey = '', onChanged, nothing = null }) {
   const titleId = useId();
   const [answer, setAnswer] = useState(null);
   const [loadError, setLoadError] = useState(null);
@@ -279,7 +281,7 @@ export default function Versions({ projectId, refreshKey = '', onChanged }) {
     );
   }
   const { versions, busy: working } = answer;
-  if (!versions.length) return null;
+  if (!versions.length) return nothing;
   const live = versions.find((v) => v.live);
   const shown = all ? versions : versions.slice(0, VERSIONS_SHOWN);
   const restore = answer.restore ? { ...answer.restore, fresh: answer.restore.id === fresh } : null;

@@ -19,6 +19,7 @@ follows](#the-rules-every-value-follows) · [roles](#roles) ·
 makes](#rows-a-step-makes) · [checkout](#checkout) · [views](#views) ·
 [reports](#reports) · [exports](#exports) · [lookups](#lookups) ·
 [accounts: partners, riders, staff](#accounts-partners-riders-staff) ·
+[the admin](#the-admin) ·
 [expressions](#expressions) · [what the engine
 answers](#what-the-engine-answers) · [how rows are
 stored](#how-rows-are-stored) · [example: a shop](#example-a-shop) ·
@@ -550,7 +551,9 @@ collections:
 
 A flow is a state machine on a row. Its state is a column named as the
 flow, and `<flow>_since` says when it entered it. Only a flow's steps move
-it: never a `set`, a create or an update.
+it: never a `set`, a create or an update. The engine adds both columns, so
+a collection declares no field of a flow's name: a `status` field beside a
+`status` flow is refused, as the tables cannot hold both.
 
 ```yaml
 app: flows-example
@@ -663,9 +666,9 @@ they have and through which they see the row.
   checkout took; `transition: { flow, to, when }` moves another flow of the
   row to `to`, as the system, where `when` holds and that flow has a step by
   `system` to `to` from where it is.
-- The states are an enum the file names (where the collection declares a
-  field of the flow's name, an enum, those are its states); a state no step
-  goes to and the flow does not start in is a problem.
+- The states are the words the file names: the flow's `initial` and each
+  step's `from` and `to`; a state no step goes to and the flow does not
+  start in is a problem.
 - `POST /api/c/<collection>/<id>/flows/<flow>/<transition>` with the input
   as its body answers the row. Each row's `_can.transitions` says which
   steps the person may take now (`"status.cancel"`).
@@ -1155,7 +1158,9 @@ reports:
   signed-in person lists and gets their own rows of it alone, and the rows
   they make are theirs. So an applicant reads their pending or rejected
   request, which `/api/me` cannot say (it is no role yet), and a second
-  application is the user field's `unique` sentence (`409`).
+  application is the user field's `unique` sentence (`409`). The owner who
+  signs in has such a role too, so the admin files the requests under
+  their own account: [the admin](#the-admin) keeps them the owner's work.
 - **First come.** An action's `when`, on the row locked for the step: the
   first to take it has it, each one after is `409` with `refused`. Give
   `get` the rows a second rider must still see to be told (here every
@@ -1173,6 +1178,91 @@ reports:
   a list of their own rows.)
 - **An approval that makes their shop**, or links the one they keep: [rows a
   step makes](#rows-a-step-makes).
+
+## The admin
+
+`/admin` and every path under it are the engine's. It serves its admin
+there, made from this file, and answers each of those addresses itself, so
+a page of the app's own at `/admin` or under it (`/admin/riders`) is never
+what someone who opens its address sees. The UI links to the admin with a
+plain `<a href="/admin">`, never the router's link, which would draw the
+app's own page there instead. Who gets in is who keeps the app (`/api/me`'s
+`staff`: [roles](#roles)), and the PIN `auth.admin_pin` names.
+
+Make the admin show what the owner asks for, with the file. The file has no
+label, group or menu of the admin's to write: a collection's name is its
+label, what the person may do with it chooses its group, and the file's
+order is the menu's.
+
+| The admin shows | as the file says it |
+|---|---|
+| each collection by its name, in words (the menu and its page's title) | `rider_signups` is "Rider signups": name a collection for what the owner looks for |
+| a collection under **Work** | it has a flow whose steps the person may take (approve, reject) |
+| under **Manage** | the person may add, change or delete its rows, or take an action on them |
+| under **Read only** | the person may only read it |
+| under **Your own account**, folded away below the rest | the person's own profile and rows (`owner`) |
+| the collections of a group in order | the file's order: put the one the owner works through first |
+| a list's tabs, opened on the first | its `filters`, the first one first (`waiting: "status == 'pending'"`) |
+| the first screen | the first report's values and lists, and a tile for each collection under Work and Manage (a flow's says its first filter: "Waiting first") |
+| the reports and the downloads in the menu | `reports` and `exports`, in the file's order |
+| a row's buttons | the flow's steps and the actions the person may take on it now (`_can`) |
+
+**What the owner works through is not their own.** A collection with
+`owner: { field: user, is: me.id }` is the own rows of every `from:
+signed_in` role, and an owner who signs in holds one beside their staff
+role: the admin files it under Your own account, where they do not look. A
+collection the owner works through (sign-ups, applications, requests) keeps
+a member to their own rows with its access instead (`member: { where:
+"user == me.id" }`), and is the owner's work.
+
+A page the owner asks for that the admin cannot be is the app's own, at a
+path of its own (`/owner/riders`): shown only where `/api/me`'s `roles`
+hold the owner's role, its data read through the typed client, which the
+access rules here keep to the people they name.
+
+Riders' sign-ups, first for the owner: a collection named for them, with a
+status flow the owner moves each one through, first in the file, its list
+opened on the ones waiting, and the first report counting those:
+
+```yaml
+app: riders-admin
+timezone: Asia/Kolkata
+roles:
+  owner: { from: staff }
+  member: { from: signed_in }
+collections:
+  rider_signups:                           # first: the first the owner sees under Work
+    fields:
+      user: { type: user, unique: "You have already signed up." }
+      name: { type: text, required: "Enter your name.", max: 80 }
+      phone: { type: text, max: 20 }
+    flows:
+      status:
+        initial: pending
+        transitions:
+          approve: { from: pending, to: approved, by: owner }
+          reject: { from: pending, to: rejected, by: owner }
+    filters:
+      waiting: "status == 'pending'"       # the list opens on this tab
+      approved: "status == 'approved'"
+    access:
+      list:
+        owner: all
+        member: { where: "user == me.id" } # a member's own sign-up; no owner key, so the owner's work
+      get:
+        owner: all
+        member: { where: "user == me.id" }
+      create: member
+  notices:
+    fields:
+      title: { type: text, required: "Give the notice a title.", max: 80 }
+    access: { list: anyone, get: anyone, create: owner, update: owner, delete: owner }
+reports:
+  today:                                   # the first report: the first screen's numbers
+    by: owner
+    values:
+      signups_waiting: "rider_signups.filter(r, r.status == 'pending').size()"
+```
 
 ## Expressions
 
@@ -1262,8 +1352,8 @@ A row is named in a path by its id, its single-field key, or a get grant's
 | `GET /api/_schema` | the app as this person may use it (what the admin and the client read) |
 | `/api/auth/*` | RAK Kit's sign-in: `GET /api/auth/google/start`, `POST /api/auth/otp/send` `{phone}`, `POST /api/auth/otp/verify` `{phone, code}`, `GET /api/auth/me`, `POST /api/auth/logout` |
 | `POST /api/uploads/ticket` | a photo upload's ticket, for the roles `uploads.by` names |
-| `GET /healthz`, `GET /api/health` | the server is up (`ok`); `{status, database: "ready"\|"starting"}` |
-| `/admin` | the admin, every collection, step, action, report and export the person may use |
+| `GET /healthz`, `GET /api/health` | the server is up (`ok`); `{status, database: "ready"\|"starting"\|"failed", error}`: `failed` is a boot the app's file refuses, `error` why |
+| `/admin`, and every path under it | the admin, every collection, step, action, report and export the person may use ([the admin](#the-admin)) |
 | anything else | the app's built pages (`index.html` for a path of its own) |
 
 **A row's `_can`.** Every row an answer carries says what this person may

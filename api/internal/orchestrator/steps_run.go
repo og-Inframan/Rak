@@ -428,6 +428,9 @@ func (w *work) taskUnchanged(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
+		return err
+	}
 	if err := w.event(ctx, noneWords, words, sentence(w.b.PublishedNone)); err != nil {
 		return err
 	}
@@ -473,6 +476,14 @@ func newPullRequest(run inframan.Run, last int) *inframan.PullRequest {
 // its owner's credits do not cover (creditsForNextTask): the run ends, and
 // the next build starts it once they are there, as a run of its own did.
 func (w *work) nextTask(ctx context.Context, sp store.Spec) (store.BuildTask, string, error) {
+	// An image the owner gave meanwhile is put on the repository's main
+	// branch, which the next task's pull request is opened on (assets.go).
+	if err := w.commitAssets(ctx); err != nil {
+		if ctx.Err() != nil {
+			return "", "", err
+		}
+		w.e.cfg.Log.Warn("orchestrator: the owner's images were not put in the repository before the next task", "build", w.b.ID, "err", err)
+	}
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
 	case err == nil && c.StepCount() == 1:
@@ -550,6 +561,9 @@ func (w *work) taskLive(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
+		return err
+	}
 	var change *store.ChangeRequest
 	if next == store.TaskChange {
 		c, err := w.e.store.Change(ctx, changeID)
@@ -557,6 +571,13 @@ func (w *work) taskLive(ctx context.Context) error {
 			return err
 		}
 		change = &c
+		if strings.TrimSpace(c.BugReport) != "" {
+			// The bug it fixes is investigated first: rak_next_task gives
+			// the run the change with what RAK's investigator found.
+			if _, _, err := w.queueInvestigation(ctx, c); err != nil {
+				return err
+			}
+		}
 	}
 	nextStep := min(w.b.LiveThrough+1, total)
 	notice, err := w.taskLiveNotice(ctx, live, next, nextStep, change, 1)
@@ -638,7 +659,10 @@ func (w *work) stepsReleaseFailed(ctx context.Context, revision int, why, text s
 		}
 	}
 	if !running {
-		return w.queueFix(ctx, revision, msg)
+		return w.queueFix(ctx, revision, msg, strings.TrimSpace(text))
+	}
+	if err := w.toolsBeforeTask(ctx, store.TaskFix); err != nil {
+		return err
 	}
 	msg += fmt.Sprintf(" RAK asked the builder's run to fix %s (fix %d of %d).", strings.TrimPrefix(words, "the fix of "), w.b.RunFixes+1, w.e.cfg.Fixes)
 	if err := w.event(ctx, "%s", msg); err != nil {
@@ -665,7 +689,9 @@ func (w *work) fixAfterRun(ctx context.Context, why string) error {
 		msg = fmt.Sprintf("The builder's run ended before it fixed the release (%s).", strings.TrimSuffix(why, "."))
 	}
 	w.b.RunID = ""
-	return w.queueFix(ctx, w.b.Revision, msg)
+	// The failure the run was given to fix, its TaskError, is the fix
+	// build's (fixInput).
+	return w.queueFix(ctx, w.b.Revision, msg, "")
 }
 
 // endWithWorkLeft ends a steps build whose run ended with work left, having
@@ -753,6 +779,9 @@ func (w *work) planTaskLive(ctx context.Context, live string) error {
 	if err != nil {
 		return err
 	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
+		return err
+	}
 	var change *store.ChangeRequest
 	if next != "" {
 		change = c
@@ -816,6 +845,9 @@ func (w *work) planTaskUnchanged(ctx context.Context) error {
 	}
 	next, changeID, err := w.nextPlanTask(ctx, *c, k)
 	if err != nil {
+		return err
+	}
+	if err := w.toolsBeforeTask(ctx, next); err != nil {
 		return err
 	}
 	if next != "" {

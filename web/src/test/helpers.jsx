@@ -83,6 +83,23 @@ export function LocationProbe() {
   );
 }
 
+/**
+ * Renders at a phone's width: matchMedia answers as a screen this wide does
+ * (a min-width query never matches). Undone with vi.unstubAllGlobals().
+ */
+export function atPhoneWidth(width = 360) {
+  vi.stubGlobal('innerWidth', width);
+  vi.stubGlobal('matchMedia', (query) => ({
+    matches: /max-width/.test(query) ? Number(query.match(/(\d+)px/)?.[1]) >= width : !/min-width/.test(query),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  }));
+  window.dispatchEvent(new Event('resize'));
+}
+
 export function renderApp(path = '/') {
   return render(
     <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>

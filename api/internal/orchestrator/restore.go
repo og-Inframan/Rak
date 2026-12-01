@@ -74,15 +74,19 @@ func (p *pendingBack) undoneChange(c store.ChangeRequest) store.ChangeRequest {
 // current in the repository, which are no version's. inframan.yaml (the
 // app's database, its plan's shape, RAK Kit's settings, its apps'
 // addresses, the builders' instructions), .rak/ (the builders' tools,
-// guides and skills, the engine's format), RAK's record of the plan and the
-// changes, the files of the project's apps, the Android app's link, and an
-// engine app's Dockerfile (the engine's image, pinned).
+// guides and skills, the engine's format, the list of the owner's images),
+// RAK's record of the plan and the changes, the files of the project's
+// apps, the Android app's link, the images the owner gave in the chat
+// (assets.go: each is committed once, so one taken out would never come
+// back while .rak/uploads.md still lists it), and an engine app's
+// Dockerfile (the engine's image, pinned).
 func restoreKeep(p store.Project) []string {
 	keep := []string{
 		shapeFile, ".rak/",
 		"SPEC.md", "DESIGN.md", "design/", "CHANGES.md",
 		template.AppsJSONFile, template.AppsJSFile,
 		androidAssetLinks,
+		store.AssetDir + "/",
 	}
 	if p.Backend == store.BackendEngine {
 		keep = append(keep, template.DockerfilePath)
@@ -173,7 +177,7 @@ func (w *work) restorePrepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := w.event(ctx, "Taking the app back to %s (%s).", quoted(target.Title), short(commit)); err != nil {
+	if err := w.event(ctx, "Taking the app back to %s (%s).", inQuotes(target.Title), short(commit)); err != nil {
 		return err
 	}
 	if err := w.serveEarlier(ctx, target, revision); err != nil {
@@ -254,11 +258,11 @@ func (w *work) trafficMoved(ctx context.Context) (moved, back bool, err error) {
 
 // restoreMessage is the going back's commit's message.
 func restoreMessage(target store.Version) string {
-	return "RAK: back to " + quoted(target.Title)
+	return "RAK: back to " + inQuotes(target.Title)
 }
 
-// quoted is a title in quotes, cut where it is long.
-func quoted(title string) string {
+// inQuotes is a title in quotes, cut where it is long.
+func inQuotes(title string) string {
 	if r := []rune(title); len(r) > 120 {
 		title = string(r[:119]) + "…"
 	}
@@ -364,7 +368,7 @@ func (w *work) restoreDone(ctx context.Context) error {
 		}
 	}
 	said := fmt.Sprintf("Your app is back to %s: %s. Anything saved by the features that came after it is kept, out of sight.",
-		quoted(content.Title), live)
+		inQuotes(content.Title), live)
 	if err := w.event(ctx, "%s", said); err != nil {
 		return err
 	}
@@ -417,7 +421,7 @@ func (w *work) restoreFailed(ctx context.Context, sentence string) error {
 	w.b.Status, w.b.Error, w.b.FinishedAt = store.BuildFailed, said, &t
 	what := "an earlier version"
 	if rerr == nil {
-		what = quoted(target.Title)
+		what = inQuotes(target.Title)
 	}
 	notice := &noticeDraft{said: fmt.Sprintf("RAK could not take your app back to %s: %s Your app is as it was.", what, strings.TrimSuffix(strings.TrimSpace(sentence), ".")+".")}
 	notice.card = store.NoticeCard{Event: store.NoticeRestoreFailed, BuildID: w.b.ID, BuildKind: w.b.Kind, URL: w.p.LiveURL}

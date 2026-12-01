@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -186,6 +187,21 @@ func TestAGoingBackThatFailsUndoesNothing(t *testing.T) {
 	_ = v2
 }
 
+// The builds' kinds after 0047: a going back beside 0046's walkthrough, each
+// a build the database takes.
+func TestEveryBuildKindIsTakenAfterTheVersionsMigration(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	u := newUser(t, st, "ana@bakery.example")
+	for i, kind := range []BuildKind{BuildWalkthrough, BuildRestore, BuildMoveToEngine} {
+		p := liveVersionsProject(t, st, u, fmt.Sprintf("Bakery %d", i), BackendEngine)
+		b, err := st.CreateBuild(ctx, Build{ProjectID: p.ID, Kind: kind})
+		if err != nil || b.Kind != kind {
+			t.Fatalf("a %s build: %+v %v", kind, b, err)
+		}
+	}
+}
+
 func TestTheBackfillFindsTheVersionsBuildsPutLive(t *testing.T) {
 	st := testStore(t)
 	ctx := context.Background()
@@ -211,7 +227,7 @@ func TestTheBackfillFindsTheVersionsBuildsPutLive(t *testing.T) {
 			VALUES ($1, $2, 'assistant', 'notice', 'x', $3::jsonb, $4, $5)`, p.ID, u.ID, data, "task:"+steps.ID+":"+string(rune('0'+n)), t0.Add(at))
 	}
 	exec(t, st, "DELETE FROM versions")
-	raw, err := os.ReadFile("migrations/0030_versions.sql")
+	raw, err := os.ReadFile("migrations/0047_versions.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

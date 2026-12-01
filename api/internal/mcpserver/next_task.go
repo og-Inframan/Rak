@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/store"
@@ -28,7 +29,13 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 	if why := unexpected(args, "published"); why != "" {
 		return refusal(why)
 	}
-	published, none, why := publishedOf(args)
+	// Where the change is found first: publishedOf takes the fields it
+	// reads out of published.
+	where, screens, why := whereOf(args)
+	if why != "" {
+		return refusal(why)
+	}
+	published, none, taskID, why := publishedOf(args)
 	if why != "" {
 		return refusal(why)
 	}
@@ -54,6 +61,13 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 	if p.Slug != slug {
 		return refusal("This run is not one of this app's builds.")
 	}
+	if published > 0 || none != "" {
+		// What is published is taken only of the task RAK is at: a run that
+		// started over may be reading a task RAK has done.
+		if why := buildtask.PublishRefusal(b, taskID); why != "" {
+			return refusal(why)
+		}
+	}
 	note := ""
 	switch {
 	case b.Kind == store.BuildSteps && published > 0:
@@ -63,12 +77,16 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			published = 0
 		} else if err := s.store.PublishTask(ctx, b.ID, b.TaskSeq, published); err != nil {
 			s.log.Warn("mcp: next_task: what the builder published could not be kept", "build", b.ID, "err", err)
+		} else {
+			s.publishWhere(ctx, b, b.TaskSeq, where, screens)
 		}
 	case published > 0:
 		// A build of one task: kept for its run, so the run is never handed
 		// the task again.
 		if err := s.store.PublishTask(ctx, b.ID, b.ReportSeq(), published); err != nil {
 			s.log.Warn("mcp: next_task: what the builder published could not be kept", "build", b.ID, "err", err)
+		} else {
+			s.publishWhere(ctx, b, b.ReportSeq(), where, screens)
 		}
 	case none != "":
 		if why := s.publishNone(ctx, &b, none); why != "" {
@@ -82,12 +100,23 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			s.log.Error("mcp: next_task", "build", b.ID, "err", err)
 			return refusal(unreadable)
 		}
+		if ready && a.Task == buildtask.KindChange {
+			// A change that fixes a reported bug is given with what RAK's
+			// investigator found of it, once it has ended.
+			a, ready = s.withInvestigation(ctx, b, a)
+		}
+		if ready && a.Task == buildtask.KindWalkthrough {
+			// The whole walkthrough, of the project's apps and its server.
+			a = buildtask.WalkthroughOf(b, p)
+		}
 		if ready {
 			// An engine app's builder is told its server's form, and the
 			// builder of a project of several apps its apps, as its run's
 			// input was (steps_run.go).
 			a = a.ForBackend(p.Backend).ForApps(buildtask.AppsOf(p))
 			a.WhatToDo = note + a.WhatToDo
+			// And the owner's images in the app (images.go).
+			a = s.withAssets(ctx, p, a)
 			return result(a)
 		}
 		if !s.opts.Now().Before(deadline) {
@@ -104,6 +133,40 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			return refusal(unreadable)
 		}
 	}
+}
+
+// investigationWait is how long a change's task waits for the investigation
+// of the bug it fixes: as long as a change's build waits for it.
+const investigationWait = 30 * time.Minute
+
+// withInvestigation is a change's task with RAK's investigator's report of
+// the bug it fixes, and the earlier finding it started from; ready false
+// while the investigation runs (the builder is answered wait). A change that fixes nothing reported, or a store that
+// keeps no investigations, is answered as it is.
+func (s *server) withInvestigation(ctx context.Context, b store.Build, a buildtask.Answer) (buildtask.Answer, bool) {
+	invs, ok := s.store.(store.InvestigationStore)
+	if !ok {
+		return a, true
+	}
+	changeID := b.ChangeID
+	if b.Kind == store.BuildSteps {
+		changeID = b.TaskChangeID
+	}
+	if changeID == "" {
+		return a, true
+	}
+	inv, err := invs.InvestigationOfChange(ctx, changeID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			s.log.Warn("mcp: next_task: the change's investigation could not be read", "change", changeID, "err", err)
+		}
+		return a, true
+	}
+	if !inv.Status.Ended() && s.opts.Now().Sub(inv.CreatedAt) < investigationWait {
+		return a, false
+	}
+	// Its own report, and the earlier finding it started from.
+	return a.WithInvestigation(buildtask.ReportOf(ctx, invs, inv)), true
 }
 
 // publishNone keeps the builder's word that the build's task needed no
@@ -157,42 +220,63 @@ func (s *server) buildOfRun(ctx context.Context, run string) (store.Build, error
 
 // publishedOf is next_task's published: published.pr, 0 for none, or
 // published.none, the builder's word that the task needed no change and
-// why, "" for none; or why it is refused.
-func publishedOf(args map[string]any) (pr int, none string, why string) {
+// why, "" for none; published.task_id, the task it is of ("" where it names
+// none); or why it is refused.
+func publishedOf(args map[string]any) (pr int, none, taskID string, why string) {
 	v, ok := args["published"]
 	if !ok || v == nil {
-		return 0, "", ""
+		return 0, "", "", ""
 	}
 	m, ok := v.(map[string]any)
 	if !ok {
-		return 0, "", "published is an object: {\"pr\": <the pull request's number>, \"summary\": \"…\"}, or {\"none\": \"<why>\"}."
+		return 0, "", "", "published is an object: {\"task_id\": \"…\", \"pr\": <the pull request's number>, \"summary\": \"…\"}, or {\"task_id\": \"…\", \"none\": \"<why>\"}."
 	}
-	if why := unexpected(m, "pr", "summary", "none"); why != "" {
-		return 0, "", strings.Replace(why, "The tool takes", "published takes", 1)
+	if why := unexpected(m, "task_id", "pr", "summary", "none", "where", "screens"); why != "" {
+		return 0, "", "", strings.Replace(why, "The tool takes", "published takes", 1)
 	}
+	if raw, ok := m["task_id"]; ok {
+		id, ok := raw.(string)
+		if !ok || len(id) > 40 {
+			return 0, "", "", "published.task_id is the task's id as rak_next_task answered it (task_id), such as \"t3\"."
+		}
+		taskID = strings.TrimSpace(id)
+		delete(m, "task_id")
+	}
+	delete(m, "where")
+	delete(m, "screens")
 	if raw, ok := m["none"]; ok {
 		text, ok := raw.(string)
 		text = strings.TrimSpace(text)
 		switch {
 		case len(m) > 1:
-			return 0, "", "published is a pull request, {\"pr\": …}, or no change, {\"none\": \"<why>\"}, not both."
+			return 0, "", "", "published is a pull request, {\"pr\": …}, or no change, {\"none\": \"<why>\"}, not both."
 		case !ok || text == "" || len([]rune(text)) > 600:
-			return 0, "", "published.none is why the task needed no change, a line of text, 600 characters at most."
+			return 0, "", "", "published.none is why the task needed no change, a line of text, 600 characters at most."
 		}
-		return 0, text, ""
+		if why := markupProblem("published.none", text, publishedArgs...); why != "" {
+			return 0, "", "", why
+		}
+		return 0, text, taskID, ""
 	}
 	n, ok := m["pr"].(float64)
 	if !ok || n < 1 || n != math.Trunc(n) || n > math.MaxInt32 {
-		return 0, "", "published.pr is the pull request's number, a whole number from 1."
+		return 0, "", "", "published.pr is the pull request's number, a whole number from 1."
 	}
 	if sum, ok := m["summary"]; ok && sum != nil {
 		text, ok := sum.(string)
 		if !ok || len([]rune(text)) > 600 {
-			return 0, "", "published.summary is a line of text, 600 characters at most."
+			return 0, "", "", "published.summary is a line of text, 600 characters at most."
+		}
+		if why := markupProblem("published.summary", text, publishedArgs...); why != "" {
+			return 0, "", "", why
 		}
 	}
-	return int(n), "", ""
+	return int(n), "", taskID, ""
 }
+
+// publishedArgs are next_task's published's fields' names, whose closing tags
+// in a text mark a call whose arguments ran into one another.
+var publishedArgs = []string{"published", "task_id", "pr", "none", "where", "screens"}
 
 // waitWords is why a call answers wait.
 func waitWords(b store.Build, published int) string {
@@ -211,4 +295,55 @@ func waitWords(b store.Build, published int) string {
 		return fmt.Sprintf("Pull request #%d is released, and RAK is checking the app answers", pr)
 	}
 	return fmt.Sprintf("RAK is still checking and merging pull request #%d", pr)
+}
+
+// whereOf is next_task's published.where, where the owner finds the task's
+// change, in a line ("" for none), and published.screens, the
+// walkthrough's screens on the way to it, in order; or why they are
+// refused.
+func whereOf(args map[string]any) (where string, screens []string, why string) {
+	m, ok := args["published"].(map[string]any)
+	if !ok {
+		return "", nil, ""
+	}
+	if raw, ok := m["where"]; ok && raw != nil {
+		text, ok := raw.(string)
+		if !ok {
+			return "", nil, fmt.Sprintf("published.where is a line of text, %d characters at most: where the owner finds the change.", store.MaxWhere)
+		}
+		if why := markupProblem("published.where", text, publishedArgs...); why != "" {
+			return "", nil, why
+		}
+		where = text
+	}
+	if raw, ok := m["screens"]; ok && raw != nil {
+		list, ok := raw.([]any)
+		if !ok {
+			return "", nil, "published.screens is a list of the walkthrough's screen ids, in order: [\"admin-home\", \"partners\"]."
+		}
+		for _, v := range list {
+			id, ok := v.(string)
+			if !ok {
+				return "", nil, "published.screens is a list of the walkthrough's screen ids, in order: [\"admin-home\", \"partners\"]."
+			}
+			screens = append(screens, id)
+		}
+	}
+	where, screens, err := store.WhereOf(where, screens)
+	if err != nil {
+		return "", nil, "published." + err.Error() + "."
+	}
+	return where, screens, ""
+}
+
+// publishWhere keeps where the builder said task seq's change is found, and
+// the screens on the way to it, after its pull request: best effort, as the
+// note of it is the customer's alone.
+func (s *server) publishWhere(ctx context.Context, b store.Build, seq int, where string, screens []string) {
+	if where == "" && len(screens) == 0 {
+		return
+	}
+	if err := s.store.PublishWhere(ctx, b.ID, seq, where, screens); err != nil {
+		s.log.Warn("mcp: next_task: where the builder said the change is could not be kept", "build", b.ID, "err", err)
+	}
 }

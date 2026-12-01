@@ -28,12 +28,17 @@ services:
     path: api
     port: 8080
     scaling: {type: "off", min_replicas: 1}
-    resources: {cpu_request: "20m", memory_request: "64Mi", cpu_limit: "500m", memory_limit: "256Mi"}
+    # An image a customer attaches in the chat is read and written again
+    # here (web/chat_images.go), one large photo at a time within 96 MiB of
+    # decoding: its limit is the room for that, and GOMEMLIMIT keeps Go's
+    # heap under it.
+    resources: {cpu_request: "20m", memory_request: "64Mi", cpu_limit: "500m", memory_limit: "384Mi"}
     network:
       readiness_probe: {path: /readyz}   # ready once its database is open
       liveness_probe: {path: /healthz}
     build: {method: docker, dockerfile: ./Dockerfile}
     env:
+      GOMEMLIMIT: 320MiB
       INFRAMAN_URL: https://inframan-802407c6.console.inframan.cloud/api
       INFRAMAN_INSTANCE_ID: 802407c6-4d4e-4d03-8f5f-14eff3c4b2cd
       # Prod, where every customer app runs.
@@ -338,7 +343,7 @@ services:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_reference, get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change, get_image, list_images, mark_asset]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # Its chat: the questions, the plan and the palettes, and the edits a
       # customer asks of a design in words. Its designs (the palette choice's
@@ -390,7 +395,7 @@ services:
         - name: rak                    # the designer calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_reference, get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change, get_image, list_images, mark_asset]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # A conversation is a design turn or two: three designs of a home
       # screen are about 10,000 output tokens, with a design guide read
@@ -431,7 +436,7 @@ services:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
           tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
-                  get_reference, get_build_status, propose_change]
+                  get_reference, get_build_status, propose_change, get_image, list_images, mark_asset]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # A plan of one step and one design are a few thousand output tokens.
       budget: {conversation: "$0.15", day: "$5", month: "$25"}

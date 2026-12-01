@@ -59,7 +59,13 @@ function routes(projectBody, extra = {}) {
 }
 
 const live = (o = {}) => project({ status: 'live', live_url: LIVE, ...o });
-const stateOf = () => screen.findByRole('complementary', { name: 'Your app' });
+/** What the page shows now: home, or the section it is at. */
+const stateOf = async () => {
+  await waitFor(() => expect(document.querySelector('.project-main')).not.toBeNull());
+  return document.querySelector('.project-main');
+};
+/** The side bar, on a desktop. */
+const nav = () => within(screen.getByRole('navigation', { name: 'Your project' }));
 
 describe('a change plan, proposed', () => {
   it('shows its title, overview, numbered steps folded, what it will cost, and one button that builds it all', async () => {
@@ -90,7 +96,7 @@ describe('a change plan, proposed', () => {
       ),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/changes');
     const state = await stateOf();
     const card = within(await within(state).findByRole('region', { name: 'Seller portal' }));
 
@@ -121,14 +127,15 @@ describe('a change plan, proposed', () => {
     const post = calls.find((c) => c.method === 'POST');
     expect(post.url).toBe('/api/projects/p1/changes/c1/accept');
     expect(post.headers.get('X-RAK')).toBe('1');
-    // The build names the plan and the step.
-    expect(await within(state).findByRole('heading', { name: 'Seller portal: step 1 of 3' })).toBeInTheDocument();
+    // The build names the plan and the step, on top of the home screen.
+    await user.click(nav().getByRole('link', { name: 'Home' }));
+    expect(await within(await stateOf()).findByRole('heading', { name: 'Seller portal: step 1 of 3' })).toBeInTheDocument();
   });
 
   it('a change kept before plans reads as it did: its description, and Accept change', async () => {
     const old = { id: 'c1', project_id: 'p1', description: 'Add a **gluten-free** filter to the menu.', status: 'proposed' };
     mockFetch(routes({ project: live(), spec: spec({ status: 'accepted' }), change: old, builds: [DONE] }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/changes');
     const state = await stateOf();
     expect(await within(state).findByRole('heading', { name: 'The planner proposes a change' })).toBeInTheDocument();
     expect(within(state).getByText('gluten-free').tagName).toBe('STRONG');
@@ -162,7 +169,8 @@ describe('a change plan, proposed', () => {
         },
       ),
     );
-    renderApp('/projects/p1');
+    const user = userEvent.setup();
+    renderApp('/projects/p1/changes');
     const state = await stateOf();
     const card = within(await within(state).findByRole('region', { name: 'Seller portal, simpler' }));
     expect(card.getByText('New steps for your change')).toBeInTheDocument();
@@ -176,8 +184,10 @@ describe('a change plan, proposed', () => {
     expect(card.getByText('The step being built now finishes first. Your app stays live meanwhile.')).toBeInTheDocument();
 
     // The plan in progress is still the build's, found among the plans: named with its step.
-    expect(await within(state).findByRole('heading', { name: 'Seller portal: step 2 of 4' })).toBeInTheDocument();
-    const history = within(within(state).getByRole('region', { name: 'Your changes' }));
+    await user.click(nav().getByRole('link', { name: 'Home' }));
+    expect(await within(await stateOf()).findByRole('heading', { name: 'Seller portal: step 2 of 4' })).toBeInTheDocument();
+    await user.click(nav().getByRole('link', { name: 'Steps' }));
+    const history = within(await within(await stateOf()).findByRole('region', { name: 'Your changes' }));
     expect(history.getByRole('heading', { name: 'Seller portal' })).toBeInTheDocument();
     expect(history.getByText('Building step 2 of 4')).toBeInTheDocument();
     // The proposal is the card's, not the history's.
@@ -199,7 +209,8 @@ describe('a change plan being built', () => {
         { 'GET /api/projects/p1/builds/b3/events': json({ build: running, events: [] }) },
       ),
     );
-    renderApp('/projects/p1');
+    const user = userEvent.setup();
+    renderApp('/projects/p1/build');
     const state = await stateOf();
 
     // The build view: "Seller portal: step 2 of 3", the plan's steps lit, and the app stays live.
@@ -209,7 +220,8 @@ describe('a change plan being built', () => {
     expect(progress.getByText(/Your app stays live meanwhile\./)).toBeInTheDocument();
 
     // The card: each step's state, the live one's time and what changed.
-    const card = within(within(state).getByRole('region', { name: 'Seller portal' }));
+    await user.click(nav().getByRole('link', { name: 'Changes' }));
+    const card = within(await within(await stateOf()).findByRole('region', { name: 'Seller portal' }));
     expect(card.getByText('Step 2 of 3')).toBeInTheDocument();
     expect(card.getByRole('heading', { name: '1 of 3 steps live' })).toBeInTheDocument();
     const steps = within(card.getByRole('list', { name: 'Where each step is' })).getAllByRole('listitem');
@@ -288,7 +300,7 @@ describe('a change plan that stopped', () => {
       ),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/changes');
     const state = await stateOf();
     const card = within(await within(state).findByRole('region', { name: 'Seller portal' }));
     expect(card.getByText('Stopped at step 2')).toBeInTheDocument();
@@ -298,16 +310,23 @@ describe('a change plan that stopped', () => {
     expect(card.getByText(/The steps after it wait\. Your app stays live as it is\./)).toBeInTheDocument();
     const steps = within(card.getByRole('list', { name: 'Where each step is' })).getAllByRole('listitem');
     expect(steps.map((li) => li.querySelector('.plan-step-state').textContent)).toEqual(['Live', 'Didn’t make it', 'Later']);
-    // The plan's card says what failed: no second card for the same build; how far it got stays.
-    expect(within(state).queryByRole('region', { name: /didn’t go live|didn’t finish/ })).not.toBeInTheDocument();
-    expect(within(state).getByRole('heading', { name: 'How far it got' })).toBeInTheDocument();
+    // The plan's card says what failed: no second card for the same build, on home a line to it; how far it got stays.
+    await user.click(nav().getByRole('link', { name: 'Home' }));
+    const home = within(await stateOf());
+    expect(home.queryByRole('region', { name: /didn’t go live|didn’t finish/ })).not.toBeInTheDocument();
+    expect(home.getByRole('link', { name: /Your change stopped at step 2/ })).toHaveAttribute('href', '/projects/p1/changes');
+    await user.click(nav().getByRole('link', { name: /Last build/ }));
+    expect(await within(await stateOf()).findByRole('heading', { name: 'How far it got' })).toBeInTheDocument();
 
-    await user.click(card.getByRole('button', { name: 'Try again from step 2' }));
+    await user.click(nav().getByRole('link', { name: /^Changes/ }));
+    const stoppedCard = within(await within(await stateOf()).findByRole('region', { name: 'Seller portal' }));
+    await user.click(stoppedCard.getByRole('button', { name: 'Try again from step 2' }));
     const post = calls.find((c) => c.method === 'POST');
     expect(post.url).toBe('/api/projects/p1/changes/c1/resume');
     expect(post.headers.get('X-RAK')).toBe('1');
-    expect(await within(state).findByRole('heading', { name: 'Seller portal: step 2 of 3' })).toBeInTheDocument();
-    await waitFor(() => expect(within(state).queryByRole('button', { name: 'Try again from step 2' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again from step 2' })).not.toBeInTheDocument());
+    await user.click(nav().getByRole('link', { name: 'Home' }));
+    expect(await within(await stateOf()).findByRole('heading', { name: 'Seller portal: step 2 of 3' })).toBeInTheDocument();
   });
 
   it('a resume refused says why, in place, and the button can be pressed again', async () => {
@@ -324,7 +343,7 @@ describe('a change plan that stopped', () => {
       ),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/changes');
     const state = await stateOf();
     const card = within(await within(state).findByRole('region', { name: 'Seller portal' }));
     const again = card.getByRole('button', { name: 'Try again from step 2' });
@@ -370,7 +389,7 @@ describe('what you have built since the app went live', () => {
       ),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/plan');
     const state = await stateOf();
     const history = within(await within(state).findByRole('region', { name: 'Your changes' }));
     expect(calls.some((c) => c.url === '/api/projects/p1/changes' && c.method === 'GET')).toBe(true);
@@ -425,7 +444,7 @@ describe('what you have built since the app went live', () => {
         { 'GET /api/projects/p1/changes': json({ changes: [waiting, stopped] }) },
       ),
     );
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/plan');
     const history = within(await within(await stateOf()).findByRole('region', { name: 'Your changes' }));
     expect(history.getByText('Waiting for credits')).toBeInTheDocument();
     expect(history.getByText('Stopped at step 2')).toBeInTheDocument();
@@ -458,7 +477,7 @@ describe('what you have built since the app went live', () => {
         { 'GET /api/projects/p1/changes': json({ changes: [portal, oneStep] }) },
       ),
     );
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/plan');
     const history = within(await within(await stateOf()).findByRole('region', { name: 'Your changes' }));
     const [first, second] = history
       .getAllByRole('listitem')
@@ -477,10 +496,11 @@ describe('what you have built since the app went live', () => {
 
   it('nothing built since, or a project not live: no card', async () => {
     const { calls } = mockFetch(routes({ project: project({ status: 'spec_proposed' }), spec: spec(), builds: [] }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const state = await stateOf();
     await within(state).findByRole('region', { name: 'Cake orders' });
     expect(within(state).queryByRole('region', { name: 'Your changes' })).not.toBeInTheDocument();
+    expect(nav().queryByRole('link', { name: 'Steps' })).not.toBeInTheDocument();
     // Not live, no change: nothing to read.
     expect(calls.some((c) => c.url === '/api/projects/p1/changes')).toBe(false);
   });

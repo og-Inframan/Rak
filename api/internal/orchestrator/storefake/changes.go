@@ -48,6 +48,15 @@ func (s *Store) ProposeChangePlan(_ context.Context, projectID string, plan stor
 			return store.ChangeRequest{}, store.ErrNotFound
 		}
 	}
+	if plan.InvestigationID != "" {
+		found := false
+		for _, v := range s.investigations {
+			found = found || (v.ID == plan.InvestigationID && v.ProjectID == projectID)
+		}
+		if !found {
+			return store.ChangeRequest{}, store.ErrNotFound
+		}
+	}
 	for _, c := range s.changes {
 		if c.ProjectID == projectID && c.Status == store.ChangeProposed {
 			c.Status = store.ChangeSuperseded
@@ -60,7 +69,7 @@ func (s *Store) ProposeChangePlan(_ context.Context, projectID string, plan stor
 	s.order++
 	c := &store.ChangeRequest{ID: newID(), ProjectID: projectID, Title: plan.Title, Description: plan.Description,
 		Steps: append([]store.ChangeStep(nil), steps...), Amends: plan.Amends, Status: store.ChangeProposed,
-		Apps:      append([]store.App{}, plan.Apps...),
+		Apps: append([]store.App{}, plan.Apps...), BugReport: plan.BugReport, InvestigationID: plan.InvestigationID,
 		CreatedAt: s.now().Add(time.Duration(s.order))}
 	s.changes[c.ID] = c
 	return s.read(c), nil
