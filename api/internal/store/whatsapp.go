@@ -140,6 +140,11 @@ const (
 	InboxFailed  InboxState = "failed"
 )
 
+// MaxWhatsAppText is the most of a WhatsApp message's words RAK keeps, in
+// characters, received or held while RAK asks which app it is for: a whole
+// spec pasted in, as long as the web takes (web.MaxMessage).
+const MaxWhatsAppText = 20000
+
 // WhatsAppInbound is a message received.
 type WhatsAppInbound struct {
 	// ID is WhatsApp's (wamid…).

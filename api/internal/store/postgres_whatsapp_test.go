@@ -363,3 +363,35 @@ func TestAMomentToldOnWhatsApp(t *testing.T) {
 		t.Fatalf("%v %q", sent, note)
 	}
 }
+
+// A whole spec pasted into WhatsApp is kept as the web takes one, received and
+// held: 20,000 characters (not bytes), and no more.
+func TestALongWhatsAppMessageIsKeptWhole(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	st.WhatsAppPerson(ctx, waPhone, "Rosie")
+	limits := WhatsAppLimits{PerMinute: 3, PerHour: 5}
+	spec := strings.Repeat("é", MaxWhatsAppText)
+
+	for id, text := range map[string]string{"whole": spec, "longer": spec + "and more"} {
+		if out := must(st.EnqueueWhatsApp(ctx, WhatsAppInbound{ID: id, Phone: waPhone, Kind: InboundText, Text: text, ReceivedAt: now}, limits)); out != Enqueued {
+			t.Fatalf("%s: %s", id, out)
+		}
+		m, ok := must2(st.ClaimWhatsApp(ctx, time.Minute, 6*time.Hour, now))
+		if !ok || m.ID != id || m.Text != spec {
+			t.Fatalf("%s: claimed %q, %d characters", id, m.ID, len([]rune(m.Text)))
+		}
+		if err := st.FinishWhatsApp(ctx, id, InboxDone, "answered", now); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Minute)
+	}
+
+	if err := st.HoldWhatsAppText(ctx, waPhone, spec+"and more", now); err != nil {
+		t.Fatal(err)
+	}
+	if held := must(st.TakeWhatsAppHeld(ctx, waPhone, now.Add(-time.Hour))); held != spec {
+		t.Fatalf("held: %d characters", len([]rune(held)))
+	}
+}
