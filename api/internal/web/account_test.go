@@ -96,7 +96,8 @@ func TestThePlansArePublic(t *testing.T) {
 		t.Fatalf("plans %d", status)
 	}
 	if len(out.Plans) != 3 || out.Plans[0].ID != plans.Free || out.Plans[1].ID != plans.GoLive || out.Plans[2].ID != plans.Pro ||
-		out.Plans[0].MonthlyCredits != 8 || out.Plans[2].MaxSteps != 6 || out.Plans[0].PhoneCodes {
+		out.Plans[0].MonthlyCredits != 8 || out.Plans[2].MaxSteps != 6 || out.Plans[0].PhoneCodes ||
+		out.Plans[0].Android || !out.Plans[1].Android || !out.Plans[2].Android {
 		t.Fatalf("plans %+v", out.Plans)
 	}
 	if out.GST != 18 || out.Ready {
@@ -142,10 +143,11 @@ type accountAnswer struct {
 		Note      string    `json:"note"`
 		ProjectID *string   `json:"project_id"`
 	} `json:"recent"`
-	Projects struct {
+	Apps struct {
 		Count int `json:"count"`
 		Max   int `json:"max"`
-	} `json:"projects"`
+	} `json:"apps"`
+	Projects int `json:"projects"`
 	Payments []struct {
 		Product     string    `json:"product"`
 		AmountPaise int64     `json:"amount_paise"`
@@ -188,7 +190,7 @@ func TestTheAccount(t *testing.T) {
 		a.Period.Spent != 0 || a.Period.Balance != 8 || a.Period.BalanceWords != "8.0" {
 		t.Fatalf("its period %+v", a.Period)
 	}
-	if a.Projects.Count != 0 || a.Projects.Max != 1 || len(a.Payments) != 0 || len(a.Recent) != 0 {
+	if a.Apps.Count != 0 || a.Apps.Max != 1 || len(a.Payments) != 0 || len(a.Recent) != 0 {
 		t.Fatalf("its projects, payments and entries %+v", a)
 	}
 
@@ -206,7 +208,7 @@ func TestTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	a = rosa.account()
-	if a.Period.Spent != 1.62 || a.Period.Balance != 6.38 || a.Period.BalanceWords != "6.3" || a.Projects.Count != 1 {
+	if a.Period.Spent != 1.62 || a.Period.Balance != 6.38 || a.Period.BalanceWords != "6.3" || a.Apps.Count != 1 {
 		t.Fatalf("after charges %+v", a)
 	}
 	if len(a.Recent) != 2 || a.Recent[0].Note != "Sign-in code by SMS" || a.Recent[0].ProjectID != nil || a.Recent[0].Credits != 0.02 ||
@@ -239,7 +241,7 @@ func TestTheAccount(t *testing.T) {
 
 	// The shape is the plan's as RAK can give it: scale to zero once Knative
 	// is there; and the projects within RAK's own bound.
-	k := newAccountRig(t, Config{KnativeReady: true, MaxProjects: 3, Payments: readyPayments{}})
+	k := newAccountRig(t, Config{KnativeReady: true, MaxApps: 3, Payments: readyPayments{}})
 	eve := k.customer("eve@example.com")
 	if a := eve.account(); a.Shape != "lite/scale_to_zero" || !a.PaymentsReady {
 		t.Fatalf("with Knative %+v", a)
@@ -250,7 +252,7 @@ func TestTheAccount(t *testing.T) {
 	}
 	a = eve.account()
 	if a.Plan.ID != plans.Pro || a.PlanUntil == nil || !a.PlanUntil.Equal(until) || a.Shape != "full/always_on" ||
-		a.Projects.Max != 3 || a.Period.Granted != 100 {
+		a.Apps.Max != 3 || a.Period.Granted != 100 {
 		t.Fatalf("on Pro %+v", a)
 	}
 }
@@ -418,13 +420,14 @@ type adminAnswer struct {
 	Balance   float64    `json:"balance"`
 	Granted   float64    `json:"granted"`
 	Projects  int        `json:"projects"`
+	Apps      appCount   `json:"apps"`
 }
 
 func TestTheAdminRoutes(t *testing.T) {
 	clock := &accountClock{t: accountNow}
 	r := newAccountRig(t, Config{AdminEmails: []string{" Boss@RAK.example "}, Now: clock.now})
 	rosa := r.customer("rosa@example.com")
-	rosa.project("Bakery")
+	bakery := rosa.project("Bakery")
 	boss := r.customer("boss@rak.example")
 	plan := "/api/admin/accounts/" + rosa.user.ID + "/plan"
 	credits := "/api/admin/accounts/" + rosa.user.ID + "/credits"
@@ -452,7 +455,7 @@ func TestTheAdminRoutes(t *testing.T) {
 		t.Fatalf("accounts %d %+v", status, list)
 	}
 	if a := list.Accounts[1]; a.User.ID != rosa.user.ID || a.User.Email != "rosa@example.com" || a.Plan != plans.Free ||
-		a.PlanUntil != nil || a.Balance != 8 || a.Granted != 8 || a.Projects != 1 {
+		a.PlanUntil != nil || a.Balance != 8 || a.Granted != 8 || a.Projects != 1 || a.Apps != (appCount{Count: 1, Max: 1}) {
 		t.Fatalf("rosa %+v", a)
 	}
 	if list.Accounts[0].User.ID != boss.user.ID {
@@ -463,11 +466,22 @@ func TestTheAdminRoutes(t *testing.T) {
 	var got struct{ Account adminAnswer }
 	if status := boss.do("POST", plan, map[string]any{"plan": "pro", "days": 30}, &got); status != 200 ||
 		got.Account.Plan != plans.Pro || got.Account.PlanUntil == nil || !got.Account.PlanUntil.Equal(accountNow.Add(30*24*time.Hour)) ||
-		got.Account.Balance != 100 || got.Account.Granted != 100 || got.Account.Projects != 1 {
+		got.Account.Balance != 100 || got.Account.Granted != 100 || got.Account.Projects != 1 || got.Account.Apps != (appCount{Count: 1, Max: 3}) {
 		t.Fatalf("given Pro %d %+v", status, got)
 	}
-	if a := rosa.account(); a.Plan.ID != plans.Pro || a.Shape != "full/always_on" || a.Projects.Max != 3 {
+	if a := rosa.account(); a.Plan.ID != plans.Pro || a.Shape != "full/always_on" || a.Apps.Max != 3 {
 		t.Fatalf("rosa on Pro %+v", a)
+	}
+	// A plan's limit counts apps, not projects: an admin reads the apps
+	// across the account's projects, each project's main app among them,
+	// beside how many projects there are.
+	ctx := context.Background()
+	spec := must(r.pg.ProposeSpec(ctx, bakery.ID, store.SpecWebApp, "Bakery", "s", "m", nil))
+	must(r.pg.SetSpecApps(ctx, spec.ID, []store.App{{Name: "partner", Title: "Partner app", For: "Shopkeepers."}}))
+	must(r.pg.AcceptSpec(ctx, spec.ID))
+	if status := boss.do("GET", "/api/admin/accounts", nil, &list); status != 200 ||
+		list.Accounts[1].Apps != (appCount{Count: 2, Max: 3}) || list.Accounts[1].Projects != 1 {
+		t.Fatalf("rosa's apps %d %+v", status, list.Accounts)
 	}
 
 	// Credits given and taken, each an entry the customer reads.

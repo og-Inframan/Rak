@@ -1,0 +1,850 @@
+/* RAK's admin console: phone first (360px), a working surface that sits level.
+   The nav is a row that scrolls on a phone and a column from 960px; every
+   number, row and control is a stall of the Night Market (DESIGN.md). */
+
+.admin-page {
+  padding-top: 20px;
+}
+
+.admin-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+/* The nav: a row of pills that scrolls sideways on a phone. */
+.admin-nav {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 5;
+  margin: 0 calc(-1 * var(--gutter));
+  padding: 8px var(--gutter) 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-nav-title {
+  font-family: var(--display);
+  font-size: 19px;
+  margin-bottom: 6px;
+}
+
+.admin-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-nav-list::-webkit-scrollbar {
+  display: none;
+}
+
+.admin-nav-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 15px;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--t-1) ease, border-color var(--t-1) ease, background-color var(--t-1) ease;
+}
+
+.admin-nav-link:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.admin-nav-link.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-soft-text);
+}
+
+.admin-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+@media (min-width: 960px) {
+  .admin-shell {
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+  }
+
+  .admin-nav {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    top: calc(var(--header-h) + 24px);
+  }
+
+  .admin-nav-title {
+    font-size: 22px;
+    margin-bottom: 14px;
+  }
+
+  .admin-nav-list {
+    flex-direction: column;
+    overflow: visible;
+  }
+
+  .admin-nav-link {
+    width: 100%;
+    border-color: transparent;
+    background: none;
+  }
+
+  .admin-nav-link.active {
+    border-color: var(--accent-line);
+  }
+}
+
+/* A page's head. */
+.admin-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+}
+
+.admin-head > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.admin-head h1 {
+  font-size: clamp(30px, 1.6vw + 24px, 44px);
+  overflow-wrap: anywhere;
+}
+
+.admin-head p {
+  margin-top: 6px;
+  max-width: 60ch;
+  overflow-wrap: anywhere;
+}
+
+.admin-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-badge-link {
+  text-decoration: none;
+}
+
+/* The period: a row of choices, one picked. */
+.admin-periods {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  min-width: 0;
+}
+
+.admin-period {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.admin-period input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.admin-period:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.admin-period.is-picked {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+
+/* Filters above a list. */
+.admin-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: end;
+}
+
+.admin-search-form {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.admin-filter-wide {
+  flex: 1;
+  min-width: 0;
+}
+
+.admin-filter .input {
+  width: 100%;
+  min-width: 0;
+}
+
+.admin-search-go {
+  flex: none;
+}
+
+@media (min-width: 720px) {
+  .admin-filters {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .admin-search-form {
+    flex: 1 1 320px;
+  }
+
+  .admin-filter:not(.admin-filter-wide) {
+    flex: 0 1 190px;
+  }
+}
+
+.admin-note {
+  margin-top: -4px;
+}
+
+.admin-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 4px 0 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-size: 14px;
+  font-weight: 650;
+  max-width: 100%;
+}
+
+.admin-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-chip-clear {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font-size: 20px;
+  cursor: pointer;
+}
+
+/* Rows: admin-list and admin-row come from app.css. */
+.admin-list-tight {
+  gap: 4px;
+}
+
+.admin-mini-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 44px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-mini-row:last-child {
+  border-bottom: 0;
+}
+
+.admin-reason {
+  font-size: 14px;
+  color: var(--err);
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--err-line);
+  padding-left: 10px;
+}
+
+.admin-address,
+.admin-mono {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.admin-dim {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+/* An id (a run's, a hash): broken anywhere, so it fills its lines rather
+   than leaving "run-" alone on one. */
+.admin-id {
+  word-break: break-all;
+}
+
+.admin-facts-stack {
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-facts-stack > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.admin-facts-stack dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* The overview. */
+.admin-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.admin-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-section h2 {
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.admin-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-count {
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+
+.admin-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 720px) {
+  .admin-stats {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  }
+}
+
+.admin-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 96px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--rim), var(--shadow-sm);
+  color: var(--text);
+  text-decoration: none;
+  min-width: 0;
+  /* Its number is sized to its width: 100cqi below is the tile's. */
+  container-type: inline-size;
+}
+
+.admin-stat-link {
+  transition: border-color var(--t-1) ease;
+}
+
+.admin-stat-link:hover {
+  border-color: var(--border-strong);
+}
+
+.admin-stat-label {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-3);
+}
+
+/*
+ * A tile's number never wraps. It is 30px where the tile holds it, and
+ * smaller as it grows longer: --chars (Stat's statChars) is its width in
+ * characters, a separator counted as 0.4, and each is given 0.62em. Bodoni
+ * Moda draws a digit 0.58em wide, ₹ 0.54em, $ 0.55em and a separator
+ * 0.21em (measured in Chrome), so the number fits the tile's width.
+ */
+.admin-stat-value {
+  display: block;
+  font-family: var(--display);
+  font-size: 30px;
+  font-size: clamp(14px, calc(100cqi / (var(--chars, 1) * 0.62)), 30px);
+  line-height: 1.05;
+  font-variant-numeric: lining-nums tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-stat-value.is-err {
+  color: var(--err);
+}
+
+.admin-stat-hint {
+  font-size: 13px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* Empty: why, and what to do next. */
+.admin-empty {
+  align-items: center;
+  text-align: center;
+  padding: 32px 20px;
+  gap: 10px;
+}
+
+.admin-empty h2 {
+  font-size: 24px;
+}
+
+.admin-empty p {
+  max-width: 44ch;
+}
+
+/* The pager. */
+.admin-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-pager-where {
+  font-size: 14px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A person's and a project's page. */
+.admin-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (min-width: 860px) {
+  .admin-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.admin-big {
+  font-family: var(--display);
+  font-size: 34px;
+  line-height: 1.1;
+}
+
+.admin-ledger {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-ledger-row {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-ledger-row:last-child {
+  border-bottom: 0;
+}
+
+.admin-ledger-what {
+  flex: 1 1 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-ledger-note {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.admin-ledger-meta {
+  font-size: 13px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+.admin-ledger-reason {
+  font-size: 13px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.admin-ledger-credits {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-ledger-credits.is-given {
+  color: var(--ok);
+}
+
+.admin-audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-audit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.admin-audit-row:last-child {
+  border-bottom: 0;
+}
+
+.admin-audit-meta {
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.admin-audit-reason {
+  color: var(--text-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.admin-more-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 700;
+}
+
+.admin-steps {
+  margin: 0;
+  padding-left: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.admin-spec {
+  margin: 0;
+  max-height: 420px;
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.admin-tests {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* A build's stages. */
+.admin-stages {
+  list-style: none;
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.admin-stages li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 12px;
+  overflow-wrap: anywhere;
+}
+
+.admin-stage-when {
+  color: var(--text-3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-stage-name {
+  font-weight: 650;
+}
+
+@media (min-width: 720px) {
+  .admin-stages li {
+    grid-template-columns: 130px 180px minmax(0, 1fr);
+  }
+}
+
+/* The conversation, behind its reason: wider than a dialog from 560px; on
+   a phone, a sheet the screen's whole width, as every dialog is there. */
+@media (min-width: 560px) {
+  .admin-convo-dialog {
+    max-width: min(720px, calc(100vw - 24px));
+  }
+}
+
+.admin-convo {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.admin-convo-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.admin-convo-msg.is-user {
+  background: var(--bubble);
+  border-color: var(--bubble-line);
+  color: var(--bubble-text);
+}
+
+.admin-convo-who {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-3);
+}
+
+.admin-convo-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+
+/* A part of an answer a retry replaced: kept for the admin, dimmed, as the
+   customer no longer sees it. */
+.admin-convo-msg.is-replaced {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.admin-convo-replaced {
+  display: block;
+  margin-top: 2px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.admin-convo-msg.is-streaming {
+  border-color: var(--accent-line);
+}
+
+/* Who asked the planner again, and when, between the answer replaced and
+   the new one. */
+.admin-convo-retry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.admin-convo-again {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* Moves onto rak-engine: what a move does, said before it is asked for, and
+   each move's report. */
+.admin-move-points {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.admin-move-report {
+  max-height: 360px;
+}
+
+.admin-move-meta {
+  font-size: 13.5px;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
+/* Investigations: what was reported, and the investigator's report. A card
+   of its own, never a list row's grid: what was reported, then its facts in
+   a row, then everything else the card's whole width. */
+.admin-investigation {
+  padding: 16px 18px;
+  gap: 10px;
+  min-width: 0;
+}
+
+.admin-investigation > * {
+  min-width: 0;
+}
+
+.admin-investigation-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.admin-investigation-complaint {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.admin-investigation-what {
+  margin: 0;
+  font-weight: 650;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A long complaint: four lines until asked for whole. */
+.admin-investigation-what.is-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+
+.admin-more-text {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.admin-investigation-meta {
+  font-size: 14px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+/* A run's id is a long string: on a line of its own when the row is full. */
+.admin-investigation-run {
+  flex: 1 1 260px;
+}
+
+.admin-investigation-report {
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.admin-investigation-report p {
+  margin: 0;
+}
+
+.admin-investigation-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.admin-evidence {
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}

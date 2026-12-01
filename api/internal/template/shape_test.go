@@ -12,11 +12,13 @@ import (
 )
 
 var (
-	fullAlwaysOn    = plans.Shape{Agents: plans.AgentsFull, Hosting: plans.HostingAlwaysOn}
-	fullScaleToZero = plans.Shape{Agents: plans.AgentsFull, Hosting: plans.HostingScaleToZero}
-	liteAlwaysOn    = plans.Shape{Agents: plans.AgentsLite, Hosting: plans.HostingAlwaysOn}
-	liteScaleToZero = plans.Shape{Agents: plans.AgentsLite, Hosting: plans.HostingScaleToZero}
-	allShapes       = []plans.Shape{fullAlwaysOn, fullScaleToZero, liteAlwaysOn, liteScaleToZero}
+	fullAlwaysOn     = plans.Shape{Agents: plans.AgentsFull, Hosting: plans.HostingAlwaysOn}
+	fullScaleToZero  = plans.Shape{Agents: plans.AgentsFull, Hosting: plans.HostingScaleToZero}
+	liteAlwaysOn     = plans.Shape{Agents: plans.AgentsLite, Hosting: plans.HostingAlwaysOn}
+	liteScaleToZero  = plans.Shape{Agents: plans.AgentsLite, Hosting: plans.HostingScaleToZero}
+	haikuAlwaysOn    = plans.Shape{Agents: plans.AgentsHaiku, Hosting: plans.HostingAlwaysOn}
+	haikuScaleToZero = plans.Shape{Agents: plans.AgentsHaiku, Hosting: plans.HostingScaleToZero}
+	allShapes        = []plans.Shape{fullAlwaysOn, fullScaleToZero, liteAlwaysOn, liteScaleToZero, haikuAlwaysOn, haikuScaleToZero}
 )
 
 func renderedIn(t *testing.T, shape plans.Shape) map[string][]byte {
@@ -57,6 +59,10 @@ func expectedIn(t *testing.T, shape plans.Shape) string {
 		budget := "          budget:\n            run: \"$0.60\"\n"
 		replace("          budget:\n            run: \"$8\"\n            month: \"$40\"\n", budget, 1)
 		replace("          budget:\n            run: \"$20\"\n            month: \"$40\"\n", budget, 1)
+	}
+	if shape.Agents == plans.AgentsHaiku {
+		// Showcase's builders: the full ones on Haiku, nothing else changed.
+		replace("          model: anthropic/claude-sonnet-5-5\n", "          model: anthropic/claude-haiku-5-5\n", 2)
 	}
 	if shape.Hosting == plans.HostingScaleToZero {
 		replace("        scaling: {type: \"off\", min_replicas: 1}\n", "        scaling: {type: concurrency, min_replicas: 0, max_replicas: 1}\n", 1)
@@ -116,6 +122,11 @@ func wantAgents(shape plans.Shape, first, steps string) map[string]string {
 	if shape.Agents == plans.AgentsLite {
 		for name := range want {
 			want[name] = liteRead
+		}
+	}
+	if shape.Agents == plans.AgentsHaiku {
+		for name, read := range want {
+			want[name] = strings.Replace(read, "claude-sonnet-5-5", "claude-haiku-5-5", 1)
 		}
 	}
 	return want

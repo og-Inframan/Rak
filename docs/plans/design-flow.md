@@ -274,7 +274,7 @@ grep, glob]`, `knowledge: api/internal/template/files/.rak/skills`).
 - **Build progress** names the step ("Step 1 of 4: Browse shops"), and the
   background build before Build is one line ("Getting your app's home
   ready…"), not the progress card. The live card says which steps are live
-  and which is building. Its timeline is Making your repository, Getting the
+  and which is building. Its timeline is Setting up your project, Getting the
   builder ready (`app`, `builder`), Writing your app (`go`, `run`), Checking
   it, Putting it live (`release`: the only wait for the app's hosting) and
   Testing it live; no "Setting up hosting" before the code is written.

@@ -83,6 +83,23 @@ export function LocationProbe() {
   );
 }
 
+/**
+ * Renders at a phone's width: matchMedia answers as a screen this wide does
+ * (a min-width query never matches). Undone with vi.unstubAllGlobals().
+ */
+export function atPhoneWidth(width = 360) {
+  vi.stubGlobal('innerWidth', width);
+  vi.stubGlobal('matchMedia', (query) => ({
+    matches: /max-width/.test(query) ? Number(query.match(/(\d+)px/)?.[1]) >= width : !/min-width/.test(query),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  }));
+  window.dispatchEvent(new Event('resize'));
+}
+
 export function renderApp(path = '/') {
   return render(
     <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
@@ -231,11 +248,12 @@ export const FREE = {
   id: 'free',
   name: 'Free',
   monthly_credits: 8,
-  max_projects: 1,
+  max_apps: 1,
   agents: 'lite',
   hosting: 'scale_to_zero',
   designs: 1,
-  max_steps: 1,
+  // Every plan builds every step, as far as its credits go: the api says 6 on each.
+  max_steps: 6,
   phone_codes: false,
   test_numbers: 10,
   gallery: true,
@@ -254,7 +272,7 @@ export const PRO = {
   id: 'pro',
   name: 'Pro',
   monthly_credits: 100,
-  max_projects: 3,
+  max_apps: 3,
   agents: 'full',
   designs: 3,
   max_steps: 6,
@@ -287,7 +305,8 @@ export function accountBody(overrides = {}) {
       balance_words: '6.4',
     },
     recent: [],
-    projects: { count: 0, max: 1 },
+    apps: { count: 0, max: 1 },
+    projects: 0,
     payments: [],
     payments_ready: false,
     admin: false,

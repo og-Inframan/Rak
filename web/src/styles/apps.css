@@ -1,0 +1,81 @@
+/* A project's apps besides its main one (docs/plans/several-apps.md), as a
+   plan or a change shows them: each a small door, its title, the word it is
+   served at, and who it is for. Under the steps, in the same quiet type. */
+
+.plan-apps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.plan-apps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.plan-app {
+  display: flex;
+  gap: 13px;
+  min-width: 0;
+}
+
+.plan-app-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+}
+
+.plan-app-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 1px;
+  font-size: 15px;
+}
+
+.plan-app-title {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.plan-app-name {
+  margin-left: 2px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.plan-app-for {
+  color: var(--text-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.plan-app-url {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.plan-apps-note {
+  margin: 0;
+}
+
+/* In the history of changes, under a plan's steps. */
+.change-plan .plan-apps {
+  padding-top: 12px;
+}

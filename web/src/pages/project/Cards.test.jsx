@@ -356,9 +356,10 @@ describe('palette cards', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    // The plan's own screen, the chat docked beside it.
+    renderApp('/projects/p1/spec');
     await within(await screen.findByRole('log')).findByText('Here is the plan, and three palettes.');
-    const state = screen.getByRole('complementary', { name: 'Your app' });
+    const state = document.querySelector('.project-main');
     expect(await within(state).findByText('Pick a palette in the chat')).toBeInTheDocument();
 
     await user.click(within(card('palettes')).getByRole('button', { name: 'Bakehouse palette' }));
@@ -633,16 +634,22 @@ describe('design cards', () => {
     expect(post.body).toEqual({ spec_id: 's1', design_id: 8 });
     expect(post.headers.get('X-RAK')).toBe('1');
 
-    const state = screen.getByRole('complementary', { name: 'Your app' });
-    expect(await within(state).findByRole('heading', { name: 'Step 1 of 3: Browse shops' })).toBeInTheDocument();
-    expect(within(state).getByText('Building step 1 of 3…')).toBeInTheDocument();
-    expect(await within(state).findAllByText('Committed the plan and the design')).not.toHaveLength(0);
+    // The app has started: the home screen, its build on top, the chat docked beside it.
+    const home = within(await screen.findByRole('region', { name: 'Home' }));
+    expect(await home.findByRole('heading', { name: 'Step 1 of 3: Browse shops' })).toBeInTheDocument();
 
     // The design built with is the customer's; nothing else can be built now.
     await waitFor(() => expect(within(designNamed('Map first')).getByText('Your design')).toBeInTheDocument());
     expect(within(log()).queryByRole('button', { name: 'Build with this design' })).not.toBeInTheDocument();
     expect(screen.getByText('Building with Map first.')).toBeInTheDocument();
-    expect(within(state).getByText('Approved')).toBeInTheDocument();
+
+    const nav = within(screen.getByRole('navigation', { name: 'Your project' }));
+    await user.click(nav.getByRole('link', { name: /Progress/ }));
+    expect(await screen.findAllByText('Committed the plan and the design')).not.toHaveLength(0);
+    await user.click(nav.getByRole('link', { name: 'What we’re building' }));
+    const plan = within(document.querySelector('.project-main'));
+    expect(plan.getByText('Building step 1 of 3…')).toBeInTheDocument();
+    expect(plan.getByText('Approved')).toBeInTheDocument();
   });
 
   it('a refusal to build is said under the design', async () => {

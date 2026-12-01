@@ -69,13 +69,26 @@ type Config struct {
 	// MCPToken is the bearer token the agent gateway adds to the planner's
 	// calls of RAK's MCP server (RAK_MCP_TOKEN).
 	MCPToken string
-	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS,
-	// 5).
-	MaxProjects int
+	// EngineToolsURL is RAK's engine service's address (ENGINE_TOOLS_URL,
+	// its connection; docs/plans/engine-switch.md), whose tools an engine
+	// app's builders call through the MCP server's rak_check_app_yaml and
+	// rak_engine_client, and a move onto the engine checks an app's
+	// app.yaml with (the api). Unset, those tools are listed to no one, and
+	// a move fails at once.
+	EngineToolsURL string
+	// AndroidURL is RAK's Android service's address (ANDROID_URL, its
+	// connection service/rak/android; docs/plans/android-app.md), which
+	// packages a live app as an Android app. Unset, the site makes none: an
+	// app's card says Android apps are not set up here.
+	AndroidURL string
+	// MaxApps is how many apps a customer may have across their projects
+	// whatever their plan gives (RAK_MAX_APPS, 5; RAK_MAX_PROJECTS before),
+	// but on an internal plan.
+	MaxApps int
 	// StepsInOneRun builds a new project's steps after the first in one run
 	// of its steps agent (RAK_STEPS_IN_ONE_RUN, false;
 	// docs/plans/builder-loop.md), once the platform lets a run publish
-	// several pull requests.
+	// several pull requests, for a project not on the light builders.
 	StepsInOneRun bool
 
 	// Plans and credits (docs/plans/plans-and-credits.md).
@@ -88,11 +101,11 @@ type Config struct {
 	// designer (RAK_FULL_DESIGNS_FOR_LITE, false): Free and Go Live get Pro's
 	// design, the rest of their chat staying on the light planner.
 	FullDesignsForLite bool
-	// FreeDBInstall is the Postgres install every Free app's server shares,
-	// each app with a database and a login of its own
+	// FreeDBInstall is the Postgres install every app's server shares, on
+	// every plan, each app with a database and a login of its own
 	// (RAK_FREE_DB_INSTALL, its name on Prod; docs/plans/live-build.md).
-	// Empty, a Free app is the frontend alone: no server and no database,
-	// so nothing shares a database before that isolation is there.
+	// Empty, an app is the frontend alone: no server and no database, so
+	// nothing shares a database before that isolation is there.
 	FreeDBInstall string
 	// AdminEmails may use /api/admin (RAK_ADMIN_EMAILS, a comma between
 	// each).
@@ -136,11 +149,49 @@ type Config struct {
 	SMTP           SMTP
 	NotifyProblems []string
 
+	// WhatsApp is RAK on WhatsApp (docs/plans/whatsapp.md), through
+	// Fast2SMS's WhatsApp API. It is off where its key or its webhook's
+	// secret is not set, and where a setting is wrong, which WhatsAppProblems
+	// says (logged at start; the web API serves all the same).
+	WhatsApp         WhatsApp
+	WhatsAppProblems []string
+
 	Inframan Inframan
 	GitHub   GitHub
 	// EngineProblems says why the orchestrator cannot run, a sentence a
 	// variable; none means it can.
 	EngineProblems []string
+}
+
+// WhatsApp is RAK's WhatsApp number on Fast2SMS.
+type WhatsApp struct {
+	// APIKey is the Fast2SMS account's key (FAST2SMS_API_KEY: the
+	// infrastructure secret THELAWALA_FAST2SMS_API_KEY, RAK Kit's).
+	APIKey string
+	// WebhookSecret proves a webhook Fast2SMS's (RAK_WHATSAPP_WEBHOOK_SECRET,
+	// an infrastructure secret: openssl rand -hex 32).
+	WebhookSecret string
+	// PhoneNumberID is the number RAK sends from, as Fast2SMS and Meta name
+	// it (RAK_WHATSAPP_PHONE_NUMBER_ID); empty, the bot reads it from the
+	// account as it starts.
+	PhoneNumberID string
+	// Number is that number's digits, its country's code first
+	// (RAK_WHATSAPP_NUMBER), for the links that open a chat with RAK; read
+	// from the account where empty.
+	Number string
+	// TemplateLanguage is the language RAK's templates were approved in
+	// (RAK_WHATSAPP_TEMPLATE_LANGUAGE, "en").
+	TemplateLanguage string
+	// ShotsURL is RAK's picture taker (SHOTS_URL, its connection: the shots
+	// service), which draws each design as a picture for WhatsApp. Empty, or
+	// not an address, a design is sent in words.
+	ShotsURL string
+}
+
+// WhatsAppReady says RAK can be on WhatsApp: its key and its webhook's
+// secret are set and read.
+func (c Config) WhatsAppReady() bool {
+	return c.WhatsApp.APIKey != "" && c.WhatsApp.WebhookSecret != ""
 }
 
 // Inframan is where RAK asks Inframan for what it builds.
@@ -257,13 +308,14 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		PlannerURL:  r.url("PLANNER_URL", true, false),
 		PublicURL:   r.url("RAK_PUBLIC_URL", true, true),
 		DevLogin:    r.boolean("RAK_DEV_LOGIN"),
-		MaxProjects: r.positive("RAK_MAX_PROJECTS", 5),
+		MaxApps:     r.positive("RAK_MAX_APPS", r.positive("RAK_MAX_PROJECTS", 5)),
 		// What the orchestrator does, not whether it can: a value that cannot
 		// be read stops the process, as RAK_DEV_LOGIN's does.
 		StepsInOneRun: r.boolean("RAK_STEPS_IN_ONE_RUN"),
 
 		PlannerLiteURL:     r.url("PLANNER_LITE_URL", false, false),
 		DesignerURL:        r.url("DESIGNER_URL", false, false),
+		AndroidURL:         r.url("ANDROID_URL", false, false),
 		KnativeReady:       r.boolean("RAK_KNATIVE_READY"),
 		FullDesignsForLite: r.boolean("RAK_FULL_DESIGNS_FOR_LITE"),
 		FreeDBInstall:      r.install("RAK_FREE_DB_INSTALL"),
@@ -308,7 +360,11 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		r.fail("RAK_SESSION_SECRET is not set: sign-in with Google signs its state cookie with it (openssl rand -base64 48)")
 	}
 	c.VAPIDPrivateKey, c.VAPIDSubject, c.SMTP, c.NotifyProblems = notifications(getenv, c.PublicURL, c.SessionSecret)
+	c.WhatsApp, c.WhatsAppProblems = whatsapp(getenv)
 	c.Inframan, c.GitHub, c.EngineProblems = engine(getenv)
+	// The engine's tools, which a move onto rak-engine checks the app's
+	// app.yaml with and reads the format from; unset, a move fails at once.
+	c.EngineToolsURL = r.engineTools()
 	if len(c.SessionSecret) == 0 {
 		// Each app's RAK Kit key is made from it: an app built without it
 		// could use none of the kit.
@@ -334,10 +390,92 @@ func LoadMCP(getenv Getenv) (Config, error) {
 	case len(c.MCPToken) < MinSecretLen:
 		r.fail(fmt.Sprintf("RAK_MCP_TOKEN is %d characters; it must be %d at least", len(c.MCPToken), MinSecretLen))
 	}
+	c.EngineToolsURL = r.engineTools()
 	if len(r.problems) > 0 {
 		return Config{}, r.problems
 	}
 	return c, nil
+}
+
+// engineTools is ENGINE_TOOLS_URL, RAK's engine service's address (its
+// connection), or "" where it is not set.
+func (r *reader) engineTools() string {
+	raw := strings.TrimSpace(r.get("ENGINE_TOOLS_URL"))
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		r.fail(fmt.Sprintf("ENGINE_TOOLS_URL is %q: it must be the engine service's address, http or https with a host", raw))
+		return ""
+	}
+	return raw
+}
+
+// whatsappSecret is what a webhook's secret may be written in: it may be the
+// last part of the webhook's address.
+var (
+	whatsappSecret   = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	whatsappNumber   = regexp.MustCompile(`^[1-9][0-9]{7,14}$`)
+	whatsappNumberID = regexp.MustCompile(`^[0-9]{5,30}$`)
+	templateLanguage = regexp.MustCompile(`^[a-z]{2,3}(_[A-Z]{2})?$`)
+)
+
+// whatsapp reads RAK on WhatsApp's settings. What is wrong turns it off, and
+// is said: WhatsApp never stops RAK.
+func whatsapp(getenv Getenv) (WhatsApp, []string) {
+	w := WhatsApp{
+		APIKey:           strings.TrimSpace(getenv("FAST2SMS_API_KEY")),
+		WebhookSecret:    strings.TrimSpace(getenv("RAK_WHATSAPP_WEBHOOK_SECRET")),
+		PhoneNumberID:    strings.TrimSpace(getenv("RAK_WHATSAPP_PHONE_NUMBER_ID")),
+		TemplateLanguage: strings.TrimSpace(getenv("RAK_WHATSAPP_TEMPLATE_LANGUAGE")),
+	}
+	var problems []string
+	off := func(problem string) {
+		problems = append(problems, problem+": RAK is not on WhatsApp")
+		w.APIKey, w.WebhookSecret = "", ""
+	}
+	if raw := strings.TrimSpace(getenv("RAK_WHATSAPP_NUMBER")); raw != "" {
+		digits := strings.Map(func(r rune) rune {
+			if r == '+' || r == ' ' || r == '-' {
+				return -1
+			}
+			return r
+		}, raw)
+		if !whatsappNumber.MatchString(digits) {
+			off(fmt.Sprintf("RAK_WHATSAPP_NUMBER is %q: it must be the number's digits, its country's code first (919876543210)", raw))
+		}
+		w.Number = digits
+	}
+	if raw := strings.TrimSpace(getenv("SHOTS_URL")); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			// The pictures alone are off: a design is sent in words.
+			problems = append(problems, fmt.Sprintf("SHOTS_URL is %q: it must be the shots service's address, http or https with a host: designs are sent on WhatsApp in words", raw))
+		} else {
+			w.ShotsURL = strings.TrimRight(raw, "/")
+		}
+	}
+	if w.PhoneNumberID != "" && !whatsappNumberID.MatchString(w.PhoneNumberID) {
+		off(fmt.Sprintf("RAK_WHATSAPP_PHONE_NUMBER_ID is %q: it is the number's ID, digits alone", w.PhoneNumberID))
+	}
+	if w.TemplateLanguage == "" {
+		w.TemplateLanguage = "en"
+	} else if !templateLanguage.MatchString(w.TemplateLanguage) {
+		off(fmt.Sprintf("RAK_WHATSAPP_TEMPLATE_LANGUAGE is %q: it is a template's language code, such as en or en_US", w.TemplateLanguage))
+	}
+	switch secret := w.WebhookSecret; {
+	case secret == "" && w.APIKey != "":
+		problems = append(problems, "RAK_WHATSAPP_WEBHOOK_SECRET is not set: RAK is not on WhatsApp (openssl rand -hex 32, kept as an infrastructure secret)")
+	case secret == "":
+	case len(secret) < MinSecretLen:
+		off(fmt.Sprintf("RAK_WHATSAPP_WEBHOOK_SECRET is %d characters; it must be %d at least (openssl rand -hex 32)", len(secret), MinSecretLen))
+	case !whatsappSecret.MatchString(secret):
+		off("RAK_WHATSAPP_WEBHOOK_SECRET has characters other than letters, digits, - and _ (openssl rand -hex 32)")
+	case w.APIKey == "":
+		problems = append(problems, "FAST2SMS_API_KEY is not set, and RAK_WHATSAPP_WEBHOOK_SECRET is: RAK is not on WhatsApp")
+	}
+	return w, problems
 }
 
 // notifications reads the push and email settings. What is wrong turns

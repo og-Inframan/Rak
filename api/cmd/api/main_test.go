@@ -14,6 +14,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/planner"
 	"github.com/og-inframan/rak/api/internal/previews"
 	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/web"
 )
 
 // The designer is the web API's where DESIGNER_URL is set, and none
@@ -140,4 +141,27 @@ func liveFreeProject(t *testing.T, st *storefake.Store) store.Project {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// Android apps are made only where the service's address and the session
+// secret (which seals their keys) are set; their assetlinks.json is written
+// where RAK's GitHub App is, and an interface holding no App is nil.
+func TestAndroidAppsAreSetUpOnlyWhereTheyCanBeMade(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	secret := []byte(strings.Repeat("s", 40))
+	for _, cfg := range []config.Config{
+		{SessionSecret: secret},
+		{AndroidURL: "http://android-v1-00001.rak.svc.cluster.local"},
+	} {
+		var wc web.Config
+		androidApps(&wc, cfg, nil, log)
+		if wc.Android.Service != nil || wc.Android.Secret != nil {
+			t.Fatalf("%+v set Android up: %+v", cfg, wc.Android)
+		}
+	}
+	var wc web.Config
+	androidApps(&wc, config.Config{AndroidURL: "http://android-v1-00001.rak.svc.cluster.local", SessionSecret: secret}, nil, log)
+	if wc.Android.Service == nil || string(wc.Android.Secret) != string(secret) || wc.Android.GitHub != nil || wc.Android.Branch != "main" {
+		t.Fatalf("set up: %+v", wc.Android)
+	}
 }

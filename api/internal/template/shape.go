@@ -90,6 +90,10 @@ var (
 	// project's inframan.yaml again.
 	fullFirst = agentShape{model: "anthropic/claude-sonnet-5-5", effort: "medium", budget: fields("run", `"$8"`, "month", `"$40"`)}
 	fullSteps = agentShape{model: "anthropic/claude-sonnet-5-5", effort: "medium", budget: fields("run", `"$20"`, "month", `"$40"`)}
+	// The Haiku builders are the full ones on Haiku, the same effort and
+	// budget: Showcase's (plans.AgentsHaiku, docs/plans/haiku-builders.md).
+	haikuFirst = agentShape{model: "anthropic/claude-haiku-5-5", effort: "medium", budget: fullFirst.budget}
+	haikuSteps = agentShape{model: "anthropic/claude-haiku-5-5", effort: "medium", budget: fullSteps.budget}
 	// The light builders are both DeepSeek's flash model, through Prod's
 	// OpenRouter connection, held to a run's budget. It has no effort: an
 	// effort is an OpenCode variant, which this model does not have.
@@ -124,6 +128,10 @@ func agentsFor(a plans.Agents, r role) agentShape {
 	switch {
 	case a == plans.AgentsLite:
 		return liteAgent
+	case a == plans.AgentsHaiku && r == roleSteps:
+		return haikuSteps
+	case a == plans.AgentsHaiku:
+		return haikuFirst
 	case r == roleSteps:
 		return fullSteps
 	default:

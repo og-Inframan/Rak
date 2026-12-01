@@ -34,6 +34,14 @@ const (
 // or two the builder acts on (WhatToDo).
 type Answer struct {
 	Task Kind `json:"task"`
+	// ID is the task's id (TaskID), which the builder names as
+	// published.task_id when it says what it published for it: RAK takes
+	// what it says only of the task it is at now.
+	ID string `json:"task_id,omitempty"`
+	// Investigation is RAK's investigator's report of the bug a change
+	// fixes, and the earlier finding it started from (InvestigationText),
+	// where it has one.
+	Investigation string `json:"investigation,omitempty"`
 	// Step and Of are a step's number and the spec's steps, for a step and
 	// a fix of one; Title and Description the step's.
 	Step        int    `json:"step,omitempty"`
@@ -60,6 +68,20 @@ const (
 	// ServerLine is a step that needs the server, which the app has.
 	ServerLine = "It needs the app's server, which the app has (web is one server, as inframan.yaml says): build its data in " +
 		"the backend, backend/, with the database in DATABASE_URL, and its pages in the frontend."
+	// EngineServerLine is a step that needs the server, which the app has
+	// as rak-engine (docs/plans/engine-switch.md): ServerLine for an app
+	// whose backend is its backend/app.yaml.
+	EngineServerLine = "It needs the app's server, which the app has as rak-engine (web is one server, as inframan.yaml says, and " +
+		"backend/app.yaml is its whole backend): add the step's data, rules and flows to app.yaml, checked with rak_check_app_yaml, " +
+		"make frontend/src/rak/engine.ts from it with `sh .rak/client.sh` (rak_engine_client, written as it comes), and build its pages in the frontend, calling the server " +
+		"only through that client. Its admin is the engine's, at /admin and every path under it: route no page there (an " +
+		"owner's page goes under /owner/)."
+	// EngineAdminLine is what a change of an app whose server is rak-engine
+	// is told of the pages of its own at /admin, which the code map names
+	// where it has any (.rak/admin-routes.sh): the change moves them.
+	EngineAdminLine = "Where `" + MapCommand + "` names pages or links of the app's own at /admin, move them under /owner/ " +
+		"in this change (shown to the owner alone), or delete one the engine's admin shows already: the engine answers " +
+		"/admin and every path under it, so they never show (.rak/guide.md's The engine)."
 	// FrontendLine is a step that needs no server: the frontend's alone, so
 	// its run never builds or tests the backend.
 	FrontendLine = "It is the frontend alone: it needs no server, so build it in frontend/, and leave backend/ as it is, " +
@@ -111,6 +133,7 @@ func Step(sp store.Spec, n int) Answer {
 	} else {
 		b.WriteString(" It is the last step: once it is live, the app is everything SPEC.md describes.")
 	}
+	b.WriteString(" " + StepStart(sp, n))
 	fmt.Fprintf(&b, ` Open its pull request titled "Step %d: …", then call rak_next_task with it.`, n)
 	b.WriteString(" " + NoneLine)
 	a.WhatToDo = b.String()
@@ -126,7 +149,7 @@ const NoneLine = `If the app on main does all of it already (a pull request befo
 func Change(c store.ChangeRequest) Answer {
 	desc := strings.TrimSpace(c.Description)
 	return Answer{Task: KindChange, Change: desc, WhatToDo: "Make this change the owner asked for, and nothing else: " +
-		sentence(clean(desc)) + " Where it and SPEC.md disagree, it wins. Add tests for what you change. " +
+		sentence(clean(desc)) + " Where it and SPEC.md disagree, it wins. Add tests for what you change. " + ChangeStart + " " +
 		`Open its pull request titled "Change: …", then call rak_next_task with it. ` + NoneLine}
 }
 
@@ -144,7 +167,7 @@ func Fix(sp *store.Spec, n int, change, failure string) Answer {
 		what = fmt.Sprintf("step %d of %d, %s,", n, len(sp.Steps), a.Title)
 	}
 	a.WhatToDo = fmt.Sprintf("The release of %s failed: find what made it fail, make the smallest fix, and run the same build or test "+
-		"until it passes. Change nothing else.", what)
+		"until it passes. Change nothing else. %s", what, FixStart)
 	if a.Step > 0 {
 		a.WhatToDo += fmt.Sprintf(` Open its pull request titled "Fix step %d: …", then call rak_next_task with it.`, a.Step)
 	} else {
@@ -153,14 +176,51 @@ func Fix(sp *store.Spec, n int, change, failure string) Answer {
 	return a
 }
 
-// Wait is RAK still putting the last pull request live.
+// Wait is RAK still putting the last pull request live, or its server not
+// there to answer: call again, seconds from now where it says (a call made at
+// once would find the server still restarting, and fail).
 func Wait(why string, seconds int) Answer {
-	return Answer{Task: KindWait, Seconds: seconds, WhatToDo: sentence(why) + " Call rak_next_task again, with {}."}
+	again := "Call rak_next_task again, with {}."
+	if seconds > 0 {
+		again = fmt.Sprintf("Wait %d seconds (`sleep %d`), then call rak_next_task again, with {}.", seconds, seconds)
+	}
+	return Answer{Task: KindWait, Seconds: seconds, WhatToDo: sentence(why) + " " + again}
 }
 
 // Done is nothing left for the run.
 func Done(why string) Answer {
 	return Answer{Task: KindDone, WhatToDo: sentence(why) + " End the run with a short summary: what you did and tested, and anything left undone."}
+}
+
+// ServerLineFor is what a step that needs the server is told of it, as the
+// app has it: rak-engine, or a Go backend (any other backend).
+func ServerLineFor(backend store.Backend) string {
+	if backend == store.BackendEngine {
+		return EngineServerLine
+	}
+	return ServerLine
+}
+
+// ForBackend is the answer as it is told to the builder of an app whose
+// server is backend: a step's server line its form's, and a change of an
+// engine app told to move its pages at /admin (EngineAdminLine).
+func (a Answer) ForBackend(backend store.Backend) Answer {
+	if line := ServerLineFor(backend); line != ServerLine {
+		a.WhatToDo = strings.Replace(a.WhatToDo, ServerLine, line, 1)
+	}
+	if backend == store.BackendEngine && a.Task == KindChange && !strings.Contains(a.WhatToDo, EngineAdminLine) {
+		a.WhatToDo = WithEngineAdminLine(a.WhatToDo)
+	}
+	return a
+}
+
+// WithEngineAdminLine is a change's task with EngineAdminLine after its
+// first paragraph: before what follows it (RAK's investigator's report).
+func WithEngineAdminLine(task string) string {
+	if i := strings.Index(task, "\n\n"); i >= 0 {
+		return strings.TrimSpace(task[:i]) + " " + EngineAdminLine + task[i:]
+	}
+	return strings.TrimSpace(task) + " " + EngineAdminLine
 }
 
 // Input is the task as a run's input says it: what to do, and the failure
@@ -173,9 +233,24 @@ func (a Answer) Input() string {
 }
 
 // OfBuild is a build's current task: a steps build's, or the one task of
-// any other build. spec is the build's spec (nil for a change, or a fix of
-// one), change its change request (or a steps build's change task's).
+// any other build, with its id (TaskID). spec is the build's spec (nil for
+// a change, or a fix of one), change its change request (or a steps build's
+// change task's).
 func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answer {
+	return ofBuild(b, spec, change).WithID(TaskID(b))
+}
+
+func ofBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answer {
+	if b.Kind == store.BuildMoveToEngine {
+		// The run's input names the app's tables; the brief is the same.
+		return Move(MoveFacts{})
+	}
+	if b.Kind == store.BuildWalkthrough {
+		// The run's input names the project's apps and its server, as
+		// rak_next_task does (WalkthroughOf); most apps' server is the
+		// engine's.
+		return Walkthrough(Apps{}, store.BackendEngine)
+	}
 	kind, step := b.Task, b.Step
 	if b.Kind != store.BuildSteps {
 		switch b.Kind {
@@ -195,11 +270,29 @@ func OfBuild(b store.Build, spec *store.Spec, change *store.ChangeRequest) Answe
 		if change == nil {
 			return Answer{Task: KindChange, WhatToDo: "Make the change the run's input asks for. " + NoneLine}
 		}
+		switch {
+		case b.Kind == store.BuildChange:
+			// A step of its plan (the change itself, for one of one step).
+			return ChangeStep(*change, store.StepOfChange(b))
+		case b.ChangeRun():
+			// The step of its plan a change's steps run is at.
+			return ChangeRunStep(*change, store.StepOfChange(b))
+		}
 		return Change(*change)
 	case store.TaskFix:
 		desc := ""
 		if change != nil {
 			desc = change.Description
+		}
+		if IsCheckIssues(b.TaskError) {
+			// The issues RAK's checker found in the work live now.
+			if change != nil || b.ChangeID != "" || b.ChangeRun() {
+				return CheckFix(nil, 0, b.TaskError)
+			}
+			return CheckFix(spec, step, b.TaskError)
+		}
+		if b.ChangeRun() && change != nil {
+			return ChangeStepFix(*change, store.StepOfChange(b), b.TaskError)
 		}
 		if change != nil || b.ChangeID != "" {
 			return Fix(nil, 0, desc, b.TaskError)
@@ -242,12 +335,17 @@ func Next(ctx context.Context, st Reader, b store.Build, published int) (Answer,
 		switch {
 		case published > 0 || (b.Reported() && b.PublishedPR > 0):
 			return Done("RAK merges and releases your pull request once this run ends"), true, nil
+		case b.ReportedNone() != "" && b.Kind == store.BuildMoveToEngine:
+			return Done(moveStoppedWords), true, nil
 		case b.ReportedNone() != "":
 			return Done("RAK has your word that the task needed no change, and counts it done"), true, nil
 		}
 		return of(ctx, st, b)
 	}
 	if b.Task == "" {
+		if b.ChangeRun() {
+			return Done("Nothing is left for this run to build"), true, nil
+		}
 		return Done("Every step is live, and nothing else waits"), true, nil
 	}
 	reported := b.PublishedSeq == b.TaskSeq && (b.PublishedPR > b.LastPR || b.PublishedNone != "")

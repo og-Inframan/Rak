@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAccount } from '../../account/AccountContext.jsx';
 import { designURL, getProject } from '../../api/rak.js';
 import { BackLink, Page } from '../../components/Layout.jsx';
@@ -10,153 +10,78 @@ import { displayURL, safeHref } from '../../lib/format.js';
 import { MOMENT, momentOfNotice, momentOfTurn } from '../../lib/notify.js';
 import { usePresence } from '../../lib/presence.js';
 import { installPushProvider, pushReadiness } from '../../lib/push.js';
-import { isActiveBuild, isBackgroundBuild, projectStatus, stepsProgress } from '../../lib/words.js';
+import { isActiveBuild, isBackgroundBuild, projectStatus } from '../../lib/words.js';
+import AndroidApp from './AndroidApp.jsx';
+import BringYourData from './BringYourData.jsx';
 import BuildProgress from './BuildProgress.jsx';
+import ChangePlans, { useChangePlans } from './ChangePlans.jsx';
 import Chat from './Chat.jsx';
-import GoProNext, { GoProThanks, showsGoProNext } from './GoProNext.jsx';
+import { ChatBar, ChatFab, useDockClosed } from './ChatDock.jsx';
+import GoProNext, { GoProThanks } from './GoProNext.jsx';
 import Moments, { useMoments } from './Moments.jsx';
+import { BuildHistory, ChangeNote, HomeTiles, LiveLine, ProjectNav, SectionEmpty } from './ProjectHome.jsx';
+import {
+  HASH_SECTIONS,
+  IN_PROJECT,
+  SECTION_IDS,
+  currentBuild,
+  projectPath,
+  projectView,
+  sectionTitle,
+  sectionsOf,
+} from './sections.js';
 import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
+import useWide from './useWide.js';
+import WalkthroughCard from './WalkthroughCard.jsx';
+import '../../styles/project-home.css';
 
-/** The build the page is about: the backend's active one, else the newest. */
-export function currentBuild(data) {
-  if (data?.build) return data.build;
-  const builds = [...(data?.builds ?? [])];
-  builds.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
-  return builds[0] ?? null;
-}
-
-function PastBuild({ projectId, build }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="past-build">
-      <button type="button" className="disclosure" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <Icon name="chevronDown" size={16} className={open ? 'rot-180' : ''} />
-        {open ? 'Hide how it was built' : 'See how it was built'}
-      </button>
-      {open ? <BuildProgress projectId={projectId} build={build} title="How it was built" /> : null}
-    </div>
-  );
-}
-
-function ProjectState({
-  data,
-  seen,
-  onShow,
-  onBuildStarted,
-  onChangeWaiting,
-  onBuildFinished,
-  onBuildProgress,
-  specRef,
-  changeRef,
-  account = null,
-  upgraded = null,
-  onPaid,
-}) {
-  const { project, spec, change } = data;
-  const build = currentBuild(data);
-  const active = isActiveBuild(build);
-  // The background build, begun by a palette choice, is a quiet line until a design is built with.
-  const background = active && isBackgroundBuild(build);
-  const failed = !active && ((build?.status === 'failed' && !isBackgroundBuild(build)) || project.status === 'failed');
-  const changing = project.status === 'changing' || (active && Boolean(project.live_url));
-  // An accepted change is shown while its build runs, or while it waits for the build running now;
-  // one whose build failed is the failure card's.
-  const showChange = change && (change.status === 'proposed' || (change.status === 'accepted' && active));
-  const waitsFor = change?.status === 'accepted' && active && build.change_id !== change.id ? build : null;
-  const steps = spec?.status === 'accepted' ? stepsProgress(spec, data.builds, active ? build : null) : null;
-  const nothingYet = !spec && !build && !project.live_url;
-  // After a Free build: what a paid plan would build next, until one is bought.
-  const goPro = !upgraded && showsGoProNext({ plan: account?.plan, project, spec, build, change });
-
-  return (
-    <div className="state-stack">
-      {project.live_url ? (
-        <LiveCard
-          project={project}
-          changing={changing}
-          steps={steps}
-          preview={spec?.design?.message_id ? designURL(project.id, spec.design.message_id) : null}
-          inGallery={Boolean(data.gallery?.shown)}
-        />
-      ) : null}
-      {failed ? <FailureCard project={project} build={build} /> : null}
-      {build && !background && (active || failed) ? (
-        <BuildProgress
-          key={build.id}
-          projectId={project.id}
-          build={build}
-          spec={spec}
-          onFinished={onBuildFinished}
-          onProgress={onBuildProgress}
-          title={failed ? 'How far it got' : undefined}
-        />
-      ) : null}
-      {showChange ? (
-        <ChangeCard
-          ref={changeRef}
-          projectId={project.id}
-          change={change}
-          buildActive={active && !background}
-          waitsFor={waitsFor}
-          onBuildStarted={onBuildStarted}
-          onWaiting={onChangeWaiting}
-        />
-      ) : null}
-      {upgraded ? <GoProThanks product={upgraded} /> : null}
-      {goPro ? <GoProNext project={project} spec={spec} account={account} onPaid={onPaid} /> : null}
-      {spec ? <SpecCard ref={specRef} spec={spec} build={build} preparing={background} seen={seen} onShow={onShow} /> : null}
-      {nothingYet ? (
-        <div className="card state-empty">
-          <span className="empty-icon">
-            <Icon name="doc" size={20} />
-          </span>
-          <h2 className="card-title">Your plan appears here</h2>
-          <p className="muted small">
-            Once the planner knows enough, it writes a plan for your app. Then you pick a palette and a design, and RAK builds it.
-          </p>
-        </div>
-      ) : null}
-      {build && build.status === 'succeeded' && !active ? (
-        <PastBuild key={build.id} projectId={project.id} build={build} />
-      ) : null}
-    </div>
-  );
-}
-
-/** Whether the app is being built now: on a phone, its build comes first then. */
-function isBuildingNow(data) {
-  const build = currentBuild(data);
-  return isActiveBuild(build) && !isBackgroundBuild(build);
-}
+export { currentBuild };
 
 /**
- * On a phone the state is below the chat: this says what it holds, and
- * jumps there. Not while the app is being built: its build is above the chat
- * then, the app in the middle of the loop RAK builds it in.
+ * The project's apps besides its main one (docs/plans/several-apps.md), each
+ * an entry point of its own at its own address, shown beside the main app's
+ * live address: a link to each live one, with its title, and one with no
+ * address yet says it goes live with the next release. Nothing for a project
+ * of one app. `compact`, on a phone's home screen: each app's title alone.
  */
-function StateStrip({ data }) {
-  const build = currentBuild(data);
-  let text = null;
-  let tone = '';
-  if (isBuildingNow(data)) return null;
-  if (data.change?.status === 'proposed') text = 'A change waits for you';
-  else if (data.spec?.status === 'proposed') text = data.spec.palette ? 'Your plan is ready: pick a design' : 'Your plan is ready: pick a palette';
-  else if (data.project.status === 'failed' || build?.status === 'failed') {
-    text = 'The build needs attention';
-    tone = ' is-err';
-  } else if (data.project.live_url) {
-    text = 'Your app is live';
-    tone = ' is-ok';
-  }
-  if (!text) return null;
+export function ProjectApps({ apps, compact = false }) {
+  const list = (Array.isArray(apps) ? apps : []).filter((a) => a && typeof a.name === 'string' && a.name);
+  if (!list.length) return null;
   return (
-    <a className={`state-strip${tone}`} href="#project-state">
-      <span>{text}</span>
-      <Icon name="chevronDown" size={16} />
-    </a>
+    <ul className={`project-head-apps${compact ? ' is-compact' : ''}`} aria-label="Your other apps">
+      {list.map((a) => {
+        const href = safeHref(a.url);
+        const title = a.title || a.name;
+        return (
+          <li key={a.name}>
+            {href ? (
+              <a className="project-head-live" href={href} target="_blank" rel="noopener noreferrer">
+                <span className="project-head-app">{title}</span>
+                {compact ? null : <span>{displayURL(a.url)}</span>}
+                <Icon name="external" size={14} />
+              </a>
+            ) : (
+              <span className="project-head-soon">
+                <span className="project-head-app">{title}</span>
+                <span className="muted">goes live with the next release</span>
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
+}
+
+/** What the change plans' history is read again for: the change, its steps' states, and the builds. */
+function historyKey(data) {
+  if (!data?.project) return '';
+  const c = data.change;
+  const states = Array.isArray(c?.progress) ? c.progress.map((p) => p?.state ?? '').join(',') : '';
+  const b = currentBuild(data);
+  return [c?.id, c?.status, states, b?.id, b?.status, data.builds?.length ?? 0].join('|');
 }
 
 function ProjectSkeleton() {
@@ -166,18 +91,20 @@ function ProjectSkeleton() {
         <Skeleton width={90} height={14} />
         <Skeleton width={260} height={28} />
       </div>
-      <div className="project-layout">
-        <div className="card chat">
-          <div className="chat-skeleton">
-            <Skeleton width="62%" height={44} radius={14} className="sk-right" />
-            <Skeleton width="80%" height={64} radius={14} />
-          </div>
-        </div>
-        <div className="project-state">
+      <div className="project-shell is-loading">
+        <div className="project-main-skeleton">
           <div className="card">
             <Skeleton width="40%" height={14} />
             <Skeleton width="70%" height={22} />
             <Skeleton width="90%" height={14} />
+          </div>
+          <div className="card tile-group">
+            <Skeleton width="30%" height={14} />
+            <div className="tile-grid">
+              {[0, 1, 2, 3].map((i) => (
+                <Skeleton key={i} width={56} height={56} radius={999} className="tile-skeleton" />
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -185,13 +112,75 @@ function ProjectSkeleton() {
   );
 }
 
+/**
+ * The home screen's top: the app as it stands. What is being built (its
+ * progress is the card above this, the same one its own screen shows in
+ * full), a change that waits, what went wrong, and the live app with its
+ * address and its other apps. Under it, the tiles.
+ */
+function HomeTop({ view, data, wide, onOpenChat }) {
+  const { project, spec } = view;
+  const preview = spec?.design?.message_id ? designURL(project.id, spec.design.message_id) : null;
+  const shown = view.building || view.failed || view.live;
+  return (
+    <>
+      {view.building && view.live ? <LiveLine project={project} /> : null}
+      <ChangeNote projectId={project.id} view={view} />
+      {view.failed ? (
+        <FailureCard project={project} build={view.build}>
+          <div className="home-actions">
+            <button type="button" className="btn btn-secondary btn-md" onClick={onOpenChat}>
+              <Icon name="chat" size={16} />
+              <span>Tell the planner</span>
+            </button>
+            {view.showsBuild ? (
+              <Link className="btn btn-ghost btn-md" to={projectPath(project.id, 'build')} state={IN_PROJECT}>
+                <span>See how far it got</span>
+                <Icon name="arrowRight" size={16} />
+              </Link>
+            ) : null}
+          </div>
+        </FailureCard>
+      ) : null}
+      {view.live && !view.building ? (
+        <LiveCard
+          project={project}
+          changing={view.changing}
+          steps={view.steps}
+          preview={preview}
+          inGallery={Boolean(data.gallery?.shown)}
+          compact={!wide}
+        >
+          <ProjectApps apps={project.apps} compact={!wide} />
+        </LiveCard>
+      ) : null}
+      {view.live && view.building ? <ProjectApps apps={project.apps} compact={!wide} /> : null}
+      {!shown && !view.planFailed ? (
+        <SectionEmpty
+          icon="rocket"
+          title="Your app is on its way"
+          action={
+            <button type="button" className="btn btn-secondary btn-md" onClick={onOpenChat}>
+              <Icon name="chat" size={16} />
+              <span>Ask the planner</span>
+            </button>
+          }
+        >
+          {projectStatus(project.status).label}. The planner can tell you where it stands.
+        </SectionEmpty>
+      ) : null}
+    </>
+  );
+}
+
 export default function ProjectPage() {
-  const { id } = useParams();
+  const { id, '*': rest = '' } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const wide = useWide();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [refreshError, setRefreshError] = useState(null);
-  const specRef = useRef(null);
-  const changeRef = useRef(null);
 
   const load = useCallback(
     async ({ quiet = false } = {}) => {
@@ -348,14 +337,75 @@ export default function ProjectPage() {
     [refresh],
   );
 
+  // The change plans built since the app went live: read again as the change, its steps or a build move on.
+  const history = useChangePlans(data?.project?.id, {
+    enabled: Boolean(data?.project?.live_url || data?.change),
+    key: historyKey(data),
+  });
+
   // Which of the planner's cards the chat shows: the plan card points to them.
-  const [seen, setSeen] = useState({ palettes: false, designs: false });
+  const [seen, setSeen] = useState({ palettes: false, designs: false, questions: false });
   const onCards = useCallback((next) => {
-    setSeen((s) => (s.palettes === next.palettes && s.designs === next.designs ? s : next));
+    setSeen((s) =>
+      s.palettes === next.palettes && s.designs === next.designs && s.questions === Boolean(next.questions)
+        ? s
+        : { palettes: next.palettes, designs: next.designs, questions: Boolean(next.questions) },
+    );
   }, []);
 
-  // Jumps to the newest card of a kind in the chat.
-  const onShow = useCallback((kind) => {
+  // --- Where things are: the section shown, and where the chat is -------------
+
+  const view = data?.project ? projectView(data, { account, upgraded, history }) : null;
+  const started = Boolean(view?.started);
+  const asked = rest.split('/')[0] || '';
+  const section = SECTION_IDS.has(asked) && asked !== 'chat' ? asked : '';
+  const [closed, setClosed] = useDockClosed();
+
+  // The chat is the page before the project has an app; after, a screen of
+  // its own on a phone, docked beside the sections on a desktop.
+  let place = 'hidden';
+  if (!wide) {
+    if (!started) place = section ? 'hidden' : 'page';
+    else if (asked === 'chat') place = 'overlay';
+  } else if (!started && !section) place = 'main';
+  else if (!closed) place = 'docked';
+  const chatShown = place !== 'hidden';
+  const chatShownRef = useRef(chatShown);
+  chatShownRef.current = chatShown;
+
+  // An old address of the page (#walkthrough, #project-state), one of no
+  // section, and the chat's own where it has no screen of its own go where
+  // they now are.
+  useEffect(() => {
+    if (!data?.project) return;
+    const hash = location.hash.replace(/^#/, '');
+    let to = null;
+    if (hash && Object.hasOwn(HASH_SECTIONS, hash)) to = projectPath(id, HASH_SECTIONS[hash]);
+    else if (asked && !SECTION_IDS.has(asked)) to = projectPath(id);
+    else if (asked === 'chat' && (wide || !started)) {
+      to = projectPath(id);
+      if (wide) setClosed(false);
+    }
+    if (to) navigate(to, { replace: true, state: location.state });
+  }, [data?.project, location.hash, location.state, asked, id, wide, started, navigate, setClosed]);
+
+  /** Back from a section, or from the chat's own screen: where it was opened from, else home. */
+  const back = useCallback(() => {
+    if (location.state?.inProject) navigate(-1);
+    else navigate(projectPath(id), { replace: true });
+  }, [id, location.state, navigate]);
+
+  // A section opened from inside the page: Back comes back here.
+  const goTo = useCallback(
+    (to) => {
+      if (to === asked) return;
+      navigate(projectPath(id, to), { state: IN_PROJECT });
+    },
+    [asked, id, navigate],
+  );
+
+  // A card of the planner's, the newest of a kind, brought into view in the chat.
+  const showCard = useCallback((kind) => {
     const found = document.querySelectorAll(`[data-card-kind="${kind}"]`);
     const el = found[found.length - 1];
     if (!el) return;
@@ -363,34 +413,127 @@ export default function ProjectPage() {
     el.focus?.({ preventScroll: true });
   }, []);
 
-  const onReview = useCallback((kind) => {
-    const el = (kind === 'change' ? changeRef : specRef).current;
-    if (!el) return;
-    el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-    el.focus?.({ preventScroll: true });
-  }, []);
+  // Opens the chat where it is closed, then shows the card asked for; open
+  // already, its box takes the typing, or the card is shown.
+  const pendingCard = useRef(null);
+  const openChat = useCallback(
+    (kind = null) => {
+      if (chatShownRef.current) {
+        if (kind) showCard(kind);
+        else document.querySelector('.project-chat .composer-input')?.focus();
+        return;
+      }
+      pendingCard.current = kind;
+      if (wide) setClosed(false);
+      else if (!started) navigate(projectPath(id));
+      else navigate(projectPath(id, 'chat'), { state: IN_PROJECT });
+    },
+    [id, navigate, setClosed, showCard, started, wide],
+  );
 
-  // A moment's own place: the card it asks about in the chat, else the app's
-  // state (below the chat on a phone).
+  const closeChat = useCallback(() => {
+    if (wide) setClosed(true);
+    else back();
+  }, [back, setClosed, wide]);
+
+  // The newest card of a kind in the chat (the plan card points to them).
+  const onShow = useCallback((kind) => openChat(kind), [openChat]);
+
+  // The plan or the change the planner wrote: its own screen.
+  const onReview = useCallback((kind) => goTo(kind === 'change' ? 'changes' : 'spec'), [goTo]);
+
+  // A moment's own place: the card it asks about in the chat, the plan or
+  // the change, else the app's state on the home screen.
   const onMoment = useCallback(
     (moment) => {
       if (moment?.kind === MOMENT.NEEDS_YOU) {
         if (moment.need === 'change' || moment.need === 'plan') return onReview(moment.need === 'change' ? 'change' : 'spec');
-        if (moment.need === 'designs' || moment.need === 'palettes' || moment.need === 'questions') return onShow(moment.need);
-        return undefined;
+        if (moment.need === 'designs' || moment.need === 'palettes' || moment.need === 'questions') return openChat(moment.need);
+        return openChat();
       }
-      const el = document.getElementById('project-state');
-      el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      goTo('');
       return undefined;
     },
-    [onReview, onShow],
+    [goTo, onReview, openChat],
   );
 
   // What the page tells as the build moves on (lib/notify.js).
   const moments = useMoments({ project: name, onOpen: onMoment });
   const { tell } = moments;
-  const onNotices = useCallback((notices) => notices.forEach((n) => tell(momentOfNotice(n))), [tell]);
-  const onTurn = useCallback((turn) => tell(momentOfTurn(turn)), [tell]);
+  // A live note of a newer walkthrough has the Walkthrough read again.
+  const [walkthroughSeen, setWalkthroughSeen] = useState(0);
+  const onNotices = useCallback(
+    (notices) => {
+      notices.forEach((n) => tell(momentOfNotice(n)));
+      const newest = Math.max(0, ...notices.map((n) => Number(n?.data?.walkthrough) || 0));
+      if (newest) setWalkthroughSeen((v) => Math.max(v, newest));
+    },
+    [tell],
+  );
+
+  // The planner's answer while the chat is closed lights its button.
+  const [answered, setAnswered] = useState(false);
+  const onTurn = useCallback(
+    (turn) => {
+      tell(momentOfTurn(turn));
+      if (!chatShownRef.current) setAnswered(true);
+    },
+    [tell],
+  );
+  useEffect(() => {
+    if (chatShown) setAnswered(false);
+  }, [chatShown]);
+
+  // Opened, the chat takes focus at its close button, and its card where one
+  // was asked for; closed, its button does.
+  const closeRef = useRef(null);
+  const fabRef = useRef(null);
+  const lastPlace = useRef(null);
+  useEffect(() => {
+    const before = lastPlace.current;
+    lastPlace.current = place;
+    if (before === null || before === place) return undefined;
+    if (before === 'hidden' && (place === 'overlay' || place === 'docked')) closeRef.current?.focus({ preventScroll: true });
+    else if (place === 'hidden' && (before === 'overlay' || before === 'docked')) fabRef.current?.focus({ preventScroll: true });
+    if (place === 'hidden' || !pendingCard.current) return undefined;
+    const kind = pendingCard.current;
+    pendingCard.current = null;
+    // Once the chat is drawn where it now is.
+    const t = setTimeout(() => showCard(kind), 40);
+    return () => clearTimeout(t);
+  }, [place, showCard]);
+
+  // Over the whole screen, Escape closes the chat, and the page under it stays put.
+  useEffect(() => {
+    if (place !== 'overlay') return undefined;
+    const onKey = (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.target?.closest?.('.attach-app, .dialog-backdrop')) return;
+      closeChat();
+    };
+    document.addEventListener('keydown', onKey);
+    const { overflow } = document.body.style;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [place, closeChat]);
+
+  // A section opened is read from its top, its title in focus; back home,
+  // the tile it was opened from has focus again.
+  const headingRef = useRef(null);
+  const lastSection = useRef(null);
+  useEffect(() => {
+    if (!data?.project) return;
+    const before = lastSection.current;
+    lastSection.current = section;
+    if (before === null || before === section) return;
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    if (section) headingRef.current?.focus({ preventScroll: true });
+    else document.querySelector(`.tile[data-section-link="${before}"]`)?.focus({ preventScroll: false });
+  }, [data?.project, section]);
 
   if (error) {
     const missing = error.status === 404;
@@ -415,66 +558,283 @@ export default function ProjectPage() {
   const live = safeHref(project.live_url);
   const building = currentBuild(data);
   const watchNotices = isActiveBuild(building) && !isBackgroundBuild(building);
+  const sections = sectionsOf(view);
+  const current = sections.find((s) => s.id === section) ?? null;
+  const title = current?.label ?? sectionTitle(section);
+
+  // The planner waits for the customer: questions to answer, a palette or a design to pick.
+  const waiting =
+    seen.questions ||
+    (data.spec?.status === 'proposed' && (data.spec.palette ? seen.designs : seen.palettes));
+  const lit = chatShown ? null : waiting ? 'waiting' : answered ? 'answered' : null;
+
+  // A phone shows one screen at a time: the chat, a section, or home.
+  const phoneSection = !wide && Boolean(section);
+  const mainHidden = place === 'page' || place === 'main' || place === 'overlay';
+  const headHidden = phoneSection || place === 'overlay';
+  const fab = place === 'hidden';
+
+  // The build's progress is one card, followed while there is a build: on
+  // top of home while it is built, in full on its own screen.
+  const buildShown = view.showsBuild && (section === 'build' || (section === '' && view.building));
+  const progress = view.showsBuild ? (
+    <BuildProgress
+      key={view.build.id}
+      projectId={project.id}
+      build={view.build}
+      spec={data.spec}
+      change={view.plan}
+      onFinished={onBuildFinished}
+      onProgress={onBuildProgress}
+      title={!view.active ? 'How far it got' : undefined}
+      compact={section !== 'build'}
+      more={
+        <Link className="btn btn-secondary btn-md build-more" to={projectPath(project.id, 'build')} state={IN_PROJECT}>
+          <span>See it being built</span>
+          <Icon name="arrowRight" size={16} />
+        </Link>
+      }
+    />
+  ) : null;
+
+  const changeCard = view.showChange ? (
+    <ChangeCard
+      projectId={project.id}
+      change={view.change}
+      buildActive={view.active && !view.background}
+      waitsFor={view.waitsFor}
+      amended={view.amended}
+      onBuildStarted={onBuildStarted}
+      onWaiting={onChangeWaiting}
+      onResumed={onChangeWaiting}
+    />
+  ) : null;
+
+  const openChatButton = (words) => (
+    <button type="button" className="btn btn-secondary btn-md" onClick={() => openChat()}>
+      <Icon name="chat" size={16} />
+      <span>{words}</span>
+    </button>
+  );
+
+  let content = null;
+  switch (section) {
+    case '':
+      content = (
+        <>
+          <HomeTop view={view} data={data} wide={wide} onOpenChat={() => openChat()} />
+          {watchNotices ? <PushOffer installOnly /> : null}
+          <HomeTiles projectId={project.id} sections={sections} />
+        </>
+      );
+      break;
+    case 'build':
+      content = view.showsBuild ? null : (
+        <SectionEmpty icon="tool" title="Nothing is being built right now">
+          When RAK builds your app, or a change to it, you can watch it here, step by step.
+        </SectionEmpty>
+      );
+      break;
+    case 'changes':
+      content = changeCard ?? (
+        <SectionEmpty icon="spark" title="No change waits for you" action={openChatButton('Tell the planner')}>
+          Tell the planner what you’d like to be different. It writes the change up for you to read and accept.
+        </SectionEmpty>
+      );
+      break;
+    case 'spec':
+      content = data.spec ? (
+        <SpecCard spec={data.spec} build={view.build} preparing={view.background} seen={seen} onShow={onShow} />
+      ) : (
+        <SectionEmpty title="Your plan appears here" action={openChatButton('Chat with the planner')}>
+          Once the planner knows enough, it writes a plan for your app. Then you pick a palette and a design, and RAK builds it.
+        </SectionEmpty>
+      );
+      break;
+    case 'plan':
+      content = view.plans.length ? (
+        <ChangePlans plans={view.plans} all={history.list ?? []} error={history.error} onRetry={history.reload} />
+      ) : history.error ? (
+        <ErrorNote error={history.error} title="Your changes didn’t load." onRetry={history.reload} />
+      ) : (
+        <SectionEmpty icon="list" title="Nothing changed yet">
+          Each change you accept is built step by step, and listed here once it is.
+        </SectionEmpty>
+      );
+      break;
+    case 'builds':
+      content = view.finished.length ? (
+        <BuildHistory projectId={project.id} builds={view.finished} spec={data.spec} changes={history.list ?? []} />
+      ) : (
+        <SectionEmpty icon="clock" title="No build has finished yet">
+          Each build RAK finishes is listed here, with how it was built.
+        </SectionEmpty>
+      );
+      break;
+    case 'walkthrough':
+      content = view.live ? (
+        <WalkthroughCard key={`walkthrough-${project.id}`} projectId={project.id} version={walkthroughSeen} />
+      ) : null;
+      break;
+    case 'android':
+      content = view.live ? (
+        <AndroidApp
+          key={project.id}
+          projectId={project.id}
+          nothing={
+            <SectionEmpty icon="phone" title="No Android app here yet">
+              An Android app of your app can be made once it is live at its own address.
+            </SectionEmpty>
+          }
+        />
+      ) : null;
+      break;
+    case 'data':
+      content = view.live ? <BringYourData key={`data-${project.id}`} projectId={project.id} /> : null;
+      break;
+    case 'test-numbers':
+      content = view.testNumbers ? (
+        <TestNumbers
+          projectId={project.id}
+          planName={account.plan.name}
+          nothing={
+            <SectionEmpty icon="key" title="No test numbers needed">
+              Your plan sends real sign-in codes by text message, so anyone can sign in to your app with their own number.
+            </SectionEmpty>
+          }
+        />
+      ) : null;
+      break;
+    case 'go-pro':
+      content = upgraded ? (
+        <GoProThanks product={upgraded} />
+      ) : view.goPro ? (
+        <GoProNext project={project} steps={view.steps} build={view.build} account={account} onPaid={onPaid} />
+      ) : null;
+      break;
+    default:
+      content = null;
+  }
+  if (content === null && section && section !== 'build') {
+    const afterLive = section === 'walkthrough' || section === 'android' || section === 'data';
+    content = (
+      <SectionEmpty
+        icon={current?.icon ?? 'doc'}
+        title={afterLive ? 'Here once your app is live' : 'Nothing here right now'}
+        action={
+          <Link className="btn btn-secondary btn-md" to={projectPath(project.id)}>
+            <Icon name="home" size={16} />
+            <span>{started ? 'Back to your project' : 'Back to the chat'}</span>
+          </Link>
+        }
+      >
+        {afterLive ? 'This part of your project opens once your app is live.' : 'There is nothing to show here for your project now.'}
+      </SectionEmpty>
+    );
+  }
+
+  let sectionHead = null;
+  if (section && !wide) {
+    sectionHead = (
+      <div className="section-bar">
+        <button type="button" className="icon-btn section-back" aria-label="Back" onClick={back}>
+          <Icon name="arrowLeft" size={18} />
+        </button>
+        <div className="section-bar-words">
+          <p className="section-bar-project">{project.name}</p>
+          <h1 className="section-bar-title" ref={headingRef} tabIndex={-1}>
+            {title}
+          </h1>
+        </div>
+      </div>
+    );
+  } else if (section) {
+    sectionHead = (
+      <h2 className="section-title" ref={headingRef} tabIndex={-1}>
+        {title}
+      </h2>
+    );
+  }
+
+  const pageClass = [
+    'project-page',
+    place === 'page' ? 'is-chat-page' : '',
+    place === 'overlay' ? 'is-chat-open' : '',
+    phoneSection ? 'is-section' : '',
+    fab ? 'has-fab' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
-    <Page wide className={`project-page${isBuildingNow(data) ? ' is-building' : ''}`}>
-      <div className="project-head">
-        <BackLink to="/projects">Projects</BackLink>
-        <div className="project-title-row">
-          <h1>{project.name}</h1>
-          <Badge tone={status.tone} pulse={status.tone === 'progress'}>
-            {status.label}
-          </Badge>
-          {live ? (
-            <a className="project-head-live" href={live} target="_blank" rel="noopener noreferrer">
-              <span>{displayURL(project.live_url)}</span>
-              <Icon name="external" size={14} />
-            </a>
+    <Page wide className={pageClass}>
+      {headHidden ? null : (
+        <div className="project-head">
+          <BackLink to="/projects">Projects</BackLink>
+          <div className="project-title-row">
+            <h1>{project.name}</h1>
+            <Badge tone={status.tone} pulse={status.tone === 'progress'}>
+              {status.label}
+            </Badge>
+            {!wide && !started && data.spec ? (
+              <Link className="project-head-plan" to={projectPath(project.id, 'spec')} state={IN_PROJECT}>
+                <Icon name="doc" size={16} />
+                <span>Your plan</span>
+                {data.spec.status === 'proposed' ? (
+                  <>
+                    <span className="tile-badge is-accent" aria-hidden="true" />
+                    <span className="visually-hidden">, waiting for you</span>
+                  </>
+                ) : null}
+              </Link>
+            ) : null}
+          </div>
+        </div>
+      )}
+
+      <div className="project-shell" data-chat={place}>
+        {wide ? <ProjectNav projectId={project.id} sections={sections} current={section} started={started} liveURL={live} /> : null}
+
+        <div
+          className="project-main"
+          role={section ? undefined : 'region'}
+          aria-label={section ? undefined : 'Home'}
+          hidden={mainHidden}
+        >
+          {sectionHead}
+          {refreshError ? <ErrorNote error={refreshError} title="This may be out of date." onRetry={refresh} compact /> : null}
+          <div className="project-build-slot" hidden={!buildShown}>
+            {progress}
+          </div>
+          {content}
+        </div>
+
+        <div className="project-chat" data-place={place} hidden={!chatShown}>
+          {place === 'docked' || place === 'overlay' ? (
+            <ChatBar ref={closeRef} place={place} projectName={project.name} onClose={closeChat} />
           ) : null}
+          <Chat
+            projectId={project.id}
+            spec={data.spec}
+            onSpec={onSpec}
+            onChange={onChange}
+            onAnswered={refresh}
+            onReview={onReview}
+            onChoice={onChoice}
+            onBackgroundBuild={onBuildStarted}
+            onBuildStarted={onBuildStarted}
+            onCards={onCards}
+            watchNotices={watchNotices}
+            noticeNudge={noticeNudge}
+            onNotices={onNotices}
+            onTurn={onTurn}
+            onRetried={refresh}
+            shown={chatShown}
+          />
         </div>
       </div>
 
-      <StateStrip data={data} />
-
-      <div className={`project-layout${isBuildingNow(data) ? ' is-building' : ''}`}>
-        <Chat
-          projectId={project.id}
-          spec={data.spec}
-          onSpec={onSpec}
-          onChange={onChange}
-          onAnswered={refresh}
-          onReview={onReview}
-          onChoice={onChoice}
-          onBackgroundBuild={onBuildStarted}
-          onBuildStarted={onBuildStarted}
-          onCards={onCards}
-          watchNotices={watchNotices}
-          noticeNudge={noticeNudge}
-          onNotices={onNotices}
-          onTurn={onTurn}
-        />
-        <aside className="project-state" id="project-state" aria-label="Your app">
-          {refreshError ? <ErrorNote error={refreshError} title="This may be out of date." onRetry={refresh} compact /> : null}
-          {watchNotices ? <PushOffer installOnly /> : null}
-          <ProjectState
-            data={data}
-            seen={seen}
-            onShow={onShow}
-            onBuildStarted={onBuildStarted}
-            onChangeWaiting={onChangeWaiting}
-            onBuildFinished={onBuildFinished}
-            onBuildProgress={onBuildProgress}
-            specRef={specRef}
-            changeRef={changeRef}
-            account={account}
-            upgraded={upgraded}
-            onPaid={onPaid}
-          />
-          {account?.plan && account.plan.phone_codes === false ? (
-            <TestNumbers projectId={project.id} planName={account.plan.name} />
-          ) : null}
-        </aside>
-      </div>
+      {fab ? <ChatFab ref={fabRef} lit={lit} onOpen={() => openChat()} /> : null}
 
       <Moments
         toast={moments.toast}

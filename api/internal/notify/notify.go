@@ -31,10 +31,41 @@ type Mailer interface {
 	Send(ctx context.Context, m mail.Message) error
 }
 
-// Config is the notifier's settings. Push and Mail are each off where nil.
+// WhatsApp tells moments on WhatsApp (internal/whatsapp), where the customer
+// has a number linked and has not turned its updates off.
+type WhatsApp interface {
+	// Chatting says the customer is chatting with RAK on WhatsApp about the
+	// project now: the planner's answers reach them there already, and the
+	// project's other moments are told there rather than pushed or emailed.
+	Chatting(ctx context.Context, userID, projectID string, now time.Time) bool
+	// Tell tells the moment on WhatsApp, keeping what came of it; true where
+	// WhatsApp took it.
+	Tell(ctx context.Context, m WhatsAppMoment) bool
+}
+
+// WhatsAppMoment is a moment as WhatsApp is told it.
+type WhatsAppMoment struct {
+	MessageID int64
+	ProjectID string
+	UserID    string
+	Kind      store.MomentKind
+	Words     Words
+	// Card is the notice's, where the moment is one.
+	Card *store.NoticeCard
+	// Cards are the kinds of the planner's cards a MomentWaits ends its
+	// turn with, in order (its questions, palettes or designs): what waits
+	// for the customer, which WhatsApp sends itself.
+	Cards       []store.MessageKind
+	ProjectName string
+}
+
+// Config is the notifier's settings. Push, Mail and WhatsApp are each off
+// where nil.
 type Config struct {
 	Push Pusher
 	Mail Mailer
+	// WhatsApp tells moments on WhatsApp too.
+	WhatsApp WhatsApp
 	// PublicURL is RAK's address, which the links name.
 	PublicURL string
 	// Secret signs the emails' unsubscribe links (RAK's session secret).
@@ -71,8 +102,8 @@ type Notifier struct {
 	log   *slog.Logger
 }
 
-// New is a notifier; with neither Push nor Mail it tells nothing, and Run
-// returns at once.
+// New is a notifier; with none of Push, Mail and WhatsApp it tells nothing,
+// and Run returns at once.
 func New(cfg Config, st Store) *Notifier {
 	if cfg.Poll <= 0 {
 		cfg.Poll = 5 * time.Second
@@ -105,7 +136,7 @@ func New(cfg Config, st Store) *Notifier {
 }
 
 // On says the notifier tells anything.
-func (n *Notifier) On() bool { return n.cfg.Push != nil || n.cfg.Mail != nil }
+func (n *Notifier) On() bool { return n.cfg.Push != nil || n.cfg.Mail != nil || n.cfg.WhatsApp != nil }
 
 // Run tells moments until ctx ends.
 func (n *Notifier) Run(ctx context.Context) error {
@@ -138,11 +169,12 @@ func (n *Notifier) Tick(ctx context.Context) {
 
 // pushedAnyway are the moments pushed whatever the project's pushes this
 // hour, and emailed even where a push reached the customer: the app live,
-// and a build stopped for good (failed, or waiting for credits). A step or a
-// change live, and the planner's question, are pushed or emailed, not both:
-// the push is the ping, and the next email says it all.
+// a build stopped for good (failed, or waiting for credits), and the app
+// moved onto RAK's engine, which happens once. A step or a change live, and
+// the planner's question, are pushed or emailed, not both: the push is the
+// ping, and the next email says it all.
 func pushedAnyway(k store.MomentKind) bool {
-	return k == store.MomentAllLive || k == store.MomentFailed || k == store.MomentCredits
+	return k == store.MomentAllLive || k == store.MomentFailed || k == store.MomentCredits || k == store.MomentMoved
 }
 
 func (n *Notifier) moments(ctx context.Context) error {
@@ -182,7 +214,9 @@ func (n *Notifier) moment(ctx context.Context, src store.MomentSource, now time.
 		return err
 	}
 	watching := presence.Watching(now, n.cfg.WatchWithin)
-	email := n.cfg.Mail != nil && !watching
+	// A customer chatting with RAK on WhatsApp is told there.
+	chatting := !watching && n.cfg.WhatsApp != nil && n.cfg.WhatsApp.Chatting(ctx, src.UserID, src.ProjectID, now)
+	email := n.cfg.Mail != nil && !watching && !chatting
 	if email {
 		on, err := n.store.EmailNotices(ctx, src.UserID)
 		if err != nil {
@@ -193,6 +227,8 @@ func (n *Notifier) moment(ctx context.Context, src store.MomentSource, now time.
 	switch {
 	case watching:
 		m.PushNote, m.EmailState, m.EmailNote = "on the page", store.EmailSkipped, "on the page"
+	case chatting:
+		m.PushNote, m.EmailState, m.EmailNote = "on WhatsApp", store.EmailSkipped, "on WhatsApp"
 	case email:
 		due := src.At.Add(n.cfg.EmailDelay)
 		m.EmailState, m.EmailDueAt = store.EmailDue, &due
@@ -203,12 +239,27 @@ func (n *Notifier) moment(ctx context.Context, src store.MomentSource, now time.
 	if err != nil || !claimed || watching {
 		return err
 	}
+	told := WhatsAppMoment{MessageID: src.MessageID, ProjectID: src.ProjectID, UserID: src.UserID, Kind: kind,
+		Words: words, Card: card, Cards: src.Cards, ProjectName: pr.Name}
+	if chatting {
+		// The planner's answer reached them on WhatsApp as they chatted.
+		if kind != store.MomentWaits {
+			n.cfg.WhatsApp.Tell(ctx, told)
+		}
+		return nil
+	}
 	pushed, note := n.push(ctx, src, kind, words, now)
 	if err := n.store.SetMomentPush(ctx, src.MessageID, pushed, note); err != nil {
 		return err
 	}
-	if email && pushed > 0 && !pushedAnyway(kind) {
-		return n.store.SetMomentEmail(ctx, src.MessageID, store.EmailSkipped, "pushed", nil)
+	onWhatsApp := n.cfg.WhatsApp != nil && n.cfg.WhatsApp.Tell(ctx, told)
+	if email && !pushedAnyway(kind) {
+		switch {
+		case pushed > 0:
+			return n.store.SetMomentEmail(ctx, src.MessageID, store.EmailSkipped, "pushed", nil)
+		case onWhatsApp:
+			return n.store.SetMomentEmail(ctx, src.MessageID, store.EmailSkipped, "on WhatsApp", nil)
+		}
 	}
 	return nil
 }

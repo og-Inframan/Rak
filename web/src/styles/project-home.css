@@ -1,0 +1,1061 @@
+/* A project: its home screen of tiles, each section a screen of its own, and
+   the chat. On a phone one screen at a time, the chat behind a button at the
+   bottom right (over the whole screen when open); from 960px (useWide.js)
+   the sections in a side bar, the chosen one in the middle and the chat
+   docked on the right. */
+
+.project-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.project-main,
+.project-main-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  isolation: isolate;
+}
+
+/* The build's card keeps its place in the page while it is followed; it is
+   one of the section's cards where it shows. */
+.project-build-slot {
+  display: contents;
+}
+
+.project-main[hidden],
+.project-chat[hidden],
+.project-build-slot[hidden] {
+  display: none !important;
+}
+
+/* --- The project's head ------------------------------------------------------ */
+
+.project-head-plan {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.project-head-plan .tile-badge {
+  position: static;
+  margin-left: 2px;
+}
+
+@media (max-width: 959px) {
+  .project-page {
+    padding-top: 12px;
+    padding-bottom: 104px;
+  }
+
+  .project-head {
+    margin-bottom: 14px;
+  }
+
+  .project-head .back-link {
+    min-height: 40px;
+    margin-bottom: 8px;
+    padding: 0 14px 0 10px;
+    font-size: 14px;
+  }
+
+  .project-title-row {
+    gap: 6px 10px;
+  }
+
+  .project-title-row h1 {
+    font-size: clamp(26px, 4vw + 14px, 34px);
+    line-height: 1.08;
+  }
+}
+
+/* --- The home screen: the app on top, tiles under it ------------------------ */
+
+.tile-group {
+  padding: 18px 12px 12px;
+  gap: 14px;
+}
+
+.tile-group-title {
+  padding: 0 8px;
+  font-family: var(--font);
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: 0;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.tile-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 2px;
+}
+
+.tile-grid > li {
+  display: flex;
+  min-width: 0;
+}
+
+/* A tile: a round lit stall with its icon, its name under it. */
+.tile {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 2px 8px;
+  border-radius: var(--radius);
+  color: var(--text);
+  text-align: center;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tile-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  flex: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  box-shadow: var(--rim), var(--shadow-sm);
+  color: var(--accent-ink);
+  transition: border-color var(--t-1) ease, background-color var(--t-1) ease, transform var(--t-2) var(--ease);
+}
+
+.tile:hover .tile-icon {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.tile:active .tile-icon {
+  transform: scale(0.96);
+}
+
+.tile:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tile-label {
+  max-width: calc(100% + 8px);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.005em;
+  line-height: 1.25;
+  overflow-wrap: break-word;
+}
+
+/* A tile's badge: a lit bulb for what waits for the owner or is being made,
+   brick for what needs a look. */
+.tile-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--surface);
+  border-radius: 999px;
+  background: var(--bulb);
+  box-shadow: 0 0 10px var(--glow);
+}
+
+.tile-badge.is-progress {
+  animation: pulse 2s ease-in-out infinite;
+}
+
+.tile-badge.is-err {
+  background: var(--err);
+  box-shadow: none;
+}
+
+.tile-skeleton {
+  justify-self: center;
+}
+
+@media (min-width: 560px) {
+  .tile-grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 10px 6px;
+  }
+}
+
+/* The live app in a line, under what is being built. */
+.live-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 4px 6px 4px 16px;
+  border: 1px solid var(--ok-line);
+  border-radius: var(--radius-lg);
+  background: var(--ok-soft);
+  font-size: 14px;
+}
+
+.live-line-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--ok-strong);
+  box-shadow: 0 0 10px var(--ok-strong);
+}
+
+.live-line-words {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.live-line-url {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.live-line .btn {
+  flex: none;
+}
+
+/* A change, said in a line that opens it: lit while it waits for the owner. */
+.change-strip {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 12px 14px 12px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--rim), var(--shadow-sm);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color var(--t-1) ease;
+}
+
+.change-strip.is-accent {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  box-shadow: var(--rim), var(--shadow-sm), var(--lit);
+}
+
+.change-strip.is-err {
+  border-color: var(--err-line);
+  background: var(--err-soft);
+}
+
+.change-strip:hover {
+  border-color: var(--accent);
+}
+
+.change-strip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.change-strip-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  color: var(--accent-ink);
+}
+
+.change-strip.is-accent .change-strip-icon {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.change-strip.is-err .change-strip-icon {
+  border-color: var(--err-line);
+  color: var(--err);
+}
+
+.change-strip-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.change-strip-kicker {
+  font-size: 15px;
+  font-weight: 750;
+  line-height: 1.3;
+}
+
+.change-strip.is-accent .change-strip-kicker {
+  color: var(--accent-soft-text);
+}
+
+.change-strip.is-err .change-strip-kicker {
+  color: var(--err);
+}
+
+.change-strip-title {
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.change-strip-more {
+  font-size: 13px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.change-strip-go {
+  flex: none;
+  color: var(--text-2);
+}
+
+/* What to do once a build stopped. */
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The live app's card on a phone's home screen: no face, the steps in a line. */
+.live-card.is-compact {
+  gap: 12px;
+  padding: 18px;
+}
+
+.live-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.live-card.is-compact .card-title {
+  font-size: 26px;
+}
+
+/* The address in two lines at most: the plate's edge is an outline, so its
+   space inside is a border that clips nothing of a third line into view. */
+.live-card.is-compact .live-url {
+  padding: 0 12px;
+  border: 9px solid transparent;
+  border-left-width: 0;
+  border-right-width: 0;
+  outline: 1px solid var(--border-strong);
+  outline-offset: -1px;
+  font-size: 13px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.live-card.is-compact .live-url:hover {
+  outline-color: var(--accent);
+}
+
+.live-card.is-compact .live-actions .btn-primary {
+  flex: 1 1 0;
+}
+
+.live-card.is-compact .live-steps {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.live-card.is-compact .live-steps-summary {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.live-card .project-head-apps {
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+/* The other apps, by their titles alone. */
+.project-head-apps.is-compact {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 0;
+}
+
+.project-head-apps.is-compact .project-head-live,
+.project-head-apps.is-compact .project-head-soon {
+  display: flex;
+  width: 100%;
+  flex-wrap: nowrap;
+}
+
+.project-head-apps.is-compact .project-head-app {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-head-apps.is-compact .project-head-soon .muted {
+  flex: none;
+  font-size: 12.5px;
+}
+
+/* The build on the home screen: its title, how far it is, the step it is at. */
+.build-card.is-compact {
+  gap: 14px;
+  border-color: var(--accent-line);
+  box-shadow: var(--rim), var(--shadow-sm), var(--lit);
+}
+
+.build-card.is-compact .card-title {
+  font-size: 24px;
+}
+
+.build-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.build-mini-bar {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.build-mini-step {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--wire);
+  overflow: hidden;
+}
+
+.build-mini-step.is-done {
+  background: var(--accent);
+}
+
+.build-mini-step.is-failed {
+  background: var(--err);
+}
+
+.build-mini-step.is-active {
+  background: var(--accent-line);
+}
+
+.build-mini-step.is-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  opacity: 0.55;
+  animation: lb-breathe 2.4s ease-in-out infinite;
+}
+
+.build-mini-now {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  font-size: 14.5px;
+}
+
+.build-mini-now .spinner {
+  align-self: center;
+}
+
+.build-mini-label {
+  font-weight: 700;
+}
+
+.build-mini-left {
+  margin-left: auto;
+  font-size: 13.5px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.build-mini-line {
+  flex-basis: 100%;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 14px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.build-more {
+  align-self: flex-start;
+}
+
+/* --- A section's screen -------------------------------------------------------- */
+
+/* On a phone, a bar at the top: back, and where you are. */
+.section-bar {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: -12px calc(-1 * var(--gutter)) 2px;
+  padding: 10px var(--gutter);
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.section-back {
+  flex: none;
+}
+
+.section-bar-words {
+  min-width: 0;
+}
+
+.section-bar-project {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.section-bar-title {
+  font-size: 24px;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+
+.section-bar-title:focus,
+.section-title:focus {
+  outline: none;
+}
+
+.section-bar-title:focus-visible,
+.section-title:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.section-title {
+  font-size: 28px;
+  line-height: 1.1;
+}
+
+.section-empty {
+  gap: 10px;
+}
+
+.section-empty .btn {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+/* --- Builds that ended --------------------------------------------------------- */
+
+.past-builds {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.past-builds > .past-build {
+  gap: 4px;
+  padding: 14px 0 6px;
+  border-top: 1px solid var(--border);
+}
+
+.past-builds > .past-build:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.past-build-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.past-build-dot {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.past-build-dot.is-err {
+  background: var(--err-soft);
+  border: 1px solid var(--err-line);
+  color: var(--err);
+}
+
+.past-build-words {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.past-build-title {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.past-build-when {
+  font-size: 13.5px;
+  color: var(--text-3);
+}
+
+.past-builds .disclosure {
+  margin-left: 36px;
+}
+
+/* --- The chat ------------------------------------------------------------------ */
+
+.project-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--rim), var(--shadow-sm);
+}
+
+.project-chat > .chat {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.chat-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.chat-bar-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-bar-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.chat-bar-project {
+  font-size: 13px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-bar-close {
+  flex: none;
+}
+
+/* Before the project has an app the chat is the page: the rest of the screen under its head. */
+.project-page.is-chat-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--header-h));
+  min-height: 480px;
+  padding-bottom: 0;
+}
+
+.project-page.is-chat-page .project-shell {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.project-chat[data-place='page'] {
+  height: 100%;
+}
+
+@media (max-width: 559px) {
+  .project-chat[data-place='page'] {
+    margin: 0 calc(-1 * var(--gutter));
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    border-bottom: 0;
+    box-shadow: none;
+    background: var(--bg);
+  }
+}
+
+/* Open on a phone: over the whole screen, the header too. */
+.project-chat[data-place='overlay'] {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+  animation: chat-rise var(--t-3) var(--ease) both;
+}
+
+.project-chat[data-place='overlay'] .chat-bar {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+}
+
+@keyframes chat-rise {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+/* The button the chat waits behind: a round stall at the bottom right, its
+   bulb lit when the planner has answered or waits for you. */
+.chat-fab {
+  position: fixed;
+  z-index: 15;
+  right: calc(16px + env(safe-area-inset-right));
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), var(--shadow-md), 0 14px 30px -14px var(--glow);
+  font-family: var(--font);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  animation: settle var(--t-3) var(--ease) both;
+  transition: background-color var(--t-1) ease, transform var(--t-2) var(--ease);
+}
+
+.chat-fab:hover {
+  background: var(--accent-hover);
+}
+
+.chat-fab:active {
+  background: var(--accent-press);
+  transform: scale(0.97);
+}
+
+.chat-fab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.chat-fab-words {
+  display: none;
+}
+
+.chat-fab-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 16px;
+  height: 16px;
+  border: 3px solid var(--bg);
+  border-radius: 999px;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+
+/* Clear of the chat's button, the moments stand above it. */
+@media (min-width: 720px) {
+  .project-page.has-fab .moments {
+    bottom: 96px;
+  }
+}
+
+/* --- A desktop: the side bar, the section, the chat docked ------------------- */
+
+@media (min-width: 960px) {
+  .project-page {
+    padding-bottom: 40px;
+  }
+
+  /* The project's head is one row, so the chat beside the section fits the screen. */
+  .project-head {
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+
+  .project-head .back-link {
+    margin-bottom: 0;
+    flex: none;
+  }
+
+  .project-title-row {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+
+  .project-title-row h1 {
+    min-width: 0;
+    font-size: 34px;
+    line-height: 1.15;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: normal;
+  }
+
+  .project-title-row .badge {
+    flex: none;
+  }
+
+  .project-shell {
+    grid-template-columns: 76px minmax(0, 1fr) 360px;
+    gap: 20px;
+    align-items: start;
+  }
+
+  .project-shell[data-chat='hidden'] {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+
+  .project-shell.is-loading {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .project-main {
+    padding-bottom: 24px;
+  }
+
+  .project-chat[data-place='docked'],
+  .project-chat[data-place='main'] {
+    position: sticky;
+    top: calc(var(--header-h) + 16px);
+    height: calc(100dvh - var(--header-h) - 98px);
+    min-height: 520px;
+  }
+
+  .project-chat[data-place='main'] {
+    grid-column: 2 / -1;
+  }
+
+  /* The chat as the page: its words in a column a person can read. */
+  .project-chat[data-place='main'] .chat-log,
+  .project-chat[data-place='main'] .composer {
+    padding-left: max(28px, calc((100% - 820px) / 2));
+    padding-right: max(28px, calc((100% - 820px) / 2));
+  }
+
+  .chat-fab {
+    right: 28px;
+    bottom: 28px;
+    width: auto;
+    height: 56px;
+    padding: 0 22px 0 18px;
+  }
+
+  .chat-fab-words {
+    display: inline;
+  }
+
+  .chat-fab-dot {
+    top: -3px;
+    right: -1px;
+  }
+
+  .section-title {
+    padding: 4px 0 0;
+  }
+
+  /* The side bar: a rail of icons, each named under it. */
+  .project-nav {
+    position: sticky;
+    top: calc(var(--header-h) + 16px);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: calc(100dvh - var(--header-h) - 32px);
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .project-nav-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 8px;
+    margin-top: 4px;
+    border-top: 1px solid var(--border);
+  }
+
+  .project-nav-title {
+    display: none;
+  }
+
+  .project-nav-link {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    min-height: 44px;
+    padding: 9px 2px 8px;
+    border-radius: var(--radius);
+    color: var(--text-2);
+    text-align: center;
+    text-decoration: none;
+    font-size: 11.5px;
+    font-weight: 650;
+    line-height: 1.2;
+    transition: color var(--t-1) ease, background-color var(--t-1) ease;
+  }
+
+  .project-nav-link:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+
+  .project-nav-link[aria-current='page'] {
+    color: var(--accent-soft-text);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-line);
+  }
+
+  .project-nav-link:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+
+  .project-nav-icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    color: var(--accent-ink);
+  }
+
+  .project-nav-icon .tile-badge {
+    top: -4px;
+    right: -6px;
+    width: 11px;
+    height: 11px;
+    border-color: var(--bg);
+  }
+
+  .project-nav-label {
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+}
+
+/* Wider: the side bar names its sections beside their icons, under headings. */
+@media (min-width: 1180px) {
+  .project-shell {
+    grid-template-columns: 212px minmax(0, 1fr) 400px;
+    gap: 24px;
+  }
+
+  .project-shell[data-chat='hidden'] {
+    grid-template-columns: 212px minmax(0, 1fr);
+  }
+
+  .project-nav-group {
+    gap: 2px;
+    padding-top: 0;
+    margin-top: 10px;
+    border-top: 0;
+  }
+
+  .project-nav-title {
+    display: block;
+    padding: 6px 14px 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-3);
+  }
+
+  .project-nav-link {
+    flex-direction: row;
+    gap: 12px;
+    padding: 0 14px;
+    border-radius: 999px;
+    text-align: left;
+    font-size: 14.5px;
+    font-weight: 600;
+  }
+
+  .project-nav-icon .tile-badge {
+    top: -3px;
+    right: -4px;
+  }
+}
+
+/* Day: a tile's badge is rimmed with the day's stall. */
+:root[data-theme='light'] .chat-fab-dot {
+  border-color: var(--bg);
+}

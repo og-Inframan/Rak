@@ -30,8 +30,7 @@ const (
 	MaxOptionLabel  = 60
 	MaxOptionHint   = 120
 	// MinSteps and MaxSteps are a spec's steps on every plan: the whole app,
-	// frontend first. The plan's own MaxSteps is how many of them are built
-	// (plans.Plan.MaxSteps).
+	// frontend first, every step built as far as the customer's credits pay.
 	MinSteps       = 1
 	MaxSteps       = 6
 	MaxStepTitle   = 80
@@ -204,23 +203,21 @@ func steps(args map[string]any, plan plans.Plan) ([]store.Step, string) {
 	return out, ""
 }
 
-// stepsProblem is why a spec's steps are refused on plan, "" where they are
-// not: step 1 is the frontend alone, its content in the pages themselves,
-// the fastest working thing, on a plan that builds several steps. On a plan
-// of one, step 1 is all that is built, and it needs the server where the
-// app's smallest version must save what people send. proposed says the
-// steps are the spec proposed now's.
-func stepsProblem(planned []store.Step, plan plans.Plan, proposed bool) string {
-	if len(planned) == 0 || !planned[0].Backend || plan.MaxSteps <= 1 {
+// stepsProblem is why a spec's steps are refused, "" where they are not:
+// step 1 is the frontend alone, its content in the pages themselves, the
+// fastest working thing, on every plan; what needs the server comes in a
+// later step, which is built as far as the customer's credits pay. proposed
+// says the steps are the spec proposed now's.
+func stepsProblem(planned []store.Step, _ plans.Plan, proposed bool) string {
+	if len(planned) == 0 || !planned[0].Backend {
 		return ""
 	}
 	what := "steps[0].backend is true"
 	if proposed {
 		what = "The spec proposed now has a step 1 that needs the server (backend true)"
 	}
-	return fmt.Sprintf("%s, and on the customer's %s plan step 1 is the frontend alone (backend false), its sample "+
-		"content in the pages themselves, so it goes live fast. Move what needs the server to a later step, with "+
-		"backend true, and send steps again.", what, plan.Name)
+	return fmt.Sprintf("%s, and step 1 is the frontend alone (backend false), its sample content in the pages themselves, so "+
+		"it goes live fast. Move what needs the server to a later step, with backend true, and send steps again.", what)
 }
 
 // designWords is n designs in words: "one design", "three designs".

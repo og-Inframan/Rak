@@ -40,6 +40,10 @@ type Service struct {
 	// AutoDomainHost is the service's automatic HTTPS address's host, once
 	// given.
 	AutoDomainHost string `json:"auto_domain_host,omitempty"`
+	// AutoDomainHosts are its more automatic addresses' hosts, by name, once
+	// given: a web service whose inframan.yaml names auto_domain_names is
+	// served at each too (https://<name>-<slug>.…). Nil where it has none.
+	AutoDomainHosts map[string]string `json:"auto_domain_hosts,omitempty"`
 }
 
 type Application struct {
@@ -68,7 +72,18 @@ type PullRequest struct {
 	// Seq is which of the run's pull requests it is, from 1, where the
 	// platform says.
 	Seq int `json:"seq,omitempty"`
+	// Partial says it holds unfinished work: a run near one of its limits
+	// (its time, its budget, its turns), or stopped, publishes what it has
+	// so far, and Inframan opens it as a draft ("[Unfinished] …"). Draft
+	// says GitHub has it as one. A publish that is not partial clears both.
+	Partial bool `json:"partial,omitempty"`
+	Draft   bool `json:"draft,omitempty"`
 }
+
+// Unfinished says the pull request holds work its run did not finish, and is
+// not to be merged: GitHub refuses a draft, and one opened as an ordinary
+// pull request (a repository without drafts) would put half a task live.
+func (pr PullRequest) Unfinished() bool { return pr.Partial || pr.Draft }
 
 // RunStatus is an agent run's state, as Inframan says it.
 type RunStatus string
@@ -164,6 +179,10 @@ type Platform interface {
 	StopRun(ctx context.Context, runID string) error
 	// Releases is the application's releases, newest first.
 	Releases(ctx context.Context, appID string) ([]Release, error)
+	// SkippedRelease says Inframan skipped releasing the push of commit: it
+	// changed nothing the application runs (or asked to skip), so no
+	// release of it comes.
+	SkippedRelease(ctx context.Context, appID, commit string) (bool, error)
 	// ReleaseFailure is what went wrong in a failed release, in a few
 	// thousand characters a builder can act on: the failing step and its log's
 	// tail.

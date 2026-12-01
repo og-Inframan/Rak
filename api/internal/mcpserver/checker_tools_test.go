@@ -1,0 +1,195 @@
+package mcpserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"strings"
+	"testing"
+
+	"github.com/og-inframan/rak/api/internal/buildtask"
+	"github.com/og-inframan/rak/api/internal/engine"
+	"github.com/og-inframan/rak/api/internal/store"
+	"github.com/og-inframan/rak/api/internal/template"
+)
+
+// binaryEngine is the engine's tools with their binary: whole, in chunks.
+type binaryEngine struct {
+	fakeEngine
+	whole []byte
+}
+
+func (e *binaryEngine) Binary(_ context.Context, offset, length int64) (engine.BinaryChunk, error) {
+	end := min(offset+length, int64(len(e.whole)))
+	if offset > end {
+		offset = end
+	}
+	return engine.BinaryChunk{Data: e.whole[offset:end], Offset: offset, Total: int64(len(e.whole)), SHA256: "abc"}, nil
+}
+
+// checkerCall calls tool as the project's checker, in run.
+func (f *builderFixture) checkerCall(t *testing.T, run, tool string, args any) (string, bool, map[string]any) {
+	t.Helper()
+	return toolResult(t, f.post(t, call(tool, args), map[string]string{
+		AgentHeader: f.agent(template.CheckerAgent(f.project.Slug)), RunHeader: run, ConversationHeader: ""}))
+}
+
+// The checker is listed its own tools, and its reports are kept of the
+// check or investigation its run is; no one else may report, and no
+// checker reports of another app's run.
+func TestTheCheckerReportsItsCheckAndItsInvestigation(t *testing.T) {
+	be := &binaryEngine{whole: bytes.Repeat([]byte("engine!"), 1000)}
+	f := newBuilderFixture(t, func(o *Options) { o.EngineTools = be })
+	ctx := context.Background()
+	slug := f.project.Slug
+	a := f.post(t, rpc("tools/list", nil), map[string]string{AgentHeader: f.agent(template.CheckerAgent(slug))})
+	if got := strings.Join(toolNamesOf(t, a), " "); got != "report_check report_investigation engine_binary" {
+		t.Fatalf("the checker is listed %q", got)
+	}
+	b := f.steps(t, "run-b")
+	c, err := f.st.CreateCheck(ctx, store.Check{ProjectID: f.project.ID, BuildID: b.ID, Seq: 1, Subject: "spec:x:step:2", Round: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SetCheckRun(ctx, c.ID, "run-c"); err != nil {
+		t.Fatal(err)
+	}
+	issues := map[string]any{"verdict": "issues", "summary": "Tried the orders page.",
+		"issues": []any{map[string]any{"what": "The orders page lists nothing.", "where": "/admin/orders", "reproduce": "Open it."}}}
+	for _, bad := range []map[string]any{
+		{"verdict": "maybe", "summary": "x"},
+		{"verdict": "issues", "summary": "x"},
+		{"verdict": "pass", "summary": "x", "issues": []any{map[string]any{"what": "y"}}},
+		{"verdict": "pass"},
+		{"verdict": "issues", "summary": "x", "issues": []any{map[string]any{"when": "y"}}},
+	} {
+		if _, isErr, _ := f.checkerCall(t, "run-c", "report_check", bad); !isErr {
+			t.Errorf("%v was kept", bad)
+		}
+	}
+	if text, isErr, _ := f.checkerCall(t, "run-c", "report_check", issues); isErr {
+		t.Fatalf("the check's report: %s", text)
+	}
+	got, _ := f.st.CheckOfRun(ctx, "run-c")
+	if got.Verdict != store.VerdictIssues || len(got.Issues) != 1 || got.Issues[0].Where != "/admin/orders" {
+		t.Fatalf("the check: %+v", got)
+	}
+	// A builder may not report, nor a checker of another app's run.
+	if text, isErr, _ := toolResult(t, f.post(t, call("report_check", issues), map[string]string{
+		AgentHeader: f.agent(template.StepsAgent(slug)), RunHeader: "run-c"})); !isErr || text != NotTheCheckers {
+		t.Fatalf("a builder's report: %s", text)
+	}
+	if text, isErr, _ := toolResult(t, f.post(t, call("report_check", issues), map[string]string{
+		AgentHeader: "other-builder/checker-other", RunHeader: "run-c"})); !isErr || !strings.Contains(text, "not a check of this app's") {
+		t.Fatalf("another app's checker: %s", text)
+	}
+	if text, isErr, _ := f.checkerCall(t, "run-c", "next_task", map[string]any{}); !isErr || text != CheckerToolsAlone {
+		t.Fatalf("the checker's next_task: %s", text)
+	}
+
+	inv, _ := f.st.CreateInvestigation(ctx, store.Investigation{ProjectID: f.project.ID, Trigger: store.InvestigateOperator,
+		Complaint: "The owner never sees a new partner."})
+	inv, _, _ = f.st.ClaimInvestigation(ctx, "w1", 60e9)
+	inv.RunID = "run-i"
+	if err := f.st.SaveInvestigation(ctx, inv, 60e9); err != nil {
+		t.Fatal(err)
+	}
+	report := map[string]any{"reproduced": true, "cause": "The owner may not list partner_accounts.",
+		"evidence": []any{"GET /api/c/partner_accounts as owner: 200 []"}, "fix_task": "Let owner list partner_accounts.",
+		"summary": "Registered as delivery, listed as owner."}
+	if text, isErr, _ := f.checkerCall(t, "run-i", "report_investigation", map[string]any{"reproduced": true, "summary": "x"}); !isErr ||
+		!strings.Contains(text, "Cause is why") {
+		t.Fatalf("a reproduced bug with no cause: %s", text)
+	}
+	if text, isErr, _ := f.checkerCall(t, "run-i", "report_check", issues); !isErr || !strings.Contains(text, "not a check of RAK's") {
+		t.Fatalf("a check's report of an investigation: %s", text)
+	}
+	if text, isErr, _ := f.checkerCall(t, "run-i", "report_investigation", report); isErr {
+		t.Fatalf("the investigation's report: %s", text)
+	}
+	if got, _ := f.st.Investigation(ctx, inv.ID); got.Reproduced == nil || !*got.Reproduced || got.FixTask != "Let owner list partner_accounts." {
+		t.Fatalf("the investigation: %+v", got)
+	}
+
+	// The engine, a chunk at a time, for .rak/engine.sh.
+	var whole []byte
+	for off := 0; ; {
+		_, isErr, res := f.checkerCall(t, "run-i", "engine_binary", map[string]any{"offset": off})
+		if isErr {
+			t.Fatalf("engine_binary: %v", res)
+		}
+		data, _ := base64.StdEncoding.DecodeString(res["data"].(string))
+		whole = append(whole, data...)
+		off = int(res["offset"].(float64) + res["length"].(float64))
+		if res["done"] == true {
+			break
+		}
+		if len(data) == 0 {
+			t.Fatal("a chunk of nothing before the end")
+		}
+	}
+	if !bytes.Equal(whole, be.whole) {
+		t.Fatalf("read %d bytes of %d", len(whole), len(be.whole))
+	}
+}
+
+// A publish is taken only of the task the build is at: one naming another
+// task (a run that started over, reading its first task again), or a steps
+// build's that names none, is refused, and nothing of it is kept.
+func TestAPublishOfAnotherTaskIsRefused(t *testing.T) {
+	f := newBuilderFixture(t)
+	b := f.steps(t, "run-1")
+	b.Task, b.TaskSeq = store.TaskStep, 3
+	f.set(t, b)
+	for _, args := range []map[string]any{
+		{"published": map[string]any{"none": "Step 2 is live already."}},
+		{"published": map[string]any{"task_id": "t1", "none": "Step 2 is live already."}},
+		{"published": map[string]any{"task_id": "t2", "pr": 9}},
+	} {
+		text, isErr, _ := f.nextAsIs(t, "run-1", args)
+		if !isErr || !strings.Contains(text, `"t3"`) {
+			t.Fatalf("%v: %s", args, text)
+		}
+	}
+	if got, _ := f.st.Build(context.Background(), b.ID); got.PublishedNone != "" || got.PublishedPR != 0 {
+		t.Fatalf("a refused publish was kept: %+v", got)
+	}
+	// The current task's, with its id, is taken; its answer names its id.
+	_, isErr, res := f.nextAsIs(t, "run-1", map[string]any{})
+	if isErr || res["task_id"] != buildtask.TaskID(b) {
+		t.Fatalf("the current task: %v", res)
+	}
+}
+
+// A change that fixes a reported bug waits for its investigation, and is
+// answered with what it found.
+func TestAChangeTaskWaitsForItsInvestigation(t *testing.T) {
+	f := newBuilderFixture(t)
+	ctx := context.Background()
+	c, _ := f.st.ProposeChangePlan(ctx, f.project.ID, store.ChangePlan{Description: "Partners reach the owner.",
+		BugReport: "My registration never reached the owner."})
+	c, _ = f.st.AcceptChange(ctx, c.ID)
+	b := f.steps(t, "run-1")
+	b.Task, b.TaskChangeID, b.TaskSeq = store.TaskChange, c.ID, 2
+	f.set(t, b)
+	inv, _ := f.st.CreateInvestigation(ctx, store.Investigation{ProjectID: f.project.ID, ChangeID: c.ID,
+		Trigger: store.InvestigateReport, Complaint: c.BugReport})
+	f.onSleep = func(n int) {
+		if n != 3 {
+			return
+		}
+		claimed, _, _ := f.st.ClaimInvestigation(ctx, "w1", 60e9)
+		_ = f.st.ReportInvestigation(ctx, inv.ID, store.InvestigationReport{Reproduced: true, Cause: "The owner may not list them.",
+			FixTask: "Let the owner list partner_accounts.", Summary: "Reproduced."})
+		claimed.Status = store.InvestigationReported
+		_ = f.st.SaveInvestigation(ctx, claimed, 0)
+	}
+	_, isErr, res := f.nextAsIs(t, "run-1", map[string]any{})
+	if isErr || res["task"] != "change" || !strings.Contains(res["investigation"].(string), "The cause: The owner may not list them.") ||
+		!strings.Contains(res["what_to_do"].(string), "Let the owner list partner_accounts.") {
+		t.Fatalf("the change's task: %v", res)
+	}
+	if f.slept < 3 {
+		t.Fatalf("it did not wait for the investigation: %d polls", f.slept)
+	}
+}

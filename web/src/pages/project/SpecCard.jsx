@@ -1,11 +1,12 @@
 import { forwardRef, useId, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { usePlan } from '../../account/AccountContext.jsx';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Badge, Card } from '../../components/ui.jsx';
 import { buildsChange, isActiveBuild, isBackgroundBuild, specKindLabel, specSteps, stepOfBuild } from '../../lib/words.js';
 import { PaletteStrip } from './cards/palette.jsx';
+import { PlanApps } from './ChangePlans.jsx';
+import { AppImages } from './ChatImages.jsx';
 
 const SPEC_STATUS = {
   proposed: { label: 'Proposed', tone: 'accent' },
@@ -57,10 +58,18 @@ export function nextStep(spec, build, seen = {}, plan = null) {
 }
 
 /**
- * The planner's plan: what the app is, and the steps it is built in. There
- * is no Build it here: the customer picks a palette and then a design in the
- * chat, and building with a design starts the app. The card says which of
- * those comes next, and jumps to it.
+ * What the spec card says under a plan's apps: the main app is the one most
+ * people use, and the others share its data and sign-in.
+ */
+export const SPEC_APPS_NOTE =
+  'Your main app is the one most people use. Each of these opens at its own address, and they all share its data and sign-in.';
+
+/**
+ * The planner's plan: what the app is, the steps it is built in, and the
+ * apps it gives the project besides its main one. There is no Build it here:
+ * the customer picks a palette and then a design in the chat, and building
+ * with a design starts the app. The card says which of those comes next,
+ * and jumps to it.
  */
 const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, seen, onShow }, headingRef) {
   const bodyId = useId();
@@ -70,9 +79,8 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
   const steps = specSteps(spec);
   const plan = usePlan();
   const next = nextStep(spec, build, seen, plan);
-  // A plan of one step names it; where the customer's plan builds one step, it says so there.
+  // A plan of one step names it.
   const only = !steps.length && Array.isArray(spec.steps) && spec.steps.length === 1 ? spec.steps[0] : null;
-  const oneStepPlan = plan && Number(plan.max_steps) === 1;
   const building = isActiveBuild(build) && !isBackgroundBuild(build) ? stepOfBuild(build) : 0;
 
   return (
@@ -112,31 +120,27 @@ const SpecCard = forwardRef(function SpecCard({ spec, build, preparing = false, 
               </li>
             ))}
           </ol>
+          <p className="muted small spec-steps-note">Every step is built and put live in turn, as far as your credits go.</p>
         </div>
       ) : null}
 
-      {!steps.length && (only || oneStepPlan) ? (
+      {!steps.length && only ? (
         <div className="spec-steps-wrap spec-one-step">
           <h3 className="spec-steps-title">Built in one step</h3>
-          {only ? (
-            <div className="spec-step is-only">
-              <span className="spec-step-n" aria-hidden="true">
-                1
-              </span>
-              <div className="spec-step-text">
-                <span className="spec-step-title">{only.title}</span>
-                {only.description ? <span className="spec-step-desc">{only.description}</span> : null}
-              </div>
+          <div className="spec-step is-only">
+            <span className="spec-step-n" aria-hidden="true">
+              1
+            </span>
+            <div className="spec-step-text">
+              <span className="spec-step-title">{only.title}</span>
+              {only.description ? <span className="spec-step-desc">{only.description}</span> : null}
             </div>
-          ) : null}
-          {oneStepPlan ? (
-            <p className="locked-note">
-              {plan.name} builds the smallest app that solves your problem, in one step.{' '}
-              <Link to="/pricing">Go Pro to have it built step by step.</Link>
-            </p>
-          ) : null}
+          </div>
         </div>
       ) : null}
+
+      <PlanApps apps={spec.apps} note={SPEC_APPS_NOTE} />
+      {proposed ? <AppImages projectId={spec.project_id} refresh={spec.id} /> : null}
 
       <dl className="spec-look">
         <div>

@@ -151,6 +151,7 @@ const (
 	MomentFailed     MomentKind = "failed"      // a build failed for good
 	MomentCredits    MomentKind = "credits"     // a build waits for credits
 	MomentWaits      MomentKind = "waits"       // the planner waits on the customer
+	MomentMoved      MomentKind = "moved"       // the app moved onto RAK's new engine
 	// MomentNone is a source that tells nothing: claimed so it is not read
 	// again.
 	MomentNone MomentKind = "none"

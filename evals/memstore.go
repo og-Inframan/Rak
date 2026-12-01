@@ -249,6 +249,67 @@ func (s *memStore) UpdateProject(_ context.Context, p store.Project) error {
 	return nil
 }
 
+// SetProjectBackend writes the project's backend alone.
+func (s *memStore) SetProjectBackend(_ context.Context, projectID string, b store.Backend) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !b.Valid() {
+		return fmt.Errorf("memstore: %q is no backend", b)
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	p.Backend, p.UpdatedAt = b, s.now()
+	s.projects[projectID] = p
+	return nil
+}
+
+// SetSpecApps sets the apps of the project's newest spec, proposed; they
+// are merged into the project's as the spec is accepted (mergeApps).
+func (s *memStore) SetSpecApps(_ context.Context, specID string, apps []store.App) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp, err := s.newestProposed(specID)
+	if err != nil {
+		return store.Spec{}, err
+	}
+	sp.Apps = append([]store.App{}, apps...)
+	s.specs[specID] = sp
+	return sp, nil
+}
+
+// SetProjectAppURLs sets the addresses of the project's apps named in urls.
+func (s *memStore) SetProjectAppURLs(_ context.Context, projectID string, urls map[string]string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.Project{}, store.ErrNotFound
+	}
+	apps := append([]store.App{}, p.Apps...)
+	for i := range apps {
+		if u, ok := urls[apps[i].Name]; ok {
+			apps[i].URL = u
+		}
+	}
+	p.Apps, p.UpdatedAt = apps, s.now()
+	s.projects[projectID] = p
+	return p, nil
+}
+
+// ProjectBySlug is the project of a slug.
+func (s *memStore) ProjectBySlug(_ context.Context, slug string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.projects {
+		if p.Slug == slug && slug != "" {
+			return p, nil
+		}
+	}
+	return store.Project{}, store.ErrNotFound
+}
+
 // Conversations and messages.
 
 func (s *memStore) AddConversation(_ context.Context, projectID, conversationID string) (store.Conversation, error) {
@@ -545,6 +606,7 @@ func (s *memStore) QueueDesignBuild(_ context.Context, specID string, d store.Ch
 	chosen := d
 	sp.Design, sp.Status = &chosen, store.SpecAccepted
 	s.specs[sp.ID] = sp
+	s.mergeApps(sp.ProjectID, sp.Apps)
 	if p, ok := s.projects[sp.ProjectID]; ok {
 		p.Status, p.Error, p.UpdatedAt = store.ProjectBuilding, "", s.now()
 		s.projects[p.ID] = p
@@ -579,16 +641,51 @@ func (s *memStore) AcceptSpec(_ context.Context, id string) (store.Spec, error) 
 	}
 	sp.Status = store.SpecAccepted
 	s.specs[id] = sp
+	s.mergeApps(sp.ProjectID, sp.Apps)
 	return sp, nil
 }
 
-// Change requests.
+// mergeApps merges more into the project's apps, as accepting a spec or a
+// change does (store.MergeApps); under the lock.
+func (s *memStore) mergeApps(projectID string, more []store.App) {
+	if len(more) == 0 {
+		return
+	}
+	if p, ok := s.projects[projectID]; ok {
+		p.Apps = store.MergeApps(p.Apps, more)
+		s.projects[projectID] = p
+	}
+}
 
-func (s *memStore) ProposeChange(_ context.Context, projectID, description string) (store.ChangeRequest, error) {
+// Change requests: each a plan of steps, read with its progress
+// (store/change_plans.go).
+
+// read is c with its progress, from its builds; under the lock.
+func (s *memStore) read(c store.ChangeRequest) store.ChangeRequest {
+	var bs []store.Build
+	for _, b := range s.builds {
+		if b.ChangeID == c.ID || b.TaskChangeID == c.ID {
+			bs = append(bs, b)
+		}
+	}
+	c.Steps = append([]store.ChangeStep(nil), c.Steps...)
+	c.Progress, c.StepNow = store.ChangeProgress(c, bs)
+	return c
+}
+
+func (s *memStore) ProposeChange(ctx context.Context, projectID, description string) (store.ChangeRequest, error) {
+	return s.ProposeChangePlan(ctx, projectID, store.ChangePlan{Description: description})
+}
+
+func (s *memStore) ProposeChangePlan(_ context.Context, projectID string, plan store.ChangePlan) (store.ChangeRequest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.projects[projectID]; !ok {
 		return store.ChangeRequest{}, store.ErrNotFound
+	}
+	plan = plan.Clean()
+	if why := plan.Problem(); why != "" {
+		return store.ChangeRequest{}, fmt.Errorf("memstore: %s", why)
 	}
 	for id, c := range s.changes {
 		if c.ProjectID == projectID && c.Status == store.ChangeProposed {
@@ -596,9 +693,14 @@ func (s *memStore) ProposeChange(_ context.Context, projectID, description strin
 			s.changes[id] = c
 		}
 	}
-	c := store.ChangeRequest{ID: s.id("change"), ProjectID: projectID, Description: description, Status: store.ChangeProposed, CreatedAt: s.now()}
+	steps := plan.Steps
+	if len(steps) == 0 {
+		steps = []store.ChangeStep{{Description: plan.Description}}
+	}
+	c := store.ChangeRequest{ID: s.id("change"), ProjectID: projectID, Title: plan.Title, Description: plan.Description,
+		Steps: steps, Amends: plan.Amends, Status: store.ChangeProposed, CreatedAt: s.now()}
 	s.changes[c.ID] = c
-	return c, nil
+	return s.read(c), nil
 }
 
 func (s *memStore) Change(_ context.Context, id string) (store.ChangeRequest, error) {
@@ -608,13 +710,17 @@ func (s *memStore) Change(_ context.Context, id string) (store.ChangeRequest, er
 	if !ok {
 		return store.ChangeRequest{}, store.ErrNotFound
 	}
-	return c, nil
+	return s.read(c), nil
 }
 
 func (s *memStore) LatestChange(_ context.Context, projectID string) (store.ChangeRequest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.latestChange(projectID)
+	c, err := s.latestChange(projectID)
+	if err != nil {
+		return c, err
+	}
+	return s.read(c), nil
 }
 
 func (s *memStore) latestChange(projectID string) (store.ChangeRequest, error) {
@@ -632,6 +738,20 @@ func (s *memStore) latestChange(projectID string) (store.ChangeRequest, error) {
 	return *best, nil
 }
 
+func (s *memStore) ChangesOf(_ context.Context, projectID string) ([]store.ChangeRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []store.ChangeRequest{}
+	for _, c := range s.changes {
+		if c.ProjectID == projectID && c.Amends == "" &&
+			(c.Status == store.ChangeAccepted || c.Status == store.ChangeDone || c.Status == store.ChangeFailed) {
+			out = append(out, s.read(c))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
 func (s *memStore) AcceptChange(_ context.Context, id string) (store.ChangeRequest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -643,20 +763,53 @@ func (s *memStore) AcceptChange(_ context.Context, id string) (store.ChangeReque
 	if err != nil || latest.ID != c.ID || c.Status != store.ChangeProposed {
 		return store.ChangeRequest{}, store.ErrConflict
 	}
-	c.Status = store.ChangeAccepted
+	if c.Amends != "" {
+		if plan, ok := s.changes[c.Amends]; ok && (plan.Status == store.ChangeAccepted || plan.Status == store.ChangeFailed) {
+			read := s.read(plan)
+			steps, from, why := store.AmendedSteps(read, read.Progress, c)
+			if why != "" {
+				return store.ChangeRequest{}, fmt.Errorf("%w: %s", store.ErrPlanTooLong, why)
+			}
+			at := s.now()
+			plan.Steps, plan.Status, plan.Replaced = steps, store.ChangeAccepted, store.Replaced{From: from, At: &at}
+			s.changes[plan.ID] = plan
+			c.Status, c.AcceptedAt = store.ChangeDone, &at
+			s.changes[id] = c
+			s.mergeApps(c.ProjectID, c.Apps)
+			return s.read(plan), nil
+		}
+		c.Amends = ""
+	}
+	at := s.now()
+	c.Status, c.AcceptedAt = store.ChangeAccepted, &at
 	s.changes[id] = c
-	return c, nil
+	s.mergeApps(c.ProjectID, c.Apps)
+	return s.read(c), nil
 }
 
 func (s *memStore) MarkChangeDone(_ context.Context, id string) error {
+	return s.markChange(id, store.ChangeDone)
+}
+
+func (s *memStore) MarkChangeFailed(_ context.Context, id string) error {
+	return s.markChange(id, store.ChangeFailed)
+}
+
+func (s *memStore) markChange(id string, to store.ChangeStatus) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.changes[id]
 	if !ok {
 		return store.ErrNotFound
 	}
-	c.Status = store.ChangeDone
-	s.changes[id] = c
+	switch c.Status {
+	case store.ChangeAccepted:
+		c.Status = to
+		s.changes[id] = c
+	case to:
+	default:
+		return fmt.Errorf("%w: the change request is %s, not accepted", store.ErrConflict, c.Status)
+	}
 	return nil
 }
 
@@ -664,14 +817,15 @@ func (s *memStore) NextAcceptedChange(_ context.Context, projectID string) (stor
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c, ok := s.nextAcceptedChange(projectID); ok {
-		return c, nil
+		return s.read(c), nil
 	}
 	return store.ChangeRequest{}, store.ErrNotFound
 }
 
 // nextAcceptedChange is the project's oldest change accepted and not done
 // that no build has been made for, and no steps build holds as its task
-// (one queued or running, or one that failed at it).
+// (one queued or running, or one that failed at it), while no other plan of
+// the project is being built.
 func (s *memStore) nextAcceptedChange(projectID string) (store.ChangeRequest, bool) {
 	var best *store.ChangeRequest
 	for _, c := range s.changes {
@@ -682,7 +836,10 @@ func (s *memStore) nextAcceptedChange(projectID string) (store.ChangeRequest, bo
 		for _, b := range s.builds {
 			built = built || b.ChangeID == c.ID || (b.TaskChangeID == c.ID && (active(b) || b.Status == store.BuildFailed))
 		}
-		if !built && (best == nil || c.CreatedAt.Before(best.CreatedAt) || (c.CreatedAt.Equal(best.CreatedAt) && c.ID < best.ID)) {
+		if built {
+			return store.ChangeRequest{}, false
+		}
+		if best == nil || c.CreatedAt.Before(best.CreatedAt) || (c.CreatedAt.Equal(best.CreatedAt) && c.ID < best.ID) {
 			c := c
 			best = &c
 		}
@@ -740,6 +897,9 @@ func checkBuild(b *store.Build) error {
 		b.Kind == store.BuildSteps && b.Step < 2,
 		b.Kind == store.BuildChange && b.Step != 0:
 		return fmt.Errorf("memstore: a %s build does not build step %d", b.Kind, b.Step)
+	}
+	if b.Kind == store.BuildChange && b.ChangeStep == 0 && b.ChangeID != "" {
+		b.ChangeStep = 1
 	}
 	if b.Kind == store.BuildSteps {
 		// A steps build begins at its first step, its run's first task.
@@ -930,7 +1090,7 @@ func (s *memStore) written(old, b store.Build) (store.Build, error) {
 	if b.Status == store.BuildCancelled && b.SpecID == "" && old.SpecID != "" {
 		return store.Build{}, errGivenASpec
 	}
-	b.ProjectID, b.Kind, b.CreatedAt = old.ProjectID, old.Kind, old.CreatedAt
+	b.ProjectID, b.Kind, b.CreatedAt, b.ChangeStep = old.ProjectID, old.Kind, old.CreatedAt, old.ChangeStep
 	if b.Task != "" && b.Kind != store.BuildSteps {
 		return store.Build{}, fmt.Errorf("memstore: a %s build has no task", b.Kind)
 	}
@@ -1035,7 +1195,7 @@ func (s *memStore) finishBuild(finished store.Build, next store.Build, notice st
 	s.builds[finished.ID] = finished
 	if next.Kind == store.BuildStep || next.Kind == store.BuildSteps || next.Kind == "" {
 		if c, ok := s.nextAcceptedChange(next.ProjectID); ok {
-			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID}
+			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID, ChangeStep: 1}
 		}
 	}
 	if next.Kind != "" {

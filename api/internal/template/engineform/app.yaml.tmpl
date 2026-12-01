@@ -1,0 +1,19 @@
+# The app's whole backend: its data, who may do what, its status flows and
+# its rules, which rak-engine runs (.rak/engine.md is the file's format).
+# RAK wrote this start as a step first needed the server; the builders make
+# it the app's, step by step, from SPEC.md. Check it with rak_check_app_yaml
+# before every commit, and make frontend/src/rak/engine.ts from it with
+# rak_engine_client whenever what it declares changes.
+
+app: __APP__
+# SPEC.md's Overview says the app's time zone and currency.
+timezone: Asia/Kolkata
+currency: INR
+
+auth:
+  sign_in: [phone_otp, google]   # RAK Kit's sign-in, at /api/auth/*
+  admin_pin: ADMIN_PIN           # web's ADMIN_PIN setting, where it has one, opens /admin as the owner
+
+roles:
+  owner:
+    from: staff                  # web's ADMIN_STAFF setting: the owner's and staff's emails and phones

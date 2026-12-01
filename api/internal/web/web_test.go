@@ -181,6 +181,10 @@ type options struct {
 	ownOrg       string
 	// logger is the web API's logger, where a test reads what it logs.
 	logger *slog.Logger
+	// android is how the web API makes Android apps (android_routes_test.go).
+	android AndroidConfig
+	// admins are the admin console's emails (Config.AdminEmails).
+	admins []string
 }
 
 // capOf is a cap of Pro previews, for options.previews.
@@ -194,10 +198,10 @@ func newRig(t *testing.T, o options) *rig {
 		st = plainStore{st}
 	}
 	pl := &fakePlanner{}
-	cfg := Config{MaxProjects: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
+	cfg := Config{MaxApps: o.maxProjects, MessagesPerHour: o.messagesPerHour, Heartbeat: 20 * time.Millisecond,
 		CardPoll: 10 * time.Millisecond, Now: o.now, FreeDayCapPaise: o.freeDayCapPaise, FreeMonthCapPaise: o.freeMonthCapPaise,
 		Notify: o.notify, FullDesignsForLite: o.fullDesigns, References: o.references, ProjectFiles: o.projectFiles,
-		OwnGitHubOrg: o.ownOrg, Logger: o.logger}
+		OwnGitHubOrg: o.ownOrg, Logger: o.logger, Android: o.android, AdminEmails: o.admins}
 	var lite *fakePlanner
 	if o.lite {
 		lite = &fakePlanner{prefix: "LITE"}
@@ -455,7 +459,7 @@ func TestProjectsAreTheirCustomersAlone(t *testing.T) {
 		t.Fatalf("a long name: %d %s", status, code)
 	}
 	rosa.project("second")
-	if status, code := rosa.refused("POST", "/api/projects", map[string]string{"name": "third"}); status != 409 || code != "project_limit" {
+	if status, code := rosa.refused("POST", "/api/projects", map[string]string{"name": "third"}); status != 409 || code != "app_limit" {
 		t.Fatalf("past the limit: %d %s", status, code)
 	}
 }
@@ -464,7 +468,7 @@ func TestTheLimitOfAStoreWithoutItsOwnCount(t *testing.T) {
 	r := newRig(t, options{plain: true, maxProjects: 1})
 	c := r.customer("p@example.com")
 	c.project("one")
-	if status, code := c.refused("POST", "/api/projects", map[string]string{"name": "two"}); status != 409 || code != "project_limit" {
+	if status, code := c.refused("POST", "/api/projects", map[string]string{"name": "two"}); status != 409 || code != "app_limit" {
 		t.Fatalf("past the limit: %d %s", status, code)
 	}
 }
@@ -910,9 +914,14 @@ func TestAcceptingAChange(t *testing.T) {
 			if bs, _ := r.store.BuildsOf(ctx, pr.ID); len(bs) != 1 {
 				t.Fatalf("%d builds", len(bs))
 			}
-			// The change build runs first; the one accepted after it waits.
+			// The change build runs first; the one accepted after it waits
+			// until it is done: one plan at a time.
 			running.Status = store.BuildSucceeded
 			_ = r.store.UpdateBuild(ctx, running)
+			if _, err := r.store.NextAcceptedChange(ctx, pr.ID); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("a change waiting while the one before is not done: %v", err)
+			}
+			_ = r.store.MarkChangeDone(ctx, ch.ID)
 			if waiting, err := r.store.NextAcceptedChange(ctx, pr.ID); err != nil || waiting.ID != next.ID {
 				t.Fatalf("the change waiting: %+v %v", waiting, err)
 			}

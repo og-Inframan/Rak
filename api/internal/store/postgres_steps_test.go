@@ -327,6 +327,14 @@ func TestAChangeAStepsBuildFailedAtIsNotMadeAgain(t *testing.T) {
 			if !errors.Is(err, ErrNotFound) {
 				t.Fatalf("the change a steps build failed at waits again: %+v, %v", next, err)
 			}
+			// The orchestrator marks it failed, as a plan's step that failed
+			// for good: the next plan is free to start.
+			if err := st.MarkChangeFailed(ctx, ch.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := must(st.Change(ctx, ch.ID)); got.Status != ChangeFailed || got.Progress[0].State != StepFailed {
+				t.Fatalf("the change failed at %+v", got)
+			}
 		default:
 			// The store made its change build as the steps build ended.
 			bs := must(st.BuildsOf(ctx, pr.ID))

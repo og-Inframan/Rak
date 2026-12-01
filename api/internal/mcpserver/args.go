@@ -34,6 +34,9 @@ func field(m map[string]any, key, path string, max int, required bool) (string, 
 	if n := utf8.RuneCountInString(s); n > max {
 		return "", path + " is at most " + strconv.Itoa(max) + " characters; this one is " + strconv.Itoa(n) + "."
 	}
+	if why := markupProblem(path, s); why != "" {
+		return "", why
+	}
 	return s, ""
 }
 

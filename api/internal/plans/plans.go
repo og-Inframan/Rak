@@ -26,9 +26,15 @@ const (
 	// GoLive is Free's agents with the app always on, real phone codes and
 	// 30 credits a month.
 	GoLive ID = "go_live"
-	// Pro is the best agents, three designs, an app built in up to six
-	// steps, always on, 100 credits a month and up to three projects.
+	// Pro is the best agents, three designs, always on, 100 credits a month
+	// and up to three projects.
 	Pro ID = "pro"
+	// Showcase is RAK's own, for the apps it builds to show what it builds:
+	// Pro's planner and designs with Haiku builders (AgentsHaiku), on
+	// Free's hosting (asleep when nobody visits, a database of its own on the
+	// Postgres every Free app shares, so an app needs no disk of its own), shown in the gallery, and room for many
+	// apps. RAK's staff give it from the admin; it is never sold or listed.
+	Showcase ID = "showcase"
 )
 
 // Agents is which agents a project is planned and built by.
@@ -43,6 +49,11 @@ const (
 	// since 2026-11-27, with the designer, Opus, for the designs
 	// (docs/plans/opus-for-designs.md).
 	AgentsFull Agents = "full"
+	// AgentsHaiku is AgentsFull's planner (Sonnet) and designer (Opus) with both
+	// builders on Haiku, about a twentieth of Sonnet's price
+	// (docs/plans/haiku-builders.md). Showcase's alone, RAK's own apps, while
+	// RAK learns whether Haiku builds them as well.
+	AgentsHaiku Agents = "haiku"
 )
 
 // Hosting is how a project's app runs.
@@ -56,24 +67,29 @@ const (
 	HostingAlwaysOn Hosting = "always_on"
 )
 
-// Plan is what a plan gives.
+// Plan is what a plan gives. Its apps' data is not one of them: on every
+// plan an app keeps it in a database of its own on the Postgres every app
+// shares (RAK_FREE_DB_INSTALL), never in a Postgres of its own
+// (orchestrator/server.go, MoveToSharedDatabase).
 type Plan struct {
 	ID   ID     `json:"id"`
 	Name string `json:"name"`
 	// MonthlyCredits is the whole credits granted each period. They do not
 	// carry over.
 	MonthlyCredits int64 `json:"monthly_credits"`
-	// MaxProjects is the projects an account on the plan may make. Projects
+	// MaxApps is the apps an account on the plan may have, across its
+	// projects: each project's main app and the apps it adds
+	// (docs/plans/apps-table.md); a project only groups its apps. Apps
 	// made before a plan was lowered are kept; no more are made.
-	MaxProjects int     `json:"max_projects"`
-	Agents      Agents  `json:"agents"`
-	Hosting     Hosting `json:"hosting"`
+	MaxApps int     `json:"max_apps"`
+	Agents  Agents  `json:"agents"`
+	Hosting Hosting `json:"hosting"`
 	// Designs is how many designs the planner may make for one palette
 	// choice.
 	Designs int `json:"designs"`
-	// MaxSteps is how many of a spec's steps are built: a spec plans the
-	// whole app on every plan, up to six steps, and the steps past MaxSteps
-	// wait for a plan that builds them (docs/plans/live-build.md).
+	// MaxSteps is how many steps a spec may plan the app in: six on every
+	// plan, each built in turn as far as the account's credits pay
+	// (docs/plans/change-plans.md). No plan limits how many are built.
 	MaxSteps int `json:"max_steps"`
 	// PhoneCodes is whether RAK Kit sends real sign-in codes by SMS for the
 	// plan's apps. Without it, phone sign-in works for the owner's test
@@ -85,23 +101,47 @@ type Plan struct {
 	// it has built, "Built with RAK" (docs/plans/live-build/R5.md), and
 	// their owners cannot keep them out but by going to a plan without it.
 	Gallery bool `json:"gallery"`
+	// Internal is a plan RAK's staff give from the admin alone: never
+	// listed on the pricing page or sold, never upgraded to, and not bound by
+	// RAK's own bound on projects (RAK_MAX_PROJECTS).
+	Internal bool `json:"internal,omitempty"`
+	// Android is whether a live app of the plan can be downloaded as an
+	// Android app, to try and to publish on Google Play
+	// (docs/plans/android-app.md).
+	Android bool `json:"android"`
+	// Checker is whether each step's release, once live, is checked by RAK's
+	// checker (Sonnet), whose issues go back to the
+	// builder as a fix, two rounds at most (docs/plans/haiku-checker.md). On
+	// for the Haiku builders (Showcase) and the full ones (Pro), whose steps
+	// are worth a second look before the owner finds what broke; off for the
+	// lite builders (Free, Go Live). Its runs are charged as the builders'
+	// are. A bug report's investigation, the same agent's other mode, runs on
+	// every plan.
+	Checker bool `json:"checker"`
 }
 
 var plans = map[ID]Plan{
 	Free: {
-		ID: Free, Name: "Free", MonthlyCredits: 8, MaxProjects: 1,
+		ID: Free, Name: "Free", MonthlyCredits: 8, MaxApps: 1,
 		Agents: AgentsLite, Hosting: HostingScaleToZero,
-		Designs: 1, MaxSteps: 1, PhoneCodes: false, TestNumbers: 10, Gallery: true,
+		Designs: 1, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
 	},
 	GoLive: {
-		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxProjects: 1,
+		ID: GoLive, Name: "Go Live", MonthlyCredits: 30, MaxApps: 1,
 		Agents: AgentsLite, Hosting: HostingAlwaysOn,
-		Designs: 1, MaxSteps: 1, PhoneCodes: true, TestNumbers: 10,
+		Designs: 1, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
 	},
 	Pro: {
-		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxProjects: 3,
+		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxApps: 3,
 		Agents: AgentsFull, Hosting: HostingAlwaysOn,
-		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10,
+		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true,
+		Checker: true,
+	},
+	Showcase: {
+		ID: Showcase, Name: "Showcase", MonthlyCredits: 100, MaxApps: 30,
+		Agents: AgentsHaiku, Hosting: HostingScaleToZero,
+		Designs: 3, MaxSteps: 6, PhoneCodes: false, TestNumbers: 10, Gallery: true,
+		Internal: true, Android: true, Checker: true,
 	},
 }
 
@@ -122,6 +162,23 @@ func Known(id ID) bool {
 // All is every plan, cheapest first.
 func All() []Plan {
 	return []Plan{plans[Free], plans[GoLive], plans[Pro]}
+}
+
+// Given is every plan RAK's staff may give from the admin: All, then the
+// internal ones.
+func Given() []Plan {
+	return append(All(), plans[Showcase])
+}
+
+// CheapestWith is the cheapest plan of which has says true; ok false where
+// none is.
+func CheapestWith(has func(Plan) bool) (Plan, bool) {
+	for _, p := range All() {
+		if has(p) {
+			return p, true
+		}
+	}
+	return Plan{}, false
 }
 
 // Shape is what a project's repository is rendered with: which agents build
@@ -146,7 +203,7 @@ func (s Shape) String() string {
 func ParseShape(v string) (Shape, bool) {
 	a, h, found := strings.Cut(v, "/")
 	s := Shape{Agents: Agents(a), Hosting: Hosting(h)}
-	if !found || (s.Agents != AgentsLite && s.Agents != AgentsFull) ||
+	if !found || (s.Agents != AgentsLite && s.Agents != AgentsFull && s.Agents != AgentsHaiku) ||
 		(s.Hosting != HostingScaleToZero && s.Hosting != HostingAlwaysOn) {
 		return Shape{}, false
 	}
@@ -296,12 +353,29 @@ const (
 	MinToBuildFull int64 = 10 * MilliPerCredit
 )
 
-// MinToBuild is what a build needs on the plan.
+// MinToBuild is what a build needs on the plan. A Haiku build needs a light one's: its runs
+// cost less than a light run's budget.
 func (p Plan) MinToBuild() int64 {
 	if p.Agents == AgentsFull {
 		return MinToBuildFull
 	}
 	return MinToBuildLite
+}
+
+// StepCredits is about what one step's build costs on agents, in whole
+// credits, low to high: one run of the builder, and now and then its fix.
+// A light run usually costs about twice MinToBuildLite, and a full one about
+// two and a half times MinToBuildFull; a Haiku run, a few cents, under a
+// credit. It is an estimate the customer reads as "about": what is charged
+// is what each run really cost.
+func StepCredits(a Agents) (low, high int64) {
+	if a == AgentsFull {
+		return 10, 30
+	}
+	if a == AgentsHaiku {
+		return 1, 3
+	}
+	return 2, 6
 }
 
 // Rupees is paise as the pricing page writes them: "₹499", "₹1,760".

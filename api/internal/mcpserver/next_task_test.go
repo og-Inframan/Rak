@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
 	"github.com/og-inframan/rak/api/internal/store"
 	"github.com/og-inframan/rak/api/internal/template"
@@ -29,7 +30,7 @@ type builderFixture struct {
 	done    chan struct{}
 }
 
-func newBuilderFixture(t *testing.T) *builderFixture {
+func newBuilderFixture(t *testing.T, opts ...func(*Options)) *builderFixture {
 	t.Helper()
 	f := &builderFixture{now: time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC), done: make(chan struct{})}
 	st := storefake.New(nil)
@@ -52,7 +53,7 @@ func newBuilderFixture(t *testing.T) *builderFixture {
 		t.Fatal(err)
 	}
 	f.spec = sp
-	srv := httptest.NewServer(NewWith(st, token, Options{
+	o := Options{
 		TaskWait: 4 * time.Minute, TaskPoll: 2 * time.Second, RunWait: 30 * time.Second, Done: f.done,
 		Now: func() time.Time {
 			f.mu.Lock()
@@ -75,7 +76,11 @@ func newBuilderFixture(t *testing.T) *builderFixture {
 			}
 			return ctx.Err()
 		},
-	}))
+	}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	srv := httptest.NewServer(NewWith(st, token, o))
 	t.Cleanup(srv.Close)
 	f.fixture = &fixture{st: st, srv: srv, project: p, conv: ""}
 	return f
@@ -106,6 +111,23 @@ func (f *builderFixture) set(t *testing.T, b store.Build) {
 
 // next calls rak_next_task as the steps agent of the project, in run.
 func (f *builderFixture) next(t *testing.T, run string, args any) (string, bool, map[string]any) {
+	t.Helper()
+	// A builder names the task it publishes, as RAK answered it: a publish
+	// that names none is the run's current task's.
+	if m, ok := args.(map[string]any); ok {
+		if pub, ok := m["published"].(map[string]any); ok {
+			if _, named := pub["task_id"]; !named {
+				if b, err := f.st.BuildOfRun(context.Background(), run); err == nil {
+					pub["task_id"] = buildtask.TaskID(b)
+				}
+			}
+		}
+	}
+	return f.nextAsIs(t, run, args)
+}
+
+// nextAsIs calls next_task with args as they are.
+func (f *builderFixture) nextAsIs(t *testing.T, run string, args any) (string, bool, map[string]any) {
 	t.Helper()
 	return toolResult(t, f.post(t, call("next_task", args), map[string]string{
 		AgentHeader: f.agent(template.StepsAgent(f.project.Slug)), RunHeader: run, ConversationHeader: ""}))
@@ -374,7 +396,9 @@ func TestARunIsNotHandedATaskItReportedOn(t *testing.T) {
 	}
 }
 
-// A wait under way as the server stops is answered wait at once.
+// A wait under way as the server stops is answered wait at once, asking the
+// builder to wait before it calls again: a release replaces the server, and a
+// call made at once would find none.
 func TestAWaitEndsAsTheServerStops(t *testing.T) {
 	f := newBuilderFixture(t)
 	f.steps(t, "run-1")
@@ -387,6 +411,9 @@ func TestAWaitEndsAsTheServerStops(t *testing.T) {
 	_, isErr, res := f.next(t, "run-1", map[string]any{"published": map[string]any{"pr": 12}})
 	if isErr || res["task"] != "wait" || f.slept-start != 3 || !strings.Contains(res["what_to_do"].(string), "restarting") {
 		t.Fatalf("as the server stops: %v %v after %d polls", isErr, res, f.slept-start)
+	}
+	if res["seconds"] != float64(restartWait) || !strings.Contains(res["what_to_do"].(string), "Wait 30 seconds (`sleep 30`), then call rak_next_task again") {
+		t.Fatalf("as the server stops, the builder is not asked to wait: %v", res)
 	}
 }
 

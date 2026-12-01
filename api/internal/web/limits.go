@@ -35,28 +35,86 @@ func (s *Server) refuseWork(ctx context.Context, w http.ResponseWriter, a accoun
 	return false
 }
 
-// projectLimit is the most projects the account may have: its plan's, or
-// RAK's own (Config.MaxProjects) where that is fewer. byPlan says the plan's
-// is the one that binds, so a plan of more projects would make room.
-func (s *Server) projectLimit(p plans.Plan) (max int, byPlan bool) {
-	if p.MaxProjects < s.cfg.MaxProjects {
-		return p.MaxProjects, true
+// appLimit is the most apps the account may have across its projects (a
+// project's main app among them): its plan's, or RAK's own (Config.MaxApps)
+// where that is fewer and the plan is not internal. byPlan says the plan's is
+// the one that binds, so a plan of more apps would make room.
+func (s *Server) appLimit(p plans.Plan) (max int, byPlan bool) {
+	if p.MaxApps < s.cfg.MaxApps || p.Internal {
+		return p.MaxApps, true
 	}
-	return s.cfg.MaxProjects, false
+	return s.cfg.MaxApps, false
 }
 
-// planLimitWords is the plan_limit sentence of a plan whose projects are
-// all made: how many it has room for, and the plan that has room for more.
+// planLimitWords is the plan_limit sentence of a plan whose apps are all
+// made: how many it has room for, and the plan that has room for more.
 // upgrade says there is such a plan; for the plan with the most room there
 // is none, and the sentence says to delete a project instead.
 func (s *Server) planLimitWords(p plans.Plan) (words string, upgrade bool) {
-	words = fmt.Sprintf("Your %s plan has room for %s.", p.Name, countWords(p.MaxProjects, "project", "projects"))
+	words = fmt.Sprintf("Your %s plan has room for %s, across your projects.", p.Name, countWords(p.MaxApps, "app", "apps"))
 	for _, other := range plans.All() {
-		if more := min(other.MaxProjects, s.cfg.MaxProjects); more > p.MaxProjects {
+		if more := min(other.MaxApps, s.cfg.MaxApps); more > p.MaxApps {
 			return words + fmt.Sprintf(" %s has room for %d: upgrade to make another.", other.Name, more), true
 		}
 	}
-	return words + " Delete one to make another.", false
+	return words + " Delete a project to make room.", false
+}
+
+// appsOf is how many apps the customer's projects have, each project's main
+// app among them.
+func appsOf(projects []store.Project) int {
+	n := 0
+	for _, p := range projects {
+		n += 1 + len(p.Apps)
+	}
+	return n
+}
+
+// newApps are those of more that the project does not have yet: an app of a
+// name it has renames it, and takes no more room.
+func newApps(pr store.Project, more []store.App) int {
+	n := 0
+	for _, a := range more {
+		if _, ok := store.AppNamed(pr.Apps, a.Name); !ok {
+			n++
+		}
+	}
+	return n
+}
+
+// refuseApps refuses a spec or a change that gives the project more apps
+// than the owner's plan has room for (plan_limit, 403), before it is
+// accepted, and says whether it refused.
+func (s *Server) refuseApps(ctx context.Context, w http.ResponseWriter, pr store.Project, more []store.App) bool {
+	add := newApps(pr, more)
+	if add == 0 {
+		return false
+	}
+	a, err := s.store.Account(ctx, pr.UserID, s.cfg.Now())
+	if err != nil {
+		s.failed(w, "the customer's plan could not be read", err)
+		return true
+	}
+	plan := plans.Of(a.Plan)
+	mine, err := s.store.ProjectsOf(ctx, pr.UserID)
+	if err != nil {
+		s.failed(w, "the customer's projects could not be read", err)
+		return true
+	}
+	max, byPlan := s.appLimit(plan)
+	have := appsOf(mine)
+	if have+add <= max {
+		return false
+	}
+	room := fmt.Sprintf("This adds %s, and your account has %s of the %d it has room for.",
+		countWords(add, "app", "apps"), countWords(have, "app", "apps"), max)
+	if !byPlan {
+		writeError(w, http.StatusConflict, "app_limit", room+fmt.Sprintf(" You can have %d apps at most.", max))
+		return true
+	}
+	words, upgrade := s.planLimitWords(plan)
+	writePlanLimit(w, room+" "+words, upgrade)
+	return true
 }
 
 // countWords is n of a thing: "1 project", "5 projects".

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/og-inframan/rak/api/internal/config"
+	"github.com/og-inframan/rak/api/internal/engine"
 	"github.com/og-inframan/rak/api/internal/mcpserver"
 	"github.com/og-inframan/rak/api/internal/store"
 )
@@ -238,6 +239,18 @@ func MCP(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	if err != nil {
 		return &SettingsError{err}
 	}
+	// An engine app's builders check its app.yaml and make its client
+	// through RAK's engine service's tools (docs/plans/engine-switch.md).
+	opts := mcpserver.Options{Done: ctx.Done()}
+	if cfg.EngineToolsURL != "" {
+		tools, err := engine.NewTools(cfg.EngineToolsURL, nil)
+		if err != nil {
+			return &SettingsError{err}
+		}
+		opts.EngineTools = tools
+	} else {
+		log.Warn("ENGINE_TOOLS_URL is not set: engine apps' builders are not given rak_check_app_yaml and rak_engine_client")
+	}
 	srv := Start(ctx, fmt.Sprintf(":%d", cfg.Port), log, 15*time.Second)
 	st, err := OpenStore(srv.Context(), Pool(cfg.DatabaseURL, MCPConns), log)
 	if err != nil {
@@ -247,7 +260,7 @@ func MCP(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	mux := http.NewServeMux()
 	// A builder's rak_next_task can wait minutes: one under way as the
 	// server stops is answered wait at once, and asked again elsewhere.
-	mux.Handle("/mcp", mcpserver.NewWith(st, cfg.MCPToken, mcpserver.Options{Done: ctx.Done()}))
+	mux.Handle("/mcp", mcpserver.NewWith(st, cfg.MCPToken, opts))
 	srv.Ready(mux)
 	return srv.Wait()
 }

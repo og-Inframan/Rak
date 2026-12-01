@@ -59,7 +59,7 @@ describe('the build timeline', () => {
     expect(screen.getAllByText('Made the application')).toHaveLength(2);
     expect(screen.getByText('Made rosies-bakery')).toBeInTheDocument();
     expect(step('Getting the builder ready')).toHaveClass('is-active');
-    expect(step('Making your repository')).toHaveClass('is-done');
+    expect(step('Setting up your project')).toHaveClass('is-done');
     expect(step('Writing your app')).toHaveClass('is-upcoming');
 
     // Nothing more until 3 seconds have passed.
@@ -77,7 +77,7 @@ describe('the build timeline', () => {
     expect(onFinished).toHaveBeenCalledTimes(1);
     expect(onFinished.mock.calls[0][0].status).toBe('succeeded');
     for (const name of [
-      'Making your repository',
+      'Setting up your project',
       'Getting the builder ready',
       'Writing your app',
       'Checking it',
@@ -210,7 +210,7 @@ describe('the build timeline', () => {
     mockFetch({ 'GET /api/projects/p1/builds/b1/events': json({ build: waiting, events: [] }) });
     render(<BuildProgress projectId="p1" build={waiting} spec={spec({ status: 'accepted', steps: STEPS })} />);
     await settle();
-    expect(step('Making your repository')).toHaveClass('is-done');
+    expect(step('Setting up your project')).toHaveClass('is-done');
     expect(step('Getting the builder ready')).toHaveClass('is-done');
     expect(step('Writing your app')).toHaveClass('is-active');
   });

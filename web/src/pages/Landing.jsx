@@ -8,9 +8,11 @@ import FlowDemo from './landing/FlowDemo.jsx';
 import GalleryBand from './landing/GalleryBand.jsx';
 import IdeasSection from './landing/IdeasFlow.jsx';
 import PlanCards from './pricing/PlanCards.jsx';
+import RocketBanner from './landing/RocketBanner.jsx';
 import usePlans from './pricing/usePlans.js';
 import SignInOptions from './SignInOptions.jsx';
 import WhatRakDoes from './landing/WhatRakDoes.jsx';
+import WhatsAppBand, { WhatsAppFooterLink, WhatsAppHeroLink } from './landing/WhatsAppBand.jsx';
 
 const STEPS = [
   {
@@ -23,7 +25,7 @@ const STEPS = [
   },
   {
     title: 'Watch it go live',
-    body: 'RAK makes your app and puts it live at its own address; on Pro, step by step. The chat tells you as each part goes live.',
+    body: 'RAK makes your app step by step and puts it live at its own address. The chat tells you as each part goes live.',
   },
 ];
 
@@ -206,7 +208,7 @@ function PricingBand() {
         <h2 id="pricing-title" className="band-title">
           Pricing
         </h2>
-        <p className="band-lede">Start free with one app. Pay when you want it always on, or built step by step with the best AI.</p>
+        <p className="band-lede">Start free with one app. Every plan builds your whole plan, as far as its credits go. Pay for more credits, the best AI, or an app that’s always on.</p>
       </div>
       <PlanCards plans={plans} />
       <p className="band-more">
@@ -230,6 +232,7 @@ export default function Landing() {
         <Lights className="hero-lights" />
         <div className="hero-inner">
           <div className="hero-copy">
+            <RocketBanner />
             <h1 id="hero-title" className="hero-title">
               Have an app idea, <em>but don’t know how to build one?</em>
             </h1>
@@ -238,6 +241,7 @@ export default function Landing() {
             </p>
             <SignInOptions next="/projects" />
             <p className="fineprint">No code to write, and nothing to set up.</p>
+            <WhatsAppHeroLink />
             <a className="hero-unsure" href="#ideas">
               <span className="hero-unsure-q">Not sure what to build?</span>{' '}
               <span className="hero-unsure-go">
@@ -249,6 +253,8 @@ export default function Landing() {
           <FlowDemo />
         </div>
       </section>
+
+      <WhatsAppBand />
 
       <WhatRakDoes />
 
@@ -337,6 +343,7 @@ export default function Landing() {
         </div>
         <nav className="footer-nav" aria-label="On this page">
           <a href="#what-rak-does">What RAK does</a>
+          <WhatsAppFooterLink />
           <a href="#examples">What RAK can make</a>
           <a href="#built-with-rak">Built with RAK</a>
           <a href="#how">How it works</a>

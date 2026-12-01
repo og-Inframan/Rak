@@ -41,6 +41,26 @@ const (
 	ProjectFailed       ProjectStatus = "failed"        // the first build failed; Error says why
 )
 
+// Backend is what a project's app has for a server
+// (docs/plans/engine-switch.md).
+type Backend string
+
+const (
+	// BackendNone is no server yet: the app is the frontend alone.
+	BackendNone Backend = ""
+	// BackendGo is a Go backend the builder writes in backend/: every app
+	// with a server before the engine, until it moves over.
+	BackendGo Backend = "go"
+	// BackendEngine is rak-engine running the app's backend/app.yaml: what
+	// RAK gives a new app where a step first needs the server.
+	BackendEngine Backend = "engine"
+)
+
+// Valid says b is one of the backends.
+func (b Backend) Valid() bool {
+	return b == BackendNone || b == BackendGo || b == BackendEngine
+}
+
 type Project struct {
 	ID     string        `json:"id"`
 	UserID string        `json:"user_id"`
@@ -69,11 +89,19 @@ type Project struct {
 	// was last rendered or rewritten with: the agents that build it and how
 	// its app runs. "" for a project made before plans, or with no
 	// repository yet (docs/plans/plans-and-credits.md, Plan sync).
-	AppliedShape string    `json:"applied_shape,omitempty"`
-	LiveURL      string    `json:"live_url,omitempty"`
-	Error        string    `json:"error,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	AppliedShape string `json:"applied_shape,omitempty"`
+	// Backend is what the app has for a server: none yet, Go or the engine.
+	// UpdateProject never writes it; SetProjectBackend does.
+	Backend Backend `json:"backend,omitempty"`
+	// Apps are the project's apps besides its main one, as accepted
+	// (docs/plans/several-apps.md); none for a project of one app.
+	// UpdateProject never writes them: accepting a spec or a change does,
+	// and SetProjectAppURLs their addresses.
+	Apps      []App     `json:"apps"`
+	LiveURL   string    `json:"live_url,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Conversation is one of the planner's conversations about a project. Its ID
@@ -135,6 +163,17 @@ type Message struct {
 	// left out of every read but DesignHTML.
 	Data      json.RawMessage `json:"data,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
+	// ReplacedAt is when a retry of the customer's last message replaced
+	// this part of the planner's answer to it, and ReplacedBy that retry
+	// (retries.go); nil and 0 for every message still in the transcript.
+	// Every read of the transcript leaves a replaced message out, but the
+	// admin console's (MessagesWithReplaced).
+	ReplacedAt *time.Time `json:"replaced_at,omitempty"`
+	ReplacedBy int64      `json:"replaced_by,omitempty"`
+	// ViaWhatsApp says the customer sent it on WhatsApp: the planner's
+	// answers to it go there (AddMessage keeps it; false for every message
+	// kept before it was).
+	ViaWhatsApp bool `json:"via_whatsapp,omitempty"`
 }
 
 // QuestionsCard is the planner's questions, as options to pick from.
@@ -281,14 +320,23 @@ type Spec struct {
 	// Steps are the app in the order it is built, step 1 the first live
 	// version. A spec from before steps has none, and is built as one step.
 	Steps []Step `json:"steps"`
+	// Apps are the apps the spec gives the project besides its main one
+	// (docs/plans/several-apps.md), none for a project of one app; added to
+	// the project's (MergeApps) when the spec is accepted.
+	Apps []App `json:"apps"`
 	// Palette is the one the customer chose, nil before.
 	Palette *Palette `json:"palette,omitempty"`
 	// Design is the one the customer built with, set at Build with this
 	// design. Its HTML is left out of every read but the orchestrator's
 	// (Spec, by ID).
-	Design    *ChosenDesign `json:"design,omitempty"`
-	Status    SpecStatus    `json:"status"`
-	CreatedAt time.Time     `json:"created_at"`
+	Design *ChosenDesign `json:"design,omitempty"`
+	// BuiltStepsCap is how many of its steps are built: 0 for every one,
+	// as far as the account's credits pay. A spec accepted before change
+	// plans keeps building what its owner's plan built then: 1 on Free and
+	// Go Live, its later steps waiting (none starts by itself).
+	BuiltStepsCap int        `json:"built_steps_cap,omitempty"`
+	Status        SpecStatus `json:"status"`
+	CreatedAt     time.Time  `json:"created_at"`
 }
 
 // Step is a slice of the app built and released on its own.
@@ -313,6 +361,16 @@ func (s Spec) StepCount() int {
 	return len(s.Steps)
 }
 
+// BuiltSteps is how many of the spec's steps are built: all of them, or its
+// BuiltStepsCap where that is fewer.
+func (s Spec) BuiltSteps() int {
+	n := len(s.Steps)
+	if s.BuiltStepsCap > 0 && s.BuiltStepsCap < n {
+		return s.BuiltStepsCap
+	}
+	return n
+}
+
 // ChosenDesign is the design a spec was accepted with: its card's message
 // and what the card held.
 type ChosenDesign struct {
@@ -328,16 +386,54 @@ const (
 	ChangeAccepted   ChangeStatus = "accepted"
 	ChangeDone       ChangeStatus = "done"
 	ChangeSuperseded ChangeStatus = "superseded"
+	// ChangeFailed is a plan a step of which failed past its fix: the steps
+	// after it wait, for a resume (ResumeChange) or an amendment of the
+	// steps left.
+	ChangeFailed ChangeStatus = "failed"
 )
 
 // ChangeRequest is a change to a live app, proposed by the planner and
-// accepted by the customer.
+// accepted by the customer: a plan of one to six steps, each built and
+// released on its own, one after another (docs/plans/change-plans.md).
 type ChangeRequest struct {
-	ID          string       `json:"id"`
-	ProjectID   string       `json:"project_id"`
-	Description string       `json:"description"`
-	Status      ChangeStatus `json:"status"`
-	CreatedAt   time.Time    `json:"created_at"`
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	// Title is the plan's in a few words; "" for a change of one step
+	// proposed without one, and every change kept before plans.
+	Title string `json:"title"`
+	// Description is the plan's overview: what the change is and why.
+	Description string `json:"description"`
+	// Steps are the plan's, in the order they are built: one at least. A
+	// change kept before plans is read as one step, its title "" and its
+	// description the change's.
+	Steps []ChangeStep `json:"steps"`
+	// Apps are the apps the change adds to the project, or whose title or
+	// sentence it changes (docs/plans/several-apps.md); merged into the
+	// project's (MergeApps) when the change is accepted.
+	Apps []App `json:"apps"`
+	// BugReport is what the customer reported broken, in their words, where
+	// the change fixes it (ChangePlan.BugReport): its first build waits for
+	// RAK's investigator, and its builder is given what that found.
+	BugReport string `json:"bug_report,omitempty"`
+	// InvestigationID is the earlier investigation of the same problem the
+	// planner named for its bug report (ChangePlan.InvestigationID); "" for
+	// none.
+	InvestigationID string       `json:"investigation_id,omitempty"`
+	Status          ChangeStatus `json:"status"`
+	// Amends is the plan whose steps not started yet this change replaces
+	// once accepted; "" for a plan of its own.
+	Amends    string    `json:"amends"`
+	CreatedAt time.Time `json:"created_at"`
+	// AcceptedAt is when the customer accepted it; nil before.
+	AcceptedAt *time.Time `json:"accepted_at"`
+	// Progress is each step's state, read with the change from its builds
+	// (ChangeProgress), and StepNow the step building now, or waiting for
+	// credits, from 1; 0 when none is (NextStep is the one to build next).
+	Progress []ChangeStepState `json:"progress"`
+	StepNow  int               `json:"step_now"`
+	// Replaced is where an amendment last replaced its steps, which its
+	// progress is read with.
+	Replaced Replaced `json:"-"`
 }
 
 // BuildKind is why a build runs.
@@ -354,8 +450,23 @@ const (
 	// BuildSteps is the steps after the first in one run of the steps agent
 	// (docs/plans/builder-loop.md): from FirstStep on, each published as its
 	// own pull request, merged and released while the run goes on to the
-	// next. Step is the step it is at, LiveThrough the last it put live.
+	// next. Step is the step it is at, LiveThrough the last it put live. One
+	// with a ChangeID is a change's steps run instead (Build.ChangeRun): the
+	// steps of the change's plan from ChangeStep on.
 	BuildSteps BuildKind = "steps"
+	// BuildMoveToEngine moves a live app's Go backend onto rak-engine
+	// (engine_migrations.go, docs/plans/engine-switch.md): one run of the
+	// project's builder, its pull request merged and released as a change,
+	// and RAK's checks after. It builds no step, is RAK's to pay for, and
+	// leaves the project's status as it is.
+	BuildMoveToEngine BuildKind = "move_to_engine"
+	// BuildWalkthrough is one run of the project's builder that shoots the
+	// whole walkthrough of a live app (walkthrough.go), asked for by an
+	// admin: its pull request changes .rak/walkthrough alone, is merged and
+	// read, and releases nothing. It builds no step, is RAK's to pay for,
+	// leaves the project's status as it is, and tells the customer nothing
+	// but a line in the chat once the walkthrough is there.
+	BuildWalkthrough BuildKind = "walkthrough"
 )
 
 // BuildTask is what a steps build's run works on now: a step of the spec, a
@@ -406,6 +517,11 @@ type Build struct {
 	Kind      BuildKind `json:"kind"`
 	SpecID    string    `json:"spec_id,omitempty"` // "" for a background build until Build
 	ChangeID  string    `json:"change_id,omitempty"`
+	// ChangeStep is the step of ChangeID's plan a change build (and its
+	// fix) builds, from 1, and the step a change's steps run (ChangeRun) is
+	// at; 0 for every other build, and for a change build made before plans,
+	// which built its change's one step (StepOfChange).
+	ChangeStep int `json:"change_step,omitempty"`
 	// Step is the spec's step this build builds, from 1; 0 for a change (and
 	// a fix of one). A steps build's is the step it is at: the lowest of its
 	// steps not live yet (the last, once all are).
@@ -436,12 +552,18 @@ type Build struct {
 	// (PublishTask), never by UpdateBuild. PublishedNone is instead why it
 	// said it changed nothing (PublishNone). PublishedSeq is a steps build's
 	// TaskSeq, and any other build's Attempt (ReportSeq).
-	PublishedPR   int         `json:"published_pr,omitempty"`
-	PublishedSeq  int         `json:"published_seq,omitempty"`
-	PublishedNone string      `json:"published_none,omitempty"`
-	Attempt       int         `json:"attempt"` // 1 for the first try of this build's work
-	Status        BuildStatus `json:"status"`
-	Stage         BuildStage  `json:"stage"`
+	PublishedPR   int    `json:"published_pr,omitempty"`
+	PublishedSeq  int    `json:"published_seq,omitempty"`
+	PublishedNone string `json:"published_none,omitempty"`
+	// PublishedWhere and PublishedScreens are where the builder said the
+	// task's change is found, in a line, and the walkthrough's screens on the
+	// way to it, in order (PublishWhere): for task PublishedSeq, as
+	// PublishedPR is, and cleared by each report.
+	PublishedWhere   string      `json:"published_where,omitempty"`
+	PublishedScreens []string    `json:"published_screens,omitempty"`
+	Attempt          int         `json:"attempt"` // 1 for the first try of this build's work
+	Status           BuildStatus `json:"status"`
+	Stage            BuildStage  `json:"stage"`
 	// RunID is the builder agent's run on Inframan.
 	RunID     string `json:"run_id,omitempty"`
 	PRNumber  int    `json:"pr_number,omitempty"`
@@ -458,6 +580,41 @@ type Build struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
+}
+
+// ChangeRun says the build is a change's steps run: a steps build of the
+// steps of change ChangeID's plan from ChangeStep on, in one run of the
+// steps agent (docs/plans/builder-loop.md), each its own pull request. It
+// builds no step of the spec: its SpecID is "", its Step, FirstStep and
+// LiveThrough 0. Its task is the plan's step ChangeStep (TaskChangeID its
+// change), or a fix of that step's release; once it has none, ChangeStep is
+// the last step it put live.
+func (b Build) ChangeRun() bool {
+	return b.Kind == BuildSteps && b.ChangeID != ""
+}
+
+// ChangeRunLive is the last step of its plan a change's steps run has put
+// live, with the plan's steps before its first (live before it began): the
+// step before its task's while it has one, its ChangeStep once it has none.
+// 0 for any other build.
+func (b Build) ChangeRunLive() int {
+	switch {
+	case !b.ChangeRun():
+		return 0
+	case b.Task != "":
+		return max(b.ChangeStep, 1) - 1
+	}
+	return b.ChangeStep
+}
+
+// ChangeRunFirst is the step of its plan a change's steps run began at: each
+// of its tasks that went live (or needed no change) is a step, in turn. 0
+// for any other build.
+func (b Build) ChangeRunFirst() int {
+	if !b.ChangeRun() {
+		return 0
+	}
+	return max(b.ChangeRunLive()-b.TasksLive+1, 1)
 }
 
 // ReportSeq is the task a builder's report (PublishTask, PublishNone) is
@@ -546,6 +703,7 @@ type Store interface {
 	Billing
 	ProPreviews
 	References
+	Images
 
 	// Users and sessions.
 	UpsertGoogleUser(ctx context.Context, email, name, googleSub string) (User, error)
@@ -563,6 +721,15 @@ type Store interface {
 	// BuilderServiceID, StepsServiceID, AppliedShape ("" or a plans.Shape's
 	// String), LiveURL and Error.
 	UpdateProject(ctx context.Context, p Project) error
+	// SetProjectBackend writes the project's Backend alone, which no other
+	// write takes away; one that is not a Backend is refused.
+	SetProjectBackend(ctx context.Context, projectID string, b Backend) error
+	// SetProjectAppURLs sets the addresses of the project's apps (name →
+	// https URL) a release gave them; the project as it is after.
+	SetProjectAppURLs(ctx context.Context, projectID string, urls map[string]string) (Project, error)
+	// ProjectBySlug is the project of a slug: how the MCP server knows a
+	// builder's project from the agent's name. ErrNotFound for none.
+	ProjectBySlug(ctx context.Context, slug string) (Project, error)
 	// RenameProjectSlug names a project from its plan's title, before
 	// anything is made under its slug: name is written as the project's
 	// name, and the slug made from it as CreateProject makes one, free of
@@ -581,11 +748,14 @@ type Store interface {
 	ProjectOfConversation(ctx context.Context, conversationID string) (Project, error)
 
 	// Messages, oldest first; limit 0 is all. A design card's HTML is left
-	// out (Data.html "", has_html true).
+	// out (Data.html "", has_html true), and so is a message a retry
+	// replaced (ReplacedAt): every read of the transcript but the admin
+	// console's leaves those out (retries.go).
 	AddMessage(ctx context.Context, m Message) (Message, error)
 	Messages(ctx context.Context, projectID string, limit int) ([]Message, error)
 	// MessageByID is one of the project's messages, a design's HTML left out;
-	// ErrNotFound for another project's.
+	// ErrNotFound for another project's, and for one a retry replaced (a
+	// card of a replaced answer is no card to act on).
 	MessageByID(ctx context.Context, projectID string, id int64) (Message, error)
 	// DesignHTML is a design card's HTML; ErrNotFound for another project's,
 	// or a message that is no design.
@@ -609,6 +779,11 @@ type Store interface {
 	Spec(ctx context.Context, id string) (Spec, error)
 	LatestSpec(ctx context.Context, projectID string) (Spec, error)
 	AcceptSpec(ctx context.Context, id string) (Spec, error)
+	// SetSpecApps sets the apps of the project's newest spec, proposed
+	// (ErrConflict otherwise): the apps it gives the project besides its
+	// main one (docs/plans/several-apps.md), held to AppsProblem by the
+	// caller. Accepting the spec merges them into the project's.
+	SetSpecApps(ctx context.Context, specID string, apps []App) (Spec, error)
 	// ChooseSpecPalette sets the palette of the project's newest proposed
 	// spec; ErrConflict where specID is not that spec.
 	ChooseSpecPalette(ctx context.Context, specID string, p Palette) (Spec, error)
@@ -620,16 +795,35 @@ type Store interface {
 	// where the spec is not the newest proposed, or another build is active.
 	QueueDesignBuild(ctx context.Context, specID string, d ChosenDesign) (Spec, Build, error)
 
-	// Change requests, as specs.
+	// Change requests, as specs: each a plan of steps (change_plans.go).
+	// Every read of one gives its Progress and StepNow, from its builds.
+	// ProposeChange is a plan of one step, its description the change's;
+	// ProposeChangePlan keeps a plan checked against ChangePlan.Problem, and
+	// both supersede the change proposed before.
 	ProposeChange(ctx context.Context, projectID, description string) (ChangeRequest, error)
+	ProposeChangePlan(ctx context.Context, projectID string, plan ChangePlan) (ChangeRequest, error)
 	Change(ctx context.Context, id string) (ChangeRequest, error)
 	LatestChange(ctx context.Context, projectID string) (ChangeRequest, error)
+	// ChangesOf is the project's plans accepted (being built, done or
+	// failed), newest first: none proposed or superseded, and no amendment
+	// once it has replaced its plan's steps.
+	ChangesOf(ctx context.Context, projectID string) ([]ChangeRequest, error)
+	// AcceptChange accepts the newest change proposed. An amendment is
+	// applied as it is accepted (ApplyAmendment's rules): its plan's steps
+	// not started yet are replaced with its steps, a plan that failed is
+	// accepted again, and the amendment is done; the plan, so changed, is
+	// returned. An amendment of a plan that is no longer being built (done)
+	// is accepted as a plan of its own.
 	AcceptChange(ctx context.Context, id string) (ChangeRequest, error)
 	MarkChangeDone(ctx context.Context, id string) error
+	// MarkChangeFailed marks an accepted plan failed (a step failed past
+	// its fix); one failed already is left, and any other is ErrConflict.
+	MarkChangeFailed(ctx context.Context, id string) error
 	// NextAcceptedChange is the project's oldest change accepted and not done
 	// that no build has been made for, and no steps build holds as its task
 	// (one queued or running, or one that failed at it, as a change build
-	// that failed holds its change); ErrNotFound when none waits.
+	// that failed holds its change), while no other plan of the project is
+	// being built (one at a time); ErrNotFound when none waits.
 	NextAcceptedChange(ctx context.Context, projectID string) (ChangeRequest, error)
 
 	// Builds. CreateBuild refuses (ErrConflict) a project with a build queued
@@ -656,8 +850,14 @@ type Store interface {
 	// PublishNone keeps the builder's word that it changed nothing for the
 	// build's task seq, and why, as PublishTask keeps a pull request.
 	PublishNone(ctx context.Context, buildID string, seq int, why string) error
+	// PublishWhere keeps where the builder said the change of the build's
+	// task seq is found (where, a line) and the walkthrough's screens on the
+	// way to it, as PublishTask keeps a pull request: nothing is written
+	// where the build's task is no longer seq. PublishTask and PublishNone
+	// clear them, so a report keeps only what it said.
+	PublishWhere(ctx context.Context, buildID string, seq int, where string, screens []string) error
 	ClaimBuild(ctx context.Context, worker string, lease time.Duration) (b Build, ok bool, err error)
-	// UpdateBuild writes everything but ID, ProjectID, Kind and CreatedAt, and
+	// UpdateBuild writes everything but ID, ProjectID, Kind, ChangeStep and CreatedAt, and
 	// renews the caller's lease; a build written queued (a wait handed back)
 	// is let go of, claimable again from its NotBefore. A SpecID written ""
 	// keeps the one the build has: QueueDesignBuild gives a running

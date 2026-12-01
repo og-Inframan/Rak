@@ -93,7 +93,7 @@ func TestEveryFileRenders(t *testing.T) {
 		".rak/skills/impeccable/scripts/VERSION", ".rak/skills/impeccable/scripts/engine-checksums.txt",
 		".rak/skills/landing-page-design/SKILL.md", ".rak/skills/landing-page-design/LICENSE",
 		".rak/skills/landing-page-design/NOTICE.md",
-		".rak/tc.sh",
+		".rak/tc.sh", ".rak/map.sh", ".rak/admin-routes.sh", ".impeccable/config.json",
 	} {
 		if _, ok := out[want]; !ok {
 			t.Errorf("the template has no %s", want)
@@ -127,6 +127,13 @@ func TestTheSkillsAreVendoredWhole(t *testing.T) {
 	if !strings.HasPrefix(skill, "---\nname: impeccable\n") || !strings.Contains(skill, "version: 4.11.0") ||
 		!strings.Contains(skill, ".rak/skills/impeccable/scripts/impeccable") || !strings.Contains(skill, "Changed by RAK") {
 		t.Error("Impeccable's SKILL.md is not 4.11.0's, pointed at .rak/skills")
+	}
+	// The builders read the skill down to its Commands, a third of it:
+	// what comes after is the commands and playbooks a build does not run.
+	before, _, found := strings.Cut(skill, "\n## Commands\n")
+	if !found || !strings.Contains(before, "\n## Setup\n") || !strings.Contains(before, "\n## How to design\n") ||
+		!strings.Contains(before, "\n## Modes\n") || len(before) > 8000 {
+		t.Errorf("Impeccable's SKILL.md is not Setup, How to design and Modes before its ## Commands (%d bytes before it)", len(before))
 	}
 	if v := strings.TrimSpace(string(out[".rak/skills/impeccable/scripts/VERSION"])); v != "0.1.30" {
 		t.Errorf("the engine is %s", v)
@@ -222,9 +229,12 @@ type section struct {
 				Run   string `yaml:"run"`
 				Month string `yaml:"month"`
 			} `yaml:"budget"`
-			TimeoutMinutes int    `yaml:"timeout_minutes"`
-			MaxTurns       int    `yaml:"max_turns"`
-			Prompt         string `yaml:"prompt"`
+			TimeoutMinutes int `yaml:"timeout_minutes"`
+			MaxTurns       int `yaml:"max_turns"`
+			Limits         struct {
+				CompactAt int `yaml:"compact_at"`
+			} `yaml:"limits"`
+			Prompt string `yaml:"prompt"`
 		} `yaml:"agent"`
 	} `yaml:"services"`
 }
@@ -342,65 +352,95 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 				t.Errorf("%s cannot reach %s", a.name, host)
 			}
 		}
-		// RAK's MCP server, rak_next_task alone, as RAK's planner calls it:
-		// its token the gateway's to send.
+		// RAK's MCP server, as RAK's planner calls it, its token the
+		// gateway's to send: rak_next_task, and the engine's check and
+		// client, which RAK lists only to an engine app's builders.
 		if len(ag.MCP) != 1 {
 			t.Fatalf("%s names %d MCP servers", a.name, len(ag.MCP))
 		}
 		mcp := ag.MCP[0]
-		if mcp.Name != "rak" || mcp.Target != "service/rak/mcp" || !slices.Equal(mcp.Tools, []string{"next_task"}) ||
+		if mcp.Name != "rak" || mcp.Target != "service/rak/mcp" || !slices.Equal(mcp.Tools, []string{"next_task", "check_app_yaml", "engine_client", "engine_binary"}) ||
 			mcp.Secret != "rak-mcp-token" || mcp.TimeoutSeconds < 300 || mcp.TimeoutSeconds > 1800 {
 			t.Errorf("%s's MCP server is %+v", a.name, mcp)
 		}
-		// An agent's inline prompt is 16 KiB at most; each keeps 2 KiB of it.
-		if n := len(ag.Prompt); n > 14<<10 {
-			t.Errorf("%s's prompt is %d bytes; it keeps 2 KiB under an agent's 16 KiB", a.name, n)
+		// Every model call of a run carries the prompt, so it is 7,300
+		// bytes at most, what only some tasks need in .rak/guide.md (an
+		// agent's inline prompt may be 16 KiB): 7,000 before a restart's rule,
+		// the task's id and the engine in the run (docs/plans/haiku-checker.md).
+		if n := len(ag.Prompt); n > 7300 {
+			t.Errorf("%s's prompt is %d bytes, over 7,300: move what only some tasks need to .rak/guide.md", a.name, n)
+		}
+		// It compacts later than Inframan's 64,000 tokens, which a builder
+		// paid for in files read again.
+		if ag.Limits.CompactAt != compactAt(a.name) {
+			t.Errorf("%s compacts at %d tokens", a.name, ag.Limits.CompactAt)
 		}
 	}
 
 	shared := []string{
 		// The spec's sections, as the planner writes them.
-		"Overview", "Users", "Pages", "Data", "Admin", "Look and feel", "Sample content", "Out of scope", "Steps",
+		"Overview", "Users", "Rules for the whole app", "Pages", "Data", "Admin", "Look and feel", "Sample content",
+		"Out of scope (build none of it)", "Kind and Steps",
 		"/workspace/SPEC.md", "Never delete, move or rewrite SPEC.md or CHANGES.md", "## What changed", "open_pull_request",
-		"rak_next_task with {\"published\": {\"pr\": <its number>",
+		"rak_next_task with {\"published\": {\"task_id\": \"<its id>\", \"pr\": <its number>",
+		// A fix or a reported bug reproduced in the run, on the engine.
+		"`sh .rak/engine.sh` runs the app in your run, signed in as test people",
+		"reproduce a fix or a reported bug there first, show it passes after",
 		// The starter, extended.
-		"never start over or replace its structure",
-		// The detector after UI changes, what a landing page's skill asks for
-		// kept.
-		"sh .rak/tc.sh sh .rak/skills/impeccable/scripts/impeccable detect frontend/src",
-		"On a landing page, a finding against what landing-page-design asks for and DESIGN.md keeps is kept too",
-		// The spec's kind, which decides the design.
-		"Kind (a web app or a landing page: Design, below)",
+		"never start over or replace its structure", "components/States.jsx holds the loading, empty and error states",
+		// The detector after UI changes, through the toolchain, which says
+		// each rule's fix once; what to keep of its findings is the guide's.
+		"run Impeccable's detector, `sh .rak/tc.sh detect`, until it finds nothing",
+		"read .rak/guide.md's Design before you keep a finding", "theme.css's custom properties",
 		// RAK Kit, for sign-in and photos.
-		"## RAK Kit", "Google sign-in", "one-time code by SMS", "photo uploads", "internal/rakkit", "src/rak/",
-		"RAK_KIT_URL and RAK_KIT_KEY",
+		"RAK Kit gives Google sign-in", "one-time code by SMS", "photo uploads", "internal/rakkit", "src/rak/",
+		"RAK_KIT_URL and RAK_KIT_KEY", "(it needs the server)",
 		// What there is not, what runs at once, and where packages come from.
 		"There is no outside service and no key of the customer's own", ".rak/platform.md", "two replicas",
-		"npm's registry and Go's module proxy",
-		// The admin page: behind a PIN or the staff's sign-in.
-		"`Access:`", "ADMIN_PIN", "ADMIN_STAFF", "`a.Admin.Require`", "RequireOwner", "src/components/AdminGate.jsx",
-		"internal/admin's package doc", "GET /api/admin/check answers 204 to the right one",
+		"npm's registry and Go's module proxy", "never fetch, clone or open another app's repository",
+		// The admin page, as the guide says it; its PIN and staff in env.
+		"Admin, unless SPEC.md's Admin section says None: read .rak/guide.md's Admin first",
+		"web's ADMIN_PIN setting", "ADMIN_STAFF, never into the code",
+		// The backend's ways, the guide's to say.
+		"read .rak/guide.md's The backend",
 		// The toolchain and the gates.
-		"through .rak/tc.sh from /workspace", "`sh .rak/tc.sh setup`", "/workspace/.toolchain",
-		"no python3 and no perl", "the edit tool (or sed)", "stops after 2 minutes", "600000",
-		"`go vet ./...`", "`go test ./...`", "`npm test`", "`npm run build`",
-		"Keep every test that passes passing", "run only the tests of what you changed", "not static text or markup",
-		// Reading narrowly, from the design notes' code map.
-		"has its code map, read it first", "never cat several whole files at once",
+		"through .rak/tc.sh from /workspace", "`sh .rak/tc.sh setup`", "no python3 and no perl", "stops after 2 minutes",
+		"600000", "Keep every test that passes passing", "run only the tests of what you changed", "not static text or markup",
+		// The gates in one command, which knows them (`npm test` and `npm run
+		// build`; with a Go server `go vet`, `go build` and `go test`; the
+		// detector: TestTheToolchainChecksEveryGateInALine), and a test while
+		// working run quietly: what failed, the rest in a log.
+		"give setup, check and a full test run 600000", "run every gate once with `sh .rak/tc.sh check`",
+		"and fix what fails", "through `sh .rak/tc.sh quiet <command>` (its log in .toolchain/logs/)",
+		// Reading: the code map first, by line ranges, each file once, and a
+		// command's output short of what the harness cuts.
+		"## Reading", "Start each task with `sh .rak/map.sh`", "by those ranges", "several in one command",
+		"never cat several whole files at once", "it is still in context unless the harness compacted it",
+		"never reread a file you just wrote", "(the edit tool, or sed), never rewrite it whole",
+		"keep a command's output under 300 lines: only its last 300 reach you",
+		"unless the harness compacted it (then reread only what your next edit needs)",
 		// One service, the frontend alone until a step needs the server,
 		// which RAK declares; the database the app is given, and no other.
 		"## The app's server", "never add a service", "path: frontend", "src/content.js",
 		"RAK makes web the app's one server", "The Dockerfile at the root builds the app as one server",
-		"Never change web's `path`, `build` or `connections`", "use it and nothing else",
+		"never change web's `path`, `build` or `connections`", "use it and nothing else",
 		"never make, drop or change a database or a role", "web watches only what it builds from (`watch_paths`)",
+		// An app whose server is rak-engine: app.yaml is the whole backend,
+		// checked before every commit, the UI calling only the client made
+		// from it, and the admin the engine's.
+		"With backend/app.yaml, rak-engine runs that file as the whole backend",
+		"read .rak/guide.md's The engine first", "rak_check_app_yaml before every commit",
+		"call the server only through src/rak/engine.ts",
+		"route no page at or under /admin (owner pages go in /owner/)",
+		"Else build the step's data in the Go backend",
 		// A step of the frontend alone never builds or tests the backend.
-		"A step whose input says it is the frontend alone needs no server",
-		"leave backend/ as it is and never build or test it (no `go vet`, `go build` or `go test`)",
-		"`sh .rak/tc.sh setup frontend`, which leaves Go out", "run only the frontend's build and tests",
+		"`sh .rak/tc.sh setup frontend`, which leaves Go out",
+		"(`check frontend` for a step of the frontend alone, which never builds or tests backend/)",
 		// The file's two applications: the app's services in its section,
 		// the builders' own section never changed.
-		"two applications under `applications:`", "The app is the `" + slug + "` section",
-		"The builders are the `" + builderApp + "` section: never change it", "Keep the `applications:` structure",
+		"two applications under `applications:`", "the app is the `" + slug + "` section, read only it",
+		"the builders are the `" + builderApp + "` section, never change it", "Add no section and no service",
+		"read .rak/guide.md's inframan.yaml before you change the file",
 	}
 	for _, a := range []struct {
 		name  string
@@ -410,21 +450,28 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 			// The skills read whole, the notes written for the later steps:
 			// a web app's Impeccable, a landing page's landing-page-design.
 			".rak/skills/frontend-design/SKILL.md", ".rak/skills/impeccable/SKILL.md", "reference/craft-floor.md",
-			"SPEC.md's Kind says what the app is (a SPEC.md with none is a web app)", "DESIGN.md's Skills section",
+			// Impeccable's skill down to its commands, none of its playbooks:
+			// SPEC.md, DESIGN.md and design/home.html have chosen for them.
+			"SKILL.md to its `## Commands` (no playbook: the brief, world and comp are chosen)",
+			"SPEC.md's Kind says what the app is (a SPEC.md with none is a web app)",
 			"for a landing page, .rak/skills/landing-page-design/SKILL.md, which DESIGN.md adapts",
-			"(from landing-page-design, on a landing page)",
 			"DESIGN.md, PRODUCT.md and design/home.html", "follows design/home.html", "impeccable context",
-			"Write /workspace/.rak/design-notes.md as part of step 1", "4 KB at most", "a code map",
+			"Write /workspace/.rak/design-notes.md as part of step 1", "4 KB at most",
+			"as .rak/guide.md's Design notes says", "a code map", "Set APP_NAME",
 			`titled "Step 1: <what it built>"`, "it answers done"}},
 		{steps, []string{"You are RAK's steps builder", "## Your run: a loop", "This run builds steps 2 to 4",
 			`"Step N: <what it built>"`, `"Change: <what>"`, `"Fix step N: <what>"`,
 			// Several steps in one pull request, and a task that needed none.
-			`"Steps 3-5: <what>": RAK marks them live`, `{"published": {"none": "<why, in a line>"}}`,
+			`"Steps 3-5: <what>": RAK marks them live`, `{"published": {"task_id": "<its id>", "none": "<why, in a line>"}}`,
+			"After any restart, first call rak_next_task with {}: it answers the task RAK is at",
 			"A fix always has a pull request",
 			"`step`, `change`, `fix`", "`wait`", "`done`", "Repeat until it answers done",
 			// The notes, in place of the skills.
-			"read .rak/design-notes.md", "DESIGN.md and design/home.html", "Do not read .rak/skills/ whole", "add its line to design-notes.md", "to its code map",
+			"read .rak/design-notes.md", "DESIGN.md and design/home.html", "Do not read .rak/skills/ whole",
+			".rak/guide.md's Design says what to open", "add its line to design-notes.md", "to its code map",
+			"moves data the frontend kept in its own files to the backend", "CHANGES.md lists the changes since",
 			"(on a landing page, as SPEC.md's Kind says, .rak/skills/landing-page-design/SKILL.md)",
+			"SKILL.md to its `## Commands` and its reference/craft-floor.md once",
 			"Never reinstall"}},
 	} {
 		prompt := strings.Join(strings.Fields(builders.Services[a.name].Agent.Prompt), " ")
@@ -437,7 +484,10 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 			"Keep `version`, `application`, `namespace` and the `builder` service", "This builder is the",
 			"for small businesses", "Never build sign-in or uploads of your own",
 			// The toolchain is committed, never written by the run.
-			"/tmp/tc.sh", "write this to"} {
+			"/tmp/tc.sh", "write this to",
+			// A test's or a build's output is the toolchain's to cut, and the
+			// detector is run through it.
+			"tail -30", "detect frontend/src"} {
 			if strings.Contains(prompt, banned) {
 				t.Errorf("%s's prompt still says %q", a.name, banned)
 			}
@@ -469,8 +519,13 @@ func TestTheToolchainScript(t *testing.T) {
 		`if [ "${1:-}" = setup ]; then`, "npm ci", "go mod download", `exec "$@"`,
 		// `setup frontend` downloads Node alone, for a step of the frontend
 		// alone.
-		"sh .rak/tc.sh setup frontend", `[ "${1:-} ${2:-}" != "setup frontend" ] || go_too=0`,
+		"sh .rak/tc.sh setup frontend", `"setup frontend" | "check frontend") go_too=0`,
 		`[ "$go_too" = 0 ] || [ -x "$T/go/bin/go" ] || curl`,
+		// Testing Library's DOM dumps uncoloured: it reads COLORS, not NO_COLOR.
+		"COLORS=false",
+		// The gates in one command, the detector, and a command quietly, each
+		// output whole in a log of the workspace's (TestTheToolchainChecks).
+		"sh .rak/tc.sh check", "sh .rak/tc.sh detect", "sh .rak/tc.sh quiet", "LOGS=$T/logs",
 	} {
 		if !strings.Contains(tc, want) {
 			t.Errorf(".rak/tc.sh does not say %q", want)
@@ -906,4 +961,15 @@ func TestTheStarterAppBuildsAndPasses(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// compactAt is where a builder's context is compacted, in tokens: later
+// than Inframan's 64,000, which a builder paid for in files read again; the
+// steps builder, whose runs are longest (a move onto the engine, several
+// steps), later still.
+func compactAt(agent string) int {
+	if strings.HasPrefix(agent, "steps-") {
+		return 128000
+	}
+	return 96000
 }

@@ -77,6 +77,9 @@ type previewSpecView struct {
 	Summary  string     `json:"summary"`
 	Markdown string     `json:"markdown"`
 	Steps    []stepView `json:"steps"`
+	// Apps are the apps the spec gives the project besides its main one:
+	// the home screen designed is the main app's.
+	Apps []appView `json:"apps,omitempty"`
 }
 
 // previewCall answers a tool call of a preview's conversation.
@@ -99,6 +102,9 @@ func (s *server) previewProject(ctx context.Context, pv store.ProPreview, p stor
 		"project": projectView{Name: p.Name, Status: string(p.Status), LiveURL: p.LiveURL},
 		"preview": &view,
 	}
+	// mainApp says the spec gives the project more apps, whose home screen
+	// is not designed: the preview's is the main app's.
+	mainApp := ""
 	if pv.SpecID != "" {
 		spec, err := s.store.Spec(ctx, pv.SpecID)
 		switch {
@@ -108,11 +114,20 @@ func (s *server) previewProject(ctx context.Context, pv store.ProPreview, p stor
 			return refusal(unreadable)
 		default:
 			sv := previewSpecView{Kind: string(spec.Kind.OrDefault()), Title: spec.Title, Summary: spec.Summary,
-				Markdown: spec.Markdown, Steps: make([]stepView, 0, len(spec.Steps))}
+				Markdown: spec.Markdown, Steps: make([]stepView, 0, len(spec.Steps)), Apps: appViews(spec.Apps)}
 			for _, st := range spec.Steps {
 				sv.Steps = append(sv.Steps, stepView{Title: st.Title, Description: st.Description, Backend: st.Backend})
 			}
 			out["spec"] = sv
+			switch len(spec.Apps) {
+			case 0:
+			case 1:
+				mainApp = " The home screen is the main app's, the one most people use: the app " + appsWords(spec.Apps) +
+					" is an entry point of its own for other people, and is not designed here."
+			default:
+				mainApp = " The home screen is the main app's, the one most people use: the apps " + appsWords(spec.Apps) +
+					" are entry points of their own for other people, and are not designed here."
+			}
 			if spec.Design != nil {
 				view.BuiltWith = &designView{Name: spec.Design.Name, Idea: spec.Design.Idea}
 			}
@@ -127,7 +142,7 @@ func (s *server) previewProject(ctx context.Context, pv store.ProPreview, p stor
 			"each a different idea from the others and from built_with, and each at most %s characters of HTML: call "+
 			"propose_design %s. Read only the design guide RAK's request names, and search for nothing. Ask nothing, "+
 			"propose nothing else, and end your turn once they are kept.", designWords(view.Left),
-			thousands(store.MaxPreviewDesignHTML), timesWords(view.Left))
+			thousands(store.MaxPreviewDesignHTML), timesWords(view.Left)) + mainApp
 	}
 	return result(out)
 }

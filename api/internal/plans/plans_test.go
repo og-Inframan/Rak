@@ -65,10 +65,63 @@ func TestPlansAndShapes(t *testing.T) {
 	if _, ok := ParseShape(""); ok {
 		t.Fatal("an empty shape read")
 	}
+	if s, ok := ParseShape("haiku/scale_to_zero"); !ok || s != (Shape{AgentsHaiku, HostingScaleToZero}) {
+		t.Fatal("the Haiku shape does not read back")
+	}
+	if low, high := StepCredits(AgentsHaiku); low != 1 || high != 3 {
+		t.Fatalf("a Haiku step's estimate %d to %d", low, high)
+	}
 	if Of(Pro).MinToBuild() != MinToBuildFull || Of(Free).MinToBuild() != MinToBuildLite {
 		t.Fatal("gates")
 	}
 	if len(Products()) != 4 || Products()[0].ID != GoLiveMonth || Products()[3].ID != DoneForYou {
 		t.Fatal("products' order")
+	}
+}
+
+// Showcase is RAK's own: Pro's planner and designs, its builders on Haiku,
+// on Free's hosting and shared database, given from the admin alone, never
+// listed or sold.
+func TestShowcaseIsProsAgentsOnFreesHosting(t *testing.T) {
+	s := Of(Showcase)
+	if !Known(Showcase) || s.ID != Showcase || !s.Internal {
+		t.Fatalf("%+v", s)
+	}
+	if s.Shape() != (Shape{AgentsHaiku, HostingScaleToZero}) || s.Designs != Of(Pro).Designs || s.MinToBuild() != MinToBuildLite {
+		t.Fatalf("its shape %v, designs %d", s.Shape(), s.Designs)
+	}
+	if !s.Gallery || s.MaxApps <= Of(Pro).MaxApps {
+		t.Fatalf("%+v", s)
+	}
+	for _, p := range All() {
+		if p.ID == Showcase || p.Internal {
+			t.Fatal("All lists an internal plan")
+		}
+	}
+	given := Given()
+	if len(given) != len(All())+1 || given[len(given)-1].ID != Showcase {
+		t.Fatalf("Given %v", given)
+	}
+	for _, p := range Products() {
+		if p.Plan == Showcase {
+			t.Fatal("Showcase is sold")
+		}
+	}
+}
+
+// An Android app of a live app (docs/plans/android-app.md) is Go Live's and
+// Pro's, never Free's; Go Live is the cheapest plan with it.
+func TestAndroidAppsAreGoLiveAndPros(t *testing.T) {
+	for id, want := range map[ID]bool{Free: false, GoLive: true, Pro: true, Showcase: true} {
+		if got := Of(id).Android; got != want {
+			t.Errorf("%s's Android is %v, want %v", id, got, want)
+		}
+	}
+	p, ok := CheapestWith(func(p Plan) bool { return p.Android })
+	if !ok || p.ID != GoLive {
+		t.Fatalf("the cheapest plan with Android is %v %v", p.ID, ok)
+	}
+	if _, ok := CheapestWith(func(Plan) bool { return false }); ok {
+		t.Fatal("a plan of nothing")
 	}
 }

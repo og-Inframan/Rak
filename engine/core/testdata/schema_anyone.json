@@ -1,0 +1,656 @@
+{
+  "app": "apni-dukaan",
+  "timezone": "Asia/Kolkata",
+  "currency": "INR",
+  "me": {
+    "signed_in": false,
+    "name": "",
+    "roles": [
+      "anyone"
+    ],
+    "scope": {},
+    "staff": false
+  },
+  "collections": [
+    {
+      "name": "categories",
+      "label": "Categories",
+      "key": [
+        "slug"
+      ],
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "slug",
+          "label": "Slug",
+          "type": "slug"
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "max": 60
+        },
+        {
+          "name": "short",
+          "label": "Short",
+          "type": "text",
+          "max": 30
+        },
+        {
+          "name": "name_hindi",
+          "label": "Name Hindi",
+          "type": "text",
+          "max": 60
+        },
+        {
+          "name": "short_hindi",
+          "label": "Short Hindi",
+          "type": "text",
+          "max": 30
+        },
+        {
+          "name": "position",
+          "label": "Position",
+          "type": "int"
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "order": [
+        "position"
+      ],
+      "own": false
+    },
+    {
+      "name": "shops",
+      "label": "Shops",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "slug",
+          "label": "Slug",
+          "type": "slug",
+          "readonly": true
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "max": 80,
+          "hint": "Enter the shop's name."
+        },
+        {
+          "name": "photo",
+          "label": "Photo",
+          "type": "photo"
+        },
+        {
+          "name": "description",
+          "label": "Description",
+          "type": "text",
+          "max": 300
+        },
+        {
+          "name": "address",
+          "label": "Address",
+          "type": "text",
+          "required": true,
+          "max": 200,
+          "hint": "Enter the shop's address."
+        },
+        {
+          "name": "area",
+          "label": "Area",
+          "type": "text",
+          "required": true,
+          "max": 100,
+          "hint": "Enter the shop's area."
+        },
+        {
+          "name": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "hint": "Enter a 10-digit mobile number for the phone and WhatsApp."
+        },
+        {
+          "name": "whatsapp",
+          "label": "WhatsApp",
+          "type": "phone",
+          "hint": "Enter a 10-digit mobile number for the phone and WhatsApp."
+        },
+        {
+          "name": "upi_id",
+          "label": "UPI ID",
+          "type": "upi_id",
+          "hint": "That UPI ID does not look right. It is like name@bank."
+        },
+        {
+          "name": "opens_at",
+          "label": "Opens at",
+          "type": "time_of_day",
+          "default": "07:00",
+          "hint": "Enter the opening and closing time as hours and minutes, like 07:00."
+        },
+        {
+          "name": "closes_at",
+          "label": "Closes at",
+          "type": "time_of_day",
+          "default": "22:00",
+          "hint": "Enter the opening and closing time as hours and minutes, like 07:00."
+        },
+        {
+          "name": "is_open",
+          "label": "Open",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "pickup_available",
+          "label": "Pickup available",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "delivery_available",
+          "label": "Delivery available",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "computed": [
+        "open_now"
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "own": false,
+      "computed_types": [
+        {
+          "name": "open_now",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "products",
+      "label": "Products",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "shop",
+          "label": "Shop",
+          "type": "ref",
+          "to": "shops",
+          "by": "slug"
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "max": 80,
+          "hint": "Enter the product's name."
+        },
+        {
+          "name": "name_hindi",
+          "label": "Name Hindi",
+          "type": "text",
+          "max": 80
+        },
+        {
+          "name": "category",
+          "label": "Category",
+          "type": "ref",
+          "to": "categories",
+          "hint": "Choose one of the categories."
+        },
+        {
+          "name": "unit",
+          "label": "Unit",
+          "type": "text",
+          "required": true,
+          "max": 30,
+          "hint": "Enter the unit, like 750 ml or 1 kg."
+        },
+        {
+          "name": "price",
+          "label": "Price",
+          "type": "money",
+          "max": 100000,
+          "hint": "Enter a price above ₹0.",
+          "min_exclusive": 0
+        },
+        {
+          "name": "mrp",
+          "label": "MRP",
+          "type": "money",
+          "optional": true
+        },
+        {
+          "name": "stock_count",
+          "label": "Stock count",
+          "type": "int",
+          "min": 0,
+          "max": 100000,
+          "default": 0,
+          "hint": "Stock must be 0 or more."
+        },
+        {
+          "name": "is_active",
+          "label": "Active",
+          "type": "bool",
+          "default": true
+        },
+        {
+          "name": "photo",
+          "label": "Photo",
+          "type": "photo"
+        },
+        {
+          "name": "featured",
+          "label": "Featured",
+          "type": "bool",
+          "default": false
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "computed": [
+        "pack"
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "own": false,
+      "computed_types": [
+        {
+          "name": "pack",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "name": "delivery_areas",
+      "label": "Delivery areas",
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "name",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "max": 80,
+          "hint": "Enter the area's name."
+        },
+        {
+          "name": "kind",
+          "label": "Kind",
+          "type": "enum",
+          "values": [
+            "town",
+            "village"
+          ],
+          "hint": "Choose town or village."
+        },
+        {
+          "name": "position",
+          "label": "Position",
+          "type": "int",
+          "default": 0
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": true,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "order": [
+        "position",
+        "id"
+      ],
+      "own": false
+    },
+    {
+      "name": "business",
+      "label": "Business",
+      "singleton": true,
+      "fields": [
+        {
+          "name": "id",
+          "label": "ID",
+          "type": "id",
+          "readonly": true
+        },
+        {
+          "name": "phone",
+          "label": "Phone",
+          "type": "phone",
+          "hint": "Enter a 10-digit mobile number for the phone and WhatsApp."
+        },
+        {
+          "name": "whatsapp",
+          "label": "WhatsApp",
+          "type": "phone",
+          "hint": "Enter a 10-digit mobile number for the phone and WhatsApp."
+        },
+        {
+          "name": "email",
+          "label": "Email",
+          "type": "email",
+          "hint": "That email does not look right."
+        },
+        {
+          "name": "address",
+          "label": "Address",
+          "type": "text",
+          "max": 300
+        },
+        {
+          "name": "created_at",
+          "label": "Created at",
+          "type": "timestamp",
+          "readonly": true
+        }
+      ],
+      "can": {
+        "list": false,
+        "get": true,
+        "create": false,
+        "update": false,
+        "delete": false
+      },
+      "own": false
+    }
+  ],
+  "views": [
+    {
+      "name": "catalog",
+      "include": [
+        {
+          "collection": "categories",
+          "fields": [
+            "id",
+            "slug",
+            "name",
+            "short",
+            "name_hindi",
+            "short_hindi",
+            "position",
+            "created_at"
+          ],
+          "types": [
+            {
+              "name": "id",
+              "type": "ref",
+              "to": "categories"
+            },
+            {
+              "name": "slug",
+              "type": "text"
+            },
+            {
+              "name": "name",
+              "type": "text"
+            },
+            {
+              "name": "short",
+              "type": "text"
+            },
+            {
+              "name": "name_hindi",
+              "type": "text"
+            },
+            {
+              "name": "short_hindi",
+              "type": "text"
+            },
+            {
+              "name": "position",
+              "type": "int"
+            },
+            {
+              "name": "created_at",
+              "type": "timestamp"
+            }
+          ]
+        },
+        {
+          "collection": "shops",
+          "fields": [
+            "id",
+            "slug",
+            "name",
+            "photo",
+            "description",
+            "address",
+            "area",
+            "phone",
+            "whatsapp",
+            "upi_id",
+            "opens_at",
+            "closes_at",
+            "is_open",
+            "pickup_available",
+            "delivery_available",
+            "created_at",
+            "open_now"
+          ],
+          "types": [
+            {
+              "name": "id",
+              "type": "ref",
+              "to": "shops"
+            },
+            {
+              "name": "slug",
+              "type": "text"
+            },
+            {
+              "name": "name",
+              "type": "text"
+            },
+            {
+              "name": "photo",
+              "type": "text"
+            },
+            {
+              "name": "description",
+              "type": "text"
+            },
+            {
+              "name": "address",
+              "type": "text"
+            },
+            {
+              "name": "area",
+              "type": "text"
+            },
+            {
+              "name": "phone",
+              "type": "text"
+            },
+            {
+              "name": "whatsapp",
+              "type": "text"
+            },
+            {
+              "name": "upi_id",
+              "type": "text"
+            },
+            {
+              "name": "opens_at",
+              "type": "text"
+            },
+            {
+              "name": "closes_at",
+              "type": "text"
+            },
+            {
+              "name": "is_open",
+              "type": "bool"
+            },
+            {
+              "name": "pickup_available",
+              "type": "bool"
+            },
+            {
+              "name": "delivery_available",
+              "type": "bool"
+            },
+            {
+              "name": "created_at",
+              "type": "timestamp"
+            },
+            {
+              "name": "open_now",
+              "type": "bool"
+            }
+          ]
+        },
+        {
+          "collection": "products",
+          "fields": [
+            "id",
+            "shop",
+            "name",
+            "name_hindi",
+            "category",
+            "unit",
+            "price",
+            "mrp",
+            "stock_count",
+            "is_active",
+            "photo",
+            "pack",
+            "featured"
+          ],
+          "types": [
+            {
+              "name": "id",
+              "type": "ref",
+              "to": "products"
+            },
+            {
+              "name": "shop",
+              "type": "text"
+            },
+            {
+              "name": "name",
+              "type": "text"
+            },
+            {
+              "name": "name_hindi",
+              "type": "text"
+            },
+            {
+              "name": "category",
+              "type": "ref",
+              "to": "categories"
+            },
+            {
+              "name": "unit",
+              "type": "text"
+            },
+            {
+              "name": "price",
+              "type": "money"
+            },
+            {
+              "name": "mrp",
+              "type": "money"
+            },
+            {
+              "name": "stock_count",
+              "type": "int"
+            },
+            {
+              "name": "is_active",
+              "type": "bool"
+            },
+            {
+              "name": "photo",
+              "type": "text"
+            },
+            {
+              "name": "pack",
+              "type": "text"
+            },
+            {
+              "name": "featured",
+              "type": "bool"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "reports": [],
+  "exports": [],
+  "uploads": false,
+  "auth": {
+    "sign_in": [
+      "phone_otp",
+      "google"
+    ],
+    "pin": false
+  }
+}

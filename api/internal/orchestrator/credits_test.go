@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,15 @@ func (e *env) onPlan(plan plans.ID, left int64) {
 	}
 	if _, _, err := e.st.Charge(ctx, store.CreditEntry{UserID: e.project.UserID, Milli: period.BalanceMilli() - left,
 		Ref: store.RefAdmin, RefID: "on-plan-" + string(plan), Note: "Set by a test"}, e.clock.Now()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// giveCredits gives the env's customer n more credits now, as a top-up does.
+func (e *env) giveCredits(n int64) {
+	e.t.Helper()
+	if _, _, err := e.st.Charge(context.Background(), store.CreditEntry{UserID: e.project.UserID, Milli: -n * plans.MilliPerCredit,
+		Ref: store.RefAdmin, RefID: fmt.Sprintf("top-up-%d", e.clock.Now().UnixNano()), Note: "Given by a test"}, e.clock.Now()); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -149,18 +159,20 @@ func TestAFirstBuildShortOfCreditsWaitsForThem(t *testing.T) {
 	}
 }
 
-func TestALaterStepShortOfCreditsLeavesTheAppLive(t *testing.T) {
+// A later step short of credits waits for them, the app live as it was,
+// and goes on by itself once they come: none of it is charged meanwhile.
+func TestALaterStepShortOfCreditsWaitsForThem(t *testing.T) {
 	e := stepsEnv(t, bakerySteps, false, true)
 	// Step 1 costs 25.7 credits, and leaves 4.3: Pro's builders need 10.
 	e.onPlan(plans.Pro, 30*plans.MilliPerCredit)
 	e.runAll(e.engine("w1"))
-	if got := e.kinds(); got != "initial:1:succeeded step:2:failed" {
+	if got := e.kinds(); got != "initial:1:succeeded step:2:queued" {
 		t.Fatalf("the builds ran as %s", got)
 	}
 	bs := e.builds()
 	const sentence = "The builder needs 10 credits to start, and 4.3 are left. Your next 100 come on 25 December."
-	if bs[1].Error != "out_of_credits: "+sentence {
-		t.Fatalf("step 2's error %q", bs[1].Error)
+	if bs[1].Error != "out_of_credits: "+sentence || bs[1].RunID != "" || bs[1].NotBefore == nil {
+		t.Fatalf("step 2 %+v", bs[1])
 	}
 	p := e.project1()
 	if p.Status != store.ProjectLive || p.LiveURL == "" || p.Error != "Waiting for credits: "+sentence {
@@ -168,11 +180,33 @@ func TestALaterStepShortOfCreditsLeavesTheAppLive(t *testing.T) {
 	}
 	texts := e.noticeTexts()
 	want := "Step 2 of 3, Order a cake, waits for credits, so RAK has not started building it. " + sentence +
-		" Your app stays live with the steps before it: " + p.LiveURL + ". Once you have them, tell the planner, and it can help you go on."
+		" It starts by itself once you have them. Your app stays live with the steps before it: " + p.LiveURL + "."
 	if len(texts) != 2 || texts[1] != want {
 		t.Fatalf("the notices %q", texts)
 	}
+	if n := e.notices()[1]; n.card.Event != store.NoticeFailed || n.card.BuildID != bs[1].ID || n.card.Step != 2 {
+		t.Fatalf("the notice's card %+v", n.card)
+	}
 	if got := chargeWords(e.runCharges()); got != "run-1 Building step 1" {
+		t.Fatalf("the charges %s", got)
+	}
+	// It is not claimed before its next look, and not told twice.
+	if ok, _ := e.engine("w1").RunOnce(context.Background()); ok {
+		t.Fatal("a build waiting for credits was claimed before its next look")
+	}
+	e.clock.Add(6 * time.Minute)
+	e.runAll(e.engine("w1"))
+	if got := e.kinds(); got != "initial:1:succeeded step:2:queued" || len(e.noticeTexts()) != 2 {
+		t.Fatalf("the builds ran as %s, the notices %q", got, e.noticeTexts())
+	}
+	// A top-up: the step goes on, and the one after it.
+	e.giveCredits(100)
+	e.clock.Add(6 * time.Minute)
+	e.runAll(e.engine("w1"))
+	if got := e.kinds(); got != "initial:1:succeeded step:2:succeeded step:3:succeeded" {
+		t.Fatalf("with credits the builds ran as %s", got)
+	}
+	if got := chargeWords(e.runCharges()); got != "run-1 Building step 1, run-2 Building step 2, run-3 Building step 3" {
 		t.Fatalf("the charges %s", got)
 	}
 }

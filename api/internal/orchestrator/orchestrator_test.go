@@ -11,6 +11,7 @@ import (
 
 	sdk "github.com/inframan-tech/inframan-go"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
 	"github.com/og-inframan/rak/api/internal/orchestrator/storefake"
@@ -80,7 +81,7 @@ func TestTheHappyPathEndToEnd(t *testing.T) {
 	if len(e.builds()) != 1 {
 		t.Fatalf("a spec from before steps was built in %d builds", len(e.builds()))
 	}
-	if in := e.pf.inputs()[0]; in != fmt.Sprintf("Build the app SPEC.md describes.\n\n(RAK build %s, run 1.)", b.ID) {
+	if in := e.pf.inputs()[0]; in != fmt.Sprintf("Build the app SPEC.md describes. %s%s\n\n(RAK build %s, run 1.)", buildtask.SpecStart, taskLines(1), b.ID) {
 		t.Fatalf("input = %q", in)
 	}
 	// Two applications of the repository's two sections, each linked to the
@@ -222,7 +223,7 @@ func TestARunThatFailsIsTriedOnceMore(t *testing.T) {
 		t.Fatalf("build = %+v", b)
 	}
 	in := e.pf.inputs()[1]
-	want := "Build the app SPEC.md describes.\n\nYour last run ended without a pull request: The run reached its limit of 60 turns: raise max_turns.\n\n(RAK build " + b.ID + ", run 2.)"
+	want := "Build the app SPEC.md describes. " + buildtask.SpecStart + "\n\nYour last run ended without a pull request: The run reached its limit of 60 turns: raise max_turns." + taskLines(2) + "\n\n(RAK build " + b.ID + ", run 2.)"
 	if in != want {
 		t.Fatalf("the second run's input:\n%q\nwant\n%q", in, want)
 	}
@@ -533,7 +534,8 @@ func TestAChangeBuild(t *testing.T) {
 	if e.gh.commits != commits+1 || !strings.Contains(e.gh.file("rak-apps/bakery", "inframan.yaml"), "web: {}") {
 		t.Fatal("a change wrote more than CHANGES.md")
 	}
-	if in := e.pf.inputs()[1]; in != "Add a gallery of cakes to the home page.\n\n(RAK build "+b.ID+", run 1.)" {
+	// The change as the owner asked for it, then where to start from.
+	if in := e.pf.inputs()[1]; in != "Add a gallery of cakes to the home page.\n\n"+buildtask.ChangeStart+taskLines(1)+"\n\n(RAK build "+b.ID+", run 1.)" {
 		t.Fatalf("input = %q", in)
 	}
 	if !hasLine(e.messages(b.ID), "run: The builder is making the change.") {
@@ -553,6 +555,27 @@ func TestAChangeBuild(t *testing.T) {
 	}
 }
 
+// A change Inframan does not release, as it changes nothing the app runs,
+// is no wait for a release that never comes: the release serving is its
+// outcome, and the build goes on to the smoke test.
+func TestAChangeInframanSkipsGoesOnAsServed(t *testing.T) {
+	e := newEnv(t)
+	e.liveProject("Fix a typo in the README.")
+	e.pf.skipReleases = true
+	start := e.clock.Now()
+	e.runAll(e.engine("w1"))
+	p, b := e.reload()
+	if b.Status != store.BuildSucceeded || p.Status != store.ProjectLive || p.Error != "" {
+		t.Fatalf("build %+v, project %+v", b, p)
+	}
+	if b.Revision != 1 || !hasLine(e.messages(b.ID), "release: Inframan did not release the change, as it changes nothing the app runs: release 1 goes on serving.") {
+		t.Fatalf("revision %d, events %v", b.Revision, e.messages(b.ID))
+	}
+	if took := e.clock.Now().Sub(start); took > 10*time.Minute {
+		t.Fatalf("it waited %s", took)
+	}
+}
+
 func TestAFailedChangeLeavesTheAppLive(t *testing.T) {
 	e := newEnv(t)
 	ch := e.liveProject("Add a gallery.")
@@ -566,7 +589,9 @@ func TestAFailedChangeLeavesTheAppLive(t *testing.T) {
 	if p.Status != store.ProjectLive || p.Error != want || p.LiveURL == "" {
 		t.Fatalf("project = %+v", p)
 	}
-	if got, _ := e.st.Change(context.Background(), ch.ID); got.Status != store.ChangeAccepted {
+	// It failed for good: it waits to be tried again (ResumeChange).
+	if got, _ := e.st.Change(context.Background(), ch.ID); got.Status != store.ChangeFailed || got.Progress[0].State != store.StepFailed ||
+		got.Progress[0].Error != want || got.StepNow != 0 || got.NextStep() != 1 {
 		t.Fatalf("change = %+v", got)
 	}
 }
@@ -780,4 +805,10 @@ func TestRunReturnsWhenItsContextEnds(t *testing.T) {
 	if _, b := e.reload(); b.Status != store.BuildRunning {
 		t.Fatalf("a build stopped by its context was ended: %+v", b)
 	}
+}
+
+// taskLines is what a run's input says of its task n before its marker: its
+// id, and what to do first after a restart.
+func taskLines(n int) string {
+	return "\n\n" + buildtask.IDLine(fmt.Sprintf("t%d", n)) + " " + buildtask.RestartLine
 }

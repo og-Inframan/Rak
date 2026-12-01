@@ -84,13 +84,27 @@ func HasServer(file []byte, app string) (bool, error) {
 // byte for byte, comments included, and the result is read back as the file
 // with exactly those changes before it is returned.
 func ApplyBackend(file []byte, app string, b Backend) (out []byte, changed bool, err error) {
-	if !slugRe.MatchString(app) {
-		return nil, false, fmt.Errorf("template: %q is not an app's slug", app)
-	}
 	for _, name := range []string{VarKitURL, VarKitKey} {
 		if err := checkVar(name, b.Vars[name]); err != nil {
 			return nil, false, err
 		}
+	}
+	return applyServer(file, app, b, kitEnv(b))
+}
+
+// kitEnv is RAK Kit's settings as web's env is given them.
+func kitEnv(b Backend) []field {
+	return []field{
+		{key: "RAK_KIT_URL", token: strconv.Quote(b.Vars[VarKitURL])},
+		{key: "RAK_KIT_KEY", token: strconv.Quote(b.Vars[VarKitKey])},
+	}
+}
+
+// applyServer makes web the app's one server, its env given env: what
+// ApplyBackend says, for either form of the server.
+func applyServer(file []byte, app string, b Backend, env []field) (out []byte, changed bool, err error) {
+	if !slugRe.MatchString(app) {
+		return nil, false, fmt.Errorf("template: %q is not an app's slug", app)
 	}
 	if b.SharedDatabase != "" && !slugRe.MatchString(b.SharedDatabase) {
 		return nil, false, fmt.Errorf("template: %q is not an install's name", b.SharedDatabase)
@@ -137,11 +151,7 @@ func ApplyBackend(file []byte, app string, b Backend) (out []byte, changed bool,
 			return nil, false, err
 		}
 	}
-	kit := []field{
-		{key: "RAK_KIT_URL", token: strconv.Quote(b.Vars[VarKitURL])},
-		{key: "RAK_KIT_KEY", token: strconv.Quote(b.Vars[VarKitKey])},
-	}
-	if err := e.addEntries(web, "env", kit, what); err != nil {
+	if err := e.addEntries(web, "env", env, what); err != nil {
 		return nil, false, err
 	}
 	database := b.SharedDatabase
@@ -161,7 +171,7 @@ func ApplyBackend(file []byte, app string, b Backend) (out []byte, changed bool,
 	if err != nil {
 		return nil, false, err
 	}
-	if err := checkBackend(file, out, app, b, database, resized); err != nil {
+	if err := checkBackend(file, out, app, b, database, resized, env); err != nil {
 		return nil, false, fmt.Errorf("template: inframan.yaml could not be given its server in place: %v", err)
 	}
 	return out, true, nil
@@ -329,7 +339,7 @@ func (e *editor) addDatabase(sec, services *yaml.Node, app string) error {
 
 // checkBackend reads out back: the file with web made the app's one server
 // and nothing else of it changed.
-func checkBackend(file, out []byte, app string, b Backend, database string, resized bool) error {
+func checkBackend(file, out []byte, app string, b Backend, database string, resized bool, envFields []field) error {
 	var want, got map[string]any
 	if err := yaml.Unmarshal(file, &want); err != nil {
 		return err
@@ -348,7 +358,7 @@ func checkBackend(file, out []byte, app string, b Backend, database string, resi
 		web["resources"] = decodedFields(serverResources)
 	}
 	env := ensureMap(web, "env")
-	for name, value := range map[string]string{"RAK_KIT_URL": b.Vars[VarKitURL], "RAK_KIT_KEY": b.Vars[VarKitKey]} {
+	for name, value := range decodedFields(envFields) {
 		if _, ok := env[name]; !ok {
 			env[name] = value
 		}

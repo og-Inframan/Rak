@@ -7,13 +7,17 @@ import {
   timeLeftWords,
   buildTitle,
   buildsChange,
+  buildsFix,
   isBackgroundBuild,
+  isChangeRun,
+  isStepsRun,
   liveStepsOf,
   stepLabel,
   stepOfStage,
   stepsProgress,
   stepsRunLine,
   BUILD_STEPS,
+  waitsForCredits,
 } from './words.js';
 import { STEPS, build, spec } from '../test/helpers.jsx';
 
@@ -35,6 +39,7 @@ describe("a build's step in words", () => {
     expect(buildTitle(build({ kind: 'fix', step: 2 }), stepped)).toBe('Fixing step 2 of 3: List your shop');
     expect(buildTitle(build({ kind: 'fix', step: 0 }), stepped)).toBe('Fixing your app');
     expect(buildTitle(build({ kind: 'change' }), stepped)).toBe('Making your change');
+    expect(buildTitle(build({ kind: 'move_to_engine', step: 0 }), stepped)).toBe('Moving your app to RAK’s new engine');
     expect(buildTitle(build(), spec())).toBe('Building your app');
   });
 
@@ -137,6 +142,38 @@ describe('the steps after the first in one run', () => {
   });
 });
 
+// One run builds a change's steps after its first (kind steps, with the
+// change's change_id): it is told as a change build of the step it is at,
+// and builds no step of the spec.
+describe("a change's steps in one run", () => {
+  const plan = { id: 'c1', title: 'Seller portal', steps: [{ title: 'Sign in' }, { title: 'Products' }, { title: 'Orders' }] };
+  const run = (o = {}) =>
+    build({ id: 'b3', kind: 'steps', change_id: 'c1', task_change_id: 'c1', change_step: 2, step: 0, first_step: 0, task: 'change', status: 'running', stage: 'run', ...o });
+  const first = build({ id: 'b1', step: 1, status: 'succeeded', stage: 'done' });
+
+  it('is a change, not a run of the spec’s steps', () => {
+    expect(isChangeRun(run())).toBe(true);
+    expect(isStepsRun(run())).toBe(false);
+    expect(buildsChange(run())).toBe(true);
+    expect(buildsChange(run({ task: '', task_change_id: '' }))).toBe(true);
+    expect(buildsFix(run({ task: 'fix' }))).toBe(true);
+    expect(buildsFix(run())).toBe(false);
+  });
+
+  it('names the step of the change it is at', () => {
+    expect(buildTitle(run(), stepped, plan)).toBe('Seller portal: step 2 of 3');
+    expect(buildTitle(run({ change_step: 3 }), stepped, plan)).toBe('Seller portal: step 3 of 3');
+    expect(buildTitle(run({ task: 'fix' }), stepped, plan)).toBe('Fixing Seller portal: step 2 of 3');
+  });
+
+  it('says nothing of the spec’s steps', () => {
+    expect(liveStepsOf(run())).toBe(0);
+    expect(stepsRunLine(run(), stepped)).toBe('');
+    expect(buildStepsMeter(run(), stepped)).toBe(null);
+    expect(stepsProgress(stepped, [run(), first], run()).map((s) => s.state)).toEqual(['live', 'later', 'later']);
+  });
+});
+
 describe('the live view in words', () => {
   const NOW = Date.parse('2026-11-26T09:00:00Z');
   const ago = (minutes) => new Date(NOW - minutes * 60000).toISOString();
@@ -198,5 +235,15 @@ describe('the live view in words', () => {
     expect(stageNowWords(build({ status: 'running', stage: 'merge' }))).toBe('Checking what it built');
     expect(stageNowWords(build({ status: 'running', stage: 'smoke' }))).toBe('Testing it live');
     expect(stageNowWords(build({ status: 'succeeded', stage: 'done' }))).toBe('');
+  });
+});
+
+describe('a build waiting for credits', () => {
+  it('is a first build that ended for credits, or a later step handed back for them', () => {
+    expect(waitsForCredits(build({ status: 'failed', error: 'out_of_credits: You have 0 credits left.' }))).toBe(true);
+    expect(waitsForCredits(build({ status: 'queued', error: 'out_of_credits: You have 0 credits left.' }))).toBe(true);
+    expect(waitsForCredits(build({ status: 'queued', error: '' }))).toBe(false);
+    expect(waitsForCredits(build({ status: 'running', error: 'out_of_credits: x' }))).toBe(false);
+    expect(waitsForCredits(build({ status: 'failed', error: 'The release failed.' }))).toBe(false);
   });
 });

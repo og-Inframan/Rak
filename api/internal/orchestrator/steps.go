@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/store"
 )
 
@@ -63,8 +64,10 @@ func (w *work) buildSpec(ctx context.Context) (*store.Spec, error) {
 // goStage waits for the customer's Build with this design, then commits
 // what they chose: a background build (no spec yet) is handed back, so it
 // holds no worker, and cancelled after DesignWait; a first build with its
-// spec commits SPEC.md with its steps, the design and the product brief, in
-// one commit that releases nothing. Every other build has nothing to wait for.
+// spec commits SPEC.md with its steps, the design and the product brief, and
+// the project's apps where its template was committed before its spec gave
+// them (apps.go), in one commit that releases nothing. Every other build has
+// nothing to wait for.
 func (w *work) goStage(ctx context.Context) error {
 	if w.b.Kind != store.BuildInitial {
 		return w.advance(ctx, store.StageRun)
@@ -85,6 +88,15 @@ func (w *work) goStage(ctx context.Context) error {
 		return err
 	}
 	files := goFiles(sp)
+	// The project's apps, where the repository does not have them: its
+	// template was committed before its spec gave them.
+	more, apps, err := w.goAppsFiles(ctx)
+	if err != nil {
+		return err
+	}
+	for name, raw := range more {
+		files[name] = raw
+	}
 	refused, err := w.try(ctx, func() error {
 		_, err := w.e.github.PutFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch, files, goCommitMessage)
 		return err
@@ -106,6 +118,11 @@ func (w *work) goStage(ctx context.Context) error {
 	}
 	if err := w.event(ctx, "Wrote %s to %s.", what, w.p.RepoFullName); err != nil {
 		return err
+	}
+	if len(more) > 0 {
+		if err := w.appsEvent(ctx, apps); err != nil {
+			return err
+		}
 	}
 	return w.advance(ctx, store.StageRun)
 }
@@ -177,18 +194,19 @@ func waitWords(d time.Duration) string {
 }
 
 // nextBuild is the work after this build, queued as it ends: the oldest
-// change request accepted and not built, else the spec's step after the last
-// one that went live; nil when there is none, when the last step built
-// failed for good (the steps stop there), or when the owner's plan builds no
-// more of the spec's steps (builtSteps: a Free project's later steps wait
-// for a paid plan). The steps after the first are one steps build where they
-// are built in one run (stepsInOneRun), each a step build of its own
-// otherwise.
+// change request accepted and not built (its first step), else the spec's
+// step after the last one that went live; nil when there is none, when the
+// last step built failed for good (the steps stop there), or when no more of
+// the spec's steps are built (builtSteps: a spec accepted before change
+// plans keeps to what its owner's plan built then). The steps after the
+// first are one steps build where they are built in one run
+// (stepsInOneRun), each a step build of its own otherwise. A change's next
+// step is not this: it is queued as its step before goes live (planNext).
 func (w *work) nextBuild(ctx context.Context) (*store.Build, error) {
 	c, err := w.e.store.NextAcceptedChange(ctx, w.b.ProjectID)
 	switch {
 	case err == nil:
-		return &store.Build{ProjectID: w.b.ProjectID, Kind: store.BuildChange, ChangeID: c.ID,
+		return &store.Build{ProjectID: w.b.ProjectID, Kind: store.BuildChange, ChangeID: c.ID, ChangeStep: 1,
 			Attempt: 1, Status: store.BuildQueued, Stage: store.StageRepo}, nil
 	case !errors.Is(err, store.ErrNotFound):
 		return nil, err
@@ -286,7 +304,10 @@ func (w *work) finish(ctx context.Context, next *store.Build, notice *noticeDraf
 // when the build that failed for good built a step of a spec with steps:
 // "Step 2 of 4, List your shop, did not go live:"; "" otherwise.
 func (w *work) stepFailed(ctx context.Context) (string, error) {
-	if w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "" {
+	if c, err := w.changeOf(ctx); err == nil && many(c) {
+		return planStepName(*c, store.StepOfChange(w.b)) + ", did not go live:", nil
+	}
+	if w.b.Kind == store.BuildSteps && (w.b.TaskChangeID != "" || w.b.ChangeRun()) {
 		return "Your change did not go live:", nil
 	}
 	sp, err := w.buildSpec(ctx)
@@ -306,6 +327,13 @@ func (w *work) stepFailed(ctx context.Context) (string, error) {
 
 // liveWords is the event a build that went live ends with.
 func (w *work) liveWords(ctx context.Context, live string) (string, error) {
+	c, err := w.changeOf(ctx)
+	if err != nil {
+		return "", err
+	}
+	if many(c) {
+		return fmt.Sprintf("%s, is live at %s.", planStepName(*c, store.StepOfChange(w.b)), live), nil
+	}
 	sp, err := w.buildSpec(ctx)
 	if err != nil {
 		return "", err
@@ -323,7 +351,7 @@ func (w *work) liveWords(ctx context.Context, live string) (string, error) {
 func stepInput(sp store.Spec, n int, need serverNeed) string {
 	steps := stepsOf(sp)
 	if len(steps) == 0 || n < 1 || n > len(steps) {
-		return "Build the app SPEC.md describes."
+		return "Build the app SPEC.md describes. " + buildtask.SpecStart
 	}
 	st := steps[n-1]
 	var b strings.Builder
@@ -340,5 +368,8 @@ func stepInput(sp store.Spec, n int, need serverNeed) string {
 	} else {
 		b.WriteString(" It is the last step: when it is done, the app is everything SPEC.md describes.")
 	}
+	// What it starts from, so it does not explore: the code map, and only its
+	// own parts of SPEC.md and the code, read by the map's line ranges.
+	b.WriteString(" " + buildtask.StepStart(sp, n))
 	return b.String()
 }

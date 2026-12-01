@@ -1,13 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { PALETTES, STEPS, USER, build, json, mockFetch, project, renderApp, spec } from '../../test/helpers.jsx';
+import { PALETTES, STEPS, USER, atPhoneWidth, build, json, mockFetch, project, renderApp, spec } from '../../test/helpers.jsx';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 const LIVE = 'https://web-rosies-bakery.prod-802407c6.inframan.live';
+
+/** The home screen's region: the app as it stands, and its tiles. */
+const home = () => screen.findByRole('region', { name: 'Home' });
+/** The side bar, on a desktop. */
+const nav = () => within(screen.getByRole('navigation', { name: 'Your project' }));
+/** What a section of the page shows (it has its own screen, and no region of its own). */
+const shown = () => within(document.querySelector('.project-main'));
 
 function routes(projectBody, extra = {}) {
   return {
@@ -53,22 +60,55 @@ describe("a project's state", () => {
     const user = userEvent.setup();
     renderApp('/projects/p1');
 
-    const state = await screen.findByRole('complementary', { name: 'Your app' });
-    expect(await within(state).findByRole('heading', { name: 'Your app is live' })).toBeInTheDocument();
-    const open = within(state).getByRole('link', { name: /Open your app/ });
+    const state = within(await home());
+    expect(await state.findByRole('heading', { name: 'Your app is live' })).toBeInTheDocument();
+    const open = state.getByRole('link', { name: /Open your app/ });
     expect(open).toHaveAttribute('href', `${LIVE}/`);
     expect(open).toHaveAttribute('target', '_blank');
     expect(open).toHaveAttribute('rel', expect.stringContaining('noopener'));
-    expect(within(state).getByText('web-rosies-bakery.prod-802407c6.inframan.live')).toBeInTheDocument();
+    expect(state.getByText('web-rosies-bakery.prod-802407c6.inframan.live')).toBeInTheDocument();
 
-    expect(within(state).getByText('gluten-free').tagName).toBe('STRONG');
-    await user.click(within(state).getByRole('button', { name: 'Accept change' }));
+    // The change waits for its owner: a line on the home screen opens it.
+    await user.click(state.getByRole('link', { name: /A change waits for you/ }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/changes');
+    expect(shown().getByText('gluten-free').tagName).toBe('STRONG');
+    await user.click(shown().getByRole('button', { name: 'Accept change' }));
     const post = calls.find((c) => c.method === 'POST');
     expect(post.url).toBe('/api/projects/p1/changes/c1/accept');
     expect(post.headers.get('X-RAK')).toBe('1');
-    expect(await within(state).findByRole('heading', { name: 'Making your change' })).toBeInTheDocument();
-    expect(within(state).getByRole('heading', { name: 'Your change is being built' })).toBeInTheDocument();
-    expect(within(state).getByText('Live · updating')).toBeInTheDocument();
+    expect(await shown().findByRole('heading', { name: 'Your change is being built' })).toBeInTheDocument();
+
+    // Home: the change being built on top, the app still live under it.
+    await user.click(nav().getByRole('link', { name: 'Home' }));
+    const now = within(await home());
+    expect(await now.findByRole('heading', { name: 'Making your change' })).toBeInTheDocument();
+    expect(now.getByText(/Live at/)).toBeInTheDocument();
+    expect(now.queryByRole('link', { name: /A change waits for you/ })).not.toBeInTheDocument();
+  });
+
+  it('a change that adds an app says which, before it is accepted', async () => {
+    const change = {
+      id: 'c1',
+      project_id: 'p1',
+      description: 'A partner app for the shopkeepers.',
+      status: 'proposed',
+      apps: [{ name: 'partner', title: 'Partner app', for: 'Shopkeepers list their stock and prices.' }],
+    };
+    mockFetch(
+      routes({
+        project: project({ status: 'live', live_url: LIVE }),
+        spec: spec({ status: 'accepted' }),
+        change,
+        builds: [build({ id: 'b1', status: 'succeeded', stage: 'done' })],
+      }),
+    );
+    renderApp('/projects/p1/changes');
+
+    const apps = await screen.findByRole('list', { name: 'The apps it adds' });
+    expect(within(apps).getByText('Partner app')).toBeInTheDocument();
+    expect(within(apps).getByText('partner')).toBeInTheDocument();
+    expect(within(apps).getByText('Shopkeepers list their stock and prices.')).toBeInTheDocument();
+    expect(within(apps).queryByRole('link')).not.toBeInTheDocument();
   });
 
   it("a failed build: what went wrong, in the backend's words", async () => {
@@ -87,12 +127,16 @@ describe("a project's state", () => {
         { 'GET /api/projects/p1/builds/b1/events': json({ build: failed, events: [] }) },
       ),
     );
+    const user = userEvent.setup();
     renderApp('/projects/p1');
-    const state = await screen.findByRole('complementary', { name: 'Your app' });
-    expect(await within(state).findByRole('heading', { name: 'The build didn’t finish' })).toBeInTheDocument();
-    expect(within(state).getByText('The builder ran out of turns before it opened a pull request.')).toBeInTheDocument();
-    expect(await within(state).findByRole('heading', { name: 'How far it got' })).toBeInTheDocument();
-    expect(within(state).queryByRole('button', { name: 'Build it' })).not.toBeInTheDocument();
+    const state = within(await home());
+    expect(await state.findByRole('heading', { name: 'The build didn’t finish' })).toBeInTheDocument();
+    expect(state.getByText('The builder ran out of turns before it opened a pull request.')).toBeInTheDocument();
+    expect(state.queryByRole('button', { name: 'Build it' })).not.toBeInTheDocument();
+    // How far it got is a screen of its own.
+    await user.click(state.getByRole('link', { name: 'See how far it got' }));
+    expect(await shown().findByRole('heading', { name: 'How far it got' })).toBeInTheDocument();
+    expect(shown().getByRole('list', { name: 'Build steps' })).toBeInTheDocument();
   });
 
   it('a build running when the page opens is followed, and the project read again once it ends', async () => {
@@ -128,23 +172,36 @@ describe("a project's state", () => {
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1')).toHaveLength(2));
   });
 
-  it('while it is built, the build comes first on a phone, with no strip pointing down to it', async () => {
+  it('on a phone, while it is built: its progress on top of the home screen, and the whole of it a tap away', async () => {
+    atPhoneWidth(390);
     const running = build({ status: 'running', stage: 'run' });
     mockFetch(
       routes(
-        { project: project({ status: 'building' }), spec: spec({ status: 'accepted' }), build: running, builds: [running] },
+        { project: project({ status: 'building' }), spec: spec({ status: 'accepted', steps: STEPS }), build: running, builds: [running] },
         { 'GET /api/projects/p1/builds/b1/events': json({ build: running, events: [], activity: [] }) },
       ),
     );
-    const { container } = renderApp('/projects/p1');
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    const state = within(await home());
+    expect(await state.findByRole('heading', { name: 'Step 1 of 3: Browse shops' })).toBeInTheDocument();
+    expect(state.getByText('Writing your app')).toBeInTheDocument();
+    // Not the loop and the phone: those are the build's own screen.
+    expect(state.queryByRole('list', { name: 'How RAK builds this step' })).not.toBeInTheDocument();
+    // The chat waits behind its button.
+    expect(screen.queryByRole('log')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open the chat' })).toBeInTheDocument();
+
+    await user.click(state.getByRole('link', { name: /See it being built/ }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/build');
     expect(await screen.findByRole('list', { name: 'How RAK builds this step' })).toBeInTheDocument();
-    // The layout says so, and app.css puts the build above the chat on a phone.
-    expect(container.querySelector('.project-layout')).toHaveClass('is-building');
-    expect(container.querySelector('.state-strip')).toBeNull();
-    expect(screen.queryByText('Your app is being built')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Progress' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByTestId('location')).toHaveTextContent(/\/projects\/p1$/);
   });
 
-  it('once live, the strip points down to it again and the chat comes first', async () => {
+  it('on a phone, a live app opens on its home screen: its address on top, a tile for each part', async () => {
+    atPhoneWidth(390);
     mockFetch(
       routes({
         project: project({ status: 'live', live_url: LIVE }),
@@ -152,9 +209,15 @@ describe("a project's state", () => {
         builds: [build({ status: 'succeeded', stage: 'done' })],
       }),
     );
-    const { container } = renderApp('/projects/p1');
-    expect(await screen.findByRole('link', { name: 'Your app is live' })).toHaveAttribute('href', '#project-state');
-    expect(container.querySelector('.project-layout')).not.toHaveClass('is-building');
+    renderApp('/projects/p1');
+    const state = within(await home());
+    expect(await state.findByRole('heading', { name: 'Your app is live' })).toBeInTheDocument();
+    const yourApp = within(state.getByRole('region', { name: 'Your app' }));
+    expect(yourApp.getAllByRole('link').map((a) => a.textContent)).toEqual(['Walkthrough', 'Android app', 'Bring your data']);
+    const making = within(state.getByRole('region', { name: 'How it’s made' }));
+    expect(making.getAllByRole('link').map((a) => a.textContent)).toEqual(['What we’re building', 'Builds']);
+    expect(making.getByRole('link', { name: 'Builds' })).toHaveAttribute('href', '/projects/p1/builds');
+    expect(screen.queryByRole('log')).not.toBeInTheDocument();
   });
 
   it('a project named from its plan is shown by its new name once it is read again', async () => {
@@ -228,31 +291,35 @@ describe("a project's state", () => {
     );
     const user = userEvent.setup();
     renderApp('/projects/p1');
-    const state = await screen.findByRole('complementary', { name: 'Your app' });
-
-    // The live card: step 1 live, step 2 building, step 3 later.
-    expect(await within(state).findByText('Step 1 of 3 is live. Building step 2: List your shop.')).toBeInTheDocument();
-    const steps = within(state).getAllByRole('listitem').filter((li) => li.classList.contains('live-step'));
-    const words = (li) => `${li.querySelector('.live-step-title').textContent}: ${li.querySelector('.live-step-state').textContent}`;
-    expect(steps.map(words)).toEqual(['Browse shops: Live', 'List your shop: Building', 'The admin page: Later']);
-    expect(within(state).getByText('Live · updating')).toBeInTheDocument();
+    const state = within(await home());
 
     // The progress names the step it builds, and says the app stays live.
-    expect(within(state).getByRole('heading', { name: 'Step 2 of 3: List your shop' })).toBeInTheDocument();
-    expect(within(state).getByText(/Your app stays live meanwhile\./)).toBeInTheDocument();
+    expect(await state.findByRole('heading', { name: 'Step 2 of 3: List your shop' })).toBeInTheDocument();
+    expect(state.getByText(/Your app stays live meanwhile\./)).toBeInTheDocument();
+    expect(state.getByText(/Live at/)).toBeInTheDocument();
+
+    // The plan: step 1 live, step 2 being built now.
+    await user.click(nav().getByRole('link', { name: 'What we’re building' }));
+    expect(await shown().findByText('being built now')).toBeInTheDocument();
 
     // A change accepted now waits for the step, and runs next.
-    expect(within(state).getByText(/Something is being built right now/)).toBeInTheDocument();
-    await user.click(within(state).getByRole('button', { name: 'Accept change' }));
+    await user.click(nav().getByRole('link', { name: /^Changes/ }));
+    expect(shown().getByText(/Something is being built right now/)).toBeInTheDocument();
+    await user.click(shown().getByRole('button', { name: 'Accept change' }));
     const post = calls.find((c) => c.method === 'POST');
     expect(post.url).toBe('/api/projects/p1/changes/c1/accept');
-    expect(await within(state).findByRole('heading', { name: 'Your change is next' })).toBeInTheDocument();
-    expect(within(state).getByText('Next in line')).toBeInTheDocument();
-    expect(within(state).getByText('Accepted. It starts once step 2 is done. Your app stays live meanwhile.')).toBeInTheDocument();
-    // No build was made for it: the one running is still step 2's.
-    expect(within(state).queryByRole('heading', { name: 'Making your change' })).not.toBeInTheDocument();
+    expect(await shown().findByRole('heading', { name: 'Your change is next' })).toBeInTheDocument();
+    expect(shown().getByText('Next in line')).toBeInTheDocument();
+    expect(shown().getByText('Accepted. It starts once step 2 is done. Your app stays live meanwhile.')).toBeInTheDocument();
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1').length).toBe(2));
-    expect(within(state).getByRole('heading', { name: 'Your change is next' })).toBeInTheDocument();
+    expect(shown().getByRole('heading', { name: 'Your change is next' })).toBeInTheDocument();
+
+    // Home says so too; no build was made for it: the one running is still step 2's.
+    await user.click(nav().getByRole('link', { name: 'Home' }));
+    const now = within(await home());
+    expect(now.getByRole('link', { name: /Your change is next/ })).toHaveTextContent('It starts once step 2 is done.');
+    expect(now.queryByRole('heading', { name: 'Making your change' })).not.toBeInTheDocument();
+    expect(now.getByRole('heading', { name: 'Step 2 of 3: List your shop' })).toBeInTheDocument();
   });
 
   it('the steps after the first in one run: each shown live as the run puts it live', async () => {
@@ -273,13 +340,9 @@ describe("a project's state", () => {
       ),
     );
     renderApp('/projects/p1');
-    const state = await screen.findByRole('complementary', { name: 'Your app' });
-    expect(await within(state).findByText('2 of 3 steps are live. Building step 3: The admin page.')).toBeInTheDocument();
-    const steps = within(state).getAllByRole('listitem').filter((li) => li.classList.contains('live-step'));
-    const words = (li) => `${li.querySelector('.live-step-title').textContent}: ${li.querySelector('.live-step-state').textContent}`;
-    expect(steps.map(words)).toEqual(['Browse shops: Live', 'List your shop: Live', 'The admin page: Building']);
-    expect(within(state).getByRole('heading', { name: 'Step 3 of 3: The admin page' })).toBeInTheDocument();
-    expect(within(state).getByText(/One run builds steps 2 to 3; steps 1 to 2 of 3 are live\./)).toBeInTheDocument();
+    const state = within(await home());
+    expect(await state.findByRole('heading', { name: 'Step 3 of 3: The admin page' })).toBeInTheDocument();
+    expect(state.getByText(/One run builds steps 2 to 3; steps 1 to 2 of 3 are live\./)).toBeInTheDocument();
     // The project is read again, and the chat looks for the step's notice.
     await waitFor(() => expect(calls.filter((c) => c.url === '/api/projects/p1').length).toBeGreaterThanOrEqual(2));
   });
@@ -298,7 +361,7 @@ describe("a project's state", () => {
       ),
     );
     renderApp('/projects/p1');
-    const state = await screen.findByRole('complementary', { name: 'Your app' });
+    const state = await home();
     expect(await within(state).findByText('2 of 3 steps are live.')).toBeInTheDocument();
     expect(within(state).getByText('Didn’t make it')).toBeInTheDocument();
     expect(within(state).getByRole('heading', { name: 'The last build didn’t finish' })).toBeInTheDocument();
@@ -315,11 +378,13 @@ describe("a project's state", () => {
         builds: [background],
       }),
     );
-    renderApp('/projects/p1');
-    const state = await screen.findByRole('complementary', { name: 'Your app' });
-    expect(await within(state).findByText('Getting your app’s home ready…')).toBeInTheDocument();
-    expect(within(state).queryByRole('list', { name: 'Build steps' })).not.toBeInTheDocument();
-    expect(within(state).queryByRole('heading', { name: /didn’t finish/ })).not.toBeInTheDocument();
+    renderApp('/projects/p1/spec');
+    expect(await screen.findByText('Getting your app’s home ready…')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Build steps' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /didn’t finish/ })).not.toBeInTheDocument();
+    // No app yet: no Progress in the side bar, and the chat docked beside the plan.
+    expect(screen.queryByRole('link', { name: /Progress/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('log')).toBeInTheDocument();
   });
 
   it('a background build that failed or was cancelled is not shown as a failure', async () => {
@@ -328,12 +393,12 @@ describe("a project's state", () => {
       mockFetch(
         routes({ project: project({ status: 'spec_proposed' }), spec: spec({ steps: STEPS, palette: PALETTES[0] }), builds: [background] }),
       );
-      const view = renderApp('/projects/p1');
-      const state = await screen.findByRole('complementary', { name: 'Your app' });
-      await within(state).findByText('Pick a design');
-      expect(within(state).queryByText('Waited a day for a design.')).not.toBeInTheDocument();
-      expect(within(state).queryByText('Getting your app’s home ready…')).not.toBeInTheDocument();
-      expect(within(state).queryByRole('list', { name: 'Build steps' })).not.toBeInTheDocument();
+      const view = renderApp('/projects/p1/spec');
+      await screen.findByText('Pick a design');
+      expect(screen.queryByText('Waited a day for a design.')).not.toBeInTheDocument();
+      expect(screen.queryByText('Getting your app’s home ready…')).not.toBeInTheDocument();
+      expect(screen.queryByRole('list', { name: 'Build steps' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Last build/ })).not.toBeInTheDocument();
       view.unmount();
       vi.unstubAllGlobals();
     }

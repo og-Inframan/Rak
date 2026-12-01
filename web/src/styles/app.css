@@ -171,6 +171,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
   caret-color: var(--accent);
   -webkit-tap-highlight-color: transparent;
+  /* A word longer than its box (a link, an id, a path) breaks at the box's
+     edge rather than running out of it. It sizes nothing: a column or a
+     flex item is still as wide as its longest word unless it says
+     otherwise (min-width: 0, or overflow-wrap: anywhere where its width is
+     set from outside). */
+  overflow-wrap: break-word;
 }
 
 ::selection {
@@ -968,6 +974,10 @@ select {
   display: grid;
   place-items: center;
   padding: 16px;
+  /* A dialog taller than the screen (a long conversation on a phone) scrolls
+     here, so its footer is reached: the page under it does not scroll. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
   animation: fade var(--t-2) ease-out both;
 }
 
@@ -4839,127 +4849,39 @@ span.project-card-live {
   overflow-wrap: anywhere;
 }
 
-.project-layout {
-  display: grid;
-  gap: 18px;
-  grid-template-columns: minmax(0, 1fr);
+/* The project's other apps (docs/plans/several-apps.md), each at its own
+   address, under the main app's: its title, then its address. */
+.project-head-apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.project-state {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-  scroll-margin-top: calc(var(--header-h) + 12px);
-}
-
-.state-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-/* On a phone: what the plan side holds, and a jump to it. */
-.state-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 48px;
-  margin-bottom: 14px;
-  padding: 0 16px 0 18px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
-  color: var(--accent-soft-text);
+.project-head-app {
+  font-family: var(--font);
+  font-size: 14px;
   font-weight: 650;
-  font-size: 15px;
-  text-decoration: none;
+  color: var(--text);
 }
 
-.state-strip::before {
-  content: '';
-  flex: none;
-  width: 9px;
-  height: 9px;
-  margin-right: -2px;
-  border-radius: 999px;
-  background: var(--bulb);
-  box-shadow: 0 0 10px var(--glow);
-}
-
-.state-strip > span {
-  flex: 1;
-}
-
-.state-strip.is-err {
-  background: var(--err-soft);
-  border-color: var(--err-line);
-  color: var(--err);
-  box-shadow: none;
-}
-
-.state-strip.is-err::before {
-  background: var(--err);
-  box-shadow: none;
-}
-
-.state-strip.is-ok {
-  background: var(--ok-soft);
-  border-color: var(--ok-line);
-  color: var(--ok);
-  box-shadow: none;
-}
-
-.state-strip.is-ok::before {
-  background: var(--ok-strong);
-  box-shadow: 0 0 10px var(--ok-strong);
+.project-head-soon {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 13px;
 }
 
 .state-empty {
   align-items: flex-start;
 }
 
-/* On a phone, while the app is being built, its build comes first: whoever
-   opens the project sees the app in the loop RAK builds it in, the chat
-   below. Beside the chat from 960 px, as always. */
-@media (max-width: 959px) {
-  .project-layout.is-building .project-state {
-    order: -1;
-  }
-}
-
 .state-empty .empty-icon {
   margin: -6px 0 2px -10px;
-}
-
-@media (min-width: 960px) {
-  .project-layout {
-    grid-template-columns: minmax(0, 1fr) 390px;
-    gap: 22px;
-    align-items: start;
-  }
-
-  .project-state {
-    position: sticky;
-    top: calc(var(--header-h) + 16px);
-    max-height: calc(100dvh - var(--header-h) - 32px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 2px 4px 24px 2px;
-    margin: -2px -4px 0 -2px;
-    scrollbar-width: thin;
-  }
-
-  .state-strip {
-    display: none;
-  }
-}
-
-@media (min-width: 1200px) {
-  .project-layout {
-    grid-template-columns: minmax(0, 1fr) 430px;
-  }
 }
 
 /* --- The chat --------------------------------------------------------------- */
@@ -4967,30 +4889,12 @@ span.project-card-live {
 .chat {
   padding: 0;
   gap: 0;
-  height: 74dvh;
-  min-height: 460px;
   overflow: hidden;
   border-radius: var(--radius-xl);
 }
 
-@media (min-width: 960px) {
-  .chat {
-    height: calc(100dvh - var(--header-h) - 132px);
-    min-height: 560px;
-  }
-}
-
-/* On a phone the conversation takes the screen's whole width. */
-@media (max-width: 559px) {
-  .chat {
-    margin: 0 calc(-1 * var(--gutter));
-    border-radius: 0;
-    border-left: 0;
-    border-right: 0;
-    box-shadow: none;
-    background: var(--bg);
-  }
-}
+/* Its size and its place are the page's: docked, the page, or the whole
+   screen (project-home.css). */
 
 .chat-log {
   flex: 1;
@@ -5103,6 +5007,43 @@ span.project-card-live {
 
 .msg-status {
   font-size: 12.5px;
+  color: var(--text-3);
+}
+
+/* The last exchange's Retry: quiet, under the answer (or the message that
+   had none), and why not in its place where it can't be asked again. */
+.msg-retry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(86%, 560px);
+}
+
+.msg-retry-start {
+  align-items: flex-start;
+}
+
+.msg-retry-end {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.msg-retry-btn {
+  margin-left: -10px;
+  padding: 0 14px 0 10px;
+  font-size: 14px;
+  color: var(--text-3);
+}
+
+.msg-retry-end .msg-retry-btn {
+  margin-left: 0;
+  margin-right: -10px;
+}
+
+.msg-retry-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--text-3);
 }
 
@@ -5416,6 +5357,200 @@ span.project-card-live {
   cursor: default;
 }
 
+/* Images in the chat (pages/project/ChatImages.jsx): the ones attached to the
+   message being written, above the box; the ones a message carries, above its
+   words; one larger; and those the planner made part of the app. */
+
+.composer-images {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 6px;
+}
+
+.composer-image-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.composer-image {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.composer-image img,
+.composer-image-busy,
+.composer-image-failed {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  object-fit: cover;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-2);
+}
+
+.composer-image.is-error .composer-image-failed {
+  border-color: var(--err);
+  color: var(--err);
+}
+
+.composer-image-remove {
+  position: absolute;
+  top: -6px;
+  left: 44px;
+  width: 22px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  padding: 0;
+}
+
+.composer-image-remove:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.composer-image-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.composer-image-error {
+  max-width: 260px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--err);
+}
+
+.composer-image-notice {
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.msg-images {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 1), 1fr);
+  gap: 6px;
+  width: min(86%, 320px);
+}
+
+.msg-images.is-2,
+.msg-images.is-4 {
+  --cols: 2;
+}
+
+.msg-images.is-3 {
+  --cols: 3;
+}
+
+.msg-image {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--surface-2);
+  cursor: zoom-in;
+}
+
+.msg-images.is-1 .msg-image img {
+  max-height: 260px;
+}
+
+.msg-image img {
+  display: block;
+  width: 100%;
+  aspect-ratio: auto;
+  max-height: 160px;
+  object-fit: cover;
+}
+
+.msg-images:not(.is-1) .msg-image img {
+  aspect-ratio: 1;
+}
+
+.msg-image:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.image-viewer {
+  max-width: 960px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.image-viewer-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  max-height: calc(100dvh - 240px);
+  margin: 0 auto;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.app-images {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.app-image-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.app-image {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.app-image img {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  object-fit: cover;
+  background: var(--surface-2);
+}
+
+.app-image-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.app-image-use {
+  overflow-wrap: anywhere;
+}
+
 .attach-app {
   display: flex;
   flex-direction: column;
@@ -5425,6 +5560,16 @@ span.project-card-live {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
   background: var(--surface-2);
+  /* The chat is a fixed height that hides what overflows it, and the form
+     sits between the conversation and the composer: it takes at most two
+     thirds of the chat and scrolls within it, so its private repository's
+     steps and token field stay reachable on a phone. */
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 66%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .attach-app-head {
@@ -5741,6 +5886,11 @@ span.project-card-live {
   border: 1px solid var(--border);
   padding: 7px 11px;
   text-align: left;
+  /* A cell breaks a word only where the word alone is wider than the
+     table can be: with .md's anywhere, a column of short words was squeezed
+     to a letter ("Colum / n") beside one of a long link. A table wider than
+     its message scrolls (.md-table). */
+  overflow-wrap: break-word;
 }
 
 .md th {
@@ -6656,6 +6806,284 @@ span.project-card-live {
   font-size: 15px;
 }
 
+/* --- A change plan: its steps, what it costs, and the plans built since ------ */
+
+.change-card.is-failed {
+  border-color: var(--err-line);
+}
+
+.change-amends .note-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--info);
+}
+
+.change-amends strong {
+  font-weight: 700;
+}
+
+.change-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.change-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.change-estimate .plan-credits {
+  margin-top: 0;
+}
+
+.change-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* A plan's steps on the build's wire: lit once live, a ring while built. */
+.plan-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.plan-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: 13px;
+  padding-bottom: 10px;
+}
+
+.plan-step:last-child {
+  padding-bottom: 0;
+}
+
+.plan-step:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 11.5px;
+  top: 34px;
+  bottom: 0;
+  width: 1px;
+  background: var(--wire);
+}
+
+.plan-step.is-live:not(:last-child)::before {
+  background: var(--accent);
+}
+
+.plan-step-dot {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-step.is-live .plan-step-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.plan-step.is-building .plan-step-dot {
+  border: 2px solid var(--accent);
+  color: var(--accent-ink);
+  animation: ring 1.8s ease-out infinite;
+}
+
+.plan-step.is-building .plan-step-dot .spinner {
+  display: none;
+}
+
+.plan-step.is-waiting_credits .plan-step-dot {
+  border-style: dashed;
+  color: var(--text-3);
+}
+
+.plan-step.is-failed .plan-step-dot {
+  border-color: var(--err);
+  background: var(--err);
+  color: var(--bg);
+}
+
+.plan-step-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The step's title is the button that opens what it does: a 44px target. */
+.plan-step-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.plan-step-toggle .icon {
+  flex: none;
+  color: var(--accent-ink);
+  transition: transform var(--t-2) var(--ease);
+}
+
+.plan-step-toggle:hover .plan-step-title {
+  color: var(--accent-soft-text);
+}
+
+.plan-step-title {
+  font-size: 15px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+/* A title with nothing to open sits where the button's would. */
+.plan-step-text > .plan-step-title {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.plan-step.is-pending.shows-state .plan-step-title {
+  color: var(--text-2);
+}
+
+.plan-step-meta {
+  margin-top: -8px;
+  padding-bottom: 2px;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.plan-step-state {
+  font-weight: 650;
+}
+
+.plan-step.is-live .plan-step-state {
+  color: var(--accent-ink);
+}
+
+.plan-step.is-building .plan-step-state {
+  color: var(--accent-soft-text);
+}
+
+.plan-step.is-waiting_credits .plan-step-state {
+  color: var(--text-2);
+}
+
+.plan-step.is-failed .plan-step-state,
+.plan-step-error {
+  color: var(--err);
+}
+
+.plan-step-error {
+  margin-top: 4px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.plan-step-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-ink);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.plan-step-desc {
+  padding: 2px 0 8px;
+  color: var(--text-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.plan-step-desc p + p {
+  margin-top: 6px;
+}
+
+/* The plans built since the app went live, newest first, each a line that opens. */
+.change-plans {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.change-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+
+.change-plan:first-child {
+  padding-top: 4px;
+  border-top: 0;
+}
+
+.change-plan:last-child {
+  padding-bottom: 0;
+}
+
+.change-plan-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.change-plan-title {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-family: var(--font);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.change-plan-meta,
+.change-plan-amends {
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.change-plan-toggle {
+  font-size: 14px;
+}
+
+.change-plan .plan-steps {
+  padding-top: 2px;
+}
+
 .spec-steps-wrap {
   display: flex;
   flex-direction: column;
@@ -6862,25 +7290,6 @@ span.project-card-live {
   .build-card .lb-left {
     font-size: 13px;
   }
-
-  /* A project being built: its head is one short row, so the build under
-     it fits the screen. */
-  .project-page.is-building {
-    padding-top: 10px;
-  }
-
-  .project-page.is-building .project-head {
-    margin-bottom: 10px;
-  }
-
-  .project-page.is-building .project-head .back-link {
-    margin-bottom: 2px;
-    min-height: 40px;
-  }
-
-  .project-page.is-building .project-title-row h1 {
-    font-size: 26px;
-  }
 }
 
 .timeline {
@@ -7074,11 +7483,6 @@ span.project-card-live {
   filter: blur(30px);
   animation: pool-on 1.6s var(--ease) 0.4s both;
   pointer-events: none;
-}
-
-.project-state,
-.state-stack {
-  isolation: isolate;
 }
 
 /* The app's face, held up under a bulb: the top of its home screen, the
@@ -7336,6 +7740,20 @@ span.project-card-live {
 
 .live-step.is-failed .live-step-state {
   color: var(--err);
+}
+
+/* A step waiting for credits: its bulb off, said plainly. */
+.live-step.is-waiting .live-step-dot {
+  border-style: dashed;
+}
+
+.live-step.is-waiting .live-step-state {
+  color: var(--text-2);
+  font-weight: 650;
+}
+
+.spec-steps-note {
+  margin-top: -2px;
 }
 
 /* --- Plans and credits ------------------------------------------------------- */
@@ -7881,12 +8299,23 @@ select.input {
   gap: 12px;
 }
 
+/*
+ * A list row: who, its facts, and its actions (.admin-who, .admin-facts,
+ * .admin-actions), side by side from 860px. Anything else a row holds (a
+ * reason, a report, a build's stages) runs under them, the row's whole
+ * width, so a long text never takes a column of its own and squeezes the
+ * others to a letter.
+ */
 .admin-row {
   display: grid;
   gap: 12px;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
   padding: 16px 18px;
+}
+
+.admin-row > * {
+  min-width: 0;
 }
 
 .admin-who {
@@ -7918,13 +8347,21 @@ select.input {
   font-size: 13px;
 }
 
+.admin-facts > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .admin-facts dd {
   margin: 0;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
+  max-width: 100%;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 .admin-facts dd.is-out {
@@ -7938,13 +8375,34 @@ select.input {
 
 .admin-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
 }
 
 @media (min-width: 860px) {
   .admin-row {
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto;
+    /* The actions' column is as wide as its buttons, and never wider than
+       300px: a long run id or reason there wraps rather than squeezing who
+       and the facts. */
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) fit-content(300px);
+  }
+
+  .admin-row > .admin-actions {
+    grid-column: 3;
+    grid-row: 1;
+    justify-content: flex-end;
+  }
+
+  .admin-row > :not(.admin-who, .admin-facts, .admin-actions) {
+    grid-column: 1 / -1;
+  }
+
+  /* A row that says its reason beside who, as the overview's failures do. */
+  .admin-row > .admin-row-mid {
+    grid-column: 2;
+    grid-row: 1;
   }
 }
 

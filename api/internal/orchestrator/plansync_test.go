@@ -231,9 +231,9 @@ func TestRunPlanSyncLooksEveryPeriod(t *testing.T) {
 	}
 }
 
-// A Free app with a database of its own is moved to the shared one, once;
-// a paid plan's app, and every app while no shared install is set, is not.
-func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
+// An app with a database of its own is moved to the shared one, once, on
+// every plan; while no shared install is set, none is.
+func TestThePlanSyncMovesEveryAppToTheSharedDatabase(t *testing.T) {
 	e := newBareEnv(t)
 	ctx := context.Background()
 	own := func(slug string) string {
@@ -241,14 +241,25 @@ func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
 	}
 	free := e.repoProject("Florist", plans.Free, "", "")
 	pro := e.repoProject("Garage", plans.Pro, "", "")
-	for _, p := range []store.Project{free, pro} {
+	// A Showcase app that never served: its own database holds nothing.
+	showcase := e.repoProject("Studio", plans.Showcase, "", "")
+	for _, p := range []store.Project{free, pro, showcase} {
 		if _, err := e.gh.PutFiles(ctx, p.RepoFullName, "main", map[string][]byte{"inframan.yaml": []byte(own(p.Slug))}, "RAK: the template"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The Free and Pro apps have served: their own databases are kept
+	// declared.
+	for _, p := range []*store.Project{&free, &pro} {
+		p.Status, p.LiveURL = store.ProjectLive, "https://web-"+p.Slug+".example"
+		if err := e.st.UpdateProject(ctx, *p); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	done := map[string]bool{}
-	if n, err := e.engine("w1").MoveFreeDatabases(ctx, done); err != nil || n != 0 {
+	e.freeDB = ""
+	if n, err := e.engine("w1").MoveToSharedDatabase(ctx, done); err != nil || n != 0 {
 		t.Fatalf("with no shared install: %d %v", n, err)
 	}
 
@@ -256,20 +267,35 @@ func TestThePlanSyncMovesFreeAppsToTheSharedDatabase(t *testing.T) {
 	c.FreeDBInstall = "rak-free-db"
 	eng := New(c, e.st, e.pf, e.gh)
 	commits := e.gh.commits
-	if n, err := eng.MoveFreeDatabases(ctx, done); err != nil || n != 1 {
+	if n, err := eng.MoveToSharedDatabase(ctx, done); err != nil || n != 3 {
 		t.Fatalf("moved %d, %v", n, err)
 	}
-	want := strings.Replace(own(free.Slug), "postgres/"+free.Slug+"-db   #", "postgres/rak-free-db   #", 1)
-	if got := e.gh.file(free.RepoFullName, "inframan.yaml"); got != want {
-		t.Fatalf("Free's file:\n%s", got)
+	for _, p := range []store.Project{free, pro} {
+		want := strings.Replace(own(p.Slug), "postgres/"+p.Slug+"-db   #", "postgres/rak-free-db   #", 1)
+		if got := e.gh.file(p.RepoFullName, "inframan.yaml"); got != want {
+			t.Fatalf("%s's file:\n%s", p.Name, got)
+		}
 	}
-	if got := e.gh.file(pro.RepoFullName, "inframan.yaml"); got != own(pro.Slug) {
-		t.Fatalf("Pro's file was changed:\n%s", got)
+	wantShowcase := "version: v1\napplication: " + showcase.Slug + "\nservices:\n  api:\n    type: web\n    connections:\n      DATABASE_URL: postgres/rak-free-db   # its own\n"
+	if got := e.gh.file(showcase.RepoFullName, "inframan.yaml"); got != wantShowcase {
+		t.Fatalf("Showcase's file:\n%s", got)
 	}
-	if e.gh.commits != commits+1 || e.gh.messages[len(e.gh.messages)-1] != "RAK: the Free plan's shared database" {
-		t.Fatalf("%d commits, %q", e.gh.commits-commits, e.gh.messages[len(e.gh.messages)-1])
+	if e.gh.commits != commits+3 {
+		t.Fatalf("%d commits", e.gh.commits-commits)
 	}
-	if n, err := eng.MoveFreeDatabases(ctx, map[string]bool{}); err != nil || n != 0 {
+	var plain, dropped int
+	for _, m := range e.gh.messages[len(e.gh.messages)-3:] {
+		switch {
+		case m == "RAK: the shared database":
+			plain++
+		case strings.HasPrefix(m, "RAK: the shared database, and the app's own taken out") && strings.Contains(m, showcase.Slug+"-db"):
+			dropped++
+		}
+	}
+	if plain != 2 || dropped != 1 {
+		t.Fatalf("the messages: %q", e.gh.messages[len(e.gh.messages)-3:])
+	}
+	if n, err := eng.MoveToSharedDatabase(ctx, map[string]bool{}); err != nil || n != 0 {
 		t.Fatalf("again: %d %v", n, err)
 	}
 }
@@ -310,6 +336,91 @@ func TestThePlanSyncPutsAProProjectsFirstBuilderOnSonnet(t *testing.T) {
 		t.Fatalf("the shape %q", got)
 	}
 	if n, err := e.engine("w1").SyncShapes(ctx); err != nil || n != 0 {
+		t.Fatalf("again: %d %v", n, err)
+	}
+}
+
+// An engine app that had a database of its own has the engine's import
+// turned off on the shared database (its import copies the old app's tables,
+// which only its own database has, and stops the engine from starting
+// there): in the commit that moves it, or in one of its own where it moved
+// before. A Go app, and an engine app born on the shared database, are left
+// as they are.
+func TestThePlanSyncTurnsTheEnginesImportOffOnTheSharedDatabase(t *testing.T) {
+	e := newBareEnv(t)
+	ctx := context.Background()
+	file := func(slug, db string, declared bool) string {
+		f := "version: v1\napplication: " + slug + "\n"
+		if declared {
+			f += "appstore:\n  " + slug + "-db: {app: postgres}\n"
+		}
+		return f + "services:\n  web:\n    type: web\n    port: 8080\n    connections:\n      DATABASE_URL: postgres/" + db + "\n"
+	}
+	moving := e.repoProject("Dairy", plans.Free, "", "")
+	movedBefore := e.repoProject("Dukaan", plans.Free, "", "")
+	born := e.repoProject("Bakery", plans.Free, "", "")
+	goApp := e.repoProject("Clinic", plans.Free, "", "")
+	files := map[string]string{
+		moving.ID:      file(moving.Slug, moving.Slug+"-db", true),
+		movedBefore.ID: file(movedBefore.Slug, "rak-free-db", true),
+		born.ID:        file(born.Slug, "rak-free-db", false),
+		goApp.ID:       file(goApp.Slug, goApp.Slug+"-db", true),
+	}
+	for _, p := range []store.Project{moving, movedBefore, born, goApp} {
+		if _, err := e.gh.PutFiles(ctx, p.RepoFullName, "main", map[string][]byte{"inframan.yaml": []byte(files[p.ID])}, "RAK: the template"); err != nil {
+			t.Fatal(err)
+		}
+		p.Status, p.LiveURL = store.ProjectLive, "https://web-"+p.Slug+".example"
+		if err := e.st.UpdateProject(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		if p.ID != goApp.ID {
+			if err := e.st.SetProjectBackend(ctx, p.ID, store.BackendEngine); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	c := e.config("w1")
+	c.FreeDBInstall = "rak-free-db"
+	eng := New(c, e.st, e.pf, e.gh)
+	commits, messages := e.gh.commits, len(e.gh.messages)
+	if n, err := eng.MoveToSharedDatabase(ctx, map[string]bool{}); err != nil || n != 3 {
+		t.Fatalf("committed %d, %v", n, err)
+	}
+	noImport := "    env:\n      ENGINE_IMPORT_SQL: none\n"
+	if got, want := e.gh.file(moving.RepoFullName, "inframan.yaml"),
+		strings.Replace(strings.Replace(files[moving.ID], "postgres/"+moving.Slug+"-db", "postgres/rak-free-db", 1), "    port: 8080\n", "    port: 8080\n"+noImport, 1); got != want {
+		t.Fatalf("the engine app moved now:\n%s\nwant:\n%s", got, want)
+	}
+	if got, want := e.gh.file(movedBefore.RepoFullName, "inframan.yaml"),
+		strings.Replace(files[movedBefore.ID], "    port: 8080\n", "    port: 8080\n"+noImport, 1); got != want {
+		t.Fatalf("the engine app moved before:\n%s", got)
+	}
+	if got := e.gh.file(born.RepoFullName, "inframan.yaml"); got != files[born.ID] {
+		t.Fatalf("an engine app born on the shared database was changed:\n%s", got)
+	}
+	if got := e.gh.file(goApp.RepoFullName, "inframan.yaml"); strings.Contains(got, "ENGINE_IMPORT_SQL") ||
+		!strings.Contains(got, "postgres/rak-free-db") {
+		t.Fatalf("the Go app:\n%s", got)
+	}
+	if e.gh.commits != commits+3 {
+		t.Fatalf("%d commits", e.gh.commits-commits)
+	}
+	got := map[string]bool{}
+	for _, m := range e.gh.messages[messages:] {
+		got[strings.SplitN(m, "\n", 2)[0]] = true
+		if strings.Contains(m, "import") && !strings.Contains(m, "only the app's own database has") {
+			t.Errorf("a message that does not say why: %q", m)
+		}
+	}
+	for _, want := range []string{"RAK: the shared database, without the engine's import", "RAK: no engine import on the shared database", "RAK: the shared database"} {
+		if !got[want] {
+			t.Errorf("no commit %q among %q", want, e.gh.messages[messages:])
+		}
+	}
+	// Looked at again, nothing more is committed.
+	if n, err := eng.MoveToSharedDatabase(ctx, map[string]bool{}); err != nil || n != 0 {
 		t.Fatalf("again: %d %v", n, err)
 	}
 }

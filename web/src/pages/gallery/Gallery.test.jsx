@@ -82,7 +82,7 @@ describe('the Built with RAK page', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Built with RAK' })).toBeInTheDocument();
     const list = await screen.findByRole('list', { name: 'Apps built with RAK' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(24);
-    expect(screen.getByText(/A Free app sleeps when nobody visits/)).toBeInTheDocument();
+    expect(screen.getByText(/An app here sleeps while nobody visits/)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Load more' }));
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(30));
@@ -265,6 +265,8 @@ describe('the gallery on the admin page', () => {
     shown: true,
     hidden: false,
     hidden_at: null,
+    featured: false,
+    featured_at: null,
   };
   const NOOR = { ...ROSIES, project_id: 'p2', name: 'Studio Noor', slug: 'studio-noor', owner: { id: 'u2', email: 'sam@example.com', name: '' }, plan: 'pro', shown: false };
   const routes = (extra = {}) => ({
@@ -284,7 +286,7 @@ describe('the gallery on the admin page', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/admin');
+    renderApp('/admin/gallery');
     const list = within(await screen.findByRole('list', { name: 'Live apps' }));
     const rosie = () => within(list.getByText("Rosie's Bakery").closest('li'));
     expect(rosie().getByText('In the gallery')).toBeInTheDocument();
@@ -302,9 +304,61 @@ describe('the gallery on the admin page', () => {
     await waitFor(() => expect(rosie().getByText('In the gallery')).toBeInTheDocument());
   });
 
+  it('features any live app, a paid owner’s too, and stops featuring it', async () => {
+    const { calls } = mockFetch(
+      routes({
+        'POST /api/admin/projects/p2/gallery/featured': (call) =>
+          json({
+            app: {
+              ...NOOR,
+              featured: call.body.featured,
+              shown: call.body.featured,
+              featured_at: call.body.featured ? '2026-11-26T08:00:00Z' : null,
+            },
+          }),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/admin/gallery');
+    const list = within(await screen.findByRole('list', { name: 'Live apps' }));
+    const noor = () => within(list.getByText('Studio Noor').closest('li'));
+    expect(noor().getByText('Pro: kept out')).toBeInTheDocument();
+
+    await user.click(noor().getByRole('button', { name: 'Feature Studio Noor in the gallery' }));
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post.url).toContain('/api/admin/projects/p2/gallery/featured');
+    expect(post.body).toEqual({ featured: true });
+    expect(await screen.findByRole('status')).toHaveTextContent('Studio Noor is featured in the gallery.');
+    expect(noor().getByText('Featured')).toBeInTheDocument();
+
+    await user.click(noor().getByRole('button', { name: 'Stop featuring Studio Noor in the gallery' }));
+    expect(calls.filter((c) => c.method === 'POST')[1].body).toEqual({ featured: false });
+    await waitFor(() => expect(noor().getByText('Pro: kept out')).toBeInTheDocument());
+    expect(screen.getByRole('status')).toHaveTextContent('Studio Noor is no longer featured.');
+  });
+
+  it('says a featured app stays out while it is hidden', async () => {
+    mockFetch(
+      routes({
+        'GET /api/admin/gallery': json({ apps: [{ ...ROSIES, hidden: true, shown: false, hidden_at: '2026-11-25T08:00:00Z' }] }),
+        'POST /api/admin/projects/p1/gallery/featured': () =>
+          json({ app: { ...ROSIES, hidden: true, shown: false, featured: true, featured_at: '2026-11-26T08:00:00Z' } }),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/admin/gallery');
+    const list = within(await screen.findByRole('list', { name: 'Live apps' }));
+    const rosie = within(list.getByText("Rosie's Bakery").closest('li'));
+    await user.click(rosie.getByRole('button', { name: "Feature Rosie's Bakery in the gallery" }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      "Rosie's Bakery is featured, but stays out of the gallery while it is hidden.",
+    );
+    expect(rosie.getByText('Hidden')).toBeInTheDocument();
+  });
+
   it('says so where the apps did not load', async () => {
     mockFetch(routes({ 'GET /api/admin/gallery': json({ error: 'RAK is restarting.', code: 'unavailable' }, { status: 503 }) }));
-    renderApp('/admin');
+    renderApp('/admin/gallery');
     const section = within(await screen.findByRole('region', { name: 'Built with RAK' }));
     expect(await section.findByRole('alert')).toHaveTextContent('The gallery’s apps didn’t load.');
   });

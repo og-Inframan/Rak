@@ -63,6 +63,23 @@ type Store struct {
 	// references are the repositories attached, oldest first
 	// (references.go).
 	references []store.Reference
+	// images are the chat's images, oldest first (images.go).
+	images []store.ChatImage
+
+	// moves are the moves onto the engine and the projects' backends
+	// (engine_migrations.go).
+	moves *moveFake
+
+	// checks are the checks of what builds released, oldest first
+	// (checks.go).
+	checks []store.Check
+	// investigations are the investigations of reported bugs, oldest first
+	// (investigations.go).
+	investigations []store.Investigation
+
+	// walkthroughs are the projects' walkthroughs and their pictures
+	// (walkthroughs.go).
+	walkthroughs *walkthroughFake
 }
 
 type leased struct {
@@ -185,7 +202,7 @@ func (s *Store) CreateProject(_ context.Context, userID, name string) (store.Pro
 		slug = base + "-" + itoa(n)
 	}
 	p := &store.Project{ID: newID(), UserID: userID, Name: name, Slug: slug, Status: store.ProjectChatting,
-		CreatedAt: s.now(), UpdatedAt: s.now()}
+		Apps: []store.App{}, CreatedAt: s.now(), UpdatedAt: s.now()}
 	s.projects[p.ID] = p
 	return *p, nil
 }
@@ -291,6 +308,38 @@ func (s *Store) UpdateProject(_ context.Context, p store.Project) error {
 	have.StepsServiceID, have.AppliedShape = p.StepsServiceID, p.AppliedShape
 	have.LiveURL, have.Error, have.UpdatedAt = p.LiveURL, p.Error, s.now()
 	return nil
+}
+
+// SetProjectBackend writes the project's backend alone.
+func (s *Store) SetProjectBackend(_ context.Context, projectID string, b store.Backend) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("SetProjectBackend"); err != nil {
+		return err
+	}
+	if !b.Valid() {
+		return fmt.Errorf("storefake: %q is no backend", b)
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if p.Backend != b {
+		p.Backend, p.UpdatedAt = b, s.now()
+	}
+	return nil
+}
+
+// ProjectBySlug is the project of a slug.
+func (s *Store) ProjectBySlug(_ context.Context, slug string) (store.Project, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.projects {
+		if p.Slug == slug && slug != "" {
+			return *p, nil
+		}
+	}
+	return store.Project{}, store.ErrNotFound
 }
 
 func (s *Store) AddConversation(_ context.Context, projectID, conversationID string) (store.Conversation, error) {
@@ -456,7 +505,7 @@ func (s *Store) ProposeSpec(_ context.Context, projectID string, kind store.Spec
 			sp.Status = store.SpecSuperseded
 		}
 	}
-	sp := &store.Spec{ID: newID(), ProjectID: projectID, Version: version, Kind: kind, Title: title, Summary: summary,
+	sp := &store.Spec{ID: newID(), Apps: []store.App{}, ProjectID: projectID, Version: version, Kind: kind, Title: title, Summary: summary,
 		Markdown: markdown, Steps: append([]store.Step(nil), steps...), Status: store.SpecProposed, CreatedAt: s.now()}
 	s.specs[sp.ID] = sp
 	if p.Status == store.ProjectChatting || p.Status == store.ProjectFailed {
@@ -571,6 +620,7 @@ func (s *Store) QueueDesignBuild(_ context.Context, specID string, d store.Chose
 	if p, ok := s.projects[sp.ProjectID]; ok {
 		p.Status, p.Error = store.ProjectBuilding, ""
 	}
+	s.mergeApps(sp.ProjectID, sp.Apps)
 	out := withoutDesignHTML(*sp)
 	if bg != nil {
 		// Given its spec, a background build waiting at go is claimable at
@@ -606,113 +656,55 @@ func (s *Store) AcceptSpec(_ context.Context, id string) (store.Spec, error) {
 		return store.Spec{}, store.ErrConflict
 	}
 	sp.Status = store.SpecAccepted
+	s.mergeApps(sp.ProjectID, sp.Apps)
 	return *sp, nil
 }
 
-func (s *Store) ProposeChange(_ context.Context, projectID, description string) (store.ChangeRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.fail("ProposeChange"); err != nil {
-		return store.ChangeRequest{}, err
+// mergeApps adds apps accepted to the project's, as the Postgres store
+// does; under the lock.
+func (s *Store) mergeApps(projectID string, more []store.App) {
+	if p, ok := s.projects[projectID]; ok && len(more) > 0 {
+		p.Apps = store.MergeApps(p.Apps, more)
 	}
-	if _, ok := s.projects[projectID]; !ok {
-		return store.ChangeRequest{}, store.ErrNotFound
-	}
-	for _, c := range s.changes {
-		if c.ProjectID == projectID && c.Status == store.ChangeProposed {
-			c.Status = store.ChangeSuperseded
-		}
-	}
-	s.order++
-	c := &store.ChangeRequest{ID: newID(), ProjectID: projectID, Description: description, Status: store.ChangeProposed,
-		CreatedAt: s.now().Add(time.Duration(s.order))}
-	s.changes[c.ID] = c
-	return *c, nil
 }
 
-func (s *Store) Change(_ context.Context, id string) (store.ChangeRequest, error) {
+// SetSpecApps sets the apps of the project's newest spec, proposed.
+func (s *Store) SetSpecApps(_ context.Context, specID string, apps []store.App) (store.Spec, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.changes[id]
+	if err := s.fail("SetSpecApps"); err != nil {
+		return store.Spec{}, err
+	}
+	sp, ok := s.specs[specID]
 	if !ok {
-		return store.ChangeRequest{}, store.ErrNotFound
+		return store.Spec{}, store.ErrNotFound
 	}
-	return *c, nil
+	if sp.Status != store.SpecProposed || s.latestSpec(sp.ProjectID) != sp {
+		return store.Spec{}, store.ErrConflict
+	}
+	sp.Apps = append([]store.App{}, apps...)
+	return withoutDesignHTML(*sp), nil
 }
 
-func (s *Store) LatestChange(_ context.Context, projectID string) (store.ChangeRequest, error) {
+// SetProjectAppURLs sets the addresses of the project's apps named in urls.
+func (s *Store) SetProjectAppURLs(_ context.Context, projectID string, urls map[string]string) (store.Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var latest *store.ChangeRequest
-	for _, c := range s.changes {
-		if c.ProjectID == projectID && (latest == nil || c.CreatedAt.After(latest.CreatedAt)) {
-			latest = c
-		}
+	if err := s.fail("SetProjectAppURLs"); err != nil {
+		return store.Project{}, err
 	}
-	if latest == nil {
-		return store.ChangeRequest{}, store.ErrNotFound
-	}
-	return *latest, nil
-}
-
-func (s *Store) AcceptChange(_ context.Context, id string) (store.ChangeRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c, ok := s.changes[id]
+	p, ok := s.projects[projectID]
 	if !ok {
-		return store.ChangeRequest{}, store.ErrNotFound
+		return store.Project{}, store.ErrNotFound
 	}
-	if c.Status != store.ChangeProposed {
-		return store.ChangeRequest{}, store.ErrConflict
-	}
-	c.Status = store.ChangeAccepted
-	return *c, nil
-}
-
-func (s *Store) MarkChangeDone(_ context.Context, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.fail("MarkChangeDone"); err != nil {
-		return err
-	}
-	c, ok := s.changes[id]
-	if !ok {
-		return store.ErrNotFound
-	}
-	c.Status = store.ChangeDone
-	return nil
-}
-
-func (s *Store) NextAcceptedChange(_ context.Context, projectID string) (store.ChangeRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if next := s.nextAcceptedChange(projectID); next != nil {
-		return *next, nil
-	}
-	return store.ChangeRequest{}, store.ErrNotFound
-}
-
-// nextAcceptedChange is the project's oldest change accepted and not done
-// that no build has been made for, under the lock.
-func (s *Store) nextAcceptedChange(projectID string) *store.ChangeRequest {
-	var next *store.ChangeRequest
-	for _, c := range s.changes {
-		if c.ProjectID != projectID || c.Status != store.ChangeAccepted {
-			continue
-		}
-		built := false
-		for _, l := range s.builds {
-			// A change a steps build has taken as its task waits for it while
-			// it runs, and is the build's once it failed at it, as a change
-			// build's is; a build that ended short of it (its run ended with
-			// work left, or it was cancelled) lets it go.
-			built = built || l.b.ChangeID == c.ID || (l.b.TaskChangeID == c.ID && (active(l.b) || l.b.Status == store.BuildFailed))
-		}
-		if !built && (next == nil || c.CreatedAt.Before(next.CreatedAt)) {
-			next = c
+	apps := append([]store.App{}, p.Apps...)
+	for i := range apps {
+		if u, ok := urls[apps[i].Name]; ok {
+			apps[i].URL = u
 		}
 	}
-	return next
+	p.Apps, p.UpdatedAt = apps, s.now()
+	return *p, nil
 }
 
 // PrewarmBuild queues the project's background build, where it has no
@@ -777,7 +769,8 @@ func (s *Store) activeBuild(projectID, except string) *leased {
 // step; queued at the repo stage on attempt 1 unless it says otherwise.
 func checkBuild(b *store.Build) error {
 	switch b.Kind {
-	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps:
+	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps, store.BuildMoveToEngine,
+		store.BuildWalkthrough:
 	default:
 		return fmt.Errorf("storefake: %q is no build kind", b.Kind)
 	}
@@ -793,10 +786,34 @@ func checkBuild(b *store.Build) error {
 		return fmt.Errorf("storefake: a step build builds step 2 or later, not step %d", b.Step)
 	case b.Kind == store.BuildChange && b.Step != 0:
 		return fmt.Errorf("storefake: a change build builds no step, not step %d", b.Step)
-	case b.Kind == store.BuildSteps && b.Step < 2:
+	case b.Kind == store.BuildMoveToEngine && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("storefake: a move to the engine builds no step, spec or change")
+	case b.Kind == store.BuildWalkthrough && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("storefake: a walkthrough builds no step, spec or change")
+	case b.Kind == store.BuildSteps && b.ChangeID == "" && b.Step < 2:
 		return fmt.Errorf("storefake: a steps build begins at step 2 or later, not step %d", b.Step)
+	case b.ChangeRun() && (b.Step != 0 || b.SpecID != "" || b.FirstStep != 0 || b.LiveThrough != 0):
+		return errors.New("storefake: a change's steps run builds steps of its change, none of the spec")
+	case b.ChangeStep < 0 || b.ChangeStep > store.MaxChangeSteps:
+		return fmt.Errorf("storefake: a change's step is 1 to %d, not %d", store.MaxChangeSteps, b.ChangeStep)
+	case b.ChangeStep > 0 && (b.ChangeID == "" || (b.Kind != store.BuildChange && b.Kind != store.BuildFix && b.Kind != store.BuildSteps)):
+		return errors.New("storefake: only a change build, its fix, or a change's steps run builds a step of a change")
 	}
-	if b.Kind == store.BuildSteps {
+	if (b.Kind == store.BuildChange || b.Kind == store.BuildSteps) && b.ChangeStep == 0 && b.ChangeID != "" {
+		b.ChangeStep = 1
+	}
+	switch {
+	case b.ChangeRun():
+		if b.Task == "" {
+			b.Task = store.TaskChange
+		}
+		if b.TaskChangeID == "" {
+			b.TaskChangeID = b.ChangeID
+		}
+		if b.TaskSeq == 0 {
+			b.TaskSeq = 1
+		}
+	case b.Kind == store.BuildSteps:
 		if b.FirstStep == 0 {
 			b.FirstStep = b.Step
 		}
@@ -860,10 +877,20 @@ func (s *Store) written(l *leased, b store.Build) (store.Build, error) {
 	if err := checkTask(keep.Kind, b); err != nil {
 		return store.Build{}, err
 	}
-	b.ProjectID, b.Kind, b.CreatedAt = keep.ProjectID, keep.Kind, keep.CreatedAt
+	if b.ChangeStep < 0 || b.ChangeStep > store.MaxChangeSteps {
+		return store.Build{}, fmt.Errorf("storefake: a change's step is 1 to %d, not %d", store.MaxChangeSteps, b.ChangeStep)
+	}
+	changeStep := keep.ChangeStep
+	if keep.ChangeRun() {
+		// A change's steps run moves through its plan's steps; every other
+		// build keeps the step it was made with.
+		changeStep = b.ChangeStep
+	}
+	b.ProjectID, b.Kind, b.CreatedAt, b.ChangeStep = keep.ProjectID, keep.Kind, keep.CreatedAt, changeStep
 	// What the builder said it published is the MCP server's to write
 	// (PublishTask), never a write of the build's.
 	b.PublishedPR, b.PublishedSeq, b.PublishedNone = keep.PublishedPR, keep.PublishedSeq, keep.PublishedNone
+	b.PublishedWhere, b.PublishedScreens = keep.PublishedWhere, keep.PublishedScreens
 	if b.SpecID == "" {
 		b.SpecID = keep.SpecID
 	}
@@ -923,9 +950,9 @@ func (s *Store) finishBuild(ctx context.Context, finished store.Build, next stor
 	// The build is written first, as Postgres writes it in its transaction:
 	// a change its end lets go of is free for the next build.
 	l.b = w
-	if next.Kind == store.BuildStep || next.Kind == store.BuildSteps || next.Kind == "" {
+	if (next.Kind == store.BuildStep || next.Kind == store.BuildSteps || next.Kind == "") && !next.ChangeRun() {
 		if c := s.nextAcceptedChange(next.ProjectID); c != nil {
-			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID}
+			next = store.Build{ProjectID: next.ProjectID, Kind: store.BuildChange, ChangeID: c.ID, ChangeStep: 1}
 		}
 	}
 	if next.Kind != "" {
@@ -1035,6 +1062,7 @@ func (s *Store) PublishTask(_ context.Context, buildID string, seq, pr int) erro
 	}
 	if l.b.ReportSeq() == seq {
 		l.b.PublishedPR, l.b.PublishedSeq, l.b.PublishedNone = pr, seq, ""
+		l.b.PublishedWhere, l.b.PublishedScreens = "", nil
 	}
 	return nil
 }
@@ -1057,6 +1085,37 @@ func (s *Store) PublishNone(_ context.Context, buildID string, seq int, why stri
 	}
 	if l.b.ReportSeq() == seq {
 		l.b.PublishedPR, l.b.PublishedSeq, l.b.PublishedNone = 0, seq, why
+		l.b.PublishedWhere, l.b.PublishedScreens = "", nil
+	}
+	return nil
+}
+
+// PublishWhere keeps where the builder said task seq's change is found, and
+// the walkthrough's screens on the way to it, while that is the build's
+// task.
+func (s *Store) PublishWhere(_ context.Context, buildID string, seq int, where string, screens []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("PublishWhere"); err != nil {
+		return err
+	}
+	l, ok := s.builds[buildID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	if seq <= 0 {
+		return errors.New("storefake: where a task's change is found is a task's")
+	}
+	where, screens, err := store.WhereOf(where, screens)
+	if err != nil {
+		return err
+	}
+	if l.b.ReportSeq() == seq {
+		l.b.PublishedWhere = where
+		l.b.PublishedScreens = nil
+		if len(screens) > 0 {
+			l.b.PublishedScreens = append([]string(nil), screens...)
+		}
 	}
 	return nil
 }

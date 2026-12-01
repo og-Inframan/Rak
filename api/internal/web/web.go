@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/og-inframan/rak/api/internal/auth"
+	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/planner"
 	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/reference"
@@ -25,8 +26,9 @@ import (
 
 // Config is the web API's limits.
 type Config struct {
-	// MaxProjects is how many projects a customer may have (RAK_MAX_PROJECTS).
-	MaxProjects int
+	// MaxApps is how many apps a customer may have across their projects,
+	// whatever their plan gives but an internal one (RAK_MAX_APPS).
+	MaxApps int
 	// MessagesPerHour is how many messages a customer may send the planner in
 	// an hour, across their projects (60).
 	MessagesPerHour int
@@ -70,6 +72,9 @@ type Config struct {
 	// AdminEmails may use /api/admin (RAK_ADMIN_EMAILS), compared without
 	// case.
 	AdminEmails []string
+	// InframanConsoleURL is Inframan's console (INFRAMAN_URL without its
+	// /api), where the admin console links a build's run; "" links none.
+	InframanConsoleURL string
 	// FreeDayCapPaise and FreeMonthCapPaise are the most RAK spends on Free
 	// accounts in a day and a calendar month (IST), every Free account
 	// together; past either, Free work waits (RAK_FREE_DAY_CAP_RUPEES,
@@ -106,6 +111,24 @@ type Config struct {
 	// (RAK_GITHUB_ORG): a repository of it is never attached.
 	OwnGitHubOrg string
 
+	// Android makes an Android app of a live app (docs/plans/android-app.md);
+	// its zero value makes none.
+	Android AndroidConfig
+
+	// BuilderGitHub writes a project's builder instructions and tools to its
+	// repository (RAK's GitHub App), as an admin refreshes them without a
+	// build (admin_builders.go); nil refreshes none.
+	BuilderGitHub githubapp.GitHub
+
+	// Answers tells a customer the planner's answer to a message they sent
+	// on WhatsApp where it was given elsewhere: a retry's, asked on the web
+	// or by an admin (retry.go; whatsapp.Bot). nil tells it nowhere else.
+	Answers AnswerTeller
+
+	// DataImports brings a customer's records into their live app
+	// (data_import.go, internal/dataimport); nil offers none.
+	DataImports DataImporter
+
 	Logger *slog.Logger
 	Now    func() time.Time
 }
@@ -121,6 +144,7 @@ type Server struct {
 	frames  *frameChecks
 	paces   *paceCache
 	gallery *gallery
+	android *androidKit
 	// uploads holds a slot for each .zip being read (UploadsAtOnce).
 	uploads chan struct{}
 	mux     *http.ServeMux
@@ -129,8 +153,8 @@ type Server struct {
 
 // New is the web API's handler.
 func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
-	if cfg.MaxProjects <= 0 {
-		cfg.MaxProjects = 5
+	if cfg.MaxApps <= 0 {
+		cfg.MaxApps = 5
 	}
 	if cfg.MessagesPerHour <= 0 {
 		cfg.MessagesPerHour = 60
@@ -161,6 +185,7 @@ func New(cfg Config, st store.Store, pl planner.Client, au *auth.Auth) *Server {
 	s.frames = newFrameChecks(cfg.PreviewClient, cfg.Now)
 	s.paces = newPaceCache(cfg.Now)
 	s.gallery = newGallery(st, cfg.Now, cfg.Logger)
+	s.android = newAndroidKit(cfg.Android, st, cfg.Now)
 	s.uploads = make(chan struct{}, UploadsAtOnce)
 	s.routes()
 	s.handler = s.withCSRF(s.mux)
@@ -184,12 +209,20 @@ func (s *Server) routes() {
 	m.Handle("POST /api/projects/{id}/pro-preview", user(s.ownProject(s.handleMakeProPreview)))
 	m.Handle("GET /api/projects/{id}/pro-preview/designs/{n}", user(s.ownProject(s.handleProPreviewDesign)))
 	m.Handle("POST /api/projects/{id}/build", user(s.ownProject(s.handleBuild)))
+	m.Handle("GET /api/projects/{id}/changes", user(s.ownProject(s.handleListChanges)))
 	m.Handle("POST /api/projects/{id}/changes/{changeId}/accept", user(s.ownProject(s.handleAcceptChange)))
+	m.Handle("POST /api/projects/{id}/changes/{changeId}/resume", user(s.ownProject(s.handleResumeChange)))
 	m.Handle("GET /api/projects/{id}/builds/{buildId}/events", user(s.ownProject(s.handleBuildEvents)))
 	s.accountRoutes(m)
 	s.billingRoutes(m)
 	s.notifyRoutes(m)
+	s.imageRoutes(m)
+	s.walkthroughRoutes(m)
+	s.retryRoutes(m)
 	s.showcaseRoutes(m)
+	s.adminRoutes(m)
+	s.androidRoutes(m)
+	s.dataImportRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such API route.")
 	})
@@ -209,6 +242,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	s.handler.ServeHTTP(w, r)
+}
+
+// ServeAs serves r as u, whom another of RAK's channels (WhatsApp) signed
+// in itself, in place of a session: the web API's own routes, with every
+// check, limit and charge of theirs, and its CSRF check met (the request is
+// RAK's own, made in this process).
+func (s *Server) ServeAs(w http.ResponseWriter, r *http.Request, u store.User) {
+	r.Header.Set(auth.CSRFHeader, "1")
+	ctx := context.WithValue(auth.AsUser(r.Context(), u), servedAsKey{}, true)
+	s.ServeHTTP(w, r.WithContext(ctx))
+}
+
+type servedAsKey struct{}
+
+// servedOnWhatsApp says the request is RAK on WhatsApp's, as the person
+// (ServeAs): a message it sends was sent on WhatsApp.
+func servedOnWhatsApp(ctx context.Context) bool {
+	v, _ := ctx.Value(servedAsKey{}).(bool)
+	return v
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {

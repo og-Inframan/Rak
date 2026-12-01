@@ -1,9 +1,11 @@
 package orchestrator
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/plans"
@@ -63,8 +65,9 @@ func (e *env) askedPaths() []string {
 
 // On Pro, step 1 is built as the frontend alone; before the first step that
 // needs the server is built, RAK commits its declaration, once: web the
-// app's one server, connected to a database of its own. The smoke stage
-// asks its API once it has one.
+// app's one server, connected to a database of its own on the Postgres
+// every app shares, as on every plan, and no Postgres of its own. The smoke
+// stage asks its API once it has one.
 func TestTheServerIsDeclaredBeforeTheFirstStepThatNeedsIt(t *testing.T) {
 	e := stepsEnv(t, pagesThenServer, false, true)
 	e.runAll(e.engine("w1"))
@@ -75,8 +78,8 @@ func TestTheServerIsDeclaredBeforeTheFirstStepThatNeedsIt(t *testing.T) {
 		t.Fatalf("step 1 was built on a server:\n%s", yaml)
 	}
 	has, yaml := e.checkout(1)
-	if !has || !strings.Contains(yaml, "        path: .\n") || !strings.Contains(yaml, "DATABASE_URL: postgres/bakery-db") ||
-		!strings.Contains(yaml, "      bakery-db:\n        app: postgres\n") || strings.Contains(yaml, "\n      api:\n") {
+	if !has || !strings.Contains(yaml, "        path: .\n") || !strings.Contains(yaml, "DATABASE_URL: postgres/"+testSharedDB) ||
+		strings.Contains(yaml, "bakery-db") || strings.Contains(yaml, "\n    appstore:\n") || strings.Contains(yaml, "\n      api:\n") {
 		t.Fatalf("step 2's checkout has no server, or not one service:\n%s", yaml)
 	}
 	if has, _ := e.checkout(2); !has {
@@ -85,9 +88,30 @@ func TestTheServerIsDeclaredBeforeTheFirstStepThatNeedsIt(t *testing.T) {
 	if n := e.serverCommits(); n != 1 {
 		t.Fatalf("the server was committed %d times", n)
 	}
-	// What each step's builder is told.
+	// The server is rak-engine: the root Dockerfile FROM its image, the
+	// app's backend its app.yaml, the Go starter's backend gone, and the
+	// project recorded as an engine app.
+	repo := e.project1().RepoFullName
+	if docker := e.gh.file(repo, "Dockerfile"); !strings.Contains(docker, "FROM "+testEngineImage+" AS engine\n") ||
+		!strings.Contains(docker, "rak-engine client /app.yaml -o src/rak/engine.ts") {
+		t.Fatalf("the root Dockerfile:\n%s", docker)
+	}
+	if app := e.gh.file(repo, "backend/app.yaml"); !strings.Contains(app, "\napp: bakery\n") {
+		t.Fatalf("backend/app.yaml:\n%s", app)
+	}
+	if e.gh.file(repo, "backend/go.mod") != "" || e.gh.file(repo, "backend/main.go") != "" || e.gh.file(repo, ".rak/engine.md") == "" {
+		t.Fatal("the Go starter's backend is still there, or the engine's format is not")
+	}
+	if !strings.Contains(yaml, "ENGINE_DB_MAX_CONNS: \"4\"") || !strings.Contains(yaml, "RAK_ORIGIN: \"") {
+		t.Fatalf("web's env has not what the engine reads:\n%s", yaml)
+	}
+	if b := e.project1().Backend; b != store.BackendEngine {
+		t.Fatalf("the project's backend is %q", b)
+	}
+	// What each step's builder is told: an engine app's server line.
 	in := e.pf.inputs()
-	if strings.Contains(in[0], buildtask.ServerLine) || !strings.Contains(in[1], buildtask.ServerLine) || !strings.Contains(in[2], buildtask.ServerLine) {
+	if strings.Contains(in[0], buildtask.EngineServerLine) || !strings.Contains(in[1], buildtask.EngineServerLine) ||
+		!strings.Contains(in[2], buildtask.EngineServerLine) || strings.Contains(in[1], buildtask.ServerLine) {
 		t.Fatalf("the inputs:\n%s", strings.Join(in, "\n---\n"))
 	}
 	// Step 1 is told it is the frontend alone, so its run never builds or
@@ -119,38 +143,55 @@ func TestTheServerIsDeclaredOnceWhateverIsTriedAgain(t *testing.T) {
 			break
 		}
 	}
-	if got := e.kinds(); got != "initial:1:succeeded" {
+	if got := e.kinds(); got != "initial:1:succeeded step:2:succeeded" {
 		t.Fatalf("the builds ran as %s", got)
 	}
 	if n := e.serverCommits(); n != 1 {
 		t.Fatalf("the server was committed %d times", n)
 	}
-	// Go Live is paid: a database of its own.
-	if _, yaml := e.checkout(len(e.pf.runs) - 1); !strings.Contains(yaml, "DATABASE_URL: postgres/bakery-db") || !strings.Contains(yaml, "\n    appstore:\n") {
+	// Go Live is paid, and shares the Postgres as every plan does.
+	if _, yaml := e.checkout(len(e.pf.runs) - 1); !strings.Contains(yaml, "DATABASE_URL: postgres/"+testSharedDB) || strings.Contains(yaml, "\n    appstore:\n") {
 		t.Fatalf("the checkout:\n%s", yaml)
 	}
 }
 
 // On Free, a plan's step 1 that must save is given a server connected to
 // the Postgres every Free app shares: a database of its own there, and no
-// appstore entry. Free builds step 1, and says what waits.
+// appstore entry. Its credits spent, step 2 waits for more.
 func TestAFreeAppThatMustSaveUsesTheSharedDatabase(t *testing.T) {
 	e := stepsEnv(t, mustSave, false, true)
 	e.onPlan(plans.Free, 8*plans.MilliPerCredit)
 	e.freeDB = "rak-free-apps"
 	e.runAll(e.engine("w1"))
-	if got := e.kinds(); got != "initial:1:succeeded" {
+	if got := e.kinds(); got != "initial:1:succeeded step:2:queued" {
 		t.Fatalf("the builds ran as %s", got)
 	}
 	has, yaml := e.checkout(0)
 	if !has || !strings.Contains(yaml, "DATABASE_URL: postgres/rak-free-apps") || strings.Contains(yaml, "\n    appstore:\n") {
 		t.Fatalf("the checkout:\n%s", yaml)
 	}
-	if !strings.Contains(e.pf.inputs()[0], buildtask.ServerLine) {
+	if !strings.Contains(e.pf.inputs()[0], buildtask.EngineServerLine) {
 		t.Fatalf("the input: %s", e.pf.inputs()[0])
 	}
 	if !slices.Contains(e.askedPaths(), "/api/health") {
 		t.Fatalf("the smoke asked %v", e.askedPaths())
+	}
+}
+
+// A Showcase app, RAK's own, is built by Pro's agents and saves to the
+// shared database as a Free app does: it needs no Postgres, and no disk, of
+// its own.
+func TestAShowcaseAppThatMustSaveUsesTheSharedDatabase(t *testing.T) {
+	e := stepsEnv(t, mustSave, false, true)
+	e.onPlan(plans.Showcase, 100*plans.MilliPerCredit)
+	e.freeDB = "rak-free-apps"
+	e.runAll(e.engine("w1"))
+	if got := e.kinds(); got != "initial:1:succeeded step:2:succeeded" {
+		t.Fatalf("the builds ran as %s", got)
+	}
+	has, yaml := e.checkout(0)
+	if !has || !strings.Contains(yaml, "DATABASE_URL: postgres/rak-free-apps") || strings.Contains(yaml, "\n    appstore:\n") {
+		t.Fatalf("the checkout:\n%s", yaml)
 	}
 }
 
@@ -159,8 +200,9 @@ func TestAFreeAppThatMustSaveUsesTheSharedDatabase(t *testing.T) {
 func TestAFreeAppWithNoSharedDatabaseIsItsPagesAlone(t *testing.T) {
 	e := stepsEnv(t, mustSave, false, true)
 	e.onPlan(plans.Free, 8*plans.MilliPerCredit)
+	e.freeDB = ""
 	e.runAll(e.engine("w1"))
-	if got := e.kinds(); got != "initial:1:succeeded" {
+	if got := e.kinds(); got != "initial:1:succeeded step:2:queued" {
 		t.Fatalf("the builds ran as %s", got)
 	}
 	if has, yaml := e.checkout(0); has || strings.Contains(yaml, "DATABASE_URL: postgres") {
@@ -170,7 +212,8 @@ func TestAFreeAppWithNoSharedDatabaseIsItsPagesAlone(t *testing.T) {
 		t.Fatalf("the server was committed %d times", n)
 	}
 	in := e.pf.inputs()[0]
-	if !strings.Contains(in, buildtask.NoServerLine) || strings.Contains(in, buildtask.ServerLine) {
+	if !strings.Contains(in, buildtask.NoServerLine) || strings.Contains(in, buildtask.ServerLine) ||
+		strings.Contains(in, buildtask.EngineServerLine) {
 		t.Fatalf("the input: %s", in)
 	}
 	if !hasLine(e.messages(e.build.ID), "run: Step 1 of 2, Order a cake, is built as the app's pages alone: its plan gives the app no server yet.") {
@@ -192,25 +235,75 @@ func TestAFreeAppOfPagesIsItsPagesAlone(t *testing.T) {
 	}
 }
 
-// A Free project builds step 1 of the whole plan and stops there: no step 2
-// is queued, and its notice says the rest waits for Pro, promising nothing.
-func TestAFreeProjectBuildsStepOneAndStops(t *testing.T) {
+// A Free project builds every step of its plan, as Pro does, as far as its
+// credits pay: a step that cannot start for them waits, says so plainly,
+// and goes on once they come.
+func TestAFreeProjectBuildsEveryStepAsFarAsItsCreditsPay(t *testing.T) {
 	steps := append(append([]store.Step{}, pagesThenServer...), store.Step{Title: "Gallery", Description: "Photos of the cakes Ana made.", Backend: true})
-	e := stepsEnv(t, steps, false, true)
-	e.onPlan(plans.Free, 8*plans.MilliPerCredit)
+	for _, plan := range []plans.ID{plans.Free, plans.GoLive} {
+		t.Run(string(plan), func(t *testing.T) {
+			e := stepsEnv(t, steps, false, true)
+			e.onPlan(plan, 8*plans.MilliPerCredit)
+			e.runAll(e.engine("w1"))
+			if got := e.kinds(); got != "initial:1:succeeded step:2:queued" {
+				t.Fatalf("the builds ran as %s", got)
+			}
+			step2 := e.builds()[1]
+			if !strings.HasPrefix(step2.Error, store.OutOfCreditsPrefix) || step2.RunID != "" || step2.NotBefore == nil {
+				t.Fatalf("step 2 is %+v", step2)
+			}
+			p := e.project1()
+			if p.Status != store.ProjectLive || !strings.HasPrefix(p.Error, "Waiting for credits: ") {
+				t.Fatalf("the project is %+v", p)
+			}
+			ns := e.noticeTexts()
+			if len(ns) != 2 || ns[0] != "Step 1 of 4, Browse cakes, is live: https://web-bakery.prod-1234abcd.inframan.live. Now building step 2 of 4: Order a cake." ||
+				!strings.HasPrefix(ns[1], "Step 2 of 4, Order a cake, waits for credits, so RAK has not started building it. The builder needs 2 credits to start") ||
+				!strings.Contains(ns[1], "It starts by itself once you have them. Your app stays live with the steps before it: https://web-bakery") {
+				t.Fatalf("the notices:\n%s", strings.Join(ns, "\n"))
+			}
+			// Looked at again while short, it waits on, told once.
+			e.clock.Add(10 * time.Minute)
+			e.runAll(e.engine("w1"))
+			if got := e.kinds(); got != "initial:1:succeeded step:2:queued" || len(e.noticeTexts()) != 2 {
+				t.Fatalf("the builds ran as %s, the notices %q", got, e.noticeTexts())
+			}
+			// Credits come: the step goes on, and the steps after it.
+			e.giveCredits(500)
+			e.clock.Add(10 * time.Minute)
+			e.runAll(e.engine("w1"))
+			if got := e.kinds(); got != "initial:1:succeeded step:2:succeeded step:3:succeeded step:4:succeeded" {
+				t.Fatalf("with credits the builds ran as %s", got)
+			}
+			if p := e.project1(); p.Status != store.ProjectLive || p.Error != "" {
+				t.Fatalf("the project is %+v", p)
+			}
+			if !hasLine(e.messages(step2.ID), "The credits came: the builder starts.") {
+				t.Fatalf("step 2's events:\n%s", strings.Join(e.messages(step2.ID), "\n"))
+			}
+		})
+	}
+}
+
+// A spec accepted before change plans keeps building what its owner's plan
+// built then (Spec.BuiltStepsCap): its waiting steps do not start by
+// themselves, not even as a change build ends.
+func TestASpecFromBeforeBuildsOnlyWhatItDid(t *testing.T) {
+	e := stepsEnv(t, bakerySteps, false, true)
+	e.st.SetSpecBuiltStepsCap(e.spec.ID, 1)
 	e.runAll(e.engine("w1"))
 	if got := e.kinds(); got != "initial:1:succeeded" {
 		t.Fatalf("the builds ran as %s", got)
 	}
-	if p := e.project1(); p.Status != store.ProjectLive {
-		t.Fatalf("the project is %+v", p)
+	e.wantNotices("Step 1 of 3, Browse cakes, is live: https://web-bakery.prod-1234abcd.inframan.live. Steps 2 to 3 are not built yet: ask the planner when you want them.")
+	ctx := context.Background()
+	ch, _ := e.st.ProposeChange(ctx, e.project.ID, "Show prices in rupees.")
+	if _, _, err := e.st.QueueChangeBuild(ctx, ch.ID); err != nil {
+		t.Fatal(err)
 	}
-	e.wantNotices("Step 1 of 4, Browse cakes, is live: https://web-bakery.prod-1234abcd.inframan.live. Your Free plan builds step 1: steps 2 to 4 wait for Pro.")
-	// On Pro the same plan builds every step.
-	pro := stepsEnv(t, steps, false, true)
-	pro.runAll(pro.engine("w1"))
-	if got := pro.kinds(); got != "initial:1:succeeded step:2:succeeded step:3:succeeded step:4:succeeded" {
-		t.Fatalf("on Pro the builds ran as %s", got)
+	e.runAll(e.engine("w1"))
+	if got := e.kinds(); got != "initial:1:succeeded change:0:succeeded" {
+		t.Fatalf("after the change the builds ran as %s", got)
 	}
 }
 
@@ -241,6 +334,10 @@ func TestAStepsRunEndsBeforeAStepThatNeedsTheServer(t *testing.T) {
 	}
 	if n := e.serverCommits(); n != 1 {
 		t.Fatalf("the server was committed %d times", n)
+	}
+	// The second run's first task is told the server is the engine's.
+	if in := e.pf.inputs(); !strings.Contains(in[len(in)-1], buildtask.EngineServerLine) {
+		t.Fatalf("the second steps run's input: %s", in[len(in)-1])
 	}
 	first := e.builds()[1]
 	if !hasLine(e.messages(first.ID), "Step 3 of 4, Order a cake, needs the app's server: RAK gives the app one before a new run builds it.") {

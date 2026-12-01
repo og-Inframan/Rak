@@ -49,7 +49,7 @@ func TestAPlansProjects(t *testing.T) {
 	free.project("one")
 	status, out := free.refusedWith("POST", "/api/projects", map[string]string{"name": "two"})
 	if status != 403 || out["code"] != "plan_limit" || out["upgrade"] != true ||
-		out["error"] != "Your Free plan has room for 1 project. Pro has room for 3: upgrade to make another." {
+		out["error"] != "Your Free plan has room for 1 app, across your projects. Pro has room for 3: upgrade to make another." {
 		t.Fatalf("Free's second project: %d %v", status, out)
 	}
 
@@ -62,7 +62,7 @@ func TestAPlansProjects(t *testing.T) {
 	}
 	if status, out := pro.refusedWith("POST", "/api/projects", map[string]string{"name": "four"}); status != 403 ||
 		out["code"] != "plan_limit" || out["upgrade"] != false ||
-		out["error"] != "Your Pro plan has room for 3 projects. Delete one to make another." {
+		out["error"] != "Your Pro plan has room for 3 apps, across your projects. Delete a project to make room." {
 		t.Fatalf("Pro's fourth: %d %v", status, out)
 	}
 
@@ -82,7 +82,7 @@ func TestAPlansProjectsInAStoreWithoutItsOwnCount(t *testing.T) {
 	c := r.customer("golive@example.com")
 	c.project("one")
 	if status, out := c.refusedWith("POST", "/api/projects", map[string]string{"name": "two"}); status != 403 || out["code"] != "plan_limit" ||
-		!strings.Contains(out["error"].(string), "Your Go Live plan has room for 1 project.") {
+		!strings.Contains(out["error"].(string), "Your Go Live plan has room for 1 app, across your projects.") {
 		t.Fatalf("Go Live's second: %d %v", status, out)
 	}
 }
