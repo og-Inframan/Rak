@@ -125,13 +125,21 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the
 	// web API's.
 	bot.SetWeb(h)
+	// What a release brought, told by Inframan's release webhook
+	// (internal/whatsnew).
+	news := newWhatsNew(cfg, st, bot, log.With("part", "whatsnew"))
 	root := http.NewServeMux()
 	bot.Routes(root)
+	news.Routes(root)
 	root.Handle("/", h)
 
 	engineCtx, stopEngine := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		runWhatsNew(engineCtx, news, log.With("part", "whatsnew"))
+	}()
 	go func() {
 		defer wg.Done()
 		runEngine(engineCtx, cfg, st, log.With("part", "orchestrator"))
