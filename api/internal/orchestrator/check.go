@@ -35,7 +35,7 @@ var planChecks = func(p plans.Plan) bool { return p.Checker }
 // build).
 func (w *work) checkSubject(ctx context.Context) (subject, words string, err error) {
 	switch {
-	case w.moving() || w.shooting() || w.background():
+	case w.moving() || w.shooting() || w.restoring() || w.background():
 		return "", "", nil
 	case w.b.Kind == store.BuildSteps && w.b.TaskChangeID != "":
 		c, err := w.e.store.Change(ctx, w.b.TaskChangeID)

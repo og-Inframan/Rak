@@ -215,6 +215,7 @@ describe("a project's state", () => {
     const yourApp = within(state.getByRole('region', { name: 'Your app' }));
     expect(yourApp.getAllByRole('link').map((a) => a.textContent)).toEqual([
       'Walkthrough',
+      'Versions',
       'Android app',
       'Online payments',
       'Your own domain',

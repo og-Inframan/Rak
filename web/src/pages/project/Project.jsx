@@ -36,6 +36,7 @@ import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
 import useWide from './useWide.js';
+import Versions from './Versions.jsx';
 import WalkthroughCard from './WalkthroughCard.jsx';
 import '../../styles/project-home.css';
 
@@ -558,7 +559,9 @@ export default function ProjectPage() {
   const { project } = data;
   const status = projectStatus(project.status);
   const live = safeHref(project.live_url);
-  const building = currentBuild(data);
+  // A going back to an earlier version is no build of the app, but it tells
+  // the chat as it ends too.
+  const building = data.build ?? currentBuild(data);
   const watchNotices = isActiveBuild(building) && !isBackgroundBuild(building);
   const sections = sectionsOf(view);
   const current = sections.find((s) => s.id === section) ?? null;
@@ -678,6 +681,21 @@ export default function ProjectPage() {
         <WalkthroughCard key={`walkthrough-${project.id}`} projectId={project.id} version={walkthroughSeen} />
       ) : null;
       break;
+    case 'versions':
+      content = view.live ? (
+        <Versions
+          key={`versions-${project.id}`}
+          projectId={project.id}
+          refreshKey={historyKey(data)}
+          onChanged={onBuildFinished}
+          nothing={
+            <SectionEmpty icon="history" title="No versions yet">
+              Each step and change of your app that goes live is kept here, so you can go back to an earlier one.
+            </SectionEmpty>
+          }
+        />
+      ) : null;
+      break;
     case 'android':
       content = view.live ? (
         <AndroidApp
@@ -752,7 +770,12 @@ export default function ProjectPage() {
   }
   if (content === null && section && section !== 'build') {
     const afterLive =
-      section === 'walkthrough' || section === 'android' || section === 'payments' || section === 'domain' || section === 'data';
+      section === 'walkthrough' ||
+      section === 'versions' ||
+      section === 'android' ||
+      section === 'payments' ||
+      section === 'domain' ||
+      section === 'data';
     content = (
       <SectionEmpty
         icon={current?.icon ?? 'doc'}

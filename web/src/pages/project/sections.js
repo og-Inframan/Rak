@@ -7,12 +7,27 @@ import { isActiveBuild, isBackgroundBuild, stepsProgress, waitsForCredits } from
 import { plansShown } from './ChangePlans.jsx';
 import { showsGoProNext } from './GoProNext.jsx';
 
-/** The build the page is about: the backend's active one, else the newest. */
+/**
+ * The build the page is about: the backend's active one, else the newest. A
+ * going back to an earlier version is no build of the app: the Versions
+ * section says it.
+ */
 export function currentBuild(data) {
-  if (data?.build) return data.build;
-  const builds = [...(data?.builds ?? [])];
+  if (data?.build && !isRestore(data.build)) return data.build;
+  const builds = (data?.builds ?? []).filter((b) => !isRestore(b));
   builds.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0));
   return builds[0] ?? null;
+}
+
+/** A going back to an earlier version of the app (the api's build kind restore). */
+function isRestore(build) {
+  return build?.kind === 'restore';
+}
+
+/** The going back to an earlier version under way, or null. */
+export function restoreUnderWay(data) {
+  const b = data?.build;
+  return isRestore(b) && isActiveBuild(b) ? b : null;
 }
 
 /**
@@ -85,6 +100,8 @@ export function projectView(data, { account = null, upgraded = null, history = n
     // A build whose progress has its own screen: one being built, or one that stopped.
     showsBuild: Boolean(build) && !background && (active || failed || planFailed),
     testNumbers: Boolean(account?.plan) && account.plan.phone_codes === false,
+    // A going back to an earlier version under way: its section says it.
+    restoring: Boolean(restoreUnderWay(data)),
   };
 }
 
@@ -100,6 +117,7 @@ const ALL = [
   { id: 'plan', group: 'making', icon: 'list', label: 'Steps' },
   { id: 'builds', group: 'making', icon: 'clock', label: 'Builds' },
   { id: 'walkthrough', group: 'app', icon: 'map', label: 'Walkthrough' },
+  { id: 'versions', group: 'app', icon: 'history', label: 'Versions' },
   { id: 'android', group: 'app', icon: 'phone', label: 'Android app' },
   { id: 'payments', group: 'app', icon: 'card', label: 'Online payments' },
   { id: 'domain', group: 'app', icon: 'globe', label: 'Your own domain' },
@@ -115,14 +133,16 @@ export const SECTION_IDS = new Set([...ALL.map((s) => s.id), 'chat']);
 const WAITING = { tone: 'accent', words: 'waiting for you' };
 const WORKING = { tone: 'progress', words: 'being built now' };
 const NEEDS_LOOK = { tone: 'err', words: 'needs a look' };
+const GOING_BACK = { tone: 'progress', words: 'going back now' };
 
 /**
  * The sections there are for the project as it stands, in order, each
  * {id, group, icon, label, badge}: the label is its tile's, its link's in
  * the side bar, and its screen's title. A section that has nothing to
- * show is left out: the Walkthrough, the Android app, Online payments, Your
- * own domain and Bring your data until the app is live, Test numbers where
- * the plan sends no real codes, Go Pro where "What Pro adds" shows.
+ * show is left out: the Walkthrough, Versions, the Android app, Online
+ * payments, Your own domain and Bring your data until the app is live, Test
+ * numbers where the plan sends no real codes, Go Pro where "What Pro adds"
+ * shows.
  */
 export function sectionsOf(view) {
   const has = {
@@ -132,6 +152,7 @@ export function sectionsOf(view) {
     plan: view.plans.length > 0,
     builds: view.finished.length > 0,
     walkthrough: view.live,
+    versions: view.live,
     android: view.live,
     payments: view.live,
     domain: view.live,
@@ -152,6 +173,8 @@ export function sectionsOf(view) {
       else if (view.planFailed) badge = NEEDS_LOOK;
     } else if (s.id === 'spec' && view.spec?.status === 'proposed') {
       badge = WAITING;
+    } else if (s.id === 'versions' && view.restoring) {
+      badge = GOING_BACK;
     }
     out.push({ ...s, label, badge });
   }

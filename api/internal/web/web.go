@@ -221,6 +221,8 @@ func (s *Server) routes() {
 	m.Handle("POST /api/projects/{id}/changes/{changeId}/accept", user(s.ownProject(s.handleAcceptChange)))
 	m.Handle("POST /api/projects/{id}/changes/{changeId}/resume", user(s.ownProject(s.handleResumeChange)))
 	m.Handle("GET /api/projects/{id}/builds/{buildId}/events", user(s.ownProject(s.handleBuildEvents)))
+	m.Handle("GET /api/projects/{id}/versions", user(s.ownProject(s.handleVersions)))
+	m.Handle("POST /api/projects/{id}/versions/{versionId}/restore", user(s.ownProject(s.handleRestore)))
 	s.accountRoutes(m)
 	s.billingRoutes(m)
 	s.notifyRoutes(m)
