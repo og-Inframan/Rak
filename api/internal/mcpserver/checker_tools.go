@@ -219,6 +219,9 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 	if !ok {
 		return refusal("summary is what you tried and found, a line or two of text, 600 characters at most.")
 	}
+	if why := markupProblem("summary", summary, "verdict", "issues"); why != "" {
+		return refusal(why)
+	}
 	var issues []store.CheckIssue
 	if raw, has := args["issues"]; has && raw != nil {
 		list, ok := raw.([]any)
@@ -238,6 +241,12 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 			repro, ok3 := textArg(m, "reproduce", 1200, false)
 			if !ok1 || !ok2 || !ok3 {
 				return refusal("issue " + strconv.Itoa(i+1) + ": what is required (600 characters), where 300 at most, reproduce 1,200 at most.")
+			}
+			for _, f := range []struct{ name, text string }{{"what", what}, {"where", where}, {"reproduce", repro}} {
+				path := "issues[" + strconv.Itoa(i) + "]." + f.name
+				if why := markupProblem(path, f.text, "what", "where", "reproduce", "issues", "verdict"); why != "" {
+					return refusal(why)
+				}
 			}
 			issues = append(issues, store.CheckIssue{What: what, Where: where, Reproduce: repro})
 		}
@@ -302,6 +311,9 @@ func (s *server) reportInvestigation(ctx context.Context, c caller, slug string,
 			r.Evidence = append(r.Evidence, e)
 		}
 	}
+	if why := reportMarkupProblem(r); why != "" {
+		return refusal(why)
+	}
 	if why := store.ReportProblem(r); why != "" {
 		return refusal(upperFirst(why) + ".")
 	}
@@ -326,4 +338,24 @@ func (s *server) reportInvestigation(ctx context.Context, c caller, slug string,
 		return refusal(unreadable)
 	}
 	return result(map[string]any{"kept": true, "next": "End the run with a line of what you tried and found."})
+}
+
+// reportArgs are rak_report_investigation's arguments' names, whose closing
+// tags in a text mark a call whose arguments ran into one another.
+var reportArgs = []string{"reproduced", "cause", "evidence", "fix_task", "summary"}
+
+// reportMarkupProblem is why an investigation's report is refused for the
+// tool-call markup one of its texts holds, "" where none does.
+func reportMarkupProblem(r store.InvestigationReport) string {
+	for _, f := range []struct{ path, text string }{{"summary", r.Summary}, {"cause", r.Cause}, {"fix_task", r.FixTask}} {
+		if why := markupProblem(f.path, f.text, reportArgs...); why != "" {
+			return why
+		}
+	}
+	for i, e := range r.Evidence {
+		if why := markupProblem("evidence["+strconv.Itoa(i)+"]", e, reportArgs...); why != "" {
+			return why
+		}
+	}
+	return ""
 }
