@@ -218,6 +218,7 @@ describe("a project's state", () => {
       'Versions',
       'Android app',
       'Online payments',
+      'Your own domain',
       'Bring your data',
     ]);
     const making = within(state.getByRole('region', { name: 'How it’s made' }));

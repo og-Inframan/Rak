@@ -97,9 +97,12 @@ A project may be more than one app: its main app and, as its spec or a change
 gives them, others for other people (a shop's partners, its riders, its
 staff). Each is served at an address of its own, `https://<name>-…`, the
 first word of the address its name; every address reaches these same pages
-and this same server. RAK writes which apps there are, and their addresses,
-in frontend/src/rak/apps.json, and web's `auto_domain_names` in
-inframan.yaml: never edit either, nor frontend/src/rak/apps.js.
+and this same server. An app may also be served at its owner's own domains
+(shop.example.com), which the owner adds on RAK. RAK writes which apps there
+are, and their addresses, in frontend/src/rak/apps.json, each own domain and
+its app in frontend/src/rak/domains.json (where there is one), and web's
+`auto_domain_names` and `domains` in inframan.yaml: never edit any of them,
+nor frontend/src/rak/apps.js.
 
 - `currentApp()` of frontend/src/rak/apps.js is the app a page is in, from
   its address, or null for the main app; `?app=<name>` picks one on any

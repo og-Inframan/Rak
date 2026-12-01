@@ -77,7 +77,9 @@ func (p *pendingBack) undoneChange(c store.ChangeRequest) store.ChangeRequest {
 // addresses, the builders' instructions), .rak/ (the builders' tools,
 // guides and skills, the engine's format, the list of the owner's images),
 // RAK's record of the plan and the changes, the files of the project's
-// apps, the Android app's link, the images the owner gave in the chat
+// apps and of their own domains (which inframan.yaml routes, and which the
+// frontend reads to tell the apps apart), the Android app's link, the
+// images the owner gave in the chat
 // (assets.go: each is committed once, so one taken out would never come
 // back while .rak/uploads.md still lists it), and an engine app's
 // Dockerfile (the engine's image, pinned).
@@ -85,7 +87,7 @@ func restoreKeep(p store.Project) []string {
 	keep := []string{
 		shapeFile, ".rak/",
 		"SPEC.md", "DESIGN.md", "design/", "CHANGES.md",
-		template.AppsJSONFile, template.AppsJSFile,
+		template.AppsJSONFile, template.AppsJSFile, template.DomainsJSONFile,
 		androidAssetLinks,
 		store.AssetDir + "/",
 	}

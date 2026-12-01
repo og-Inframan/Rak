@@ -84,3 +84,25 @@ test("the repository's apps.json is a list of apps", async () => {
   expect(Array.isArray(real.default.apps)).toBe(true);
   for (const a of real.default.apps) expect(typeof a.name).toBe('string');
 });
+
+test("an app's own domain is that app, the main app's own domain the main app", async () => {
+  const { appOfDomain } = await import('./apps.js');
+  const domains = { 'shop.example.com': '', 'partners.example.com': 'partner', 'old.example.com': 'gone' };
+  expect(appOfDomain('partners.example.com', domains)?.name).toBe('partner');
+  expect(appOfDomain('PARTNERS.example.com.', domains)?.name).toBe('partner');
+  // The main app's own domain, though its first word were an app's name.
+  expect(appOfDomain('shop.example.com', domains)).toBeNull();
+  // An app no longer there is the main app.
+  expect(appOfDomain('old.example.com', domains)).toBeNull();
+  // A host that is no app's own domain says nothing.
+  expect(appOfDomain('partner-shop.prod.example', domains)).toBeUndefined();
+  expect(appOfDomain('', domains)).toBeUndefined();
+});
+
+test("the repository's own domains, where it has any, each name an app", async () => {
+  const { DOMAINS } = await import('./apps.js');
+  for (const [domain, name] of Object.entries(DOMAINS)) {
+    expect(domain).toBe(domain.toLowerCase());
+    expect(typeof name).toBe('string');
+  }
+});

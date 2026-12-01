@@ -84,6 +84,8 @@ export function planFeatures(plan) {
   if (plan.android === true) out.push({ key: 'android', text: 'An Android app of your app, for Google Play' });
   // The api says which plans' apps take payment online, through the owner's own Razorpay account.
   if (plan.payments === true) out.push({ key: 'payments', text: 'Online payments into your own Razorpay account' });
+  // The api says which plans serve an app at its owner's own domain.
+  if (plan.custom_domains === true) out.push({ key: 'own-domain', text: 'Your app at your own domain' });
   return out;
 }
 

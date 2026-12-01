@@ -124,6 +124,10 @@ type Config struct {
 	// build (admin_builders.go); nil refreshes none.
 	BuilderGitHub githubapp.GitHub
 
+	// Domains keeps the projects' own domains (internal/domains); nil, the
+	// card says they are not set up here.
+	Domains DomainKeeper
+
 	// Answers tells a customer the planner's answer to a message they sent
 	// on WhatsApp where it was given elsewhere: a retry's, asked on the web
 	// or by an admin (retry.go; whatsapp.Bot). nil tells it nowhere else.
@@ -228,6 +232,7 @@ func (s *Server) routes() {
 	s.showcaseRoutes(m)
 	s.adminRoutes(m)
 	s.androidRoutes(m)
+	s.domainRoutes(m)
 	s.dataImportRoutes(m)
 	s.appPaymentsRoutes(m)
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

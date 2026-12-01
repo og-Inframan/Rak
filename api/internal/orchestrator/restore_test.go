@@ -437,7 +437,7 @@ func TestAGoingBackKeepsTheAppsPaymentsAsTheyAreNow(t *testing.T) {
 func TestGoingBackKeepsWhatRAKKeepsCurrent(t *testing.T) {
 	keep := restoreKeep(store.Project{Backend: store.BackendEngine})
 	for _, want := range []string{"inframan.yaml", ".rak/", "SPEC.md", "CHANGES.md", "frontend/src/rak/apps.js", "frontend/src/rak/apps.json", "Dockerfile",
-		"frontend/public/uploads/"} {
+		"frontend/public/uploads/", "frontend/src/rak/domains.json"} {
 		found := false
 		for _, k := range keep {
 			found = found || k == want

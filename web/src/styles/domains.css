@@ -1,0 +1,209 @@
+/* A live app's own domains: the card on the project's page. One column
+   everywhere, a phone's first; a record's name and value wrap anywhere, as
+   a domain or an address has no spaces to break at. */
+
+.domain-card p {
+  margin: 0;
+}
+
+.domain-mono {
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+input.domain-mono {
+  font-size: 16px;
+}
+
+.domain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.domain-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+
+.domain-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.domain-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 15px;
+}
+
+a.domain-name {
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+
+a.domain-name:hover {
+  text-decoration: underline;
+}
+
+.domain-why {
+  color: var(--text-2);
+}
+
+.domain-why.is-error {
+  color: var(--err);
+}
+
+/* The record to set: each field on a row of its own, its value copied. */
+.domain-record {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.domain-record-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.domain-record-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.domain-record-row dt {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-3);
+}
+
+.domain-record-row dd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+.domain-record-row dd .btn {
+  flex: none;
+  margin-right: -8px;
+}
+
+.domain-tips {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.domain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.domain-actions:empty {
+  display: none;
+}
+
+.domain-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.domain-inline {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.domain-inline .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Which app a new domain is for: the viewer's segmented control, wrapping
+   onto a second line on a narrow card. */
+.domain-apps {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 26px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.domain-apps .seg {
+  min-width: 0;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.domain-apps .seg:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.domain-locked {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.domain-locked .icon {
+  vertical-align: -2px;
+  color: var(--text-3);
+}
+
+.domain-plan-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.domain-plan-link:hover {
+  text-decoration: underline;
+}
+
+.domain-unloaded {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
