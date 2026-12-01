@@ -24,7 +24,19 @@ The person reviews it and merges it, and Inframan then releases RAK.
   - its `inframan.yaml.tmpl` holds the customer builders' prompts;
   - the starter app is under `frontend/` and `backend/`;
   - the design skills are under `.rak/skills/`.
-  A change here reaches new customer repositories, not RAK.
+  A change here reaches new customer repositories, not RAK. An app whose
+  server is rak-engine has its admin at `/admin` and every path under it:
+  nothing RAK writes for its builders or planners puts an app's page
+  there, and an owner's page goes under `/owner/` (`.rak/admin-routes.sh`
+  refuses one a run adds). The engine's admin has `/admin` (its home, a
+  tile a list) and `/admin/c/<collection>`, `/admin/r/<report>` and
+  `/admin/x/<export>` alone: anything RAK writes names an admin path as
+  `/admin` and the tile to press, or `/admin/c/<collection>`, never
+  `/admin/<page>`. Each customer builder keeps the app's walkthrough
+  (`.rak/walkthrough.json` and `.rak/walkthrough/<screen>.png`, as
+  `.rak/walkthrough.md` says) in each task's pull request, and tells
+  `rak_next_task` where the change is (`published.where`, `.screens`); RAK
+  reads it at each go-live and shows the owner the way there.
 - `web/`: RAK's web app, in React and Vite, served by nginx.
 - `planner/`: the planners' instructions (`AGENT.md`, and `AGENT-lite.md`
   for the light plans).
@@ -47,6 +59,22 @@ The person reviews it and merges it, and Inframan then releases RAK.
    hold things a change must keep: the planners' and builders' instructions,
    sizes, file lists. Read narrowly: grep, or read part of a long file.
    Never read `node_modules`, `.toolchain`, a lock file or build output.
+
+## After a restart
+
+Inframan begins a run again from its input when its pod is replaced. Before
+you start, see what is done already: an open pull request of this run, and
+what your branch and `main` hold. Go on from the task as it stands now, and
+never redo or reopen one that is done.
+
+## A reported bug
+
+Reproduce it first, then fix it, then show the reproduction passes, and say
+in the pull request what you reproduced and checked. A test that fails
+before the fix is the best reproduction. For an engine app's behaviour, run
+the engine on the app's file on loopback with its test people signed in
+(`ENGINE_LOCAL_SIGNIN=1`, then `GET /api/_local/signin?persona=owner`; the
+engine's README says how), as the template's `.rak/engine.sh` does.
 
 ## Making the change
 

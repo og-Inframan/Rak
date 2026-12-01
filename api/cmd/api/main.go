@@ -29,6 +29,7 @@ import (
 	"github.com/og-inframan/rak/api/internal/auth"
 	"github.com/og-inframan/rak/api/internal/billing"
 	"github.com/og-inframan/rak/api/internal/config"
+	"github.com/og-inframan/rak/api/internal/dataimport"
 	"github.com/og-inframan/rak/api/internal/engine"
 	"github.com/og-inframan/rak/api/internal/githubapp"
 	"github.com/og-inframan/rak/api/internal/inframan"
@@ -110,6 +111,15 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		// nil.
 		wc.BuilderGitHub = gh
 	}
+	if bot != nil {
+		// A retry's answer to a message sent on WhatsApp is told there too.
+		wc.Answers = bot
+	}
+	// Bring your data: a customer's records sent to their live app, each
+	// import's rows in the background (internal/dataimport).
+	imports := dataimport.NewRunner(dataimport.RunnerConfig{Imports: st, Projects: st, KitSecret: cfg.SessionSecret,
+		Log: log.With("part", "imports")})
+	wc.DataImports = imports
 	h := web.New(wc, st, full, au)
 	// RAK on WhatsApp asks the web API as each person who writes; its own
 	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the
@@ -137,6 +147,11 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	go func() {
 		defer wg.Done()
 		pro.Run(engineCtx)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		imports.Run(engineCtx)
 	}()
 	if notifier != nil {
 		wg.Add(1)
@@ -498,6 +513,10 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 	// for are started one at a time.
 	go runPlanSync(ctx, orch, log)
 	go runEngineMigrations(ctx, orch, log)
+	// The investigations of reported bugs (docs/plans/haiku-checker.md):
+	// a customer's a change fixes, which its build waits for, and an
+	// operator's from the admin console or its API.
+	go runInvestigations(ctx, orch, log)
 
 	wait := time.Minute
 	for {
@@ -530,6 +549,26 @@ func runPlanSync(ctx context.Context, engine *orchestrator.Engine, log *slog.Log
 				}
 			}()
 			_ = engine.RunPlanSync(ctx)
+		}()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// runInvestigations runs the investigations queued until ctx ends, started
+// again a minute after it stops.
+func runInvestigations(ctx context.Context, engine *orchestrator.Engine, log *slog.Logger) {
+	for {
+		func() {
+			defer func() {
+				if v := recover(); v != nil {
+					log.Error("the investigations stopped; starting them again", "error", fmt.Sprint(v))
+				}
+			}()
+			_ = engine.RunInvestigations(ctx)
 		}()
 		select {
 		case <-ctx.Done():

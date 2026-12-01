@@ -174,6 +174,7 @@ func (s *Server) Handler() http.Handler {
 	} else {
 		s.mountUnavailable(mux, "One-time codes by SMS", "/v1/otp/")
 	}
+	s.mountImports(mux)
 	if s.media != nil && s.blobs != nil {
 		s.mountMedia(mux)
 	} else {

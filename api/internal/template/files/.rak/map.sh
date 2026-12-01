@@ -6,8 +6,9 @@
 #
 # It prints, with their line numbers: SPEC.md's sections, CHANGES.md's
 # entries, the backend's routes, handlers, functions and types by file, the
-# frontend's routes and components by file, each stylesheet's sections and the
-# classes they style, and which files have tests. A file of 100 lines or fewer
+# frontend's routes and components by file (and an engine app's own pages at
+# /admin, which never show), each stylesheet's sections and the classes they
+# style, and which files have tests. A file of 100 lines or fewer
 # is named alone, and a short function is left out: read either whole. Read
 # the rest by range (sed -n 120,180p FILE). It reads the files as they are:
 # run it again once a task has changed the code.
@@ -233,6 +234,9 @@ if [ -n "$jsfiles" ]; then
 		if (nd) { printf " small:"; for (i = 1; i <= nd; i++) printf " %s/%s%s", dirs[i], sd[dirs[i]], i < nd ? ";" : ""; printf "\n" }
 	}' $jsfiles
 	if [ -d frontend/src/rak ]; then echo " rak/: RAK Kit, its index.js says how"; fi
+	# An engine app's own pages and links at /admin, which never show: a
+	# line, where it has any.
+	if [ -f .rak/admin-routes.sh ]; then sh .rak/admin-routes.sh brief; fi
 fi
 
 # The stylesheets: each one's sections (a comment at the start of a line

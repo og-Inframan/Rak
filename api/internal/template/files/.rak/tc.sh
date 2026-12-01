@@ -7,7 +7,7 @@
 #   sh .rak/tc.sh setup                              # once a run: downloads, npm ci, go mod download
 #   sh .rak/tc.sh setup frontend                     # Node alone, for a step of the frontend alone
 #   sh .rak/tc.sh check                              # every gate before a pull request, a line each
-#   sh .rak/tc.sh check frontend                     # the frontend's gates alone, no Go
+#   sh .rak/tc.sh check frontend                     # the frontend's gates alone, no Go (an engine app's /admin routes among them)
 #   sh .rak/tc.sh detect                             # Impeccable's detector over frontend/src
 #   sh .rak/tc.sh quiet sh -c 'cd frontend && npx vitest run src/App.test.jsx'
 #   sh .rak/tc.sh sh -c 'cd backend && go test ./...'
@@ -216,6 +216,18 @@ check)
 		gate "npm test" npm-test "$W/frontend" npm test
 		gate "npm run build" npm-build "$W/frontend" npm run build
 	fi
+	# An engine app's pages at /admin, where the engine answers: one this run
+	# added fails, one from before is named (.rak/admin-routes.sh).
+	if [ -f "$W/backend/app.yaml" ] && [ -f "$W/.rak/admin-routes.sh" ]; then
+		gates=$((gates + 1))
+		if said=$(sh "$W/.rak/admin-routes.sh" check 2>&1); then
+			echo "ok    admin routes: $(printf '%s\n' "$said" | head -n 1)"
+		else
+			failed="$failed${failed:+, }admin routes"
+			echo "FAIL  admin routes: $(printf '%s\n' "$said" | head -n 1)"
+		fi
+		printf '%s\n' "$said" | sed -n '2,$p'
+	fi
 	if [ "$go_too" = 1 ]; then
 		gate "go vet ./..." go-vet "$W/backend" go vet ./...
 		gate "go build ./..." go-build "$W/backend" go build ./...
@@ -230,7 +242,7 @@ check)
 		echo "All $gates gates pass."
 		exit 0
 	fi
-	echo "Failed: $failed. Fix each, run it again alone (sh .rak/tc.sh quiet …, or sh .rak/tc.sh detect), then check once more."
+	echo "Failed: $failed. Fix each, run it again alone (sh .rak/tc.sh quiet …, sh .rak/tc.sh detect, or sh .rak/admin-routes.sh check), then check once more."
 	exit 1
 	;;
 detect)

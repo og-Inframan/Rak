@@ -170,3 +170,22 @@ func (k *Kit) answerTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, raw)
 }
+
+// LocalSession signs in, with a new session, the test person of name and
+// phone (a users row made where there is none), for an engine run locally
+// with its test sign-in on (ENGINE_LOCAL_SIGNIN, the api's /api/_local/
+// signin): the session is the one a phone's sign-in makes, so the app's
+// pages and its API take it as they take a real one. Never served to a
+// request of an app people use: the engine serves its test sign-in only on
+// loopback.
+func (k *Kit) LocalSession(ctx context.Context, name, phone string) (u User, token string, expires time.Time, err error) {
+	if u, err = k.TestUser(ctx, name, "", phone); err != nil {
+		return User{}, "", time.Time{}, err
+	}
+	token = randomToken()
+	expires = k.now().Add(sessionTTL)
+	if err := k.newSession(ctx, u.ID, tokenHash(token), expires); err != nil {
+		return User{}, "", time.Time{}, err
+	}
+	return u, token, expires, nil
+}

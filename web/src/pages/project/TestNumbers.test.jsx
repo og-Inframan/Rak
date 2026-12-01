@@ -23,7 +23,7 @@ const panel = async () => within(await screen.findByRole('region', { name: 'Test
 describe('test phone numbers', () => {
   it('lists the numbers on a plan with no phone codes, and says why they are there', async () => {
     mockFetch(routes());
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/test-numbers');
     const numbers = await panel();
     expect(numbers.getByText(/Free doesn’t send sign-in codes by text message/)).toBeInTheDocument();
     expect(numbers.getByRole('link', { name: 'Go Live sends real codes by SMS.' })).toHaveAttribute('href', '/pricing');
@@ -39,7 +39,7 @@ describe('test phone numbers', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/test-numbers');
     const numbers = await panel();
     await numbers.findByText('9876543210');
     await user.type(numbers.getByLabelText('Phone number'), '+91 91234 56780');
@@ -63,7 +63,7 @@ describe('test phone numbers', () => {
       routes({ 'POST /api/projects/p1/test-numbers': json({ phone: '9123456780', code: '640392', created_at: 'x' }, { status: 201 }) }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/test-numbers');
     const numbers = await panel();
     await numbers.findByText('9876543210');
     await user.type(numbers.getByLabelText('Phone number'), '9123456780');
@@ -83,7 +83,7 @@ describe('test phone numbers', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/test-numbers');
     const numbers = await panel();
     await numbers.findByText('9876543210');
     const code = numbers.getByLabelText('Its code (optional)');
@@ -106,7 +106,7 @@ describe('test phone numbers', () => {
   it('removes a number', async () => {
     const { calls } = mockFetch(routes({ 'DELETE /api/projects/p1/test-numbers/9876543210': json(undefined, { status: 204 }) }));
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/test-numbers');
     const numbers = await panel();
     await user.click(await numbers.findByRole('button', { name: 'Remove 9876543210' }));
     await waitFor(() => expect(numbers.queryByText('9876543210')).not.toBeInTheDocument());
@@ -117,7 +117,7 @@ describe('test phone numbers', () => {
   it('with every number made, says to remove one first', async () => {
     const all = Array.from({ length: 10 }, (_, i) => ({ phone: `98765432${String(i).padStart(2, '0')}`, created_at: 'x' }));
     mockFetch(routes({ 'GET /api/projects/p1/test-numbers': json({ numbers: all, max: 10, phone_codes: false }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/test-numbers');
     const numbers = await panel();
     expect(await numbers.findByText('You have all ten test numbers. Remove one to add another.')).toBeInTheDocument();
     expect(numbers.queryByRole('form', { name: 'Add a test number' })).not.toBeInTheDocument();
@@ -126,6 +126,8 @@ describe('test phone numbers', () => {
   it('is not shown on a plan that sends real codes', async () => {
     const { calls } = mockFetch(routes({ 'GET /api/account': json(accountBody({ plan: GO_LIVE })) }));
     renderApp('/projects/p1');
+    await screen.findByRole('region', { name: 'Home' });
+    expect(screen.queryByRole('link', { name: 'Test numbers' })).not.toBeInTheDocument();
     await screen.findByRole('link', { name: /credits/ });
     expect(screen.queryByRole('region', { name: 'Test phone numbers' })).not.toBeInTheDocument();
     expect(calls.some((c) => c.url.includes('test-numbers'))).toBe(false);

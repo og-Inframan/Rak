@@ -228,6 +228,7 @@ func (b *Bot) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /api/whatsapp/config", guard(b.handleConfig))
 	mux.Handle("GET "+ShotPath+"{file}", guard(b.handleShot))
 	mux.Handle("GET "+PalettePath+"{file}", guard(b.handlePaletteShot))
+	mux.Handle("GET "+WalkthroughPath+"{file}", guard(b.handleWalkthroughPicture))
 	if b.cfg.Auth == nil {
 		return
 	}

@@ -1,0 +1,252 @@
+/* Bring your data: the card on a live app's project page, and the admin
+   console's copy of it. Built for a phone first:
+   one column, each file's columns as a list, the sample table scrolling on
+   its own. */
+
+.bring-data .stack {
+  gap: 14px;
+}
+
+.import-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 4px 0 16px;
+  padding: 0;
+  list-style: none;
+  counter-reset: import-step;
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.import-steps li {
+  counter-increment: import-step;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.import-steps li::before {
+  content: counter(import-step);
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  font-size: 12px;
+}
+
+.import-steps li.current {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.import-steps li.current::before {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+
+.import-steps li.done {
+  color: var(--text-2);
+}
+
+.import-steps li.done::before {
+  content: '✓';
+  border-color: var(--ok-line);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.import-how {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--surface-2);
+  font-size: 14px;
+}
+
+.import-how summary {
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 28px;
+}
+
+.import-how ul {
+  margin: 10px 0 2px;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  color: var(--text-2);
+}
+
+.import-how code {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.import-file-input {
+  padding: 10px;
+  min-height: 48px;
+}
+
+.import-file {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--surface-2);
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.import-file-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.import-file-name {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.import-columns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.import-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.import-column:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.import-column-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.import-column-name strong {
+  overflow-wrap: anywhere;
+}
+
+.import-samples {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.import-column-to {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.import-paise {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+
+.import-warning {
+  font-size: 14px;
+}
+
+.import-sample {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-width: 100%;
+}
+
+.import-sample table {
+  border-collapse: collapse;
+  font-size: 13px;
+  min-width: 100%;
+}
+
+.import-sample th,
+.import-sample td {
+  padding: 6px 10px;
+  text-align: left;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.import-sample th {
+  color: var(--text-2);
+  font-weight: 600;
+  background: var(--surface-3);
+}
+
+.import-sample tr:last-child td {
+  border-bottom: 0;
+}
+
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.import-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.import-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s ease;
+}
+
+.import-results,
+.import-errors {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.import-errors {
+  color: var(--text-2);
+}
+
+@media (min-width: 720px) {
+  .import-column {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: start;
+    gap: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .import-bar span {
+    transition: none;
+  }
+}

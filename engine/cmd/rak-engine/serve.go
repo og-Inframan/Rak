@@ -40,8 +40,14 @@ type settings struct {
 	pin         string
 	testAuth    bool
 	testTimers  bool
-	rakOrigin   string
-	kit         kit.Config
+	// localSignIn is ENGINE_LOCAL_SIGNIN=1: the named test people sign in
+	// (api's local.go), and host loopback alone.
+	localSignIn bool
+	// host is the address serve listens on (ENGINE_HOST): every address
+	// where "", loopback alone with a test sign-in on.
+	host      string
+	rakOrigin string
+	kit       kit.Config
 
 	// The import (ENGINE_IMPORT_SQL): its path, its SQL where the file is
 	// there, and whether it is not (nothing to import).
@@ -70,6 +76,8 @@ func readSettings(appPath string, getenv func(string) string) (settings, error) 
 		frontend:    strings.TrimSpace(getenv("ENGINE_FRONTEND_DIR")),
 		testAuth:    getenv("ENGINE_TEST_AUTH") == "1",
 		testTimers:  getenv("ENGINE_TEST_TIMERS") == "1",
+		localSignIn: getenv("ENGINE_LOCAL_SIGNIN") == "1",
+		host:        strings.TrimSpace(getenv("ENGINE_HOST")),
 		rakOrigin:   strings.TrimSpace(getenv("RAK_ORIGIN")),
 		kit: kit.Config{
 			URL:       strings.TrimRight(strings.TrimSpace(getenv("RAK_KIT_URL")), "/"),
@@ -79,6 +87,9 @@ func readSettings(appPath string, getenv func(string) string) (settings, error) 
 	}
 	if s.port == "" {
 		s.port = "8080"
+	}
+	if err := s.holdTestSignInToLoopback(); err != nil {
+		return s, err
 	}
 	if v := strings.TrimSpace(getenv("ENGINE_DB_MAX_CONNS")); v != "" {
 		n, err := strconv.Atoi(v)
@@ -92,7 +103,12 @@ func readSettings(appPath string, getenv func(string) string) (settings, error) 
 		return s, fmt.Errorf("%s: %w", appPath, err)
 	}
 	s.app = app
-	if v := getenv("ADMIN_STAFF"); strings.TrimSpace(v) != "" {
+	staff := getenv("ADMIN_STAFF")
+	if s.localSignIn && strings.TrimSpace(staff) == "" {
+		// The test owner is the app's staff, as its owner is in ADMIN_STAFF.
+		staff = api.OwnerStaff()
+	}
+	if v := staff; strings.TrimSpace(v) != "" {
 		list, err := kit.ParseStaff(v)
 		if err != nil {
 			return s, err
@@ -119,6 +135,35 @@ func readSettings(appPath string, getenv func(string) string) (settings, error) 
 		}
 	}
 	return s, nil
+}
+
+// holdTestSignInToLoopback keeps a test sign-in (ENGINE_LOCAL_SIGNIN=1, or
+// a test's ENGINE_TEST_AUTH=1) to an engine nothing but this machine can
+// reach: it listens on loopback alone (ENGINE_HOST is 127.0.0.1 where
+// unset), and a host that is not loopback is refused, as is the local
+// sign-in of an app given RAK Kit's key, which only a released app has. A
+// released app given the flag by mistake does not start, rather than sign
+// anyone in.
+func (s *settings) holdTestSignInToLoopback() error {
+	if !s.testAuth && !s.localSignIn {
+		return nil
+	}
+	flag := "ENGINE_TEST_AUTH=1"
+	if s.localSignIn {
+		flag = "ENGINE_LOCAL_SIGNIN=1"
+	}
+	switch {
+	case s.host == "":
+		s.host = "127.0.0.1"
+	case !api.LoopbackHost(s.host):
+		return fmt.Errorf("%s signs people in as test people, so it is served on loopback alone: ENGINE_HOST is %q, "+
+			"which is not 127.0.0.1, ::1 or localhost", flag, s.host)
+	}
+	if s.localSignIn && s.kit.Key != "" {
+		return errors.New("ENGINE_LOCAL_SIGNIN=1 is for an engine run on its own machine, and RAK_KIT_KEY is set, as only a " +
+			"released app's is: a released app never signs test people in")
+	}
+	return nil
 }
 
 // firstSet is the first of vs that is set.
@@ -196,6 +241,9 @@ func serveUntil(ctx context.Context, s settings, log *slog.Logger) error {
 	if s.testAuth {
 		log.Warn("rak-engine: ENGINE_TEST_AUTH=1: X-Test-User signs any request in; never in an app people use")
 	}
+	if s.localSignIn {
+		log.Warn("rak-engine: ENGINE_LOCAL_SIGNIN=1: /api/_local/signin signs the test people in, on loopback alone; never in an app people use")
+	}
 	if s.importMissing {
 		log.Info("rak-engine: no import: ENGINE_IMPORT_SQL names a file that is not there", "file", s.importPath)
 	}
@@ -212,23 +260,39 @@ func serveUntil(ctx context.Context, s settings, log *slog.Logger) error {
 		}
 		return nil
 	}
+	// A boot that has stopped for good, which /api/health says.
+	var stopped atomic.Pointer[api.BootState]
 	srv, err := api.New(nil, api.Options{
 		FrontendDir: s.frontend,
 		TestAuth:    s.testAuth,
 		TestTimers:  s.testTimers,
+		LocalSignIn: s.localSignIn,
 		Engine:      engine,
-		Kit:         k,
-		PIN:         pin,
-		AdminFS:     adminFS(),
-		RAKOrigin:   s.rakOrigin,
-		Log:         log,
+		Boot: func() api.BootState {
+			if b := stopped.Load(); b != nil {
+				return *b
+			}
+			return api.BootState{}
+		},
+		Kit:       k,
+		PIN:       pin,
+		AdminFS:   adminFS(),
+		RAKOrigin: s.rakOrigin,
+		Log:       log,
 	})
 	if err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp", ":"+s.port)
+	ln, err := net.Listen("tcp", net.JoinHostPort(s.host, s.port))
 	if err != nil {
 		return err
+	}
+	if s.testAuth || s.localSignIn {
+		// Never a test sign-in where anything but this machine can reach it.
+		if a, ok := ln.Addr().(*net.TCPAddr); !ok || !a.IP.IsLoopback() {
+			ln.Close()
+			return fmt.Errorf("a test sign-in is served on loopback alone, and %s is not", ln.Addr())
+		}
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Listener(ln, fiber.ListenConfig{DisableStartupMessage: true}) }()
@@ -253,8 +317,20 @@ func serveUntil(ctx context.Context, s settings, log *slog.Logger) error {
 	case err := <-served:
 		failed = fmt.Errorf("the server stopped: %w", err)
 	case err := <-booted:
-		if err != nil {
+		var never *bootRefused
+		switch {
+		case errors.As(err, &never):
+			// The app cannot boot on this database, and trying again will
+			// not change it: the server goes on serving its pages, and
+			// /api/health says the boot failed and why, so a release that
+			// put it there is found failed (RAK reads it) rather than
+			// starting for good.
+			stopped.Store(&api.BootState{Failed: true, Error: never.Error()})
+			log.Error("rak-engine: the engine cannot boot, and will not try again until a new release", "error", never.Error())
+		case err != nil:
 			failed = err
+		}
+		if failed != nil {
 			break
 		}
 		select {
@@ -273,11 +349,29 @@ func serveUntil(ctx context.Context, s settings, log *slog.Logger) error {
 	return failed
 }
 
+// bootRefused is a boot the app's own file refuses on this database, every
+// time it is tried: its tables cannot be made to match the app
+// (store.MigrateError: a column two names share, a field's type changed
+// under rows that hold it), or a seed row of it is refused (core.SeedError).
+// It is not tried again, and the server serves on, saying so.
+type bootRefused struct{ err error }
+
+func (b *bootRefused) Error() string { return b.err.Error() }
+func (b *bootRefused) Unwrap() error { return b.err }
+
+// refusedForGood says err is a boot the app's file refuses every time.
+func refusedForGood(err error) bool {
+	var me *store.MigrateError
+	var se *core.SeedError
+	return errors.As(err, &me) || errors.As(err, &se)
+}
+
 // boot opens the store and boots the engine on it, trying again (1 s, 2 s,
 // … every 30 s) while the database does not answer, and giving up after
 // about ten minutes, so the platform starts the pod again with what it
 // logged. A store that is not built, an app the engine refuses, or an
-// import the database refuses, is not tried again.
+// import the database refuses, is not tried again; nor is a boot the app's
+// file refuses (bootRefused), which the server goes on serving.
 func boot(ctx context.Context, s settings, k *kit.Kit, log *slog.Logger) (*core.Engine, store.DB, error) {
 	opts := core.Options{Staff: kit.StaffWho(s.staff), Log: log}
 	if s.importSQL != nil {
@@ -313,6 +407,9 @@ func boot(ctx context.Context, s settings, k *kit.Kit, log *slog.Logger) (*core.
 			}
 			if s.databaseURL != "" {
 				db.Close()
+			}
+			if refusedForGood(err) {
+				return nil, nil, &bootRefused{err}
 			}
 			// An import the database refused is the file's to fix: the boot
 			// stops, saying its error, and is not tried again.

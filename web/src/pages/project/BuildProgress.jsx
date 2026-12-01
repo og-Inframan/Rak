@@ -110,6 +110,12 @@ export function changeStepsMeter(build, change) {
  * goes) is named by the step, change or fix it is at now, and says how many
  * steps are live; each time one more goes live it says so (onProgress, with
  * the build as it is now), so the page can show the steps live in turn.
+ *
+ * `compact` is the build on the project's home screen: its title (which
+ * says the step of the plan), how far through it is, what it is doing now
+ * and roughly how long is left, with `more` (the way to the whole of it)
+ * under them. It is the same card, followed as it is in full: the page
+ * switches between the two without starting the polling over.
  */
 export default function BuildProgress({
   projectId,
@@ -120,6 +126,8 @@ export default function BuildProgress({
   onProgress,
   pollMs = POLL_MS,
   title,
+  compact = false,
+  more = null,
 }) {
   const [build, setBuild] = useState(initial);
   const [events, setEvents] = useState([]);
@@ -282,6 +290,57 @@ export default function BuildProgress({
   // made, the feed's current line is the stage's own.
   const writing = active && build?.stage === 'run';
   const stageNow = active && (!writing || !feed.length) ? stageNowWords(build) : '';
+
+  if (compact) {
+    const said = active && writing && feed.length ? feed[feed.length - 1]?.words : '';
+    const line = stageNow || said || (latest && stepOfStage(latest.stage) === currentStep ? latest.message : '');
+    return (
+      <Card className="build-card is-compact" aria-labelledby={`build-${build?.id}-title`}>
+        <div className="card-head">
+          <div>
+            <h2 id={`build-${build?.id}-title`} className="card-title">
+              {title ?? buildTitle(build, spec, change)}
+            </h2>
+            {summary ? <p className="card-sub">{summary}</p> : null}
+          </div>
+          {build?.attempt > 1 ? <span className="pill">Try {build.attempt}</span> : null}
+        </div>
+
+        <div className="build-mini">
+          <ol className="build-mini-bar" aria-label="Build steps">
+            {BUILD_STEPS.map((step, i) => (
+              <li key={step.key} className={`build-mini-step is-${states[i]}`}>
+                <span className="visually-hidden">
+                  {step.label}: {STATE_WORDS[states[i]]}
+                </span>
+              </li>
+            ))}
+          </ol>
+          {active && currentStep >= 0 ? (
+            <p className="build-mini-now">
+              <Spinner size={13} />
+              <span className="build-mini-label">{BUILD_STEPS[currentStep].label}</span>
+              {left ? <span className="build-mini-left">{left}</span> : null}
+              {line ? <span className="build-mini-line">{line}</span> : null}
+            </p>
+          ) : null}
+        </div>
+
+        <p className="visually-hidden" role="status">
+          {active && currentStep >= 0
+            ? `${BUILD_STEPS[currentStep].label}.`
+            : build?.status === 'succeeded'
+              ? 'The build finished.'
+              : ''}
+        </p>
+
+        {error ? (
+          <ErrorNote error={error} compact title={active ? 'Couldn’t get the latest progress. Trying again.' : undefined} />
+        ) : null}
+        {more}
+      </Card>
+    );
+  }
 
   return (
     <Card className="build-card" aria-labelledby={`build-${build?.id}-title`}>

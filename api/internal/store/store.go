@@ -163,6 +163,17 @@ type Message struct {
 	// left out of every read but DesignHTML.
 	Data      json.RawMessage `json:"data,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
+	// ReplacedAt is when a retry of the customer's last message replaced
+	// this part of the planner's answer to it, and ReplacedBy that retry
+	// (retries.go); nil and 0 for every message still in the transcript.
+	// Every read of the transcript leaves a replaced message out, but the
+	// admin console's (MessagesWithReplaced).
+	ReplacedAt *time.Time `json:"replaced_at,omitempty"`
+	ReplacedBy int64      `json:"replaced_by,omitempty"`
+	// ViaWhatsApp says the customer sent it on WhatsApp: the planner's
+	// answers to it go there (AddMessage keeps it; false for every message
+	// kept before it was).
+	ViaWhatsApp bool `json:"via_whatsapp,omitempty"`
 }
 
 // QuestionsCard is the planner's questions, as options to pick from.
@@ -399,8 +410,16 @@ type ChangeRequest struct {
 	// Apps are the apps the change adds to the project, or whose title or
 	// sentence it changes (docs/plans/several-apps.md); merged into the
 	// project's (MergeApps) when the change is accepted.
-	Apps   []App        `json:"apps"`
-	Status ChangeStatus `json:"status"`
+	Apps []App `json:"apps"`
+	// BugReport is what the customer reported broken, in their words, where
+	// the change fixes it (ChangePlan.BugReport): its first build waits for
+	// RAK's investigator, and its builder is given what that found.
+	BugReport string `json:"bug_report,omitempty"`
+	// InvestigationID is the earlier investigation of the same problem the
+	// planner named for its bug report (ChangePlan.InvestigationID); "" for
+	// none.
+	InvestigationID string       `json:"investigation_id,omitempty"`
+	Status          ChangeStatus `json:"status"`
 	// Amends is the plan whose steps not started yet this change replaces
 	// once accepted; "" for a plan of its own.
 	Amends    string    `json:"amends"`
@@ -441,6 +460,13 @@ const (
 	// and RAK's checks after. It builds no step, is RAK's to pay for, and
 	// leaves the project's status as it is.
 	BuildMoveToEngine BuildKind = "move_to_engine"
+	// BuildWalkthrough is one run of the project's builder that shoots the
+	// whole walkthrough of a live app (walkthrough.go), asked for by an
+	// admin: its pull request changes .rak/walkthrough alone, is merged and
+	// read, and releases nothing. It builds no step, is RAK's to pay for,
+	// leaves the project's status as it is, and tells the customer nothing
+	// but a line in the chat once the walkthrough is there.
+	BuildWalkthrough BuildKind = "walkthrough"
 )
 
 // BuildTask is what a steps build's run works on now: a step of the spec, a
@@ -526,12 +552,18 @@ type Build struct {
 	// (PublishTask), never by UpdateBuild. PublishedNone is instead why it
 	// said it changed nothing (PublishNone). PublishedSeq is a steps build's
 	// TaskSeq, and any other build's Attempt (ReportSeq).
-	PublishedPR   int         `json:"published_pr,omitempty"`
-	PublishedSeq  int         `json:"published_seq,omitempty"`
-	PublishedNone string      `json:"published_none,omitempty"`
-	Attempt       int         `json:"attempt"` // 1 for the first try of this build's work
-	Status        BuildStatus `json:"status"`
-	Stage         BuildStage  `json:"stage"`
+	PublishedPR   int    `json:"published_pr,omitempty"`
+	PublishedSeq  int    `json:"published_seq,omitempty"`
+	PublishedNone string `json:"published_none,omitempty"`
+	// PublishedWhere and PublishedScreens are where the builder said the
+	// task's change is found, in a line, and the walkthrough's screens on the
+	// way to it, in order (PublishWhere): for task PublishedSeq, as
+	// PublishedPR is, and cleared by each report.
+	PublishedWhere   string      `json:"published_where,omitempty"`
+	PublishedScreens []string    `json:"published_screens,omitempty"`
+	Attempt          int         `json:"attempt"` // 1 for the first try of this build's work
+	Status           BuildStatus `json:"status"`
+	Stage            BuildStage  `json:"stage"`
 	// RunID is the builder agent's run on Inframan.
 	RunID     string `json:"run_id,omitempty"`
 	PRNumber  int    `json:"pr_number,omitempty"`
@@ -671,6 +703,7 @@ type Store interface {
 	Billing
 	ProPreviews
 	References
+	Images
 
 	// Users and sessions.
 	UpsertGoogleUser(ctx context.Context, email, name, googleSub string) (User, error)
@@ -715,11 +748,14 @@ type Store interface {
 	ProjectOfConversation(ctx context.Context, conversationID string) (Project, error)
 
 	// Messages, oldest first; limit 0 is all. A design card's HTML is left
-	// out (Data.html "", has_html true).
+	// out (Data.html "", has_html true), and so is a message a retry
+	// replaced (ReplacedAt): every read of the transcript but the admin
+	// console's leaves those out (retries.go).
 	AddMessage(ctx context.Context, m Message) (Message, error)
 	Messages(ctx context.Context, projectID string, limit int) ([]Message, error)
 	// MessageByID is one of the project's messages, a design's HTML left out;
-	// ErrNotFound for another project's.
+	// ErrNotFound for another project's, and for one a retry replaced (a
+	// card of a replaced answer is no card to act on).
 	MessageByID(ctx context.Context, projectID string, id int64) (Message, error)
 	// DesignHTML is a design card's HTML; ErrNotFound for another project's,
 	// or a message that is no design.
@@ -814,6 +850,12 @@ type Store interface {
 	// PublishNone keeps the builder's word that it changed nothing for the
 	// build's task seq, and why, as PublishTask keeps a pull request.
 	PublishNone(ctx context.Context, buildID string, seq int, why string) error
+	// PublishWhere keeps where the builder said the change of the build's
+	// task seq is found (where, a line) and the walkthrough's screens on the
+	// way to it, as PublishTask keeps a pull request: nothing is written
+	// where the build's task is no longer seq. PublishTask and PublishNone
+	// clear them, so a report keeps only what it said.
+	PublishWhere(ctx context.Context, buildID string, seq int, where string, screens []string) error
 	ClaimBuild(ctx context.Context, worker string, lease time.Duration) (b Build, ok bool, err error)
 	// UpdateBuild writes everything but ID, ProjectID, Kind, ChangeStep and CreatedAt, and
 	// renews the caller's lease; a build written queued (a wait handed back)

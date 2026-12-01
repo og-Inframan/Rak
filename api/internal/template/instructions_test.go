@@ -72,12 +72,12 @@ func TestApplyInstructionsBringsABuilderFromBefore(t *testing.T) {
 			t.Errorf("%s compacts at %d", agent, c)
 		}
 		// The tools of RAK's MCP server are the template's: the engine's
-		// check and client beside rak_next_task, on the line they were.
-		if tools := ag.MCP[0].Tools; strings.Join(tools, " ") != "next_task check_app_yaml engine_client" {
+		// check, client and binary beside rak_next_task, on the line they were.
+		if tools := ag.MCP[0].Tools; strings.Join(tools, " ") != "next_task check_app_yaml engine_client engine_binary" {
 			t.Errorf("%s calls %v of RAK's MCP server", agent, tools)
 		}
 	}
-	if strings.Count(string(out), "              tools: [next_task, check_app_yaml, engine_client]\n") != 2 {
+	if strings.Count(string(out), "              tools: [next_task, check_app_yaml, engine_client, engine_binary]\n") != 2 {
 		t.Errorf("the builders' tools are not written on their line:\n%s", out)
 	}
 	// Neither builder has a cache disk of Inframan's: cache: false, on the
@@ -125,6 +125,45 @@ func TestApplyInstructionsTurnsTheBuildersCacheOff(t *testing.T) {
 	}
 }
 
+// A builder from before Google Fonts was on its egress is given the
+// template's two hosts, each on its line with its comment after the
+// builder's last host; a host the owner added is kept; a list written
+// another way is left; written again, nothing changes.
+func TestApplyInstructionsAddsTheTemplatesHosts(t *testing.T) {
+	file := string(rendered(t)["inframan.yaml"])
+	fonts := "            - fonts.googleapis.com           # Google Fonts, which the app's pages load: a screenshot\n" +
+		"            - fonts.gstatic.com              # shows them in their real fonts\n"
+	if strings.Count(file, fonts) != 2 {
+		t.Fatal("the template's builders do not reach Google Fonts")
+	}
+	without := strings.ReplaceAll(file, fonts, "")
+	own := strings.Replace(without, "            - objects.githubusercontent.com\n",
+		"            - objects.githubusercontent.com\n            - api.example.com   # the owner's\n", 1)
+	out, changed, err := ApplyInstructions([]byte(own), slug)
+	if err != nil || !changed {
+		t.Fatalf("changed %v, %v", changed, err)
+	}
+	if strings.Count(string(out), fonts) != 2 ||
+		!strings.Contains(string(out), "            - api.example.com   # the owner's\n"+fonts) {
+		t.Errorf("the hosts are not added after each builder's last:\n%s", out)
+	}
+	if again, changed, err := ApplyInstructions(out, slug); err != nil || changed || !bytes.Equal(again, out) {
+		t.Fatalf("written again: changed %v, %v", changed, err)
+	}
+	// Without the owner's host, the file is the template's.
+	if out, _, err := ApplyInstructions([]byte(without), slug); err != nil || !bytes.Equal(out, []byte(file)) {
+		t.Errorf("the hosts added are not the template's file: %v\n%s", err, out)
+	}
+	// A list written on one line is left as it is: the prompt is still brought.
+	flow := strings.Replace(without, "          egress:\n            - unofficial-builds.nodejs.org", "          egress: [example.org]\n          x-was:\n            - unofficial-builds.nodejs.org", 1)
+	if flow == without {
+		t.Fatal("the template's builder egress is not where the test looks")
+	}
+	if _, _, err := ApplyInstructions([]byte(flow), slug); err != nil {
+		t.Errorf("a list written on one line: %v", err)
+	}
+}
+
 // The template's own file, in every shape, is in the template's
 // instructions already: nothing to write.
 func TestApplyInstructionsLeavesTheTemplatesAsItIs(t *testing.T) {
@@ -167,12 +206,12 @@ func TestBuilderFilesAreTheTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := rendered(t)
-	for _, name := range []string{".rak/tc.sh", ".rak/map.sh", ".rak/client.sh", ".rak/guide.md", ".rak/platform.md"} {
+	for _, name := range []string{".rak/tc.sh", ".rak/map.sh", ".rak/admin-routes.sh", ".rak/client.sh", ".rak/engine.sh", ".rak/guide.md", ".rak/platform.md", ".rak/walkthrough.md"} {
 		if !bytes.Equal(got[name], out[name]) || len(got[name]) == 0 {
 			t.Errorf("%s is not the template's", name)
 		}
 	}
-	if len(got) != 5 {
+	if len(got) != 8 {
 		t.Errorf("BuilderFiles keeps %d files", len(got))
 	}
 	if _, err := BuilderFiles("Not A Slug"); err == nil {

@@ -164,8 +164,10 @@ export default function AdminOverview() {
                         {b.title} · {timeAgo(b.finished_at)}
                       </span>
                     </div>
-                    <p className="admin-reason">{b.error || 'No reason recorded.'}</p>
-                    <Badge tone="err">Failed</Badge>
+                    <p className="admin-reason admin-row-mid">{b.error || 'No reason recorded.'}</p>
+                    <div className="admin-actions">
+                      <Badge tone="err">Failed</Badge>
+                    </div>
                   </li>
                 ))}
               </ul>

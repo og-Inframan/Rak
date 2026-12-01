@@ -115,7 +115,7 @@ describe('the Android app card', () => {
   it('shows a skeleton while it loads', async () => {
     const wait = held();
     mockFetch(routes({ 'GET /api/projects/p1/android': wait.handler }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const loading = await screen.findByRole('region', { name: 'Loading your Android app' });
     expect(loading).toHaveAttribute('aria-busy', 'true');
     wait.release(json(android()));
@@ -131,7 +131,7 @@ describe('the Android app card', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const alert = await c.findByRole('alert');
     expect(alert).toHaveTextContent("Your Android app didn't load.");
@@ -142,7 +142,7 @@ describe('the Android app card', () => {
 
   it('on a plan without it, says what Go Live adds, with the plans', async () => {
     mockFetch(routes({ 'GET /api/projects/p1/android': json({ android: { available: false, reason: 'plan' } }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     expect(c.getByText(/Go Live adds an Android app of this app/)).toBeInTheDocument();
     expect(c.getByRole('link', { name: 'See the plans' })).toHaveAttribute('href', '/pricing');
@@ -151,7 +151,7 @@ describe('the Android app card', () => {
 
   it('where Android apps are not set up, says so quietly', async () => {
     mockFetch(routes({ 'GET /api/projects/p1/android': json({ android: { available: false, reason: 'not_set_up' } }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     expect(c.getByText('Android apps aren’t set up on this RAK yet.')).toBeInTheDocument();
     expect(c.queryByRole('button')).not.toBeInTheDocument();
@@ -160,24 +160,26 @@ describe('the Android app card', () => {
 
   it('shows nothing before the project is live', async () => {
     const { calls } = mockFetch(routes({ 'GET /api/projects/p1': json({ project: project({ status: 'chatting' }), builds: [] }) }));
-    renderApp('/projects/p1');
-    await screen.findByRole('complementary', { name: 'Your app' });
+    renderApp('/projects/p1/android');
+    expect(await screen.findByRole('heading', { name: 'Here once your app is live' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Android app' })).not.toBeInTheDocument();
+    // Nor a way to it: the side bar names no Android app.
+    expect(screen.queryByRole('link', { name: 'Android app' })).not.toBeInTheDocument();
     expect(calls.some((c) => c.url.includes('/android'))).toBe(false);
   });
 
   it('shows nothing where the api says the app is not live', async () => {
     const { calls } = mockFetch(routes({ 'GET /api/projects/p1/android': json({ android: { available: false, reason: 'not_live' } }) }));
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     await waitFor(() => expect(calls.some((c) => c.url === '/api/projects/p1/android')).toBe(true));
-    await screen.findByRole('heading', { name: 'Your app is live' });
+    expect(await screen.findByRole('heading', { name: 'No Android app here yet' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Android app' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Loading your Android app' })).not.toBeInTheDocument();
   });
 
   it('shows the name, package, version and downloads of an app not downloaded yet', async () => {
     mockFetch(routes());
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     expect(await c.findByText("Rosie's Bakery")).toBeInTheDocument();
     expect(c.getByText('Name under the icon')).toBeInTheDocument();
@@ -207,7 +209,7 @@ describe('the Android app card', () => {
         ),
       }),
     );
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     expect(await c.findByText('live.inframan.rosiesbakery')).toBeInTheDocument();
     expect(c.queryByRole('textbox', { name: 'Package name' })).not.toBeInTheDocument();
@@ -224,7 +226,7 @@ describe('the Android app card', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const pkg = await c.findByLabelText('Package name');
     const save = within(pkg.closest('form')).getByRole('button', { name: 'Save' });
@@ -254,7 +256,7 @@ describe('the Android app card', () => {
   it('says what is wrong with a package name before it is sent', async () => {
     const { calls } = mockFetch(routes());
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const pkg = await c.findByLabelText('Package name');
     await user.clear(pkg);
@@ -276,7 +278,7 @@ describe('the Android app card', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const pkg = await c.findByLabelText('Package name');
     const save = within(pkg.closest('form')).getByRole('button', { name: 'Save' });
@@ -316,7 +318,7 @@ describe('the Android app card', () => {
         }),
       );
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-      renderApp('/projects/p1');
+      renderApp('/projects/p1/android');
       const c = await card();
       const apk = await c.findByRole('button', { name: 'Build to try (APK)' });
       await user.click(apk);
@@ -386,7 +388,7 @@ describe('the Android app card', () => {
             ),
         }),
       );
-      renderApp('/projects/p1');
+      renderApp('/projects/p1/android');
       const c = await card();
       expect(await c.findByRole('status')).toHaveTextContent('Building your AAB…');
       expect(c.getByRole('button', { name: 'Build to try (APK)' })).toBeDisabled();
@@ -428,7 +430,7 @@ describe('the Android app card', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const failed = await c.findByRole('alert');
     expect(failed).toHaveTextContent("Your AAB didn't build.");
@@ -450,7 +452,7 @@ describe('the Android app card', () => {
       routes({ 'POST /api/projects/p1/android/version': json(android({ version_code: 2, version_name: '1.0.1' })) }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     expect(c.getByText(/Changes inside your app need no new version/)).toBeInTheDocument();
     await user.click(await c.findByRole('button', { name: 'New version' }));
@@ -470,7 +472,7 @@ describe('the Android app card', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const key = await c.findByLabelText('SHA-256 of the app signing key');
     const save = within(key.closest('form')).getByRole('button', { name: 'Save' });
@@ -513,7 +515,7 @@ describe('the Android app card', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const key = await c.findByLabelText('SHA-256 of the app signing key');
     await user.type(key, PLAY);
@@ -524,7 +526,7 @@ describe('the Android app card', () => {
   it('says how to publish on Google Play, and how to try it on a phone', async () => {
     mockFetch(routes());
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const open = await c.findByRole('button', { name: 'How to publish on Google Play' });
     expect(open).toHaveAttribute('aria-expanded', 'false');
@@ -578,7 +580,7 @@ describe('a project of several apps', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const which = await c.findByRole('group', { name: 'Which app' });
     const mainButton = within(which).getByRole('button', { name: 'Main app' });
@@ -634,7 +636,7 @@ describe('a project of several apps', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/android');
     const c = await card();
     const which = await c.findByRole('group', { name: 'Which app' });
     await user.click(within(which).getByRole('button', { name: 'Partner app' }));
@@ -654,7 +656,7 @@ describe('a project of several apps', () => {
       const { calls } = mockFetch(
         routes({ 'GET /api/projects/p1/android': () => json(gets++ === 0 ? main({ other_build: other }) : main()) }),
       );
-      renderApp('/projects/p1');
+      renderApp('/projects/p1/android');
       const c = await card();
       expect(await c.findByRole('status')).toHaveTextContent(
         'RAK is building the Android app of Partner app just now. This one can be built once that’s done.',

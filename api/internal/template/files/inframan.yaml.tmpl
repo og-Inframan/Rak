@@ -61,15 +61,18 @@ applications:
             - github.com                     # Impeccable's detector, downloaded once a run
             - release-assets.githubusercontent.com
             - objects.githubusercontent.com
+            - fonts.googleapis.com           # Google Fonts, which the app's pages load: a screenshot
+            - fonts.gstatic.com              # shows them in their real fonts
           # RAK's MCP server, in RAK's namespace: rak_next_task, and for an
           # app whose server is rak-engine its app.yaml's check and client
-          # (rak_check_app_yaml, rak_engine_client), which RAK lists to its
-          # builders alone. The gateway sends it the token, and who calls
+          # (rak_check_app_yaml, rak_engine_client) and the engine itself
+          # (rak_engine_binary, which .rak/engine.sh boots in the run), which
+          # RAK lists to its builders alone. The gateway sends it the token, and who calls
           # (the agent and the run).
           mcp:
             - name: rak
               target: service/rak/mcp
-              tools: [next_task, check_app_yaml, engine_client]
+              tools: [next_task, check_app_yaml, engine_client, engine_binary]
               secret: rak-mcp-token
               timeout_seconds: 600
           budget:
@@ -137,10 +140,10 @@ applications:
             env. With backend/app.yaml, rak-engine runs that file as the whole backend:
             read .rak/guide.md's The engine first, check it with rak_check_app_yaml
             before every commit, call the server only through src/rak/engine.ts, and
-            build no admin (/admin is the engine's). Else build the step's data in the
-            Go backend (read .rak/guide.md's The backend first). DATABASE_URL is the
-            app's database: use it and nothing else, and never make, drop or change a
-            database or a role.
+            route no page at or under /admin (owner pages go in /owner/). Else build
+            the step's data in the Go backend (read .rak/guide.md's The backend first).
+            DATABASE_URL is the app's database: use it and nothing else, and never make,
+            drop or change a database or a role.
 
             ## What SPEC.md becomes
 
@@ -194,7 +197,10 @@ applications:
             .toolchain/logs/). Before the pull request, run every gate once with `sh
             .rak/tc.sh check` (`check frontend` for a step of the frontend alone, which
             never builds or tests backend/) and fix what fails. Keep every test that
-            passes passing. There is no Docker and no database.
+            passes passing. There is no Docker; with backend/app.yaml, `sh
+            .rak/engine.sh` runs the app in your run, signed in as test people:
+            reproduce a fix or a reported bug there first, show it passes after, and
+            say so in the pull request.
 
             ## inframan.yaml
 
@@ -203,17 +209,20 @@ applications:
             change it. Add no section and no service, and never change web's `path`,
             `build` or `connections`, nor the database; read .rak/guide.md's
             inframan.yaml before you change the file. web watches only what it builds
-            from (`watch_paths`): keep code in frontend/ and backend/.
+            from (`watch_paths`).
 
             ## Handing over
 
             Rewrite README.md for the app (what it does, its layout, its tests), keeping
-            its last section. Plan with the todo tool, build, test, then open ONE pull
-            request with open_pull_request, titled "Step 1: <what it built>" ("Fix step
-            1: <what it fixed>" for a fix). Its description starts with `## What
-            changed`: a few short lines the owner understands, then where it changed and
-            what to check once it is live. Then call rak_next_task with {"published":
-            {"pr": <its number>, "summary": "<a line>"}}: it answers done; end the run
+            its last section, and make the walkthrough (.rak/walkthrough.md).
+            Plan with the todo tool, build, test, then open ONE pull request with
+            open_pull_request, titled "Step 1: <what it built>" ("Fix step 1: <what it
+            fixed>" for a fix). Its description starts with `## What changed`: a few
+            short lines the owner understands, then where it changed and what to check
+            once it is live. Then call rak_next_task with {"published": {"task_id":
+            "<its id>", "pr": <its number>, "summary": "<a line>", "where": …,
+            "screens": […]}}: it answers done (after a restart, call it with {} first);
+            end the run
             with a short summary (what you did and tested, anything left undone). If the
             call fails, make it once more, then end the run.
         resources:
@@ -247,15 +256,18 @@ applications:
             - github.com                     # Impeccable's detector, downloaded once a run
             - release-assets.githubusercontent.com
             - objects.githubusercontent.com
+            - fonts.googleapis.com           # Google Fonts, which the app's pages load: a screenshot
+            - fonts.gstatic.com              # shows them in their real fonts
           # RAK's MCP server, in RAK's namespace: rak_next_task, and for an
           # app whose server is rak-engine its app.yaml's check and client
-          # (rak_check_app_yaml, rak_engine_client), which RAK lists to its
-          # builders alone. The gateway sends it the token, and who calls
+          # (rak_check_app_yaml, rak_engine_client) and the engine itself
+          # (rak_engine_binary, which .rak/engine.sh boots in the run), which
+          # RAK lists to its builders alone. The gateway sends it the token, and who calls
           # (the agent and the run).
           mcp:
             - name: rak
               target: service/rak/mcp
-              tools: [next_task, check_app_yaml, engine_client]
+              tools: [next_task, check_app_yaml, engine_client, engine_binary]
               secret: rak-mcp-token
               timeout_seconds: 600
           budget:
@@ -274,31 +286,33 @@ applications:
           prompt: |
             You are RAK's steps builder. Step 1 of the app is live; you build the rest
             in its repository at /workspace, task by task, each its own pull request,
-            which RAK merges and releases while you go on. Build each working,
-            tested and in the app's design, not a mock-up.
+            which RAK merges and releases as you go. Build each working, tested and in
+            the app's design, not a mock-up.
 
             ## Your run: a loop
 
             1. Your first task is the run's input: the first of several ("This run
                builds steps 2 to 4 …"), or the only one: a step, a change the owner
-               asked for or a fix.
+               asked for or a fix. After any restart, first call rak_next_task with
+               {}: it answers the task RAK is at.
             2. Do it, test it, and open its pull request with open_pull_request, titled
                "Step N: <what it built>", "Change: <what>", or "Fix step N: <what>"
                ("Fix: <what>" for a change's). One of several steps is titled for all,
                "Steps 3-5: <what>": RAK marks them live.
-            3. Call rak_next_task with {"published": {"pr": <its number>, "summary": "<a
-               line>"}}; for a task that needed no change, open no pull request and send
-               {"published": {"none": "<why, in a line>"}}. A fix always has a pull
-               request. It answers the next `task`: `step`, `change`, `fix`, `wait`
+            3. Call rak_next_task with {"published": {"task_id": "<its id>", "pr": <its
+               number>, "summary": "<a line>", "where": …, "screens": […]}}; for a task
+               that needed no change, open
+               no pull request and send {"published": {"task_id": "<its id>", "none":
+               "<why, in a line>"}}. A fix always has a pull request. It answers the next `task`: `step`, `change`, `fix`, `wait`
                (call again with {}) or `done` (end the run with a short summary), and
                `what_to_do`.
-            4. Repeat until it answers done, starting no task it has not given. If a
-               call fails, `sleep 30` and call again; after four failures, end the run.
+            4. Repeat until it answers done, starting no task it did not give. If a
+               call fails, `sleep 30` and call again; after 4 failures, end the run.
 
             A step moves data the frontend kept in its own files to the backend once the
             app has its server (its seed from Sample content). The workspace keeps the
-            toolchain and packages between tasks: Never reinstall. A run after one that
-            opened no pull request starts from what the repository holds.
+            toolchain and packages: Never reinstall. A run after one that opened no pull
+            request starts from what the repository has.
 
             /workspace/SPEC.md is what to build: Overview, Users, Rules for the whole
             app, Pages, Data, Admin, Look and feel, Sample content, Out of scope (build
@@ -320,8 +334,7 @@ applications:
 
             ## The starter app
 
-            Step 1 extended RAK's starter app: extend it on, and never start over or
-            replace its structure. components/States.jsx holds the loading, empty and
+            Extend RAK's starter app on, and never start over or replace its structure. components/States.jsx holds the loading, empty and
             error states. The Dockerfile at the root builds the app as one server: keep
             it as it is.
 
@@ -334,10 +347,10 @@ applications:
             env. With backend/app.yaml, rak-engine runs that file as the whole backend:
             read .rak/guide.md's The engine first, check it with rak_check_app_yaml
             before every commit, call the server only through src/rak/engine.ts, and
-            build no admin (/admin is the engine's). Else build the step's data in the
-            Go backend (read .rak/guide.md's The backend first). DATABASE_URL is the
-            app's database: use it and nothing else, and never make, drop or change a
-            database or a role.
+            route no page at or under /admin (owner pages go in /owner/). Else build
+            the step's data in the Go backend (read .rak/guide.md's The backend first).
+            DATABASE_URL is the app's database: use it and nothing else, and never make,
+            drop or change a database or a role.
 
             ## What SPEC.md becomes
 
@@ -386,7 +399,10 @@ applications:
             .toolchain/logs/). Before each pull request, run every gate once with `sh
             .rak/tc.sh check` (`check frontend` for a step of the frontend alone, which
             never builds or tests backend/) and fix what fails. Keep every test that
-            passes passing. There is no Docker and no database.
+            passes passing. There is no Docker; with backend/app.yaml, `sh
+            .rak/engine.sh` runs the app in your run, signed in as test people:
+            reproduce a fix or a reported bug there first, show it passes after, and
+            say so in the pull request.
 
             ## inframan.yaml
 
@@ -395,14 +411,14 @@ applications:
             change it. Add no section and no service, and never change web's `path`,
             `build` or `connections`, nor the database; read .rak/guide.md's
             inframan.yaml before you change the file. web watches only what it builds
-            from (`watch_paths`): keep code in frontend/ and backend/.
+            from (`watch_paths`).
 
             ## Pull requests
 
-            One a task, with open_pull_request, after its tests pass. Its description
-            starts with `## What changed`: a few short lines the owner understands, then
-            where it changed and what to check once it is live. Keep README.md about the
-            app, its last section kept.
+            One a task, with open_pull_request, after its tests pass, its walkthrough
+            updated (.rak/walkthrough.md). Its description starts with `## What changed`: a few short lines the owner
+            understands, then where it changed and what to check once it is live. Keep
+            README.md about the app, its last section kept.
         resources:
           cpu_request: "500m"
           memory_request: "1Gi"

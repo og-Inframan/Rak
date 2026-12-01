@@ -1,6 +1,10 @@
+import { Link } from 'react-router-dom';
+import { walkthroughImageURL } from '../../api/rak.js';
 import Icon from '../../components/Icon.jsx';
+import { howWords } from '../../components/Walkthrough.jsx';
 import { ButtonLink } from '../../components/ui.jsx';
 import { clock, displayURL, safeHref } from '../../lib/format.js';
+import { IN_PROJECT, projectPath } from './sections.js';
 
 /** How a notice reads, by what it tells. */
 const TONES = {
@@ -55,14 +59,63 @@ function Sentence({ text, url }) {
 }
 
 /**
+ * A live note's words without its way to what changed, which the note shows
+ * as steps with their pictures: the text ends with the guide's words, for
+ * the transcript, WhatsApp and email, which show no card.
+ */
+export function noticeWords(text = '', data = {}) {
+  const guide = typeof data.guide === 'string' ? data.guide.trim() : '';
+  const screens = Array.isArray(data.screens) ? data.screens : [];
+  if (!guide || !screens.length) return text;
+  const t = text.trimEnd();
+  return t.endsWith(guide) ? t.slice(0, t.length - guide.length).trimEnd() : text;
+}
+
+/**
+ * The way to what went live, screen by screen: each step's picture (opens
+ * larger), the screen, how to get to it and what it does.
+ */
+function Guide({ screens, projectId }) {
+  return (
+    <ol className="notice-guide" aria-label="How to get there">
+      {screens.map((sc, i) => {
+        const how = howWords(sc.how);
+        const pic = projectId && Number(sc.image_id) > 0;
+        return (
+          <li key={`${sc.id}-${i}`}>
+            {pic ? (
+              <a
+                className="notice-guide-shot"
+                href={walkthroughImageURL(projectId, sc.image_id)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${sc.title}: the screen, larger`}
+              >
+                <img className="wt-thumb" src={walkthroughImageURL(projectId, sc.image_id, { thumb: true })} alt="" loading="lazy" />
+              </a>
+            ) : null}
+            <span className="notice-guide-words">
+              <span className="notice-guide-title">{sc.title}</span>
+              {how ? `: ${how}.` : null}
+              {sc.say ? <span className="notice-guide-say">{sc.say}</span> : null}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/**
  * RAK's own word in the conversation as the customer's build moves on (a
  * step live and what is built next, a change live, a build that did not make
  * it): a status line with its sentence, and the app's link as a button.
  */
-export default function Notice({ item }) {
+export default function Notice({ item, projectId }) {
   const data = item.data ?? {};
   const look = noticeLook(data);
-  const text = item.text || data.sentence || '';
+  const screens = Array.isArray(data.screens) ? data.screens : [];
+  const text = noticeWords(item.text || data.sentence || '', data);
   const href = safeHref(data.url);
   const at = clock(item.at);
   return (
@@ -86,6 +139,16 @@ export default function Notice({ item }) {
         <p className="notice-text">
           <Sentence text={text} url={data.url} />
         </p>
+        {screens.length ? (
+          <>
+            <Guide screens={screens} projectId={projectId} />
+            {projectId ? (
+              <Link className="notice-guide-link" to={projectPath(projectId, 'walkthrough')} state={IN_PROJECT}>
+                Every screen of your app is in its Walkthrough.
+              </Link>
+            ) : null}
+          </>
+        ) : null}
         {href ? (
           <div className="notice-actions">
             <ButtonLink
