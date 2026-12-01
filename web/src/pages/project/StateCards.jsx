@@ -20,8 +20,8 @@ const STEP_STATE = {
   later: { words: 'Later', icon: null },
 };
 
-/** Which of the plan's steps are live, which is being built, and which come later. */
-function LiveSteps({ steps }) {
+/** Which of the plan's steps are live, which is being built, and which come later; `brief`, the line alone. */
+function LiveSteps({ steps, brief = false }) {
   const live = steps.filter((s) => s.state === 'live').length;
   const building = steps.find((s) => s.state === 'building');
   const waiting = steps.find((s) => s.state === 'waiting');
@@ -37,20 +37,22 @@ function LiveSteps({ steps }) {
         {summary}
         {next}
       </p>
-      <ol className="live-steps-list" aria-label="Your app's steps">
-        {steps.map((s) => {
-          const state = STEP_STATE[s.state] ?? STEP_STATE.later;
-          return (
-            <li key={s.n} className={`live-step is-${s.state}`}>
-              <span className="live-step-dot" aria-hidden="true">
-                {s.state === 'building' ? <Spinner size={11} /> : state.icon ? <Icon name={state.icon} size={12} /> : s.n}
-              </span>
-              <span className="live-step-title">{s.title}</span>
-              <span className="live-step-state">{state.words}</span>
-            </li>
-          );
-        })}
-      </ol>
+      {brief ? null : (
+        <ol className="live-steps-list" aria-label="Your app's steps">
+          {steps.map((s) => {
+            const state = STEP_STATE[s.state] ?? STEP_STATE.later;
+            return (
+              <li key={s.n} className={`live-step is-${s.state}`}>
+                <span className="live-step-dot" aria-hidden="true">
+                  {s.state === 'building' ? <Spinner size={11} /> : state.icon ? <Icon name={state.icon} size={12} /> : s.n}
+                </span>
+                <span className="live-step-title">{s.title}</span>
+                <span className="live-step-state">{state.words}</span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </div>
   );
 }
@@ -59,9 +61,11 @@ function LiveSteps({ steps }) {
  * The app's address, as large as anything on the page, and, for a plan built
  * in steps, which of them are live. `preview` is where the design it was
  * built from is served, shown as the app's face. `inGallery` says the app is
- * in RAK's gallery (a Free app's, the api says).
+ * in RAK's gallery (a Free app's, the api says). `compact` is the card on a
+ * phone's home screen: no face, and the steps in a line. `children` (the
+ * project's other apps) come under its buttons.
  */
-export function LiveCard({ project, changing, steps = null, preview = null, inGallery = false }) {
+export function LiveCard({ project, changing, steps = null, preview = null, inGallery = false, compact = false, children = null }) {
   const href = safeHref(project.live_url);
   const [copied, setCopied] = useState(false);
 
@@ -81,9 +85,15 @@ export function LiveCard({ project, changing, steps = null, preview = null, inGa
     }
   };
 
+  const badge = (
+    <Badge tone={changing ? 'progress' : 'ok'} pulse>
+      {changing ? 'Live · updating' : 'Live'}
+    </Badge>
+  );
+
   return (
-    <Card className={`live-card${preview ? ' has-preview' : ''}`} aria-labelledby="live-title">
-      {preview ? (
+    <Card className={`live-card${preview && !compact ? ' has-preview' : ''}${compact ? ' is-compact' : ''}`} aria-labelledby="live-title">
+      {preview && !compact ? (
         <div className="live-preview">
           <div className="live-preview-phone">
             <iframe
@@ -98,33 +108,43 @@ export function LiveCard({ project, changing, steps = null, preview = null, inGa
           </div>
         </div>
       ) : null}
-      <div className="card-head">
-        <Badge tone={changing ? 'progress' : 'ok'} pulse>
-          {changing ? 'Live · updating' : 'Live'}
-        </Badge>
-      </div>
-      <h2 id="live-title" className="card-title">
-        Your app is live
-      </h2>
+      {compact ? (
+        <div className="live-title-row">
+          <h2 id="live-title" className="card-title">
+            Your app is live
+          </h2>
+          {badge}
+        </div>
+      ) : (
+        <>
+          <div className="card-head">{badge}</div>
+          <h2 id="live-title" className="card-title">
+            Your app is live
+          </h2>
+        </>
+      )}
       <a className="live-url" href={href} target="_blank" rel="noopener noreferrer">
         {displayURL(project.live_url)}
       </a>
-      {steps ? <LiveSteps steps={steps} /> : null}
+      {steps ? <LiveSteps steps={steps} brief={compact} /> : null}
       <div className="live-actions">
         <ButtonLink variant="primary" href={href} target="_blank" rel="noopener noreferrer" iconAfter="external">
           Open your app
         </ButtonLink>
         {navigator.clipboard ? (
-          <Button variant="ghost" icon={copied ? 'check' : 'copy'} onClick={copy}>
-            {copied ? 'Copied' : 'Copy link'}
+          <Button variant="ghost" icon={copied ? 'check' : 'copy'} onClick={copy} aria-label={compact && !copied ? 'Copy link' : undefined}>
+            {copied ? 'Copied' : compact ? 'Copy' : 'Copy link'}
           </Button>
         ) : null}
       </div>
-      <p className="muted small">
-        {changing
-          ? 'It stays live, as it is, while the next part is built.'
-          : 'Want something different? Tell the planner, and it will propose a change.'}
-      </p>
+      {children}
+      {compact ? null : (
+        <p className="muted small">
+          {changing
+            ? 'It stays live, as it is, while the next part is built.'
+            : 'Want something different? Tell the planner, and it will propose a change.'}
+        </p>
+      )}
       {inGallery ? (
         <p className="live-gallery">
           <Icon name="spark" size={14} />
@@ -346,8 +366,8 @@ export function creditsFailure(reason) {
   return m ? m[1] || 'There weren’t enough credits left to build.' : null;
 }
 
-/** What went wrong, in the backend's own words. */
-export function FailureCard({ project, build }) {
+/** What went wrong, in the backend's own words; `children` (what to do next) come last. */
+export function FailureCard({ project, build, children = null }) {
   const plan = usePlan();
   const said = build?.error || project.error || 'The build stopped without saying why.';
   const credits = creditsFailure(said);
@@ -382,6 +402,7 @@ export function FailureCard({ project, build }) {
           ? 'Your app is still live as it was before. Tell the planner what happened, and it can propose another change.'
           : 'Tell the planner what you’d like to do next. It can write a new plan, and you can build again.'}
       </p>
+      {children}
     </Card>
   );
 }

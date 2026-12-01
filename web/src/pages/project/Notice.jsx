@@ -1,8 +1,10 @@
+import { Link } from 'react-router-dom';
 import { walkthroughImageURL } from '../../api/rak.js';
 import Icon from '../../components/Icon.jsx';
 import { howWords } from '../../components/Walkthrough.jsx';
 import { ButtonLink } from '../../components/ui.jsx';
 import { clock, displayURL, safeHref } from '../../lib/format.js';
+import { IN_PROJECT, projectPath } from './sections.js';
 
 /** How a notice reads, by what it tells. */
 const TONES = {
@@ -141,9 +143,9 @@ export default function Notice({ item, projectId }) {
           <>
             <Guide screens={screens} projectId={projectId} />
             {projectId ? (
-              <a className="notice-guide-link" href="#walkthrough">
+              <Link className="notice-guide-link" to={projectPath(projectId, 'walkthrough')} state={IN_PROJECT}>
                 Every screen of your app is in its Walkthrough.
-              </a>
+              </Link>
             ) : null}
           </>
         ) : null}

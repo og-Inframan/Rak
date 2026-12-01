@@ -168,8 +168,9 @@ function Shell() {
                   </RequireAuth>
                 }
               />
+              {/* A project's sections are screens of its page: /projects/:id/walkthrough and the rest. */}
               <Route
-                path="/projects/:id"
+                path="/projects/:id/*"
                 element={
                   <RequireAuth fallback={<PageLoading />}>
                     <Suspense fallback={<PageLoading />}>

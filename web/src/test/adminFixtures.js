@@ -1,6 +1,5 @@
 // The admin console's answers, as api/internal/web/admin.go writes them.
 
-import { vi } from 'vitest';
 import { USER, accountBody, json, plansBody } from './helpers.jsx';
 
 export const ROSIE = {
@@ -114,16 +113,5 @@ export function overviewBody(overrides = {}) {
   };
 }
 
-/** Renders at a phone's width: the console is used from a phone. */
-export function atPhoneWidth(width = 360) {
-  vi.stubGlobal('innerWidth', width);
-  vi.stubGlobal('matchMedia', (query) => ({
-    matches: /max-width/.test(query) ? Number(query.match(/(\d+)px/)?.[1]) >= width : !/min-width/.test(query),
-    media: query,
-    addEventListener() {},
-    removeEventListener() {},
-    addListener() {},
-    removeListener() {},
-  }));
-  window.dispatchEvent(new Event('resize'));
-}
+// A phone's width, for the console used from a phone (helpers.jsx).
+export { atPhoneWidth } from './helpers.jsx';

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { USER, json, message, mockFetch, project, renderApp } from '../../test/helpers.jsx';
 import { momentOfNotice } from '../../lib/notify.js';
@@ -72,7 +72,7 @@ const card = () => screen.findByRole('region', { name: 'Walkthrough' });
 describe("the project's Walkthrough", () => {
   it('says when it comes, before the app has one', async () => {
     mockFetch(routes());
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/walkthrough');
     const c = within(await card());
     expect(await c.findByText(/It appears here when your app’s next change goes live/)).toBeInTheDocument();
     expect(c.queryByRole('button')).not.toBeInTheDocument();
@@ -81,7 +81,7 @@ describe("the project's Walkthrough", () => {
   it('shows every screen by its part of the app, and one larger with the way to it', async () => {
     mockFetch(routes({ walkthrough: WALKTHROUGH }));
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/walkthrough');
     const c = within(await card());
     const admin = within(await c.findByRole('region', { name: 'Admin' }));
     expect(within(c.getByRole('region', { name: 'Shop' })).getByText('Home')).toBeInTheDocument();
@@ -108,7 +108,7 @@ describe("the project's Walkthrough", () => {
       'GET /api/projects/p1/walkthrough': () => (fail ? json({ error: 'down', code: 'internal' }, { status: 500 }) : json({ walkthrough: WALKTHROUGH })),
     });
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/walkthrough');
     const c = within(await card());
     expect(await c.findByText("The walkthrough didn't load.")).toBeInTheDocument();
     fail = false;
@@ -142,7 +142,20 @@ describe('a live note that shows the way to what changed', () => {
     expect(shot).toHaveAttribute('href', `${IMG}/4`);
     expect(shot.querySelector('img')).toHaveAttribute('src', `${IMG}/4?size=thumb`);
     expect(within(steps[1]).queryByRole('link')).not.toBeInTheDocument();
-    expect(line.getByRole('link', { name: /Every screen of your app/ })).toHaveAttribute('href', '#walkthrough');
+    // Every screen of the app is a tap away, in the Walkthrough's own screen.
+    const user = userEvent.setup();
+    const all = line.getByRole('link', { name: /Every screen of your app/ });
+    expect(all).toHaveAttribute('href', '/projects/p1/walkthrough');
+    await user.click(all);
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/walkthrough');
+    expect(await within(await card()).findByRole('region', { name: 'Admin' })).toBeInTheDocument();
+  });
+
+  it('a link to #walkthrough from before opens the Walkthrough', async () => {
+    mockFetch(routes({ walkthrough: WALKTHROUGH }));
+    renderApp('/projects/p1#walkthrough');
+    expect(await card()).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/walkthrough'));
   });
 
   it('is as it was where it says no way', async () => {

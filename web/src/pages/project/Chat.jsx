@@ -243,6 +243,11 @@ function ChatSkeleton() {
  * `onTurn` each answer of the planner's as it ends ({id, cards: [{id, kind}],
  * spec, change, text}), so a question or a design that came while the
  * customer was away can say so.
+ *
+ * The page keeps the chat as it moves between its screens, hiding it where
+ * it is not shown: `shown` false while it is hidden. Shown again, the newest
+ * is in view, as it is while open. `onCards` is told which of the planner's
+ * cards there are: palettes, designs, and questions not answered yet.
  */
 export default function Chat({
   projectId,
@@ -260,6 +265,7 @@ export default function Chat({
   onNotices,
   onTurn,
   onRetried,
+  shown = true,
 }) {
   const noticesTold = useRef(onNotices);
   noticesTold.current = onNotices;
@@ -428,13 +434,19 @@ export default function Chat({
     if (el && stick.current && (items?.length || draft)) el.scrollTop = el.scrollHeight;
   }, [items, draft]);
 
+  // Shown again: the newest is in view, unless the customer had scrolled up.
+  useLayoutEffect(() => {
+    const el = logRef.current;
+    if (shown && el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [shown]);
+
   // The box grows with what is typed, up to a limit, then scrolls.
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
-  }, [text]);
+  }, [text, shown]);
 
   const onScroll = () => {
     const el = logRef.current;
@@ -698,9 +710,10 @@ export default function Chat({
   // The plan card beside the chat points to the cards: it is told which there are.
   const hasPalettes = cards.latestPalettes != null;
   const hasDesigns = all.some((item) => isCard(item) && item.kind === 'design' && designState(item) === 'current');
+  const hasQuestions = cards.liveQuestions != null;
   useEffect(() => {
-    onCards?.({ palettes: hasPalettes, designs: hasDesigns });
-  }, [hasPalettes, hasDesigns, onCards]);
+    onCards?.({ palettes: hasPalettes, designs: hasDesigns, questions: hasQuestions });
+  }, [hasPalettes, hasDesigns, hasQuestions, onCards]);
 
   const renderCard = (item) => {
     if (item.kind === 'questions') {

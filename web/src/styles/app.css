@@ -4876,127 +4876,12 @@ span.project-card-live {
   font-size: 13px;
 }
 
-.project-layout {
-  display: grid;
-  gap: 18px;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.project-state {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-  scroll-margin-top: calc(var(--header-h) + 12px);
-}
-
-.state-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-/* On a phone: what the plan side holds, and a jump to it. */
-.state-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 48px;
-  margin-bottom: 14px;
-  padding: 0 16px 0 18px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-line);
-  color: var(--accent-soft-text);
-  font-weight: 650;
-  font-size: 15px;
-  text-decoration: none;
-}
-
-.state-strip::before {
-  content: '';
-  flex: none;
-  width: 9px;
-  height: 9px;
-  margin-right: -2px;
-  border-radius: 999px;
-  background: var(--bulb);
-  box-shadow: 0 0 10px var(--glow);
-}
-
-.state-strip > span {
-  flex: 1;
-}
-
-.state-strip.is-err {
-  background: var(--err-soft);
-  border-color: var(--err-line);
-  color: var(--err);
-  box-shadow: none;
-}
-
-.state-strip.is-err::before {
-  background: var(--err);
-  box-shadow: none;
-}
-
-.state-strip.is-ok {
-  background: var(--ok-soft);
-  border-color: var(--ok-line);
-  color: var(--ok);
-  box-shadow: none;
-}
-
-.state-strip.is-ok::before {
-  background: var(--ok-strong);
-  box-shadow: 0 0 10px var(--ok-strong);
-}
-
 .state-empty {
   align-items: flex-start;
 }
 
-/* On a phone, while the app is being built, its build comes first: whoever
-   opens the project sees the app in the loop RAK builds it in, the chat
-   below. Beside the chat from 960 px, as always. */
-@media (max-width: 959px) {
-  .project-layout.is-building .project-state {
-    order: -1;
-  }
-}
-
 .state-empty .empty-icon {
   margin: -6px 0 2px -10px;
-}
-
-@media (min-width: 960px) {
-  .project-layout {
-    grid-template-columns: minmax(0, 1fr) 390px;
-    gap: 22px;
-    align-items: start;
-  }
-
-  .project-state {
-    position: sticky;
-    top: calc(var(--header-h) + 16px);
-    max-height: calc(100dvh - var(--header-h) - 32px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 2px 4px 24px 2px;
-    margin: -2px -4px 0 -2px;
-    scrollbar-width: thin;
-  }
-
-  .state-strip {
-    display: none;
-  }
-}
-
-@media (min-width: 1200px) {
-  .project-layout {
-    grid-template-columns: minmax(0, 1fr) 430px;
-  }
 }
 
 /* --- The chat --------------------------------------------------------------- */
@@ -5004,30 +4889,12 @@ span.project-card-live {
 .chat {
   padding: 0;
   gap: 0;
-  height: 74dvh;
-  min-height: 460px;
   overflow: hidden;
   border-radius: var(--radius-xl);
 }
 
-@media (min-width: 960px) {
-  .chat {
-    height: calc(100dvh - var(--header-h) - 132px);
-    min-height: 560px;
-  }
-}
-
-/* On a phone the conversation takes the screen's whole width. */
-@media (max-width: 559px) {
-  .chat {
-    margin: 0 calc(-1 * var(--gutter));
-    border-radius: 0;
-    border-left: 0;
-    border-right: 0;
-    box-shadow: none;
-    background: var(--bg);
-  }
-}
+/* Its size and its place are the page's: docked, the page, or the whole
+   screen (project-home.css). */
 
 .chat-log {
   flex: 1;
@@ -7401,25 +7268,6 @@ span.project-card-live {
   .build-card .lb-left {
     font-size: 13px;
   }
-
-  /* A project being built: its head is one short row, so the build under
-     it fits the screen. */
-  .project-page.is-building {
-    padding-top: 10px;
-  }
-
-  .project-page.is-building .project-head {
-    margin-bottom: 10px;
-  }
-
-  .project-page.is-building .project-head .back-link {
-    margin-bottom: 2px;
-    min-height: 40px;
-  }
-
-  .project-page.is-building .project-title-row h1 {
-    font-size: 26px;
-  }
 }
 
 .timeline {
@@ -7613,11 +7461,6 @@ span.project-card-live {
   filter: blur(30px);
   animation: pool-on 1.6s var(--ease) 0.4s both;
   pointer-events: none;
-}
-
-.project-state,
-.state-stack {
-  isolation: isolate;
 }
 
 /* The app's face, held up under a bulb: the top of its home screen, the
