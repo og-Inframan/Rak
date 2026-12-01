@@ -823,7 +823,7 @@ func (p *Postgres) CustomerMessagesSince(ctx context.Context, userID string, sin
 // left out; specColsWithHTML keeps it.
 const (
 	specColsHead = "id::text, project_id::text, version, kind, title, summary, markdown, steps, palette, "
-	specColsTail = ", status, created_at, built_steps_cap, apps"
+	specColsTail = ", status, created_at, built_steps_cap, apps, logos"
 	specCols     = specColsHead + `CASE WHEN design IS NULL THEN NULL
 		ELSE (design - 'html') || jsonb_build_object('has_html', COALESCE(design->>'html', '') <> '') END` + specColsTail
 	specColsWithHTML = specColsHead + `CASE WHEN design IS NULL THEN NULL
@@ -833,14 +833,20 @@ const (
 func scanSpec(row pgx.Row) (Spec, error) {
 	var s Spec
 	var status, kind string
-	var steps, palette, design, apps []byte
+	var steps, palette, design, apps, logos []byte
 	err := row.Scan(&s.ID, &s.ProjectID, &s.Version, &kind, &s.Title, &s.Summary, &s.Markdown, &steps, &palette, &design,
-		&status, &s.CreatedAt, &s.BuiltStepsCap, &apps)
+		&status, &s.CreatedAt, &s.BuiltStepsCap, &apps, &logos)
 	if err != nil {
 		return Spec{}, mapErr(err)
 	}
 	if s.Apps, err = readApps(apps, "a spec"); err != nil {
 		return Spec{}, err
+	}
+	s.Logos = []AppLogo{}
+	if len(logos) > 0 {
+		if err := json.Unmarshal(logos, &s.Logos); err != nil {
+			return Spec{}, fmt.Errorf("store: a spec's logos could not be read: %w", err)
+		}
 	}
 	s.Kind = SpecKind(kind).OrDefault()
 	s.Status = SpecStatus(status)
@@ -1042,6 +1048,37 @@ func (p *Postgres) SetSpecApps(ctx context.Context, specID string, apps []App) (
 		return Spec{}, err
 	}
 	s, err := scanSpec(tx.QueryRow(ctx, "UPDATE specs SET apps = $2::jsonb WHERE id = $1 RETURNING "+specCols, specID, raw))
+	if err != nil {
+		return Spec{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Spec{}, mapErr(err)
+	}
+	return s, nil
+}
+
+// SetSpecLogos sets the logos of a spec proposed and its project's newest:
+// ErrConflict for another.
+func (p *Postgres) SetSpecLogos(ctx context.Context, specID string, logos []AppLogo) (Spec, error) {
+	if !isID(specID) {
+		return Spec{}, ErrNotFound
+	}
+	if logos == nil {
+		logos = []AppLogo{}
+	}
+	raw, err := json.Marshal(logos)
+	if err != nil {
+		return Spec{}, err
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Spec{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	if _, err := newestProposedSpec(ctx, tx, specID); err != nil {
+		return Spec{}, err
+	}
+	s, err := scanSpec(tx.QueryRow(ctx, "UPDATE specs SET logos = $2::jsonb WHERE id = $1 RETURNING "+specCols, specID, string(raw)))
 	if err != nil {
 		return Spec{}, err
 	}

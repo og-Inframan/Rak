@@ -70,7 +70,7 @@ export function appChoiceOf(a) {
  * it is ('' the main app), `apps` the project's apps to pick from (the main
  * app first), and `otherBuild` the project's build under way of another of
  * its apps, while one is: the project builds one at a time.
- * @returns {{app: string, apps: Array<ReturnType<typeof appChoiceOf>>, available: boolean, reason: string, packageId: string, appName: string, launcherName: string, versionCode: number, versionName: string, host: string, locked: boolean, uploadSha256: string, playSha256: string, assetLinks: {state: string, url: string}, builds: Array<ReturnType<typeof androidBuildOf>>, otherBuild: ReturnType<typeof androidBuildOf> | null}}
+ * @returns {{app: string, apps: Array<ReturnType<typeof appChoiceOf>>, available: boolean, reason: string, packageId: string, appName: string, launcherName: string, versionCode: number, versionName: string, host: string, locked: boolean, uploadSha256: string, playSha256: string, assetLinks: {state: string, url: string}, builds: Array<ReturnType<typeof androidBuildOf>>, otherBuild: ReturnType<typeof androidBuildOf> | null, iconChanged: boolean}}
  */
 export function androidOf(body) {
   const a = body?.android && typeof body.android === 'object' ? body.android : {};
@@ -93,6 +93,9 @@ export function androidOf(body) {
     assetLinks: { state: STATES.has(links.state) ? links.state : 'none', url: str(links.url) },
     builds: Array.isArray(a.builds) ? a.builds.map(androidBuildOf) : [],
     otherBuild: a.other_build && typeof a.other_build === 'object' ? androidBuildOf(a.other_build) : null,
+    // The app's icon is another than its newest build was made with: a new
+    // version and a download for phones to show it.
+    iconChanged: a.icon_changed === true,
   };
 }
 

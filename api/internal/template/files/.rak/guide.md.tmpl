@@ -139,6 +139,37 @@ detector, or when a task designs a kind of screen the app has not had yet.
   .rak/skills/impeccable/reference/ it needs (on a landing page,
   .rak/skills/landing-page-design/SKILL.md), never the skills whole.
 
+## Icons
+
+Read it before you draw an app's logo or icons, before a step or change
+that adds an app, and when a task names an icon, a logo, the splash or an
+Android icon.
+
+- Every app has a logo of its own, never another app's: the main app's and
+  each of frontend/src/rak/apps.json's. Draw what DESIGN.md's Logos says of
+  each; an app it does not name gets a mark for what its people do there,
+  in a colour of its own that fits theme.css.
+- A logo is frontend/logos/<app>.svg (main.svg, partner.svg): viewBox="0 0
+  512 512", first a square-cornered `<rect width="512" height="512">` of the
+  app's colour, then its mark in one or two colours that read on it, inside
+  the middle 60% (about 100 to 412). A symbol drawn with paths and shapes:
+  no `<text>`, picture, gradient ground or anything it loads. It shows at 48
+  pixels: few, bold shapes.
+- Then run `sh .rak/icons.sh`: it refuses a logo that is broken, blank,
+  see-through, not filled to its edges, near the edge or of another app's
+  colour, saying why, and writes every app's icons, maskable icons and
+  manifest (frontend/public/icons/<app>/; the main app's at /favicon.svg,
+  /apple-touch-icon.png and /manifest.webmanifest too) and
+  frontend/src/rak/icons.json. Commit them; never edit them, nor make an
+  icon or a manifest of your own. `sh .rak/icons.sh check` says they are
+  current: run it before a pull request that changed a logo or an app.
+- index.html links those three paths and loads src/rak/showSplash.jsx before
+  src/main.jsx: keep them, and add no script that swaps icons, manifests or
+  titles. The app's server serves each app its own at its own address, and
+  RAK makes each app's Android app from them.
+- The splash, src/rak/Splash.jsx, is RAK's: each app's logo on its colour,
+  once a session. Build none of your own. inframan-browser never sees it.
+
 ## Design notes
 
 Read it before you write .rak/design-notes.md: the first builder writes it

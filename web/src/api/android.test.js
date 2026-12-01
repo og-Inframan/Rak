@@ -43,7 +43,9 @@ describe('the Android app as the api answers it', () => {
       assetLinks: { state: 'live', url: 'https://web-apni.example.live/.well-known/assetlinks.json' },
       builds: [],
       otherBuild: null,
+      iconChanged: false,
     });
+    expect(androidOf({ android: { icon_changed: true } }).iconChanged).toBe(true);
     const empty = androidOf(null);
     expect(empty.available).toBe(false);
     expect(empty.locked).toBe(false);

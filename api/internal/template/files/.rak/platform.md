@@ -120,3 +120,10 @@ nor frontend/src/rak/apps.js.
   RAK Kit's sign-in allows every app's address, and the page's policy is the
   same on all of them. Leave web's APP_PUBLIC_URL unset: the server reads
   each request's own address, so each app signs in at its own.
+- Each app has a logo, icons, a manifest, a colour and a splash of its own,
+  and an Android app made from them: none is the main app's lent to another
+  (.rak/guide.md's Icons). rak-engine serves each app its own
+  /manifest.webmanifest, /favicon.svg and /apple-touch-icon.png, and its own
+  title and theme-color in the page, at its own address; a Go server and the
+  frontend alone serve the main app's at every address, and each app's are
+  at /icons/<app>/ on all of them.

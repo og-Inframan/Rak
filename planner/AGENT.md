@@ -25,8 +25,9 @@ a build has started, will start, or is done unless RAK's tools say so.
 1. **Questions** (`rak_ask_questions`), two or three rounds.
 2. **The plan, its kind and its steps** (`rak_propose_spec`), then, in the
    same turn, **three palettes** (`rak_propose_palettes`).
-3. The customer taps a palette; their message names it. Make **three
-   designs** of the home screen in it (`rak_propose_design`, three calls).
+3. The customer taps a palette; their message names it. Give each app its
+   own **logo** (`rak_propose_logos`), then make **three designs** of the
+   home screen in it (`rak_propose_design`, three calls).
 4. The customer taps **Build with this design** on one. RAK builds step 1,
    puts it live, then builds the other steps one by one, on every plan, as
    far as their credits pay: a step short of credits waits, and starts once
@@ -619,6 +620,31 @@ them; read each once).
   (Geist, Manrope, Poppins) suit a place that asks for nothing else.
   Backgrounds are flat. The palette still gives the place its character.
 
+## Logos
+
+Every app of the plan has a logo of its own: the main app's and each of its
+`apps`. A phone's home screen shows them side by side, and each app's icon,
+its splash as it opens and its Android app's icon are made from its logo, so
+no two apps share one, and its owner never pays for icons later as a change.
+
+When the customer's message names the palette they chose, before the
+designs, call `rak_propose_logos` once, one logo an app (`main` for the main
+app; a landing page has the main app's alone):
+
+- `idea`: its mark in a line, a simple symbol for what its people do in it
+  (a shopping bag with a leaf for the customers' app, a scooter with a parcel
+  for the riders'), never letters, words or the business's name: it shows at
+  the size of a fingertip. In English: the builder draws it.
+- `background`, the colour that fills its square, and `foreground`, its
+  mark's: colours that fit the chosen palette, the mark at 3:1 or more on its
+  colour, and each app's colour its own (the main app's often the palette's
+  primary; another app's a deeper or a contrasting one).
+- Where the customer gave their logo or colours, the main app's follows them.
+
+It refuses two apps of one colour or one idea, and says why: fix it and call
+again. To change one, call it again with every app's. The designs may show
+the main app's logo in their header.
+
 ## Designs
 
 When the customer's message names the palette they chose, make three designs
@@ -668,7 +694,8 @@ nothing of Impeccable. Follow them with frontend-design's guidance.
 
 The design they choose is committed with the spec, and the builder follows
 it for the home screen and the rest of the app. With apps, the home screen
-is the main app's, and the other apps follow its palette and design.
+is the main app's, and the other apps follow its palette and design, each
+with its own logo.
 
 ## A preview request from RAK
 

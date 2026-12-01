@@ -391,7 +391,8 @@ var tools = []tool{
 			"designs it shows a palette, how many steps a spec has at most, and android: whether a live app and each " +
 			"of its apps can be downloaded as an Android app), the newest spec you proposed (version, kind: " +
 			"landing_page or web_app, title, summary, status, its steps and which need the server, the apps it gives " +
-			"the project, the palette the customer chose and the design they built with), the newest build (status, " +
+			"the project, the palette the customer chose, each app's logo once propose_logos kept it (logos) and the design " +
+			"they built with), the newest build (status, " +
 			"stage, the step it builds as step 2 of 4, pull request, error), the newest change (change: its id, title, " +
 			"overview, status, the apps it adds or renames, its steps each with its state, pending, building, " +
 			"waiting_credits, live or failed, and step_now, the step being built), the change plans accepted, newest " +
@@ -758,6 +759,8 @@ func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage
 		return s.proposePalettes(ctx, project, plan, args)
 	case "propose_design":
 		return s.proposeDesign(ctx, project, plan, args)
+	case "propose_logos":
+		return s.proposeLogos(ctx, project, args)
 	}
 	return refusal("RAK has no such tool.")
 }
@@ -831,6 +834,8 @@ type specView struct {
 	// design they built with.
 	Palette string `json:"palette,omitempty"`
 	Design  string `json:"design,omitempty"`
+	// Logos are each app's logo, as propose_logos kept them; none before.
+	Logos []logoView `json:"logos,omitempty"`
 	// DesignsShown is how many designs you proposed in the palette chosen,
 	// while the spec waits for one.
 	DesignsShown *int `json:"designs_shown,omitempty"`
@@ -1001,7 +1006,7 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 	switch {
 	case err == nil:
 		view := specView{Version: spec.Version, Kind: string(spec.Kind.OrDefault()), Title: spec.Title, Summary: spec.Summary, Status: string(spec.Status),
-			Steps: make([]stepView, 0, len(spec.Steps)), Apps: appViews(spec.Apps)}
+			Steps: make([]stepView, 0, len(spec.Steps)), Apps: appViews(spec.Apps), Logos: logoViews(spec.Logos)}
 		for _, st := range spec.Steps {
 			view.Steps = append(view.Steps, stepView{Title: st.Title, Description: st.Description, Backend: st.Backend})
 		}
@@ -1413,6 +1418,13 @@ func (s *server) proposeSpec(ctx context.Context, p store.Project, plan plans.Pl
 		// The look is the customer's choice already: the palette carried over
 		// keeps it, and the designs made in it can still be built with.
 		if _, err := s.store.ChooseSpecPalette(ctx, spec.ID, *prev.Palette); err == nil {
+			// Each app's logo, chosen in that palette, is the look's too: an
+			// app the new spec no longer has leaves its own behind.
+			if kept := keptLogos(prev.Logos, logoApps(p, spec)); len(kept) > 0 {
+				if _, err := s.store.SetSpecLogos(ctx, spec.ID, kept); err != nil {
+					s.log.Warn("mcp: propose_spec could not keep the logos", "err", err)
+				}
+			}
 			out["note"] = fmt.Sprintf("The spec and %s are shown to the customer, with the palette %s and the "+
 				"designs made in it kept: they build with one of those designs as before. Do not propose palettes or "+
 				"designs again; end your turn.", itsSteps(len(spec.Steps)), prev.Palette.Name) + specAppsNote(apps)

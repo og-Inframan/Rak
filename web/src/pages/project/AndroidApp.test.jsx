@@ -464,6 +464,30 @@ describe('the Android app card', () => {
     expect(post.headers.get('X-RAK')).toBe('1');
   });
 
+  it('says when the app’s icon changed since its last download, until a new version is made', async () => {
+    mockFetch(
+      routes({
+        'GET /api/projects/p1/android': json(android({ locked: true, icon_changed: true })),
+        'POST /api/projects/p1/android/version': json(android({ locked: true, version_code: 2, version_name: '1.0.1', icon_changed: true })),
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp('/projects/p1/android');
+    const c = await card();
+    expect(await c.findByText(/Your app’s icon has changed since its last download/)).toBeInTheDocument();
+    await user.click(c.getByRole('button', { name: 'New version' }));
+    expect(await c.findByText('Now version 1.0.1. Download the AAB again to upload it to Google Play.')).toBeInTheDocument();
+    expect(c.queryByText(/Your app’s icon has changed/)).not.toBeInTheDocument();
+  });
+
+  it('says nothing of the icon while it is the one built', async () => {
+    mockFetch(routes());
+    renderApp('/projects/p1/android');
+    const c = await card();
+    expect(await c.findByRole('heading', { name: 'Version 1.0.0' })).toBeInTheDocument();
+    expect(c.queryByText(/icon has changed/)).not.toBeInTheDocument();
+  });
+
   it('checks the Play app signing key, and saves it as Play Console writes it', async () => {
     const { calls } = mockFetch(
       routes({

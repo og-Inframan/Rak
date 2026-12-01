@@ -1,0 +1,86 @@
+/* The app's splash (Splash.jsx): its logo on its colour, over the page as it
+   opens. RAK keeps this file. */
+.rak-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 24px;
+  cursor: pointer;
+  opacity: 1;
+  transition: opacity 300ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.rak-splash[data-phase='out'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.rak-splash-logo {
+  display: block;
+  width: 112px;
+  height: 112px;
+  border-radius: 26px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.18);
+  animation: rak-splash-pop 640ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.rak-splash-name {
+  margin: 0;
+  max-width: 18em;
+  text-align: center;
+  font: 600 1.25rem/1.25 var(--font-heading, system-ui, sans-serif);
+  letter-spacing: 0.01em;
+  animation: rak-splash-rise 520ms 160ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.rak-splash-skip {
+  position: absolute;
+  right: 20px;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  padding: 8px 14px;
+  border-radius: 999px;
+  font: 500 0.875rem/1 var(--font-body, system-ui, sans-serif);
+  opacity: 0.75;
+}
+
+@keyframes rak-splash-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes rak-splash-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rak-splash[data-still='true'],
+.rak-splash[data-still='true'] * {
+  animation: none;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rak-splash,
+  .rak-splash * {
+    animation: none;
+    transition: none;
+  }
+}

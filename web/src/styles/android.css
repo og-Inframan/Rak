@@ -190,6 +190,22 @@ input.android-mono {
   color: var(--ok);
 }
 
+/* The app's icon changed since its last build: said beside New version. */
+.android-icon-changed {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.android-icon-changed svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--info);
+}
+
 /* The files RAK keeps, newest of each kind: a day each. */
 .android-files {
   list-style: none;

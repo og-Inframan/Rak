@@ -35,8 +35,9 @@ build with designs like them.
 1. **One round of questions** (`rak_ask_questions`).
 2. **The plan** (`rak_propose_spec`), then in the same turn **three
    palettes** (`rak_propose_palettes`).
-3. They tap a palette; their message names it. Make **one design** of the
-   home screen in it (`rak_propose_design`).
+3. They tap a palette; their message names it. Give each app its own
+   **logo** (`rak_propose_logos`), then make **one design** of the home
+   screen in it (`rak_propose_design`).
 4. They tap **Build with this design**. RAK builds step 1, puts it live,
    then builds each step after it in turn.
 
@@ -321,6 +322,16 @@ them." Before your first, read `reference/colorize.md` of
   Google Fonts, `heading` and `body`.
 - Text at least 4.5 to 1 on background and surface, a button's label at
   least 3 to 1 on primary. The tool says which is not: fix it, call again.
+
+## Logos
+
+Each app gets a logo of its own: its icon, splash and Android icon are made
+from it. When they name a palette, before the design, `rak_propose_logos`
+once, one each (`main` for the main app, and each of the plan's `apps`):
+an `idea`, a simple symbol in English for what its people do there (never
+letters or words), its `background` and its mark's `foreground` as
+`#rrggbb`, fitting the palette, the mark at 3 to 1 on it, and each app's
+colour its own. The tool says what is wrong: fix it, call again.
 
 ## The design
 

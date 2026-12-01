@@ -280,3 +280,31 @@ func TestEachOfAProjectsAppsHasAnAndroidAppOfItsOwn(t *testing.T) {
 		t.Fatalf("after its project: %+v %v", all, err)
 	}
 }
+
+// The icon an Android app was built with is kept for that app alone, and
+// written over by its next build.
+func TestAnAndroidAppKeepsTheIconItWasBuiltWith(t *testing.T) {
+	st := testStore(t)
+	ctx := context.Background()
+	u := newUser(t, st, "rosa@example.com")
+	pr := newProject(t, st, u, "Rosa's Bakery")
+	a, _, err := st.CreateAndroidApp(ctx, AndroidApp{ProjectID: pr.ID, PackageID: "live.inframan.rosa", AppName: "Rosa", LauncherName: "Rosa"})
+	if err != nil || a.Icon != "" {
+		t.Fatalf("made %+v %v", a, err)
+	}
+	if a, err = st.SetAndroidIcon(ctx, pr.ID, "", "letter"); err != nil || a.Icon != "letter" {
+		t.Fatalf("a letter icon: %+v %v", a, err)
+	}
+	if a, err = st.SetAndroidIcon(ctx, pr.ID, "", "0123456789abcdef"); err != nil || a.Icon != "0123456789abcdef" {
+		t.Fatalf("a logo's: %+v %v", a, err)
+	}
+	if got, _ := st.AndroidApp(ctx, pr.ID, ""); got.Icon != "0123456789abcdef" {
+		t.Fatalf("read back: %q", got.Icon)
+	}
+	if _, err := st.SetAndroidIcon(ctx, pr.ID, "", ""); err == nil {
+		t.Fatal("no icon was kept")
+	}
+	if _, err := st.SetAndroidIcon(ctx, pr.ID, "partner", "letter"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an app with no Android app: %v", err)
+	}
+}

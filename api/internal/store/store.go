@@ -324,6 +324,10 @@ type Spec struct {
 	// (docs/plans/several-apps.md), none for a project of one app; added to
 	// the project's (MergeApps) when the spec is accepted.
 	Apps []App `json:"apps"`
+	// Logos are each app's logo as the design round settled it, one of each
+	// of the project's apps (its main app's among them); none before. The
+	// builder draws each app's from it (DESIGN.md's Logos).
+	Logos []AppLogo `json:"logos"`
 	// Palette is the one the customer chose, nil before.
 	Palette *Palette `json:"palette,omitempty"`
 	// Design is the one the customer built with, set at Build with this
@@ -337,6 +341,35 @@ type Spec struct {
 	BuiltStepsCap int        `json:"built_steps_cap,omitempty"`
 	Status        SpecStatus `json:"status"`
 	CreatedAt     time.Time  `json:"created_at"`
+}
+
+// AppLogo is the logo of one of a project's apps, as its design round
+// settled it: what it shows, and its two colours. Each app's is its own:
+// an app's icon, its Android app's and its splash are drawn from it.
+type AppLogo struct {
+	// App is the app's name, "" for the main app.
+	App string `json:"app"`
+	// Idea is what its mark shows, in a line ("a shopping bag with a leaf
+	// on it"), at most MaxLogoIdea characters.
+	Idea string `json:"idea"`
+	// Background is its colour, which its whole square is filled with, and
+	// Foreground its mark's: each #rrggbb.
+	Background string `json:"background"`
+	Foreground string `json:"foreground"`
+}
+
+// MaxLogoIdea is the longest an app's logo's idea is.
+const MaxLogoIdea = 160
+
+// LogoOf is the logo of the app named app ("" the main app) among logos;
+// ok false where it has none.
+func LogoOf(logos []AppLogo, app string) (AppLogo, bool) {
+	for _, l := range logos {
+		if l.App == app {
+			return l, true
+		}
+	}
+	return AppLogo{}, false
 }
 
 // Step is a slice of the app built and released on its own.
@@ -796,6 +829,10 @@ type Store interface {
 	// main one (docs/plans/several-apps.md), held to AppsProblem by the
 	// caller. Accepting the spec merges them into the project's.
 	SetSpecApps(ctx context.Context, specID string, apps []App) (Spec, error)
+	// SetSpecLogos sets the logos of the project's newest spec, proposed
+	// (ErrConflict otherwise): each of its apps' (AppLogo), held to its
+	// rules by the caller, in place of those it had.
+	SetSpecLogos(ctx context.Context, specID string, logos []AppLogo) (Spec, error)
 	// ChooseSpecPalette sets the palette of the project's newest proposed
 	// spec; ErrConflict where specID is not that spec.
 	ChooseSpecPalette(ctx context.Context, specID string, p Palette) (Spec, error)
