@@ -28,9 +28,9 @@ func TestAProjectsAppsAreSaid(t *testing.T) {
 		"(?app=<name> picks one on any address, the main app's too). Build each app's pages behind a component of its own, " +
 		"picked in App.jsx from currentApp(), and keep the main app's as they are: an app not built yet shows the main app. " +
 		"A page is a route of the app it belongs to, never an app. Each address is its own origin, so a person signs in to " +
-		"each app on its own; what an app may see and do is the backend's to check. Never edit frontend/src/rak/apps.js or " +
-		"apps.json, nor web's auto_domain_names in inframan.yaml: RAK writes them. Where the task names an app, build its " +
-		"pages in that app."
+		"each app on its own; what an app may see and do is the backend's to check. Never edit frontend/src/rak/apps.js, " +
+		"apps.json or domains.json, nor web's auto_domain_names or domains in inframan.yaml: RAK writes them. Where the task " +
+		"names an app, build its pages in that app."
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}

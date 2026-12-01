@@ -19,6 +19,7 @@ import Chat from './Chat.jsx';
 import { ChatBar, ChatFab, useDockClosed } from './ChatDock.jsx';
 import GoProNext, { GoProThanks } from './GoProNext.jsx';
 import Moments, { useMoments } from './Moments.jsx';
+import OwnDomain from './OwnDomain.jsx';
 import Payments from './Payments.jsx';
 import { BuildHistory, ChangeNote, HomeTiles, LiveLine, ProjectNav, SectionEmpty } from './ProjectHome.jsx';
 import {
@@ -704,6 +705,25 @@ export default function ProjectPage() {
         />
       ) : null;
       break;
+    case 'domain':
+      content = view.live ? (
+        <OwnDomain
+          key={`domain-${project.id}`}
+          projectId={project.id}
+          nothing={(why) =>
+            why === 'not_live' ? (
+              <SectionEmpty icon="globe" title="Here once your app is live">
+                A domain of your own can be added while your app is live and its latest build is done.
+              </SectionEmpty>
+            ) : (
+              <SectionEmpty icon="globe" title="Own domains aren’t set up here yet">
+                Your app answers at its RAK address. Serving it at a domain you own isn’t open here yet.
+              </SectionEmpty>
+            )
+          }
+        />
+      ) : null;
+      break;
     case 'data':
       content = view.live ? <BringYourData key={`data-${project.id}`} projectId={project.id} /> : null;
       break;
@@ -731,7 +751,8 @@ export default function ProjectPage() {
       content = null;
   }
   if (content === null && section && section !== 'build') {
-    const afterLive = section === 'walkthrough' || section === 'android' || section === 'payments' || section === 'data';
+    const afterLive =
+      section === 'walkthrough' || section === 'android' || section === 'payments' || section === 'domain' || section === 'data';
     content = (
       <SectionEmpty
         icon={current?.icon ?? 'doc'}

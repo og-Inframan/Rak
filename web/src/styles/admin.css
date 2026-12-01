@@ -765,6 +765,51 @@
   overflow-wrap: anywhere;
 }
 
+/* A project's own domains, in the admin. */
+.admin-domains {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-domain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.admin-domain p {
+  margin: 0;
+}
+
+.admin-domain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+/* The domain in the monospace, its state's badge in the badges' own face. */
+.admin-domain-head > a,
+.admin-domain-head > span:first-child {
+  font-family: var(--mono);
+  min-width: 0;
+}
+
+.admin-domain-detached {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
 /* Investigations: what was reported, and the investigator's report. A card
    of its own, never a list row's grid: what was reported, then its facts in
    a row, then everything else the card's whole width. */

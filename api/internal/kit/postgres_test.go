@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -369,5 +370,47 @@ func TestThePostgresAppDirectoryAllowsEveryAppsAddress(t *testing.T) {
 	}
 	if app.Allows("https://admin-shop.prod.example/") {
 		t.Fatal("an address of no app is allowed")
+	}
+}
+
+// A project's own domains (RAK's app_domains) sign in to its app too, once
+// RAK writes them into the app: a domain still waiting for its DNS or its
+// certificate is no origin.
+func TestThePostgresAppDirectoryAllowsTheAppsOwnDomains(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clock := &testClock{t: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)}
+	apps := NewPostgresApps(pool, newFakeBilling(), clock.Now)
+	addProject(t, pool, "bakery", "https://web-bakery.prod.example")
+	var projectID string
+	if err := pool.QueryRow(ctx, "SELECT id::text FROM projects WHERE slug = 'bakery'").Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []struct{ domain, state string }{
+		{"bakery.example.com", "live"}, {"www.bakery.example.com", "connecting"},
+		{"waiting.example.com", "dns"}, {"gone.example.com", "detached"},
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO app_domains (project_id, domain, state) VALUES ($1, $2, $3)`,
+			projectID, d.domain, d.state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app, err := apps.App(ctx, "bakery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "https://web-bakery.prod.example https://bakery.example.com https://www.bakery.example.com"
+	if got := strings.Join(app.Origins, " "); got != want {
+		t.Fatalf("the origins are %s, want %s", got, want)
+	}
+	if !app.Allows("https://bakery.example.com/api/auth/google/callback") || app.Allows("https://waiting.example.com/") {
+		t.Fatalf("own domains: %+v", app.Origins)
+	}
+	// A database from before own domains has none.
+	if _, err := pool.Exec(ctx, "DROP TABLE app_domains"); err != nil {
+		t.Fatal(err)
+	}
+	if app, err = apps.App(ctx, "bakery"); err != nil || len(app.Origins) != 1 {
+		t.Fatalf("with no own domains table: %+v %v", app, err)
 	}
 }

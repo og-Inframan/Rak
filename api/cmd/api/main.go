@@ -112,6 +112,10 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		// nil.
 		wc.BuilderGitHub = gh
 	}
+	keeper := domainKeeper(cfg, st, gh, log.With("part", "domains"))
+	if keeper != nil {
+		wc.Domains = keeper
+	}
 	if bot != nil {
 		// A retry's answer to a message sent on WhatsApp is told there too.
 		wc.Answers = bot
@@ -166,6 +170,13 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		go func() {
 			defer wg.Done()
 			runWhatsApp(engineCtx, bot, log.With("part", "whatsapp"))
+		}()
+	}
+	if keeper != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			runDomains(engineCtx, keeper, log.With("part", "domains"))
 		}()
 	}
 
