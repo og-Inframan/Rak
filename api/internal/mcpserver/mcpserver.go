@@ -395,7 +395,10 @@ var tools = []tool{
 			"stage, the step it builds as step 2 of 4, pull request, error), the newest change (change: its id, title, " +
 			"overview, status, the apps it adds or renames, its steps each with its state, pending, building, " +
 			"waiting_credits, live or failed, and step_now, the step being built), the change plans accepted, newest " +
-			"first (changes: each its steps' titles and states), so you can say what is built and what is left, and RAK's " +
+			"first (changes: each its steps' titles and states; a step a going back undid reads undone), so you can say " +
+			"what is built and what is left, the app's versions, newest first (versions: each step or change that went " +
+			"live, which is live now, and which a going back to an earlier version undid), and going_back while the " +
+			"customer's going back to one is under way, RAK's " +
 			"investigations of the app's reported bugs, newest first, the customer's and RAK's own alike (investigations: " +
 			"each its id, when, who asked, what was reported, its status, the cause and fix it found, and used_by, the " +
 			"changes whose builder was given it), and the app's walkthrough where it has one (walkthrough: its sections, " +
@@ -935,6 +938,9 @@ func (s *server) newestBuild(ctx context.Context, projectID string) (b store.Bui
 	case err == nil && active.Kind == store.BuildWalkthrough:
 		// RAK's walkthrough of the app: its own work, never the customer's
 		// build, and nothing the planner tells of.
+	case err == nil && active.Kind == store.BuildRestore:
+		// Going back to an earlier version is no build of the app:
+		// get_project's going_back says it.
 	case err == nil && active.Kind != store.BuildMoveToEngine:
 		return active, true, nil, nil
 	case err == nil:
@@ -948,7 +954,7 @@ func (s *server) newestBuild(ctx context.Context, projectID string) (b store.Bui
 	}
 	var newest *store.Build
 	for i := range builds {
-		if builds[i].Kind == store.BuildMoveToEngine || builds[i].Kind == store.BuildWalkthrough {
+		if k := builds[i].Kind; k == store.BuildMoveToEngine || k == store.BuildWalkthrough || k == store.BuildRestore {
 			continue
 		}
 		if newest == nil || builds[i].CreatedAt.After(newest.CreatedAt) {
@@ -1070,6 +1076,9 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 	}
 	if ref != nil {
 		out["reference"] = briefOf(*ref)
+	}
+	if !s.addVersions(ctx, p.ID, out) {
+		return refusal(unreadable)
 	}
 	if wt := s.walkthroughOf(ctx, p.ID); wt != nil {
 		out["walkthrough"] = wt

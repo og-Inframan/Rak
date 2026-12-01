@@ -672,6 +672,11 @@ func (w *work) moveDone(ctx context.Context) error {
 	if err := moves.FinishEngineMigration(ctx, m.ID, store.MigrationLive, report, "", w.b.CostMicros); err != nil {
 		return err
 	}
+	// The app on the engine is a version of its own: one before it is no
+	// version it can go back to (store.RestoreProblem).
+	if err := w.recordVersion(ctx); err != nil {
+		return err
+	}
 	if live != w.p.LiveURL {
 		if err := w.updateProject(ctx, func(p *store.Project) { p.LiveURL = live }); err != nil {
 			return err

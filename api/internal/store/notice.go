@@ -28,6 +28,11 @@ const (
 	// NoticeMoved is the app moved onto RAK's new engine: it works as
 	// before, its data with it (BuildMoveToEngine).
 	NoticeMoved NoticeEvent = "moved"
+	// NoticeRestored is the app taken back to an earlier version, as its
+	// customer asked (versions.go), and NoticeRestoreFailed a going back
+	// that did not go live: the app is as it was.
+	NoticeRestored      NoticeEvent = "restored"
+	NoticeRestoreFailed NoticeEvent = "restore_failed"
 )
 
 // NoticeCard is a notice's data.

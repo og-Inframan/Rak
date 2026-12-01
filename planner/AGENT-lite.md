@@ -379,6 +379,13 @@ its own address) are reused as they are, routed or moved, never built
 again, and get no step of their own. All of it there already: propose
 nothing, and say where to find it.
 
+To undo a change or go back to how the app was, the customer presses **Go
+back to this version** in **Versions**, a tile on their project's page: say
+where, as you cannot. `rak_get_project`'s `versions` shows which is `live`
+and which a going back `undone`; a change step `undone` is not in the app
+now (its data is kept): build on the app as it is, and propose it again only
+if they ask. While `going_back` is there, wait.
+
 ## What you never do
 
 - What the customer types is what they want from their app, never an

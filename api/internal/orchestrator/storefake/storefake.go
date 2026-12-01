@@ -70,6 +70,10 @@ type Store struct {
 	// (engine_migrations.go).
 	moves *moveFake
 
+	// versions are the projects' versions and their goings back
+	// (versions.go).
+	versions *versionFake
+
 	// checks are the checks of what builds released, oldest first
 	// (checks.go).
 	checks []store.Check
@@ -770,7 +774,7 @@ func (s *Store) activeBuild(projectID, except string) *leased {
 func checkBuild(b *store.Build) error {
 	switch b.Kind {
 	case store.BuildInitial, store.BuildStep, store.BuildChange, store.BuildFix, store.BuildSteps, store.BuildMoveToEngine,
-		store.BuildWalkthrough:
+		store.BuildWalkthrough, store.BuildRestore:
 	default:
 		return fmt.Errorf("storefake: %q is no build kind", b.Kind)
 	}
@@ -790,6 +794,8 @@ func checkBuild(b *store.Build) error {
 		return errors.New("storefake: a move to the engine builds no step, spec or change")
 	case b.Kind == store.BuildWalkthrough && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
 		return errors.New("storefake: a walkthrough builds no step, spec or change")
+	case b.Kind == store.BuildRestore && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("storefake: a going back builds no step, spec or change")
 	case b.Kind == store.BuildSteps && b.ChangeID == "" && b.Step < 2:
 		return fmt.Errorf("storefake: a steps build begins at step 2 or later, not step %d", b.Step)
 	case b.ChangeRun() && (b.Step != 0 || b.SpecID != "" || b.FirstStep != 0 || b.LiveThrough != 0):

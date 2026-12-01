@@ -983,6 +983,8 @@ func buildTitle(b store.Build) string {
 		return "A change"
 	case b.Kind == store.BuildMoveToEngine:
 		return "Moving to rak-engine"
+	case b.Kind == store.BuildRestore:
+		return "Going back to an earlier version"
 	case b.Kind == store.BuildWalkthrough:
 		return "Making the walkthrough"
 	case b.Kind == store.BuildFix && b.ChangeID != "":
