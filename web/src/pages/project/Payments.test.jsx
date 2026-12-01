@@ -156,12 +156,14 @@ describe('online payments', () => {
     expect((await panel()).getByText(/once your app saves orders/)).toBeInTheDocument();
   });
 
-  it('names the main app where the project has others', async () => {
+  it('names, by its name, the app customers pay in where the project has others', async () => {
     mockFetch(
       routes(card(), {}, { apps: [{ name: 'partner', title: 'Delivery partner', url: `${LIVE}/partner` }] }),
     );
     renderApp(SECTION);
-    expect((await panel()).getByText(/your project’s main app/)).toHaveTextContent("Customers pay in Rosie's Bakery");
+    const note = (await panel()).getByText(/Your other apps don’t take online payments yet/);
+    expect(note).toHaveTextContent("Customers pay in Rosie's Bakery.");
+    expect(note).not.toHaveTextContent(/main/);
   });
 
   it('says where online payments are not set up, and shows nothing where the api has none', async () => {

@@ -190,10 +190,11 @@ function WebhookSteps({ card, webhookSecret }) {
  * section: customers pay an order in the app with UPI, a card, netbanking or
  * a wallet, into the owner's account. Go Live and Pro; a Free app's card says
  * what Go Live adds. RAK keeps only that it is connected, the keys' mode and
- * when. It is the project's main app's: where the project has other apps,
- * `mainApp` names it. Where the api has no such route, `nothing` is shown.
+ * when. Customers pay in one of the project's apps today, the one at the
+ * project's own address: where the project has others, `payingApp` names it.
+ * Where the api has no such route, `nothing` is shown.
  */
-export default function Payments({ projectId, mainApp = '', nothing = null }) {
+export default function Payments({ projectId, payingApp = '', nothing = null }) {
   const titleId = useId();
   const [card, setCard] = useState(null);
   const [gone, setGone] = useState(false);
@@ -294,9 +295,9 @@ export default function Payments({ projectId, mainApp = '', nothing = null }) {
       <h2 id={titleId} className="card-title">
         Online payments
       </h2>
-      {mainApp ? (
+      {payingApp ? (
         <p className="muted small">
-          Customers pay in <strong>{mainApp}</strong>, your project’s main app.
+          Customers pay in <strong>{payingApp}</strong>. Your other apps don’t take online payments yet.
         </p>
       ) : null}
       {card.reason === 'no_server' ? (

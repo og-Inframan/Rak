@@ -1,0 +1,356 @@
+/* Every app of a project, each an equal (docs/plans/several-apps.md): the
+   live card's list on the home screen, the Apps section's cards, and what
+   can be done with a link (Open, Copy, Share on WhatsApp, its QR code). */
+
+/* --- A link's buttons ------------------------------------------------------- */
+
+.link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.link-actions .link-open {
+  flex: 0 0 auto;
+}
+
+.link-actions .link-more {
+  flex: none;
+  padding: 0 14px;
+}
+
+/* On a phone the buttons beside Open are their icons alone: round, 44px. */
+@media (max-width: 559px) {
+  .link-actions .link-more {
+    width: 44px;
+    padding: 0;
+    border-color: var(--border);
+  }
+
+  .link-actions .link-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+}
+
+/* --- A QR code --------------------------------------------------------------- */
+
+.qr {
+  display: block;
+  flex: none;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+
+.qr-loading {
+  flex: none;
+  border-radius: 12px;
+}
+
+.qr-failed {
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+.qr-dialog .dialog-footer {
+  margin-top: 0;
+}
+
+.qr-dialog-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.qr-dialog-body .qr {
+  width: min(248px, 100%);
+  height: auto;
+  aspect-ratio: 1;
+}
+
+.qr-dialog-url {
+  margin: 0;
+  max-width: 100%;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* --- The live card's list: every app alike ----------------------------------- */
+
+.live-apps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each app, and the admin, a small stall of its own, every one alike. */
+.live-app {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px 14px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  box-shadow: var(--rim);
+}
+
+.live-app-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.live-app-title {
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.live-app-soon {
+  font-size: 13px;
+  color: var(--text-3);
+}
+
+.live-app-for {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.live-app-url {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.live-app-url:hover {
+  color: var(--accent-ink);
+}
+
+.live-app .link-actions {
+  margin-top: 4px;
+}
+
+
+/* To the Apps section, under them. */
+.live-more {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  min-height: 44px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  text-decoration: none;
+}
+
+.live-more:hover {
+  text-decoration: underline;
+}
+
+.live-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.live-line-app {
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* --- The Apps section: a card each ------------------------------------------- */
+
+.apps-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.apps-intro {
+  margin: 0;
+  max-width: 60ch;
+  font-size: 15px;
+}
+
+.app-card {
+  gap: 16px;
+}
+
+.app-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.app-card-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-card-for {
+  margin: -6px 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+/* Each part of the card, under a seam. */
+.app-part {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.app-part p {
+  margin: 0;
+}
+
+.app-part-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.app-part-title .icon {
+  color: var(--accent-ink);
+}
+
+/* An address on its plate; under it, its QR code beside its buttons. */
+.app-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+.app-url {
+  grid-column: 1 / -1;
+  display: block;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  transition: border-color var(--t-2) ease;
+}
+
+.app-url:hover {
+  border-color: var(--accent);
+}
+
+/* On a phone, its buttons one under another beside the code, each as wide as their column. */
+@media (max-width: 559px) {
+  .app-link .link-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .app-link .link-actions .btn,
+  .app-link .link-actions .link-more {
+    width: 100%;
+    padding: 0 14px;
+  }
+
+  .app-link .link-actions .link-words {
+    position: static;
+    width: auto;
+    height: auto;
+    clip: auto;
+  }
+}
+
+/* --- One app's Android app, in its card -------------------------------------- */
+
+.android-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.android-panel p,
+.android-panel h4,
+.android-panel h5 {
+  margin: 0;
+}
+
+.android-panel .android-section:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.android-play {
+  gap: 4px;
+}
+
+.android-play > .disclosure {
+  margin-top: -6px;
+}
+
+.android-play-body:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: settle var(--t-3) var(--ease) both;
+}
+
+.android-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@media (min-width: 560px) {
+  .android-panel .android-downloads {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

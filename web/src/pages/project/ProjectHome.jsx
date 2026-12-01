@@ -53,9 +53,9 @@ export function HomeTiles({ projectId, sections }) {
 /**
  * The side bar on a desktop: the project's home (its chat, before it has an
  * app) and each of its sections, grouped as the home screen groups them, and
- * last the live app itself.
+ * last each live app itself, every one alike (`apps`, projectApps').
  */
-export function ProjectNav({ projectId, sections, current, started, liveURL = null }) {
+export function ProjectNav({ projectId, sections, current, started, apps = [] }) {
   const link = (id, icon, label, badge = null) => (
     <Link
       key={id || 'home'}
@@ -76,6 +76,7 @@ export function ProjectNav({ projectId, sections, current, started, liveURL = nu
       </span>
     </Link>
   );
+  const live = apps.filter((a) => a.url);
   return (
     <nav className="project-nav" aria-label="Your project">
       {started ? link('', 'home', 'Home') : link('', 'chat', 'Chat with the planner')}
@@ -91,14 +92,26 @@ export function ProjectNav({ projectId, sections, current, started, liveURL = nu
           </div>
         );
       })}
-      {liveURL ? (
+      {live.length ? (
         <div className="project-nav-group">
-          <a className="project-nav-link is-out" href={liveURL} target="_blank" rel="noopener noreferrer" title="Open your app">
-            <span className="project-nav-icon" aria-hidden="true">
-              <Icon name="external" size={20} />
-            </span>
-            <span className="project-nav-label">Open your app</span>
-          </a>
+          {live.map((a) => {
+            const words = live.length > 1 || apps.length > 1 ? `Open ${a.title}` : 'Open your app';
+            return (
+              <a
+                key={a.name || 'own'}
+                className="project-nav-link is-out"
+                href={a.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={words}
+              >
+                <span className="project-nav-icon" aria-hidden="true">
+                  <Icon name="external" size={20} />
+                </span>
+                <span className="project-nav-label">{words}</span>
+              </a>
+            );
+          })}
         </div>
       ) : null}
     </nav>
@@ -106,26 +119,42 @@ export function ProjectNav({ projectId, sections, current, started, liveURL = nu
 }
 
 /**
- * The live app in a line, under what is being built or what went wrong:
- * its address, and a way to open it.
+ * The live apps in a line each, under what is being built: each one's
+ * address, and a way to open it. Every app of the project alike, by its
+ * title where it has others (`apps`, projectApps').
  */
-export function LiveLine({ project }) {
-  const href = safeHref(project.live_url);
-  if (!href) return null;
+export function LiveLines({ apps }) {
+  const live = apps.filter((a) => safeHref(a.url));
+  if (!live.length) return null;
+  const several = apps.length > 1;
   return (
-    <p className="live-line">
-      <span className="live-line-dot" aria-hidden="true" />
-      <span className="live-line-words">
-        Live at{' '}
-        <a href={href} target="_blank" rel="noopener noreferrer" className="live-line-url">
-          {displayURL(project.live_url)}
-        </a>
-      </span>
-      <a className="btn btn-ghost btn-sm" href={href} target="_blank" rel="noopener noreferrer" aria-label="Open your app">
-        <span>Open</span>
-        <Icon name="external" size={16} />
-      </a>
-    </p>
+    <div className="live-lines">
+      {live.map((a) => {
+        const href = safeHref(a.url);
+        return (
+          <p key={a.name || 'own'} className="live-line">
+            <span className="live-line-dot" aria-hidden="true" />
+            <span className="live-line-words">
+              {several ? <span className="live-line-app">{a.title} </span> : null}
+              {several ? 'live at ' : 'Live at '}
+              <a href={href} target="_blank" rel="noopener noreferrer" className="live-line-url">
+                {displayURL(a.url)}
+              </a>
+            </span>
+            <a
+              className="btn btn-ghost btn-sm"
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={several ? `Open ${a.title}` : 'Open your app'}
+            >
+              <span>Open</span>
+              <Icon name="external" size={16} />
+            </a>
+          </p>
+        );
+      })}
+    </div>
   );
 }
 

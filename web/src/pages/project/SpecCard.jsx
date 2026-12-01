@@ -58,15 +58,16 @@ export function nextStep(spec, build, seen = {}, plan = null) {
 }
 
 /**
- * What the spec card says under a plan's apps: the main app is the one most
- * people use, and the others share its data and sign-in.
+ * What the spec card says under a plan's apps: each opens at its own
+ * address, and every app of the project shares one store of data and one
+ * sign-in. No app is above another.
  */
 export const SPEC_APPS_NOTE =
-  'Your main app is the one most people use. Each of these opens at its own address, and they all share its data and sign-in.';
+  'Each of your apps opens at its own address, and they all share the same data and sign-in.';
 
 /**
  * The planner's plan: what the app is, the steps it is built in, and the
- * apps it gives the project besides its main one. There is no Build it here:
+ * more apps it gives the project beside the one it starts with. There is no Build it here:
  * the customer picks a palette and then a design in the chat, and building
  * with a design starts the app. The card says which of those comes next,
  * and jumps to it.

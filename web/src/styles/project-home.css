@@ -399,38 +399,6 @@
   color: var(--text-2);
 }
 
-.live-card .project-head-apps {
-  padding-top: 4px;
-  border-top: 1px solid var(--border);
-}
-
-/* The other apps, by their titles alone. */
-.project-head-apps.is-compact {
-  flex-direction: column;
-  flex-wrap: nowrap;
-  gap: 0;
-}
-
-.project-head-apps.is-compact .project-head-live,
-.project-head-apps.is-compact .project-head-soon {
-  display: flex;
-  width: 100%;
-  flex-wrap: nowrap;
-}
-
-.project-head-apps.is-compact .project-head-app {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.project-head-apps.is-compact .project-head-soon .muted {
-  flex: none;
-  font-size: 12.5px;
-}
-
 /* The build on the home screen: its title, how far it is, the step it is at. */
 .build-card.is-compact {
   gap: 14px;
