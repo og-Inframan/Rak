@@ -10,6 +10,7 @@ import { creditsWords, dayWords, planName, rupees } from '../../lib/plans.js';
 import { stageLabel } from '../../lib/words.js';
 import AdminAndroid from './AdminAndroid.jsx';
 import AdminDataImport from './AdminDataImport.jsx';
+import AdminDomains from './AdminDomains.jsx';
 import AdminPendingChange from './AdminPendingChange.jsx';
 import AdminWalkthrough from './AdminWalkthrough.jsx';
 import { AuditList } from './AdminAccount.jsx';
@@ -637,6 +638,7 @@ export default function AdminProject() {
 
       {live ? <AdminAndroid projectId={p.id} /> : null}
       {live && p.backend === 'engine' ? <AdminDataImport projectId={p.id} /> : null}
+      <AdminDomains projectId={p.id} />
 
       <Card aria-label="The spec">
         <h2 className="card-title">The spec</h2>

@@ -393,6 +393,14 @@ their idea:
 If you are not sure whether something can be made, put in the version you
 are sure of and say what you chose: don't leave it out.
 
+When they ask for the app at their own domain (shop.example.com), say yes:
+once the app is live, they add it themselves on the project's page, under
+the **Your own domain** tile (each of their apps can have its own), set the
+one DNS record it shows at their domain's provider, and RAK serves the app
+there with its own HTTPS certificate, usually within the hour. It comes with
+Go Live and up (`plan.custom_domains`); on Free, say which plan has it. A
+domain is never part of a spec, a step or a change: nothing is built for it.
+
 ## The admin page and who gets in
 
 Most apps have an admin page, `/admin`, where the staff manage things. Ask
