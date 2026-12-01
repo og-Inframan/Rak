@@ -98,6 +98,38 @@ const PATHS = {
       <path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z" />
     </>
   ),
+  home: (
+    <>
+      <path d="M3.5 11.5L12 4.5l8.5 7" />
+      <path d="M6 10v9.5h12V10" />
+      <path d="M10 19.5V15h4v4.5" />
+    </>
+  ),
+  list: (
+    <>
+      <path d="M9.5 6.5H20M9.5 12H20M9.5 17.5H20" />
+      <path d="M4.5 6.5h.5M4.5 12h.5M4.5 17.5h.5" strokeWidth="2.6" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.5V12l3 2" />
+    </>
+  ),
+  database: (
+    <>
+      <ellipse cx="12" cy="6" rx="7" ry="2.7" />
+      <path d="M5 6v12c0 1.5 3.1 2.7 7 2.7s7-1.2 7-2.7V6" />
+      <path d="M5 12c0 1.5 3.1 2.7 7 2.7s7-1.2 7-2.7" />
+    </>
+  ),
+  map: (
+    <>
+      <path d="M9 4.5L3.5 6.5v13L9 17.5l6 2 5.5-2v-13L15 6.5z" />
+      <path d="M9 4.5v13M15 6.5v13" />
+    </>
+  ),
 };
 
 export default function Icon({ name, size = 16, className = '', title }) {

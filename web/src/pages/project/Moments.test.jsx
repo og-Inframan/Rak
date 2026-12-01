@@ -7,6 +7,7 @@ import {
   PALETTES,
   STEPS,
   USER,
+  atPhoneWidth,
   build,
   designCard,
   event,
@@ -14,6 +15,7 @@ import {
   message,
   mockFetch,
   project,
+  questionsCard,
   renderApp,
   spec,
   sse,
@@ -215,6 +217,47 @@ describe('moments on the project page', () => {
     await user.click(within(toast).getByRole('button', { name: 'Show me' }));
     const shownCard = scrolled.mock.contexts.at(-1);
     expect(shownCard).toHaveAttribute('data-card-kind', 'designs');
+  });
+
+  it('on a phone, a question that came while the chat was closed: Show me opens the chat at it', async () => {
+    atPhoneWidth(390);
+    fakeNotifications();
+    const stream = sse(
+      [
+        event('message', { message: message(3, { role: 'user', text: 'Add opening hours.' }) }),
+        event('text', { delta: 'One question.' }),
+        event('card', { message: questionsCard(4) }),
+        event('done', { message: message(5, { text: 'One question.' }) }),
+      ],
+      { gated: true },
+    );
+    mockFetch({
+      'GET /api/me': json({ user: USER }),
+      'GET /api/projects/p1': json({
+        project: project({ status: 'live', live_url: LIVE }),
+        spec: spec({ status: 'accepted', steps: STEPS }),
+        builds: [build({ status: 'succeeded', stage: 'done' })],
+      }),
+      'GET /api/projects/p1/messages': json({ messages: HELLO }),
+      'POST /api/projects/p1/messages': () => stream.response,
+    });
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    await user.click(await screen.findByRole('button', { name: 'Open the chat' }));
+    await user.type(await screen.findByLabelText('Message the planner'), 'Add opening hours.{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Close the chat' }));
+    await leavePage();
+    for (let i = 0; i < 4; i++) await act(async () => stream.gate());
+    await waitFor(() => expect(document.title).toBe('💬 The planner has a question — RAK'));
+
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    await comeBack();
+    const toast = await toastNamed('The planner has a question');
+    await user.click(within(toast).getByRole('button', { name: 'Show me' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/projects/p1/chat');
+    const card = document.querySelector('[data-card-kind="questions"]');
+    await waitFor(() => expect(card).toHaveFocus());
+    expect(scrolled.mock.contexts.at(-1)).toBe(card);
   });
 
   it('what the planner says while they look is no toast', async () => {

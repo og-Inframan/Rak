@@ -368,9 +368,9 @@ export function AppPicker({ apps, value, onChange, disabled = false }) {
  * Android app, the web app opened full screen, to try from an APK or to put on
  * Google Play from an AAB. Nothing shows before the app is live. A project of
  * several apps has an Android app of each (docs/plans/several-apps.md): the
- * card picks which it shows.
+ * card picks which it shows. Where there is none to show, `nothing` is shown.
  */
-export default function AndroidApp({ projectId }) {
+export default function AndroidApp({ projectId, nothing = null }) {
   const titleId = useId();
   // The app whose Android app the card shows: '' the project's main app.
   const [which, setWhich] = useState('');
@@ -502,7 +502,7 @@ export default function AndroidApp({ projectId }) {
   const picker = <AppPicker apps={apps} value={which} onChange={pick} disabled={busy !== ''} />;
   const title = appWords(apps, which);
 
-  if (gone) return null;
+  if (gone) return nothing;
   if (loadError) {
     return (
       <Card className="android-card" aria-labelledby={titleId}>
@@ -570,7 +570,7 @@ export default function AndroidApp({ projectId }) {
         </Card>
       );
     }
-    return null;
+    return nothing;
   }
 
   const builds = app.builds ?? [];

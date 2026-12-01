@@ -226,7 +226,7 @@ describe('images in the chat', () => {
         }),
       }),
     );
-    renderApp('/projects/p1');
+    renderApp('/projects/p1/spec');
     const heading = await screen.findByRole('heading', { name: 'Your images in the app' });
     const box = heading.closest('.app-images');
     expect(within(box).getByText("the app's logo")).toBeInTheDocument();
