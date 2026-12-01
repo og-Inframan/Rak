@@ -156,6 +156,12 @@ type Config struct {
 	WhatsApp         WhatsApp
 	WhatsAppProblems []string
 
+	// ReleaseWebhookSecret is the bearer token Inframan's pipeline webhook
+	// carries when a release of RAK serves traffic, which tells customers
+	// what is new (RAK_RELEASE_WEBHOOK_SECRET; internal/whatsnew). Empty,
+	// what's new is off; one too short is said in NotifyProblems.
+	ReleaseWebhookSecret string
+
 	Inframan Inframan
 	GitHub   GitHub
 	// EngineProblems says why the orchestrator cannot run, a sentence a
@@ -361,6 +367,7 @@ func LoadAPI(getenv Getenv) (Config, error) {
 	}
 	c.VAPIDPrivateKey, c.VAPIDSubject, c.SMTP, c.NotifyProblems = notifications(getenv, c.PublicURL, c.SessionSecret)
 	c.WhatsApp, c.WhatsAppProblems = whatsapp(getenv)
+	c.ReleaseWebhookSecret, c.NotifyProblems = releaseWebhook(getenv, c.NotifyProblems)
 	c.Inframan, c.GitHub, c.EngineProblems = engine(getenv)
 	// The engine's tools, which a move onto rak-engine checks the app's
 	// app.yaml with and reads the format from; unset, a move fails at once.

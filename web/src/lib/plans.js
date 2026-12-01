@@ -82,6 +82,8 @@ export function planFeatures(plan) {
   );
   // docs/plans/android-app.md: the api says which plans have it.
   if (plan.android === true) out.push({ key: 'android', text: 'An Android app of your app, for Google Play' });
+  // The api says which plans' apps take payment online, through the owner's own Razorpay account.
+  if (plan.payments === true) out.push({ key: 'payments', text: 'Online payments into your own Razorpay account' });
   return out;
 }
 

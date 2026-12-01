@@ -113,6 +113,9 @@ func (g *gen) runtime() {
 	if exports {
 		g.line(downloadTS)
 	}
+	if g.pays() {
+		g.line(payTS)
+	}
 }
 
 // listTS is the client's list query, where the app has a list.

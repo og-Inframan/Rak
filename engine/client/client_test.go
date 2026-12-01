@@ -166,7 +166,11 @@ func TestTheClientTypeChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, app := range map[string]*spec.App{"sidhpura": sidhpura(t), "small": small, "partners": partners} {
+	paying, err := spec.Load("../testdata/payments.app.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, app := range map[string]*spec.App{"sidhpura": sidhpura(t), "small": small, "partners": partners, "payments": paying} {
 		src, err := Generate(app)
 		if err != nil {
 			t.Fatal(err)

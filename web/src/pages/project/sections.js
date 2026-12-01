@@ -101,6 +101,7 @@ const ALL = [
   { id: 'builds', group: 'making', icon: 'clock', label: 'Builds' },
   { id: 'walkthrough', group: 'app', icon: 'map', label: 'Walkthrough' },
   { id: 'android', group: 'app', icon: 'phone', label: 'Android app' },
+  { id: 'payments', group: 'app', icon: 'card', label: 'Online payments' },
   { id: 'data', group: 'app', icon: 'database', label: 'Bring your data' },
   { id: 'test-numbers', group: 'app', icon: 'key', label: 'Test numbers' },
   { id: 'go-pro', group: 'app', icon: 'rocket', label: 'Go Pro' },
@@ -118,9 +119,9 @@ const NEEDS_LOOK = { tone: 'err', words: 'needs a look' };
  * The sections there are for the project as it stands, in order, each
  * {id, group, icon, label, badge}: the label is its tile's, its link's in
  * the side bar, and its screen's title. A section that has nothing to
- * show is left out: the Walkthrough, the Android app and Bring your data
- * once the app is live, Test numbers where the plan sends no real codes,
- * Go Pro where "What Pro adds" shows.
+ * show is left out: the Walkthrough, the Android app, Online payments and
+ * Bring your data once the app is live, Test numbers where the plan sends
+ * no real codes, Go Pro where "What Pro adds" shows.
  */
 export function sectionsOf(view) {
   const has = {
@@ -131,6 +132,7 @@ export function sectionsOf(view) {
     builds: view.finished.length > 0,
     walkthrough: view.live,
     android: view.live,
+    payments: view.live,
     data: view.live,
     'test-numbers': view.testNumbers,
     'go-pro': view.goPro || Boolean(view.upgraded),

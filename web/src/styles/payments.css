@@ -1,0 +1,104 @@
+/* A live app's online payments through its owner's own Razorpay account:
+   the card of the project's Payments section. One column everywhere. */
+
+.payments-card p {
+  margin: 0;
+}
+
+.payments-quiet {
+  gap: 8px;
+}
+
+.payments-quiet .card-title {
+  font-size: 20px;
+}
+
+.payments-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.payments-form .field-hint .badge {
+  margin-right: 4px;
+}
+
+.payments-secret-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.payments-secret-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.payments-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.payments-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.payments-webhook {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius, 12px);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.payments-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.payments-url code,
+.payments-webhook code {
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.payments-url code {
+  flex: 1;
+  min-width: 0;
+}
+
+.payments-events {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.payments-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.payments-plan-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  font-weight: 700;
+}
+
+.payments-plan-link:hover {
+  text-decoration: underline;
+}

@@ -57,6 +57,16 @@ describe('plans in words', () => {
     expect(planLines(pro, goLive).lines).not.toContain('An Android app of your app, for Google Play');
   });
 
+  it('says online payments where the api says a plan has them, once', () => {
+    const free = { ...FREE, payments: false };
+    const goLive = { ...GO_LIVE, payments: true };
+    const pro = { ...PRO, payments: true };
+    const words = 'Online payments into your own Razorpay account';
+    expect(planLines(free).lines).not.toContain(words);
+    expect(planLines(goLive, free).lines).toContain(words);
+    expect(planLines(pro, goLive).lines).not.toContain(words);
+  });
+
   it('says credits as the customer reads them, a balance rounded down', () => {
     expect(creditsWords(6.49)).toBe('6.4');
     expect(creditsWords(8)).toBe('8.0');
