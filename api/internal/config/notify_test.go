@@ -63,3 +63,26 @@ func TestWrongNotificationSettingsTurnThemOffAndNeverStopRAK(t *testing.T) {
 		t.Fatalf("a username alone: %v", c.NotifyProblems)
 	}
 }
+
+func TestTheReleaseWebhookSecretTurnsWhatsNewOnAndNeverStopsRAK(t *testing.T) {
+	load := func(secret string) Config {
+		t.Helper()
+		e := apiEnv()
+		e["RAK_RELEASE_WEBHOOK_SECRET"] = secret
+		c, err := LoadAPI(env(e))
+		if err != nil {
+			t.Fatalf("a release webhook secret of %d characters stopped RAK: %v", len(secret), err)
+		}
+		return c
+	}
+	if c := load(""); c.ReleaseWebhookSecret != "" || len(c.NotifyProblems) != 0 {
+		t.Errorf("unset: %q, %q", c.ReleaseWebhookSecret, c.NotifyProblems)
+	}
+	if c := load("short"); c.ReleaseWebhookSecret != "" || len(c.NotifyProblems) != 1 {
+		t.Errorf("too short: on (%q) or not said (%q)", c.ReleaseWebhookSecret, c.NotifyProblems)
+	}
+	good := strings.Repeat("a1", 32)
+	if c := load("  " + good + "\n"); c.ReleaseWebhookSecret != good || len(c.NotifyProblems) != 0 {
+		t.Errorf("good: %q, %q", c.ReleaseWebhookSecret, c.NotifyProblems)
+	}
+}

@@ -224,7 +224,20 @@ func acceptsGzip(header string) bool {
 // view; none where it is ""), as RAK apps send it: fonts from Google Fonts,
 // photos from Unsplash, sign-in pictures from Google, and uploads and their
 // pictures from RAK Kit.
-func policy(kit, rak string) string {
+func policy(kit, rak string) string { return policyWith(kit, rak, false) }
+
+// Razorpay's Checkout, where the app takes payment online: its script, the
+// frames it opens and the addresses it calls (Razorpay's own list of what
+// a page's Content-Security-Policy allows it).
+const (
+	razorpayScripts = " https://checkout.razorpay.com"
+	razorpayFrames  = " https://api.razorpay.com https://checkout.razorpay.com"
+	razorpayConnect = " https://api.razorpay.com https://lumberjack.razorpay.com"
+	razorpayImages  = " https://cdn.razorpay.com"
+)
+
+// policyWith is policy, allowing Razorpay's Checkout where pays.
+func policyWith(kit, rak string, pays bool) string {
 	kit = strings.TrimRight(strings.TrimSpace(kit), "/")
 	extra := ""
 	if kit != "" {
@@ -234,8 +247,12 @@ func policy(kit, rak string) string {
 	if ancestors == "" {
 		ancestors = "'none'"
 	}
-	return "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; " +
+	scripts, frames, connect, images := "", "", "", ""
+	if pays {
+		scripts, frames, connect, images = razorpayScripts, "; frame-src"+razorpayFrames, razorpayConnect, razorpayImages
+	}
+	return "default-src 'self'; script-src 'self'" + scripts + "; style-src 'self' https://fonts.googleapis.com; " +
 		"font-src 'self' https://fonts.gstatic.com; " +
-		"img-src 'self' data: blob: https://images.unsplash.com https://lh3.googleusercontent.com" + extra + "; " +
-		"connect-src 'self'" + extra + "; frame-ancestors " + ancestors + "; base-uri 'self'; form-action 'self'; object-src 'none'"
+		"img-src 'self' data: blob: https://images.unsplash.com https://lh3.googleusercontent.com" + extra + images + "; " +
+		"connect-src 'self'" + extra + connect + frames + "; frame-ancestors " + ancestors + "; base-uri 'self'; form-action 'self'; object-src 'none'"
 }

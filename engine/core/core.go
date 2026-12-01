@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/og-inframan/rak/engine/expr"
+	"github.com/og-inframan/rak/engine/payments"
 	"github.com/og-inframan/rak/engine/spec"
 	"github.com/og-inframan/rak/engine/store"
 )
@@ -127,6 +128,11 @@ type Options struct {
 	// (ENGINE_IMPORT_SQL, while an app moves over): store.Importer says how.
 	// Its store must be one that runs SQL (pg). Added additively.
 	Import *store.Import
+
+	// Payments is the provider the app takes payment online through
+	// (payments.FromEnv: Razorpay under the owner's keys), nil where its
+	// keys were not given: then no row is paid online. Added additively.
+	Payments payments.Gateway
 }
 
 // Engine runs one app.
@@ -138,5 +144,6 @@ type Engine struct {
 	Clock func() time.Time
 	Log   *slog.Logger
 
-	imp *store.Import // Options.Import (added additively)
+	imp *store.Import    // Options.Import (added additively)
+	pay payments.Gateway // Options.Payments (added additively)
 }

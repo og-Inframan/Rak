@@ -125,3 +125,16 @@ func TestAndroidAppsAreGoLiveAndPros(t *testing.T) {
 		t.Fatal("a plan of nothing")
 	}
 }
+
+// Online payments through the owner's own Razorpay account are the paid
+// plans', and Showcase's (RAK's own apps, on test keys).
+func TestPaymentsAreThePaidPlans(t *testing.T) {
+	for id, want := range map[ID]bool{Free: false, GoLive: true, Pro: true, Showcase: true} {
+		if got := Of(id).Payments; got != want {
+			t.Errorf("%s's Payments is %v, want %v", id, got, want)
+		}
+	}
+	if p, ok := CheapestWith(func(p Plan) bool { return p.Payments }); !ok || p.ID != GoLive {
+		t.Errorf("the cheapest plan with payments is %v", p.ID)
+	}
+}

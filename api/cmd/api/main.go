@@ -106,6 +106,7 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	gh := projectGitHub(cfg, log)
 	references(&wc, cfg, gh, log)
 	androidApps(&wc, cfg, gh, log)
+	appPayments(&wc, cfg, gh, log)
 	if gh != nil {
 		// Set only where there is one: an interface holding a nil App is not
 		// nil.
@@ -125,13 +126,21 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	// routes (the webhook, Connect WhatsApp, its sign-in links) beside the
 	// web API's.
 	bot.SetWeb(h)
+	// What a release brought, told by Inframan's release webhook
+	// (internal/whatsnew).
+	news := newWhatsNew(cfg, st, bot, log.With("part", "whatsnew"))
 	root := http.NewServeMux()
 	bot.Routes(root)
+	news.Routes(root)
 	root.Handle("/", h)
 
 	engineCtx, stopEngine := context.WithCancel(ctx)
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		runWhatsNew(engineCtx, news, log.With("part", "whatsnew"))
+	}()
 	go func() {
 		defer wg.Done()
 		runEngine(engineCtx, cfg, st, log.With("part", "orchestrator"))
@@ -425,6 +434,48 @@ func runNotifier(ctx context.Context, n *notify.Notifier, log *slog.Logger) {
 			return
 		case <-time.After(time.Minute):
 		}
+	}
+}
+
+// appPayments is how the web API connects a customer's own Razorpay
+// account to their app (web/app_payments.go): the keys kept as Inframan's
+// infrastructure secrets, over the SDK as the orchestrator calls Inframan,
+// checked with Razorpay first, and the switch committed by RAK's GitHub
+// App. Without Inframan's settings or the GitHub App, none is connected.
+func appPayments(wc *web.Config, cfg config.Config, gh githubapp.GitHub, log *slog.Logger) {
+	if !cfg.EngineReady() || gh == nil {
+		log.Warn("customers' apps cannot connect Razorpay here: Inframan's settings or RAK's GitHub App are not set")
+		return
+	}
+	tokens := sdk.GoogleWorkloadIdentity(cfg.Inframan.URL, cfg.Inframan.InstanceID)
+	if cfg.Inframan.Token != "" {
+		tokens = sdk.StaticToken(cfg.Inframan.Token)
+	}
+	client, err := sdk.New(cfg.Inframan.URL,
+		sdk.WithInstance(cfg.Inframan.InstanceID),
+		sdk.WithTokenSource(tokens),
+		sdk.WithUserAgent("rak-api"))
+	if err != nil {
+		log.Error("customers' apps cannot connect Razorpay here: Inframan's client could not be made", "error", err.Error())
+		return
+	}
+	secrets, _ := inframan.NewSDK(client).(inframan.Secrets)
+	if secrets == nil {
+		return
+	}
+	// A connection moves the app onto the engine image of now, as the
+	// orchestrator gives a new app its server (runEngine's engineImages).
+	images := engine.NewImages(client, engine.ImageOptions{
+		InfrastructureID: cfg.Inframan.InfrastructureID,
+		Application:      os.Getenv("INFRAMAN_APP_NAME"),
+	})
+	wc.AppPayments = web.AppPaymentsConfig{
+		Secrets:          secrets,
+		InfrastructureID: cfg.Inframan.InfrastructureID,
+		GitHub:           gh,
+		Branch:           "main",
+		Keys:             billing.KeyChecker{},
+		EngineImage:      images.Image,
 	}
 }
 
