@@ -2,9 +2,9 @@
 -- is a line of its "what's new", and the release that brings lines nobody was
 -- told yet tells every customer, once, by email and on WhatsApp.
 --
--- (0033: the custom domains, versions and payments tracks, merged before
--- this one, take 0030 to 0032 between them. Renumber this one at merge if
--- another takes 0033: two migrations of one number stop the api at boot.)
+-- (Numbered 0048: the numbers below it that main has not, and 0047 to
+-- 0050 but this one, are other tracks'. Renumber this one at merge if another
+-- takes 0048: two migrations of one number stop the api at boot.)
 
 -- One release's news: the lines of the entries it was the first to bring, as
 -- they read then, in the order its message lists them. The message is made

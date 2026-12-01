@@ -167,11 +167,12 @@ services:
       # The bearer token of Inframan's release webhook, which tells customers
       # what a release of RAK brought (api/internal/whatsnew/entries): make it
       # with `openssl rand -hex 32`, keep it as the infrastructure secret
-      # rak-release-webhook-secret, and name the same secret on the Prod
+      # rak-release-webhook-secret, name the same secret on the Prod
       # pipeline's release_success webhook to
-      # https://rak.inframan.live/api/whatsnew/release (a release naming a
-      # secret Prod does not hold fails).
-      RAK_RELEASE_WEBHOOK_SECRET: rak-release-webhook-secret
+      # https://rak.inframan.live/api/whatsnew/release, then uncomment (a
+      # release naming a secret Prod does not hold fails). Unset, what's new
+      # is off, which the api says as it starts.
+      # RAK_RELEASE_WEBHOOK_SECRET: rak-release-webhook-secret
 
   # The MCP server the planners call through their agent gateway (C3), and each
   # project's builders, in this namespace, for their next task
