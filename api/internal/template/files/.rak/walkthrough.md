@@ -43,8 +43,9 @@ way to what changed, screen by screen, from the walkthrough at the merge.
 - A section is a part a person opens on its own: the main app, each of the
   project's other apps (`"app": "<name>"`; in your run `?app=<name>` opens
   it), and the admin. 12 at most.
-- A screen's `id` is lower-case letters, digits and hyphens (48 at most) and
-  its `shot` is `.rak/walkthrough/<id>.png`. `how` is the way to it from its
+- A screen's `id` is lower-case letters, digits, hyphens and underscores (48
+  at most, a letter or a digit first) and its `shot` is
+  `.rak/walkthrough/<id>.png`. `how` is the way to it from its
   section's start, a short line a step (8 at most), each step a screen of the
   walkthrough where it can be; `say` is what it does, in a sentence or two;
   `url_path` its path, `""` for a tab or a dialog with none; `role` who sees

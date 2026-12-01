@@ -39,8 +39,15 @@ func TestParseWalkthrough(t *testing.T) {
 		id := fmt.Sprintf("s%d", i)
 		many[i] = screen(id, "a", ShotPath(id))
 	}
+	// A screen named after an engine report's path (/admin/r/order_counts)
+	// keeps its underscore; one starting with one is no id.
+	under, err := ParseWalkthrough([]byte(`{"sections": ["Admin"], "screens": [` + screen("admin-r-order_counts", "admin", ShotPath("admin-r-order_counts")) + `]}`))
+	if err != nil || len(under.Screens) != 1 || under.Screens[0].ID != "admin-r-order_counts" {
+		t.Fatalf("a screen id with an underscore: %+v %v", under, err)
+	}
 	for _, c := range []struct{ raw, want string }{
 		{`not json`, "is not the walkthrough's JSON"},
+		{`{"sections": ["A"], "screens": [` + screen("_x", "a", ShotPath("_x")) + `]}`, "is not a screen's id"},
 		{`{"sections": [], "screens": []}`, "no sections"},
 		{`{"sections": ["A"], "screens": []}`, "no screens"},
 		{`{"sections": ["A"], "screens": [` + screen("x", "b", ShotPath("x")) + `]}`, `its section "b" is none of the sections`},
@@ -74,6 +81,9 @@ func TestWhereOf(t *testing.T) {
 	}
 	if _, _, err := WhereOf("", []string{"Not An ID"}); err == nil {
 		t.Error("a screen that is no id")
+	}
+	if _, s, err := WhereOf("", []string{"admin-r-order_counts"}); err != nil || !slices.Equal(s, []string{"admin-r-order_counts"}) {
+		t.Errorf("a screen id with an underscore: %q %v", s, err)
 	}
 	if w, s, err := WhereOf("", nil); err != nil || w != "" || s == nil || len(s) != 0 {
 		t.Fatalf("none: %q %v %v", w, s, err)

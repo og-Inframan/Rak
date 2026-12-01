@@ -609,7 +609,7 @@ const nextTaskSchema = `{"type":"object","properties":{
 "summary":{"type":"string","maxLength":600,"description":"What it did, in a line."},
 "none":{"type":"string","minLength":1,"maxLength":600,"description":"Instead of pr: why the task needed no change, in a line (what it asks is in the app already)."},
 "where":{"type":"string","maxLength":300,"description":"Where the owner finds what the pull request changed, in a line: \"/admin → Partner accounts → Pending\". An admin path is /admin and the tile to press, or /admin/c/<collection>: never /admin/<page>."},
-"screens":{"type":"array","maxItems":6,"items":{"type":"string","pattern":"^[a-z0-9][a-z0-9-]*$","maxLength":48},"description":"The ids of the screens of .rak/walkthrough.json on the way to what changed, in order, the first its part of the app's start: the steps the owner follows, each with its picture."}},
+"screens":{"type":"array","maxItems":6,"items":{"type":"string","pattern":"^[a-z0-9][a-z0-9_-]*$","maxLength":48},"description":"The ids of the screens of .rak/walkthrough.json on the way to what changed, in order, the first its part of the app's start: the steps the owner follows, each with its picture."}},
 "additionalProperties":false}},
 "additionalProperties":false}`
 

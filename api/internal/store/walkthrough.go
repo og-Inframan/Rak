@@ -59,14 +59,17 @@ const (
 	MaxTaskScreens = 6
 )
 
-// screenIDRe is a screen's (and a section's) id: lower-case letters, digits
-// and hyphens, a letter or a digit first; its PNG is named for it.
-var screenIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+// screenIDRe is a screen's (and a section's) id: lower-case letters, digits,
+// hyphens and underscores, a letter or a digit first; its PNG is named for
+// it. An underscore is taken because the engine's collections and reports
+// are named with them (/admin/r/order_counts), and a builder names a screen
+// after its path.
+var screenIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // ScreenIDProblem is why id is not a screen's id, "" where it is.
 func ScreenIDProblem(id string) string {
 	if id == "" || len(id) > MaxScreenID || !screenIDRe.MatchString(id) {
-		return fmt.Sprintf("%q is not a screen's id: lower-case letters, digits and hyphens, a letter or a digit first, %d at most", id, MaxScreenID)
+		return fmt.Sprintf("%q is not a screen's id: lower-case letters, digits, hyphens and underscores, a letter or a digit first, %d at most", id, MaxScreenID)
 	}
 	return ""
 }
