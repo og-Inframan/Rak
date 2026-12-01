@@ -125,6 +125,45 @@ func TestApplyInstructionsTurnsTheBuildersCacheOff(t *testing.T) {
 	}
 }
 
+// A builder from before Google Fonts was on its egress is given the
+// template's two hosts, each on its line with its comment after the
+// builder's last host; a host the owner added is kept; a list written
+// another way is left; written again, nothing changes.
+func TestApplyInstructionsAddsTheTemplatesHosts(t *testing.T) {
+	file := string(rendered(t)["inframan.yaml"])
+	fonts := "            - fonts.googleapis.com           # Google Fonts, which the app's pages load: a screenshot\n" +
+		"            - fonts.gstatic.com              # shows them in their real fonts\n"
+	if strings.Count(file, fonts) != 2 {
+		t.Fatal("the template's builders do not reach Google Fonts")
+	}
+	without := strings.ReplaceAll(file, fonts, "")
+	own := strings.Replace(without, "            - objects.githubusercontent.com\n",
+		"            - objects.githubusercontent.com\n            - api.example.com   # the owner's\n", 1)
+	out, changed, err := ApplyInstructions([]byte(own), slug)
+	if err != nil || !changed {
+		t.Fatalf("changed %v, %v", changed, err)
+	}
+	if strings.Count(string(out), fonts) != 2 ||
+		!strings.Contains(string(out), "            - api.example.com   # the owner's\n"+fonts) {
+		t.Errorf("the hosts are not added after each builder's last:\n%s", out)
+	}
+	if again, changed, err := ApplyInstructions(out, slug); err != nil || changed || !bytes.Equal(again, out) {
+		t.Fatalf("written again: changed %v, %v", changed, err)
+	}
+	// Without the owner's host, the file is the template's.
+	if out, _, err := ApplyInstructions([]byte(without), slug); err != nil || !bytes.Equal(out, []byte(file)) {
+		t.Errorf("the hosts added are not the template's file: %v\n%s", err, out)
+	}
+	// A list written on one line is left as it is: the prompt is still brought.
+	flow := strings.Replace(without, "          egress:\n            - unofficial-builds.nodejs.org", "          egress: [example.org]\n          x-was:\n            - unofficial-builds.nodejs.org", 1)
+	if flow == without {
+		t.Fatal("the template's builder egress is not where the test looks")
+	}
+	if _, _, err := ApplyInstructions([]byte(flow), slug); err != nil {
+		t.Errorf("a list written on one line: %v", err)
+	}
+}
+
 // The template's own file, in every shape, is in the template's
 // instructions already: nothing to write.
 func TestApplyInstructionsLeavesTheTemplatesAsItIs(t *testing.T) {

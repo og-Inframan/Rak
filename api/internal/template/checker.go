@@ -44,11 +44,12 @@ func CheckerOf(service string) (app string, ok bool) {
 
 // CheckerToolchainHosts are the hosts the checker reaches besides the app's
 // own: Node's downloads, for .rak/engine.sh start --frontend, which builds
-// the app's pages in its run (.rak/tc.sh).
-var CheckerToolchainHosts = []string{"unofficial-builds.nodejs.org", "registry.npmjs.org"}
+// the app's pages in its run (.rak/tc.sh), and Google Fonts, which the app's
+// pages load, so what it sees of them is in their real fonts.
+var CheckerToolchainHosts = []string{"unofficial-builds.nodejs.org", "registry.npmjs.org", "fonts.googleapis.com", "fonts.gstatic.com"}
 
 // egressComment is the line the checker's egress is written under.
-const egressComment = "egress:   # the app's own addresses and Node's downloads, written by RAK"
+const egressComment = "egress:   # the app's own addresses, Node's downloads and Google Fonts, written by RAK"
 
 // hostRe is a host the checker may reach: a DNS name, no wildcard.
 var hostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
