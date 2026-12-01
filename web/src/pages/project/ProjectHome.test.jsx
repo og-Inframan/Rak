@@ -85,7 +85,7 @@ describe('which sections a project has', () => {
 
   it('live: the app’s own parts, a change waiting, and what was built', () => {
     const s = sectionsOf(projectView(states.live));
-    expect(s.map((x) => x.id)).toEqual(['changes', 'spec', 'builds', 'walkthrough', 'android', 'payments', 'domain', 'data']);
+    expect(s.map((x) => x.id)).toEqual(['changes', 'spec', 'builds', 'walkthrough', 'versions', 'android', 'payments', 'domain', 'data']);
     expect(s.find((x) => x.id === 'changes').badge).toMatchObject({ tone: 'accent', words: 'waiting for you' });
   });
 
@@ -100,6 +100,7 @@ describe('which sections a project has', () => {
       'spec',
       'builds',
       'walkthrough',
+      'versions',
       'android',
       'payments',
       'domain',
@@ -147,7 +148,7 @@ describe('the home screen on a phone', () => {
     const h = within(await home());
     expect(await h.findByRole('heading', { name: 'Your app is live' })).toBeInTheDocument();
     expect(h.getByRole('link', { name: /Open your app/ })).toHaveAttribute('href', `${LIVE}/`);
-    expect(words(tiles('Your app'))).toEqual(['Walkthrough', 'Android app', 'Online payments', 'Your own domain', 'Bring your data']);
+    expect(words(tiles('Your app'))).toEqual(['Walkthrough', 'Versions', 'Android app', 'Online payments', 'Your own domain', 'Bring your data']);
     expect(words(tiles('How it’s made'))).toEqual(['Changes, waiting for you', 'What we’re building', 'Builds']);
 
     // A tile opens its section as a screen of its own; Back comes home, to the tile.

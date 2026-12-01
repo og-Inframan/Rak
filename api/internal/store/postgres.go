@@ -1123,14 +1123,14 @@ func newestProposedSpec(ctx context.Context, tx pgx.Tx, id string) (Spec, error)
 // ---- Change requests ----
 
 const changeCols = `id::text, project_id::text, title, description, steps, status, COALESCE(amends::text, ''), created_at,
-	replaced_from, replaced_at, accepted_at, apps, bug_report, COALESCE(investigation_id::text, '')`
+	replaced_from, replaced_at, accepted_at, apps, bug_report, COALESCE(investigation_id::text, ''), undone_from, undone_at`
 
 func scanChange(row pgx.Row) (ChangeRequest, error) {
 	var c ChangeRequest
 	var status string
 	var steps, apps []byte
 	err := row.Scan(&c.ID, &c.ProjectID, &c.Title, &c.Description, &steps, &status, &c.Amends, &c.CreatedAt,
-		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps, &c.BugReport, &c.InvestigationID)
+		&c.Replaced.From, &c.Replaced.At, &c.AcceptedAt, &apps, &c.BugReport, &c.InvestigationID, &c.UndoneFrom, &c.UndoneAt)
 	if err != nil {
 		return ChangeRequest{}, mapErr(err)
 	}
@@ -1462,7 +1462,7 @@ func scanBuild(row pgx.Row) (Build, error) {
 
 func validKind(k BuildKind) bool {
 	switch k {
-	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps, BuildMoveToEngine, BuildWalkthrough:
+	case BuildInitial, BuildStep, BuildChange, BuildFix, BuildSteps, BuildMoveToEngine, BuildWalkthrough, BuildRestore:
 		return true
 	}
 	return false
@@ -1534,6 +1534,8 @@ func checkBuild(b *Build) error {
 		return errors.New("store: a move to the engine builds no step, spec or change")
 	case b.Kind == BuildWalkthrough && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
 		return errors.New("store: a walkthrough builds no step, spec or change")
+	case b.Kind == BuildRestore && (b.Step != 0 || b.SpecID != "" || b.ChangeID != ""):
+		return errors.New("store: a going back builds no step, spec or change")
 	case b.Kind == BuildSteps && b.ChangeID == "" && b.Step < 2:
 		return fmt.Errorf("store: a steps build begins at step 2 or later, not step %d", b.Step)
 	case b.ChangeRun() && (b.Step != 0 || b.SpecID != "" || b.FirstStep != 0 || b.LiveThrough != 0):

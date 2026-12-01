@@ -117,6 +117,13 @@ const PATHS = {
       <path d="M12 7.5V12l3 2" />
     </>
   ),
+  history: (
+    <>
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.4-5.9L3.5 8.5" />
+      <path d="M3.5 3.5v5h5" />
+      <path d="M12 7.5V12l3 2" />
+    </>
+  ),
   database: (
     <>
       <ellipse cx="12" cy="6" rx="7" ry="2.7" />

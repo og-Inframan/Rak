@@ -434,6 +434,12 @@ type ChangeRequest struct {
 	// Replaced is where an amendment last replaced its steps, which its
 	// progress is read with.
 	Replaced Replaced `json:"-"`
+	// UndoneFrom is the first of its steps a going back to an earlier
+	// version undid (that step and every one after it are no longer in the
+	// app), and UndoneAt when; 0 and nil while the app has all it put live
+	// (versions.go).
+	UndoneFrom int        `json:"undone_from,omitempty"`
+	UndoneAt   *time.Time `json:"undone_at,omitempty"`
 }
 
 // BuildKind is why a build runs.
@@ -467,6 +473,12 @@ const (
 	// leaves the project's status as it is, and tells the customer nothing
 	// but a line in the chat once the walkthrough is there.
 	BuildWalkthrough BuildKind = "walkthrough"
+	// BuildRestore takes a live app back to an earlier version
+	// (versions.go): traffic moved to the release that served it, main made
+	// its code again in one commit (the files RAK keeps current kept),
+	// released, and the versions after it marked undone. It runs no agent,
+	// builds no step, costs no credits, and leaves the project live.
+	BuildRestore BuildKind = "restore"
 )
 
 // BuildTask is what a steps build's run works on now: a step of the spec, a
