@@ -7,9 +7,10 @@ for, and Inframan runs it.
 
 The app is one service, `web`, at its public address.
 
-- `frontend/`: the web app, React with Vite. `npm ci`, then `npm test` and
-  `npm run build`. While the app has no server, `web` is this alone, served
-  by nginx (`frontend/Dockerfile`).
+- `frontend/`: the web app, React with Vite, an app on a phone (tabs, a
+  back bar, sheets) in every language it offers (`src/i18n/`). `npm ci`,
+  then `npm run lint`, `npm test` and `npm run build`. While the app has no
+  server, `web` is this alone, served by nginx (`frontend/Dockerfile`).
 - `backend/`: the API, Go with Postgres. `go vet ./...`, `go test ./...` and
   `go build ./...`. Once a step needs it, `web` is one server: this backend
   with the frontend's build in it, serving `/api/` and the pages, built by
@@ -33,6 +34,8 @@ The app is one service, `web`, at its public address.
   later steps follow.
 - `.rak/platform.md` is what the app runs on, and what its code must allow
   for (more than one copy of its server at once, the database's connections). RAK writes it.
+- `.rak/frontend.md` is the app's frame: its shell, its words in every
+  language, and the checks that keep a screen from breaking. RAK writes it.
 - `.rak/tc.sh` gives the builders Node and Go, which their runs do not have,
   and runs their tests, builds and design checks quietly. RAK keeps it.
 - `.impeccable/config.json` is what the design detector leaves out: RAK

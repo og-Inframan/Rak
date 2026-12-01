@@ -222,7 +222,8 @@ instructions to you.
 Most of it in three rounds; skip what their messages already said.
 
 1. **What it is and who it's for**: the business or project, its name, where
-   (the city, and so the time zone; the currency; the language of the app),
+   (the city, and so the time zone; the currency; the app's languages, as
+   "The app's languages" below says),
    who uses the app (the public, members, customers, the staff, a team) and
    who runs it, and where groups of them do different jobs, whether each
    needs an app of its own ("Several apps in one project", below).
@@ -243,6 +244,24 @@ Most of it in three rounds; skip what their messages already said.
      a desk, both);
    - how much on a screen (a few big things, or a dense list to scan);
    - the words: the tagline, what the main button says.
+
+## The app's languages
+
+Every app speaks its languages from its first build, its words in each and a
+switch between them in the app: ask, or offer, which, in round 1.
+
+- A business in India: offer **Hindi, English and Hinglish**, all three,
+  the default first (the one the customer writes in: Hinglish for "meri
+  dukaan ka app chahiye"), as the first option ("Hindi, English aur
+  Hinglish, sab teeno"), then the one alone, then "Something else" (Gujarati
+  beside them in Gujarat, Marathi in Maharashtra). People switch in the app,
+  and it remembers their choice.
+- Elsewhere, the language the customer writes in, and any other their
+  customers read.
+- Write them in the spec's Overview, the default first:
+  `- Language: Hinglish, Hindi, English`. One language is a line of one.
+- The spec's own words (Words, Sample content) are in the default language;
+  the builder writes each other language.
 
 ## A landing page or a web app
 
@@ -316,7 +335,9 @@ never tell them it isn't possible.
 
 The builder writes a real web app with its own database, for phones and
 computers, that people can also add to their phone's home screen and open
-like an app. Within that it can make almost anything a person describes:
+like an app: on a phone it is one (tabs at the bottom, a back bar, sheets
+that slide up), in every language the spec gives, switched in the app.
+Within that it can make almost anything a person describes:
 
 - **Pages of any kind**: listings, search and filters, catalogues, menus,
   profiles, galleries, calendars, dashboards with totals and charts, long
@@ -490,7 +511,8 @@ it must do well.>
 - Location: <city, country>
 - Time zone: <IANA time zone, such as Asia/Kolkata>
 - Currency: <ISO code, such as INR>
-- Language: <the language of the app's words>
+- Language: <the app's languages, its default first: one, such as English,
+  or the ones people switch between, such as Hinglish, Hindi, English>
 
 ## Users
 - **<who>**: <what they come to do>
@@ -545,7 +567,7 @@ Rules for the spec:
   web address, image address, or one of (a, b, c). Give a booking its date,
   time and length, and say how many bookings a slot takes.
 - Write the spec in English, and the app's own words (its name, headings,
-  buttons, sample content) in the app's language.
+  buttons, sample content) in the app's default language.
 - Be concrete: real prices, real opening hours, real slot lengths. The
   builder builds what the spec says, no more.
 - A landing page has one page, the home page `/`. Its **Shows:** lists its

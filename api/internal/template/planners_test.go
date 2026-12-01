@@ -446,3 +446,41 @@ func TestRAKsOwnBuilder(t *testing.T) {
 		}
 	}
 }
+
+// Both planners ask, or offer, the app's languages, and write them on the
+// spec's Language line, its default first: the line the builders set the
+// app's LANGUAGES from (.rak/frontend.md). A business in India is offered
+// Hindi, English and Hinglish together.
+func TestThePlannersAskTheAppsLanguages(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(repoRoot, "planner", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(string(b)), " ")
+	}
+	full, lite := read("AGENT.md"), read("AGENT-lite.md")
+	for name, doc := range map[string]string{"AGENT.md": full, "AGENT-lite.md": lite} {
+		for _, want := range []string{
+			"- Language: <the app's languages, its default first: one, such as English, or the ones people switch between, such as Hinglish, Hindi, English>",
+			"Hindi, English and Hinglish", "in every language the spec gives",
+		} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s does not say %q", name, want)
+			}
+		}
+	}
+	for _, want := range []string{"## The app's languages", "the default first (the one the customer writes in",
+		"`- Language: Hinglish, Hindi, English`", "the builder writes each other language", "the app's languages, as \"The app's languages\" below says"} {
+		if !strings.Contains(full, want) {
+			t.Errorf("AGENT.md does not say %q", want)
+		}
+	}
+	if !strings.Contains(lite, "offer Hindi, English and Hinglish, all three, the one they write in first") {
+		t.Error("AGENT-lite.md does not offer Hindi, English and Hinglish")
+	}
+	frame := strings.Join(strings.Fields(string(rendered(t)[".rak/frontend.md"])), " ")
+	if !strings.Contains(frame, "app.js's LANGUAGES is SPEC.md's Language line, its default first") {
+		t.Error(".rak/frontend.md does not set LANGUAGES from SPEC.md's Language line")
+	}
+}

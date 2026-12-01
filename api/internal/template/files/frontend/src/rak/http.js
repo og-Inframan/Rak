@@ -1,9 +1,14 @@
+import { word } from '../i18n/language.jsx';
+
 // The calls the kit's components make to the app's own backend (rakkit, in
 // backend/internal/rakkit): relative paths under /api, the session cookie
-// sent by the browser on its own.
+// sent by the browser on its own. The kit's words are i18n/words.js's kit.*
+// rows, in the language the person chose.
 
-export const OFFLINE =
-  "Couldn't reach the app. Check your connection and try again.";
+/** What to say where the app could not be reached. */
+export function offline() {
+  return word('kit.offline');
+}
 
 /**
  * POSTs body (JSON, or nothing) to path and reads the JSON answer.
@@ -41,9 +46,9 @@ export function sentenceOf(data, status) {
   if (data && typeof data.error === 'string' && data.error.trim()) {
     return data.error;
   }
-  if (status === 401) return 'Sign in first.';
-  if (status === 403) return "You can't do that here.";
-  if (status === 413) return 'That file is too big.';
-  if (status === 429) return 'Too many tries. Wait a little and try again.';
-  return 'Something went wrong. Try again in a minute.';
+  if (status === 401) return word('kit.signInFirst');
+  if (status === 403) return word('kit.notAllowed');
+  if (status === 413) return word('kit.tooBig');
+  if (status === 429) return word('kit.tooMany');
+  return word('kit.failed');
 }
