@@ -387,7 +387,8 @@ var tools = []tool{
 		Description: "Reads the project this conversation is about: its name and status (chatting, spec_proposed, " +
 			"building, live, changing or failed), its live address and any error, its apps besides its main one where " +
 			"it has any (project.apps: each its name, title, who it is for and its address once a release gave it one; " +
-			"the main app is the project itself, at its live address), the customer's plan (its name, how many " +
+			"the first app is the project's own, by its name, at its live address: to the customer every app is an equal, never the " +
+			"\"main\" one), the customer's plan (its name, how many " +
 			"designs it shows a palette, how many steps a spec has at most, and android: whether a live app and each " +
 			"of its apps can be downloaded as an Android app), the newest spec you proposed (version, kind: " +
 			"landing_page or web_app, title, summary, status, its steps and which need the server, the apps it gives " +
@@ -429,9 +430,9 @@ var tools = []tool{
 			"people in, has an admin page or takes uploads. Every step is built, one after another, on every plan, as " +
 			"far as the customer's credits pay: a step that waits for credits starts once they come. A web app can also " +
 			"have apps besides its main one (apps, up to four): each a separate entry point for a different group of " +
-			"people doing a different job (customers order in the main app; the shop's partners, its riders or its staff " +
+			"people doing a different job (customers order in the project's own app; the shop's partners, its riders or its staff " +
 			"work in one of their own), at its own address and, on a plan with Android apps (plan.android), with its own " +
-			"Android app, sharing the main app's server, data and sign-in. A page or a section is never an app, but a " +
+			"Android app, every app sharing one server, one store of data and one sign-in. A page or a section is never an app, but a " +
 			"route of the app it belongs to, and a step that builds an app's pages names the app. It replaces the " +
 			"spec you proposed before, and builds nothing. To change the " +
 			"spec proposed now, send edits in place of markdown (each a piece of it, found once, and what replaces " +
@@ -559,7 +560,7 @@ const proposeSpecSchema = `{"type":"object","properties":{
 "description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it: the pages it builds by name and path (Checkout (/checkout)), and the Data it adds, each entity with its main fields."},
 "backend":{"type":"boolean","description":"true where the step needs the app's server: it saves or reads data there, signs people in, has an admin page or takes uploads. Step 1 is false on every plan (the frontend alone, its content in the pages): what saves what people send (a booking, an order, a sign-up, a form) is step 2."}},
 "required":["title","description"],"additionalProperties":false}},
-"apps":{"type":"array","maxItems":4,"description":"The apps the spec gives the project besides its main one, for a web_app (never a landing_page): each a separate entry point for a different group of people doing a different job (the shop's partners, its riders, its staff), while the main app is the one most people use. Each gets its own address and, on a plan with Android apps (get_project's plan.android), its own Android app, and all share the main app's server, data and sign-in. A page or a section is never an app. With markdown, the whole list: leave it out for an app of one. With edits, leave it out to keep the apps proposed now, or send [] to take them away. The steps that build an app's pages name it.","items":` + appItemSchema + `}},
+"apps":{"type":"array","maxItems":4,"description":"The apps the spec gives the project besides its main one, for a web_app (never a landing_page): each a separate entry point for a different group of people doing a different job (the shop's partners, its riders, its staff), beside the project's own app (usually the one most people use; to the customer every app is an equal). Each gets its own address and, on a plan with Android apps (get_project's plan.android), its own Android app, and all share one server, one store of data and one sign-in. A page or a section is never an app. With markdown, the whole list: leave it out for an app of one. With edits, leave it out to keep the apps proposed now, or send [] to take them away. The steps that build an app's pages name it.","items":` + appItemSchema + `}},
 "additionalProperties":false}`
 
 const colorSchema = `{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"}`
@@ -1459,8 +1460,8 @@ func specAppsNote(apps []store.App) string {
 	if len(apps) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" The card shows %s %s beside the main app. Tell the customer each is an app of its own, at its own "+
-		"address once released, all of them sharing the main app's data and sign-in.", theApps(len(apps)), appsWords(apps))
+	return fmt.Sprintf(" The card shows %s %s beside the project's own app. Tell the customer each is an app of its own, at its own "+
+		"address once released, every app sharing the same data and sign-in, none of them the \"main\" one.", theApps(len(apps)), appsWords(apps))
 }
 
 // specKind is propose_spec's kind, or why it is refused.
