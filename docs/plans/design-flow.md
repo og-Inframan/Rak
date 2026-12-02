@@ -404,7 +404,7 @@ A live app's customer can ask for a new look ("make it look more premium",
 palettes or the one they have, the designs, then a change that builds the
 one they pick. The planner sees the app as it is first.
 
-- **Store.** `redesigns` (migration 0052, `store/redesigns.go`): a row a
+- **Store.** `redesigns` (migration 0053, `store/redesigns.go`): a row a
   redesign, with the palette and the design card chosen in it and the
   change that builds it. Its status is read from those and the change's:
   `open`, `picked`, `proposed`, `building` (the change accepted), `done`,
