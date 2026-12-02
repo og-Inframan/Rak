@@ -300,6 +300,46 @@ func (s *Store) ResumeChange(_ context.Context, id string) (store.ChangeRequest,
 	return s.read(c), b, nil
 }
 
+// ResumeFirstBuild is the Postgres store's: a first build that stopped
+// part-way tried again from the step not live (store.FirstBuildResume).
+func (s *Store) ResumeFirstBuild(_ context.Context, projectID string) (store.Build, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("ResumeFirstBuild"); err != nil {
+		return store.Build{}, err
+	}
+	p, ok := s.projects[projectID]
+	if !ok {
+		return store.Build{}, store.ErrNotFound
+	}
+	if s.activeBuild(projectID, "") != nil {
+		return store.Build{}, store.ErrBuildActive
+	}
+	var bs []store.Build
+	for _, l := range s.builds {
+		if l.b.ProjectID == projectID {
+			bs = append(bs, l.b)
+		}
+	}
+	last, ok := store.LastSpecBuild(bs)
+	if !ok || s.specs[last.SpecID] == nil {
+		return store.Build{}, store.ErrNothingToResume
+	}
+	want, ok := store.FirstBuildResume(bs, *s.specs[last.SpecID])
+	if !ok {
+		return store.Build{}, store.ErrNothingToResume
+	}
+	b, err := s.insertBuild(want)
+	if err != nil {
+		return store.Build{}, err
+	}
+	p.Status, p.Error = store.ProjectChanging, ""
+	if p.LiveURL == "" {
+		p.Status = store.ProjectBuilding
+	}
+	return b, nil
+}
+
 // SetSpecBuiltStepsCap sets how many of a spec's steps are built, as the
 // migration of change plans set it on the specs accepted before them.
 func (s *Store) SetSpecBuiltStepsCap(id string, n int) {

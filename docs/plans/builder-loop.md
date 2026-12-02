@@ -380,6 +380,19 @@ new change's steps run from that step (`endWithWorkLeft` through
 credits for its next step it ends and is charged, and that step's build (a
 new change's steps run) waits for them.
 
+**Try again from step N.** A first build that stopped part-way (a step live,
+a later step of the spec failed for good, nothing queued) is tried again from
+its first step not live (`store.FirstBuildResume`): by its owner's **Try
+again from step N** on the project page (`POST /api/projects/{id}/build/resume`),
+or by RAK's support from the admin project page on the owner's behalf
+(`POST /api/admin/projects/{id}/build/resume`, audited), the owner's plan and
+credits checked as for any build. The queued build is the stopped one's
+kind (a steps build, or a step build) and runs as any step's. The project's
+read, `rak_get_project` and `rak_get_build_status` carry
+`first_build_resume` only where the button is there, and the failure notice
+says so; the planners tell of the button only then, else that RAK's team
+will restart the build.
+
 **Amendments** are taken while a change's steps run builds: the run reads the
 plan as each of its steps begins, so the step it is at stays and the steps
 it moves on to are the amendment's (`ChangeProgress` counts the run building

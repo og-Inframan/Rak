@@ -120,6 +120,18 @@ export async function acceptChangeForCustomer(projectId, changeId) {
   };
 }
 
+/**
+ * Tries the customer's stopped first build again from its first step not
+ * live, as their own Try again from step N does: the same checks and
+ * refusals (rejected with the customer's ApiError), and the customer's
+ * credits pay. Kept in the audit log; the chat says RAK support started it.
+ * Resolves to {build}.
+ */
+export async function resumeBuildForCustomer(projectId) {
+  const body = await request(`/api/admin/projects/${p(projectId)}/build/resume`, { method: 'POST' });
+  return { build: body?.build ?? null };
+}
+
 /** The builds running and queued, and a page of failures: {since: 1d|7d|30d, page}. */
 export function listBuilds(params = {}, { signal } = {}) {
   return request(`/api/admin/builds${queryOf(params)}`, { signal });
