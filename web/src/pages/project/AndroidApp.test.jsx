@@ -500,18 +500,20 @@ describe('the Android app card', () => {
       }),
     );
     const user = userEvent.setup();
-    renderApp('/projects/p1/android');
+    renderApp('/projects/p1/apps');
     const c = await card();
     expect(await c.findByText(/Your app’s icon has changed since its last download/)).toBeInTheDocument();
-    await user.click(c.getByRole('button', { name: 'New version' }));
+    await openPlay(c, user);
+    await user.click(await c.findByRole('button', { name: 'New version' }));
     expect(await c.findByText('Now version 1.0.1. Download the AAB again to upload it to Google Play.')).toBeInTheDocument();
     expect(c.queryByText(/Your app’s icon has changed/)).not.toBeInTheDocument();
   });
 
   it('says nothing of the icon while it is the one built', async () => {
     mockFetch(routes());
-    renderApp('/projects/p1/android');
+    renderApp('/projects/p1/apps');
     const c = await card();
+    await openPlay(c, userEvent.setup());
     expect(await c.findByRole('heading', { name: 'Version 1.0.0' })).toBeInTheDocument();
     expect(c.queryByText(/icon has changed/)).not.toBeInTheDocument();
   });
