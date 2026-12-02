@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
 import { api, clearAdminPIN, setAdminPIN } from '../lib/api.js';
+import { useWords } from '../i18n/language.jsx';
 import { GoogleButton, PhoneSignIn, signOut } from '../rak';
 import { ErrorState, Loading } from './States.jsx';
 
@@ -30,7 +31,7 @@ import { ErrorState, Loading } from './States.jsx';
 // leave() locks the admin page again (forgets the PIN, or signs out), and
 // rejects with the sentence to show where signing out did not work.
 //
-// Its words are English: say them in the app's language.
+// Its words are i18n/words.js's admin.* rows.
 
 const AdminContext = createContext(null);
 
@@ -64,6 +65,7 @@ export function gateOf(answer, refusal) {
 }
 
 export function AdminGate({ children }) {
+  const t = useWords();
   const [gate, setGate] = useState({ phase: 'checking' });
 
   const recheck = useCallback(async () => {
@@ -90,7 +92,7 @@ export function AdminGate({ children }) {
 
   switch (gate.phase) {
     case 'checking':
-      return <Loading label="Opening the admin page…" />;
+      return <Loading label={t('admin.opening')} shape="text" />;
     case 'in':
       return (
         <AdminContext.Provider
@@ -106,15 +108,16 @@ export function AdminGate({ children }) {
     case 'not-staff':
       return <NotStaff message={gate.message} onSignedOut={recheck} />;
     case 'closed':
-      return <ErrorState title="The admin page is closed." error={{ message: gate.message }} />;
+      return <ErrorState title={t('admin.closed')} error={{ message: gate.message }} />;
     default:
-      return <ErrorState title="The admin page could not be opened." error={gate.error} onRetry={recheck} />;
+      return <ErrorState title={t('admin.failed')} error={gate.error} onRetry={recheck} />;
   }
 }
 
 export default AdminGate;
 
 function PINForm({ error, onPIN }) {
+  const t = useWords();
   const id = useId();
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
@@ -131,11 +134,11 @@ function PINForm({ error, onPIN }) {
   return (
     <section className="admin-gate surface" aria-labelledby={`${id}-title`}>
       <h1 id={`${id}-title`} className="admin-gate__title">
-        Admin
+        {t('admin.title')}
       </h1>
       <form className="rak-form" onSubmit={onSubmit} noValidate>
         <label className="rak-label" htmlFor={`${id}-pin`}>
-          PIN
+          {t('admin.pin')}
         </label>
         <input
           id={`${id}-pin`}
@@ -151,7 +154,7 @@ function PINForm({ error, onPIN }) {
           required
         />
         <button className="button" type="submit" disabled={busy || pin.trim() === ''}>
-          {busy ? 'Checking…' : 'Open'}
+          {busy ? t('admin.checking') : t('admin.open')}
         </button>
         {error && (
           <p id={`${id}-error`} className="rak-message rak-message--error" role="alert">
@@ -164,21 +167,23 @@ function PINForm({ error, onPIN }) {
 }
 
 function SignIn({ onSignedIn }) {
+  const t = useWords();
   const id = useId();
   return (
     <section className="admin-gate surface" aria-labelledby={`${id}-title`}>
       <h1 id={`${id}-title`} className="admin-gate__title">
-        Sign in to the admin page
+        {t('admin.signInTitle')}
       </h1>
-      <p className="muted">Only the people on the staff can open it.</p>
+      <p className="muted">{t('admin.signInText')}</p>
       <GoogleButton fullWidth />
-      <p className="admin-gate__or muted">or with your mobile number</p>
+      <p className="admin-gate__or muted">{t('admin.orPhone')}</p>
       <PhoneSignIn onSignedIn={onSignedIn} />
     </section>
   );
 }
 
 function NotStaff({ message, onSignedOut }) {
+  const t = useWords();
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -198,11 +203,11 @@ function NotStaff({ message, onSignedOut }) {
   return (
     <section className="admin-gate surface" aria-labelledby={`${id}-title`}>
       <h1 id={`${id}-title`} className="admin-gate__title">
-        This account is not on the staff
+        {t('admin.notStaff')}
       </h1>
       <p>{message}</p>
       <button className="button" type="button" onClick={onSignOut} disabled={busy}>
-        {busy ? 'Signing out…' : 'Sign out and use another account'}
+        {busy ? t('admin.signingOut') : t('admin.signOut')}
       </button>
       {error && (
         <p className="rak-message rak-message--error" role="alert">

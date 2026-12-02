@@ -5,7 +5,8 @@
 //   import { GoogleButton, PhoneSignIn, ImageUpload, useUser } from './rak';
 //
 // Each says how to use it at its top. They take their colours and fonts from
-// theme.css's custom properties.
+// theme.css's custom properties, and their words from i18n/words.js's kit.*
+// rows, in the language the person chose.
 
 export { GoogleButton } from './GoogleButton.jsx';
 export { PhoneSignIn } from './PhoneSignIn.jsx';

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useWords, word } from '../i18n/language.jsx';
 import './rak.css';
 
 // "Continue with Google", in Google's own button style (keep its look: Google
@@ -12,12 +13,18 @@ import './rak.css';
 // button shows under itself (with RAK Kit's own words, where it gave any).
 // theme is "light" (the default), "dark" (on a dark background) or "neutral".
 
-const MESSAGES = {
-  cancelled: "You didn't finish signing in with Google. Try again when you're ready.",
-  expired: 'Signing in took too long. Try again.',
-  failed: "Signing in with Google didn't work. Try again.",
-  unavailable: "Signing in with Google isn't available right now. Try again later.",
-};
+function message(code) {
+  switch (code) {
+    case 'cancelled':
+      return word('kit.google.cancelled');
+    case 'expired':
+      return word('kit.google.expired');
+    case 'unavailable':
+      return word('kit.google.unavailable');
+    default:
+      return word('kit.google.failed');
+  }
+}
 
 /** The page the person is on, without a sign-in's error. */
 function here() {
@@ -55,19 +62,20 @@ function signInError(words) {
   if (!code) return null;
   if (code === 'failed' && words) {
     const said = /[.!?]$/.test(words) ? words : `${words}.`;
-    return /try again/i.test(said) ? said : `${said} Try again.`;
+    return /try again/i.test(said) ? said : `${said} ${word('kit.tryAgain')}`;
   }
-  return MESSAGES[code] || MESSAGES.failed;
+  return message(code);
 }
 
 export function GoogleButton({
   next,
-  label = 'Continue with Google',
+  label,
   theme = 'light',
   fullWidth = false,
   showError = true,
   className = '',
 }) {
+  const t = useWords();
   // The kit's words are read once, and their cookie let go of at once.
   const [words] = useState(kitWords);
   useEffect(() => {
@@ -95,7 +103,7 @@ export function GoogleButton({
         <span className="rak-google-button__logo" aria-hidden="true">
           <GoogleLogo />
         </span>
-        <span className="rak-google-button__label">{label}</span>
+        <span className="rak-google-button__label">{label || t('kit.google.continue')}</span>
       </a>
       {error && (
         <p className="rak-message rak-message--error" role="alert">

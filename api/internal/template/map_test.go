@@ -90,7 +90,10 @@ func TestTheCodeMapSaysWhatIsWhere(t *testing.T) {
 			"pages/Order.jsx 140: Order:4 [order] Total:128",
 			"small: ./ App.jsx+t", "pages/ Home.jsx [index] NotFound.jsx [*]",
 			// The stylesheet's sections and their classes.
-			"styles.css", "1-100 The app's base styles", "What every screen uses: surface muted button",
+			"styles.css", "1-132 The app's base styles", "What every screen uses: surface muted button",
+			// The frame: the shell's styles in a section of their own, the
+			// words table and the routes beside their tests.
+			"The shell (Layout.jsx): app", "i18n/words.js+t", "routes.jsx+t",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("git %v: the map does not say %q:\n%s", git, want, got)
@@ -101,7 +104,9 @@ func TestTheCodeMapSaysWhatIsWhere(t *testing.T) {
 				t.Errorf("git %v: the map says %q:\n%s", git, banned, got)
 			}
 		}
-		if len(got) > 2500 {
+		// The starter's frame (the shell, its words, its states) is most of
+		// what the frontend's lines name.
+		if len(got) > 2600 {
 			t.Errorf("git %v: the map of an app this small is %d characters:\n%s", git, len(got), got)
 		}
 	}

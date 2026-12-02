@@ -386,8 +386,9 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 		// A fix or a reported bug reproduced in the run, on the engine.
 		"`sh .rak/engine.sh` runs the app in your run, signed in as test people",
 		"reproduce a fix or a reported bug there first, show it passes after",
-		// The starter, extended.
-		"never start over or replace its structure", "components/States.jsx holds the loading, empty and error states",
+		// The starter, extended, its frame (the shell, the words in every
+		// language, the states) the guide's to say.
+		"never start over or replace its structure", "Read .rak/frontend.md before your first UI edit",
 		// The detector after UI changes, through the toolchain, which says
 		// each rule's fix once; what to keep of its findings is the guide's.
 		"run Impeccable's detector, `sh .rak/tc.sh detect`, until it finds nothing",
@@ -457,7 +458,7 @@ func TestInframanYAMLDeclaresTheAppAndTheBuilderApart(t *testing.T) {
 			"for a landing page, .rak/skills/landing-page-design/SKILL.md, which DESIGN.md adapts",
 			"DESIGN.md, PRODUCT.md and design/home.html", "follows design/home.html", "impeccable context",
 			"Write /workspace/.rak/design-notes.md as part of step 1", "4 KB at most",
-			"as .rak/guide.md's Design notes says", "a code map", "Set APP_NAME",
+			"as .rak/guide.md's Design notes says", "a code map", "Set APP_NAME and LANGUAGES in frontend/src/app.js from SPEC.md",
 			`titled "Step 1: <what it built>"`, "it answers done"}},
 		{steps, []string{"You are RAK's steps builder", "## Your run: a loop", "This run builds steps 2 to 4",
 			`"Step N: <what it built>"`, `"Change: <what>"`, `"Fix step N: <what>"`,
@@ -911,6 +912,9 @@ func TestTheStarterAppBuildsAndPasses(t *testing.T) {
 		front := filepath.Join(dir, "frontend")
 		quiet := []string{"npm_config_fund=false", "npm_config_audit=false", "npm_config_update_notifier=false"}
 		run(t, front, quiet, "npm", "ci")
+		// The lint finds no error in the starter: what a builder adds is
+		// what it finds (.rak/frontend.md's The checks).
+		run(t, front, quiet, "npm", "run", "lint", "--", "--quiet")
 		run(t, front, quiet, "npm", "run", "build")
 		run(t, front, quiet, "npm", "test")
 		html, err := os.ReadFile(filepath.Join(front, "dist", "index.html"))

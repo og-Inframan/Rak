@@ -109,10 +109,11 @@ nor frontend/src/rak/apps.js.
   address (the main app's too, before an app has its own), kept for the
   tab, and `?app=main` goes back. `appURL(name)` is an app's address, null
   before it has one.
-- Each app's pages are a component of their own, picked in App.jsx from
-  `currentApp()`; the main app's stay as they are, and an app not built yet
-  shows the main app. A page or a section is a route of the app it belongs
-  to, never an app.
+- Each app's pages are its own, picked in App.jsx from `currentApp()`: its
+  routes under its name in routes.jsx's ROUTES_OF where the app has
+  routes.jsx, else a component of their own. The main app's stay as they
+  are, and an app not built yet shows the main app. A page or a section is
+  a route of the app it belongs to, never an app.
 - Every app calls the same backend, at `/api/` on its own address: the same
   data, rules and database. What an app may do is the server's to check
   (who is signed in, and what they may see), never the address's.

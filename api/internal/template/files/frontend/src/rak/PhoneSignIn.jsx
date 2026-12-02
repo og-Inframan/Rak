@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import './rak.css';
-import { OFFLINE, post, sentenceOf } from './http.js';
+import { useWords } from '../i18n/language.jsx';
+import { offline, post, sentenceOf } from './http.js';
 import { setUser } from './useUser.js';
 
 // Sign in with an Indian mobile number: the number, then the 6-digit code
@@ -28,6 +29,7 @@ function spaced(digits) {
 }
 
 export function PhoneSignIn({ onSignedIn, className = '' }) {
+  const t = useWords();
   const id = useId();
   const [step, setStep] = useState('phone'); // 'phone', then 'code'
   const [phone, setPhone] = useState('');
@@ -77,10 +79,10 @@ export function PhoneSignIn({ onSignedIn, className = '' }) {
       setSentTo(digits);
       setResendAt(Date.now() + after * 1000);
       setNow(Date.now());
-      setStatus(`We sent a 6-digit code to ${spaced(digits)}.`);
+      setStatus(t('kit.phone.sent', { phone: spaced(digits) }));
       return true;
     } catch {
-      setError(OFFLINE);
+      setError(offline());
       return false;
     } finally {
       setBusy(false);
@@ -91,7 +93,7 @@ export function PhoneSignIn({ onSignedIn, className = '' }) {
     e.preventDefault();
     const digits = indianMobile(phone);
     if (!digits) {
-      setError('Enter a 10-digit Indian mobile number, like 98765 43210.');
+      setError(t('kit.phone.badNumber'));
       return;
     }
     if (await send(digits)) {
@@ -105,7 +107,7 @@ export function PhoneSignIn({ onSignedIn, className = '' }) {
     e.preventDefault();
     const c = code.replace(/\D/g, '');
     if (c.length !== 6) {
-      setError('Enter the 6-digit code from the text message.');
+      setError(t('kit.phone.badCode'));
       return;
     }
     setBusy(true);
@@ -124,20 +126,20 @@ export function PhoneSignIn({ onSignedIn, className = '' }) {
       }
       setCode('');
       if (res.data.expired) {
-        setError('That code has expired. Send a new one.');
+        setError(t('kit.phone.expired'));
         setResendAt(0);
       } else if (res.data.attempts_left === 0) {
-        setError("That code isn't right, and it can't be tried again. Send a new one.");
+        setError(t('kit.phone.locked'));
         setResendAt(0);
       } else if (typeof res.data.attempts_left === 'number') {
         const n = res.data.attempts_left;
-        setError(`That code isn't right. ${n} ${n === 1 ? 'try' : 'tries'} left.`);
+        setError(n === 1 ? t('kit.phone.wrongOne') : t('kit.phone.wrongMany', { count: n }));
       } else {
-        setError("That code isn't right. Check the text message and try again.");
+        setError(t('kit.phone.wrong'));
       }
       focus('code');
     } catch {
-      setError(OFFLINE);
+      setError(offline());
     } finally {
       setBusy(false);
     }
@@ -165,7 +167,7 @@ export function PhoneSignIn({ onSignedIn, className = '' }) {
       {step === 'phone' ? (
         <form className="rak-form" onSubmit={onSendCode} noValidate>
           <label className="rak-label" htmlFor={`${id}-phone`}>
-            Mobile number
+            {t('kit.phone.label')}
           </label>
           <div className="rak-phone__number">
             <span className="rak-phone__prefix" aria-hidden="true">
@@ -188,13 +190,13 @@ export function PhoneSignIn({ onSignedIn, className = '' }) {
             />
           </div>
           <button className="rak-button" type="submit" disabled={busy}>
-            {busy ? 'Sending…' : 'Send code'}
+            {busy ? t('kit.phone.sending') : t('kit.phone.send')}
           </button>
         </form>
       ) : (
         <form className="rak-form" onSubmit={onVerify} noValidate>
           <label className="rak-label" htmlFor={`${id}-code`}>
-            Code sent to {spaced(sentTo)}
+            {t('kit.phone.codeSentTo', { phone: spaced(sentTo) })}
           </label>
           <input
             ref={codeRef}
@@ -214,14 +216,14 @@ export function PhoneSignIn({ onSignedIn, className = '' }) {
             required
           />
           <button className="rak-button" type="submit" disabled={busy}>
-            {busy ? 'Checking…' : 'Sign in'}
+            {busy ? t('kit.phone.checking') : t('kit.phone.signIn')}
           </button>
           <div className="rak-phone__actions">
             <button className="rak-button rak-button--quiet" type="button" onClick={onResend} disabled={busy || wait > 0}>
-              {wait > 0 ? `Send again in ${wait}s` : 'Send again'}
+              {wait > 0 ? t('kit.phone.sendAgainIn', { seconds: wait }) : t('kit.phone.sendAgain')}
             </button>
             <button className="rak-button rak-button--quiet" type="button" onClick={changeNumber} disabled={busy}>
-              Use another number
+              {t('kit.phone.another')}
             </button>
           </div>
         </form>
