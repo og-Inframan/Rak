@@ -36,6 +36,7 @@ import SpecCard from './SpecCard.jsx';
 import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
 import useWide from './useWide.js';
+import Design from './Design.jsx';
 import Versions from './Versions.jsx';
 import WalkthroughCard from './WalkthroughCard.jsx';
 import '../../styles/project-home.css';
@@ -288,7 +289,12 @@ export default function ProjectPage() {
   // The palette chosen in the chat is the plan's at once: the plan card says to pick a design.
   const onChoice = useCallback((choice) => {
     if (!choice?.palette) return;
-    setData((d) => (d?.spec?.status === 'proposed' ? { ...d, spec: { ...d.spec, palette: choice.palette } } : d));
+    setData((d) => {
+      if (d?.spec?.status === 'proposed') return { ...d, spec: { ...d.spec, palette: choice.palette } };
+      // A live app's redesign: the palette its designs are made in, the design chosen before let go.
+      if (d?.redesign) return { ...d, redesign: { ...d.redesign, palette: choice.palette, design: undefined } };
+      return d;
+    });
   }, []);
 
   /**
@@ -433,6 +439,21 @@ export default function ProjectPage() {
     },
     [id, navigate, setClosed, showCard, started, wide],
   );
+
+  // Redesign (the Design section): the chat opened with the words that ask
+  // the planner for a new look in its box, for the customer to finish.
+  const [chatSeed, setChatSeed] = useState(null);
+  const redesign = useCallback(
+    (text) => {
+      setChatSeed({ text });
+      openChat();
+    },
+    [openChat],
+  );
+  // The redesign as the chat moves it on: a design picked in it.
+  const onRedesign = useCallback((picked) => {
+    if (picked) setData((d) => (d ? { ...d, redesign: picked } : d));
+  }, []);
 
   const closeChat = useCallback(() => {
     if (wide) setClosed(true);
@@ -681,6 +702,16 @@ export default function ProjectPage() {
         <WalkthroughCard key={`walkthrough-${project.id}`} projectId={project.id} version={walkthroughSeen} />
       ) : null;
       break;
+    case 'design':
+      content = view.live ? (
+        <Design
+          key={`design-${project.id}`}
+          projectId={project.id}
+          version={`${historyKey(data)}|${data.redesign?.id ?? ''}|${data.redesign?.status ?? ''}`}
+          onRedesign={redesign}
+        />
+      ) : null;
+      break;
     case 'versions':
       content = view.live ? (
         <Versions
@@ -772,6 +803,7 @@ export default function ProjectPage() {
     const afterLive =
       section === 'walkthrough' ||
       section === 'versions' ||
+      section === 'design' ||
       section === 'android' ||
       section === 'payments' ||
       section === 'domain' ||
@@ -889,6 +921,9 @@ export default function ProjectPage() {
             onTurn={onTurn}
             onRetried={refresh}
             shown={chatShown}
+            redesign={data.redesign ?? null}
+            seed={chatSeed}
+            onRedesign={onRedesign}
           />
         </div>
       </div>

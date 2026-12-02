@@ -624,7 +624,9 @@ func (w *work) repo(ctx context.Context) error {
 			return err
 		}
 	}
-	if w.changeBuild() {
+	if _, design := files["DESIGN.md"]; design && w.changeBuild() {
+		err = w.event(ctx, "Wrote the change request to CHANGES.md, and the new design, in %s.", w.p.RepoFullName)
+	} else if w.changeBuild() {
 		err = w.event(ctx, "Wrote the change request to CHANGES.md in %s.", w.p.RepoFullName)
 	} else {
 		err = w.event(ctx, "Wrote the app's template and its starter app to %s.", w.p.RepoFullName)
@@ -710,6 +712,16 @@ func (w *work) planTitle(ctx context.Context) (string, error) {
 func (w *work) repoFiles(ctx context.Context) (files map[string][]byte, message string, shape plans.Shape, err error) {
 	if w.changeBuild() {
 		files, message, err := w.changesFile(ctx)
+		if err != nil {
+			return nil, "", plans.Shape{}, err
+		}
+		design, err := w.redesignFiles(ctx)
+		for name, raw := range design {
+			files[name] = raw
+		}
+		if len(design) > 0 {
+			message = "RAK: a change request and the app's new design"
+		}
 		return files, message, plans.Shape{}, err
 	}
 	if w.p.AppID != "" || w.p.BuilderAppID != "" {

@@ -233,5 +233,5 @@ func (s *server) linkRedesign(ctx context.Context, p store.Project, r store.Rede
 		return " RAK could not tie the redesign to this change: propose it again in a moment, with the same redesign_id."
 	}
 	return fmt.Sprintf(" The change builds the redesign: RAK commits the design the customer chose (%s) with it, as "+
-		"DESIGN.md and design/home.html, and the builder gives the app its look.", r.Design.Name)
+		"DESIGN.md, frontend/src/theme.css and design/home.html, and the builder gives the app its look.", r.Design.Name)
 }

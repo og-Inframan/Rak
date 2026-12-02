@@ -100,6 +100,35 @@ export async function buildWithDesign(projectId, specId, designId) {
 }
 
 /**
+ * Build with this design, for a live app's new look: the design card (its
+ * message ID) is the open redesign's, and the planner is then asked for the
+ * change that builds it (api/internal/web/redesign.go).
+ * @returns {Promise<object>} the redesign
+ */
+export async function pickRedesignDesign(projectId, designId) {
+  const body = await request(`/api/projects/${p(projectId)}/redesign/design`, {
+    method: 'POST',
+    body: { design_id: designId },
+  });
+  return body?.redesign ?? null;
+}
+
+/**
+ * The app's look now ({palette, design}), its redesigns newest first, the
+ * one open (null for none), and whether it can be redesigned (it is live).
+ * @returns {Promise<{look: object, redesigns: object[], open: object | null, canRedesign: boolean}>}
+ */
+export async function getDesign(projectId, { signal } = {}) {
+  const body = await request(`/api/projects/${p(projectId)}/design`, { signal });
+  return {
+    look: body?.look ?? { palette: null, design: null },
+    redesigns: Array.isArray(body?.redesigns) ? body.redesigns : [],
+    open: body?.open ?? null,
+    canRedesign: Boolean(body?.can_redesign),
+  };
+}
+
+/**
  * Accepts a change. With no build running its build starts ({build}); while
  * one runs the change waits for it ({change, waitsFor}), and runs next.
  * @returns {Promise<{build: object | null, change: object | null, waitsFor: object | null}>}

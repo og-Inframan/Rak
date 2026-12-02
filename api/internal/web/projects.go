@@ -135,6 +135,11 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, "the active build could not be read", err)
 		return
 	}
+	// A live app's redesign being chosen in: its palette and designs are
+	// chosen in the chat (redesign.go).
+	if rd := s.openRedesignOf(ctx, pr); rd != nil {
+		out["redesign"] = rd
+	}
 	// Once it is live: whether it is in RAK's gallery (showcase.go).
 	if g := s.galleryOf(ctx, pr); g != nil {
 		out["gallery"] = g
