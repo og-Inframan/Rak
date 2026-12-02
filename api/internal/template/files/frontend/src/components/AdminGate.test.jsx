@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { word } from '../i18n/language.jsx';
 
 let AdminGate;
 let useAdmin;
@@ -79,15 +80,15 @@ function renderGate() {
 const checks = (calls) => calls.filter((c) => c.url === '/api/admin/check');
 
 async function enterPIN(pin) {
-  fireEvent.change(screen.getByLabelText('PIN'), { target: { value: pin } });
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Open' })));
+  fireEvent.change(screen.getByLabelText(word('admin.pin')), { target: { value: pin } });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: word('admin.open') })));
 }
 
 describe('AdminGate with a PIN', () => {
   it('asks for the PIN, says a wrong one is wrong, and opens on the right one', async () => {
     const calls = backend({ '/api/admin/check': [pinNeeded, wrongPIN, [204]] });
     renderGate();
-    await screen.findByLabelText('PIN');
+    await screen.findByLabelText(word('admin.pin'));
     expect(screen.queryByRole('alert')).toBeNull();
 
     await enterPIN('111111');
@@ -109,7 +110,7 @@ describe('AdminGate with a PIN', () => {
     expect(checks(calls)[0].init.headers['X-Admin-PIN']).toBe('246810');
 
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Leave' })));
-    expect(await screen.findByLabelText('PIN')).toBeInTheDocument();
+    expect(await screen.findByLabelText(word('admin.pin'))).toBeInTheDocument();
     expect(getAdminPIN()).toBe('');
   });
 
@@ -117,7 +118,7 @@ describe('AdminGate with a PIN', () => {
     backend({ '/api/admin/check': [[401, { error: 'This app has no admin PIN set.', code: 'no_pin', access: 'pin' }]] });
     renderGate();
     expect(await screen.findByRole('alert')).toHaveTextContent('This app has no admin PIN set.');
-    expect(screen.queryByLabelText('PIN')).toBeNull();
+    expect(screen.queryByLabelText(word('admin.pin'))).toBeNull();
   });
 });
 
@@ -129,16 +130,16 @@ describe('AdminGate with the staff’s sign-in', () => {
       '/api/auth/otp/verify': [[200, { verified: true, user: ravi }]],
     });
     renderGate();
-    expect(await screen.findByRole('heading', { name: 'Sign in to the admin page' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /continue with google/i }).getAttribute('href')).toMatch(
+    expect(await screen.findByRole('heading', { name: word('admin.signInTitle') })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: word('kit.google.continue') }).getAttribute('href')).toMatch(
       /^\/api\/auth\/google\/start\?next=/,
     );
-    expect(screen.queryByLabelText('PIN')).toBeNull();
+    expect(screen.queryByLabelText(word('admin.pin'))).toBeNull();
 
-    fireEvent.change(screen.getByLabelText('Mobile number'), { target: { value: '98765 43210' } });
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send code' })));
-    fireEvent.change(screen.getByLabelText(/Code sent to/), { target: { value: '123456' } });
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));
+    fireEvent.change(screen.getByLabelText(word('kit.phone.label')), { target: { value: '98765 43210' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: word('kit.phone.send') })));
+    fireEvent.change(document.querySelector('.rak-input--code'), { target: { value: '123456' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: word('kit.phone.signIn') })));
 
     expect(await screen.findByTestId('who')).toHaveTextContent('sign-in staff +919876543210');
     expect(checks(calls)).toHaveLength(2);
@@ -157,15 +158,15 @@ describe('AdminGate with the staff’s sign-in', () => {
       '/api/auth/logout': [[204]],
     });
     renderGate();
-    expect(await screen.findByRole('heading', { name: 'This account is not on the staff' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: word('admin.notStaff') })).toBeInTheDocument();
     expect(screen.getByText(/signed in as stranger@gmail\.com/)).toBeInTheDocument();
     expect(screen.queryByTestId('who')).toBeNull();
 
     await act(async () =>
-      fireEvent.click(screen.getByRole('button', { name: 'Sign out and use another account' })),
+      fireEvent.click(screen.getByRole('button', { name: word('admin.signOut') })),
     );
     expect(calls.some((c) => c.url === '/api/auth/logout' && c.init.method === 'POST')).toBe(true);
-    expect(await screen.findByRole('heading', { name: 'Sign in to the admin page' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: word('admin.signInTitle') })).toBeInTheDocument();
   });
 
   it('leaving signs out', async () => {
@@ -177,15 +178,15 @@ describe('AdminGate with the staff’s sign-in', () => {
     await screen.findByTestId('who');
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Leave' })));
     expect(calls.some((c) => c.url === '/api/auth/logout')).toBe(true);
-    expect(await screen.findByRole('heading', { name: 'Sign in to the admin page' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: word('admin.signInTitle') })).toBeInTheDocument();
   });
 });
 
 it('says when the app cannot be reached, and tries again', async () => {
   backend({ '/api/admin/check': [new TypeError('offline'), [204]] });
   renderGate();
-  expect(await screen.findByText(/could not be reached/)).toBeInTheDocument();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })));
+  expect(await screen.findByText(word('api.offline'))).toBeInTheDocument();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: word('state.retry') })));
   await waitFor(() => expect(screen.getByTestId('who')).toHaveTextContent('pin owner'));
 });
 

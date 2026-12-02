@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import './rak.css';
-import { OFFLINE, post, sentenceOf } from './http.js';
+import { useWords, word } from '../i18n/language.jsx';
+import { offline, post, sentenceOf } from './http.js';
 
 // An image field: the person picks (or drops) an image, it goes to RAK Kit,
 // which keeps it, and onUploaded({ url, width, height }) gets its public URL
@@ -47,7 +48,7 @@ function send(uploadURL, file, onProgress, xhrRef) {
       if (xhr.status >= 200 && xhr.status < 300 && typeof data.url === 'string') resolve(data);
       else reject(new Error(sentenceOf(data, xhr.status)));
     };
-    xhr.onerror = () => reject(new Error(OFFLINE));
+    xhr.onerror = () => reject(new Error(offline()));
     xhr.onabort = () => reject(new Error('aborted'));
     const form = new FormData();
     form.append('file', file);
@@ -58,8 +59,8 @@ function send(uploadURL, file, onProgress, xhrRef) {
 export function ImageUpload({
   onUploaded,
   value = '',
-  label = 'Image',
-  hint = 'JPEG, PNG, WebP or GIF, up to 10 MB.',
+  label: labelGiven,
+  hint: hintGiven,
   alt = '',
   ticketUrl = '/api/uploads/ticket',
   ticketHeaders,
@@ -67,6 +68,9 @@ export function ImageUpload({
   disabled = false,
   className = '',
 }) {
+  const t = useWords();
+  const label = labelGiven || t('kit.image.label');
+  const hint = hintGiven || t('kit.image.hint');
   const id = useId();
   const inputRef = useRef(null);
   const xhrRef = useRef(null);
@@ -101,11 +105,11 @@ export function ImageUpload({
     if (!file || busy || disabled) return;
     setError('');
     if (!file.type || !file.type.startsWith('image/')) {
-      setError("That file isn't an image. Choose a JPEG, PNG, WebP or GIF.");
+      setError(t('kit.image.notImage'));
       return;
     }
     if (file.size > MAX_BYTES) {
-      setError(`That image is ${mb(file.size)}; the most it can be is 10 MB.`);
+      setError(t('kit.image.tooBig', { size: mb(file.size), max: '10 MB' }));
       return;
     }
     const before = preview;
@@ -132,11 +136,11 @@ export function ImageUpload({
       }
       ticket = res.data;
     } catch {
-      giveUp(OFFLINE);
+      giveUp(offline());
       return;
     }
     if (ticket.max_bytes && file.size > ticket.max_bytes) {
-      giveUp(`That image is ${mb(file.size)}; the most it can be is ${mb(ticket.max_bytes)}.`);
+      giveUp(word('kit.image.tooBig', { size: mb(file.size), max: mb(ticket.max_bytes) }));
       return;
     }
 
@@ -174,11 +178,11 @@ export function ImageUpload({
   const errorId = `${id}-error`;
   const status =
     phase === 'ticket'
-      ? 'Getting ready to upload…'
+      ? t('kit.image.preparing')
       : phase === 'uploading'
-        ? `Uploading… ${progress}%`
+        ? t('kit.image.uploading', { progress })
         : phase === 'done'
-          ? 'Uploaded.'
+          ? t('kit.image.uploaded')
           : '';
 
   return (
@@ -196,7 +200,7 @@ export function ImageUpload({
         onDrop={onDrop}
       >
         {preview ? (
-          <img className="rak-upload__preview" src={preview} alt={alt || `${label}: the chosen image`} />
+          <img className="rak-upload__preview" src={preview} alt={alt || t('kit.image.alt', { label })} />
         ) : (
           <span className="rak-upload__empty" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.6">
@@ -223,14 +227,14 @@ export function ImageUpload({
           htmlFor={inputId}
           aria-disabled={busy || disabled || undefined}
         >
-          {preview ? 'Choose another image' : 'Choose an image'}
+          {preview ? t('kit.image.chooseAnother') : t('kit.image.choose')}
         </label>
       </div>
       {phase === 'uploading' && (
         <div
           className="rak-progress"
           role="progressbar"
-          aria-label={`Uploading ${label}`}
+          aria-label={t('kit.image.uploadingLabel', { label })}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progress}

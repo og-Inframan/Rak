@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getAndroid, newAndroidVersion, startAndroidBuild, updateAndroid } from '../../api/android.js';
 import Icon, { Spinner } from '../../components/Icon.jsx';
-import { Badge, Button, ButtonLink, Card, ErrorNote, Skeleton } from '../../components/ui.jsx';
+import { Badge, Button, ButtonLink, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { saveURL } from '../../lib/download.js';
 import '../../styles/android.css';
 
@@ -58,7 +58,7 @@ export function playKeyProblem(value, { uploadSha256 = '' } = {}) {
   return null;
 }
 
-// --- The card -------------------------------------------------------------------
+// --- One app's Android app ----------------------------------------------------------
 
 const LINKS = {
   none: { badge: 'Not published', tone: 'neutral', words: 'RAK publishes it with your first download.' },
@@ -69,15 +69,6 @@ const LINKS = {
 function letterOf(name) {
   const m = String(name || '').match(/\p{L}|\p{N}/u);
   return m ? m[0].toUpperCase() : 'A';
-}
-
-function Kicker() {
-  return (
-    <span className="card-kicker">
-      <Icon name="phone" size={14} />
-      Google Play
-    </span>
-  );
 }
 
 /** How to put the app on Google Play, and how to try it on a phone first. */
@@ -119,7 +110,7 @@ function PublishGuide() {
             </li>
             <li>Send it to Production. Google reviews it, usually in a few days, and then anyone can install it.</li>
           </ol>
-          <h3 className="android-heading">Try it on your phone first</h3>
+          <h5 className="android-heading">Try it on your phone first</h5>
           <ol className="android-steps" aria-label="Trying it on a phone">
             <li>Press Download to try (APK), and send the file to your Android phone. Sending it to yourself on WhatsApp works.</li>
             <li>Open the file on the phone. Android asks to allow installing unknown apps from there: allow it.</li>
@@ -137,7 +128,7 @@ function PublishGuide() {
 
 /**
  * The package name: editable until the first download, then fixed for good.
- * The card holds what is typed, so a download waits for it to be saved.
+ * The panel holds what is typed, so a download waits for it to be saved.
  */
 function PackageName({ app, draft, onDraft, error, busy, onSave }) {
   const fieldId = useId();
@@ -218,7 +209,7 @@ function PlayKey({ app, busy, saveError, onSave }) {
 
   return (
     <div className="android-section">
-      <h3 className="android-heading">Play app signing key</h3>
+      <h5 className="android-heading">Play app signing key</h5>
       <p className="muted small">
         Once you upload your first AAB, Google signs your app with its own key. In Play Console, open Setup → App
         signing, and copy the SHA-256 under App signing key certificate. Without it here, the copy people get from
@@ -273,27 +264,7 @@ function PlayKey({ app, busy, saveError, onSave }) {
   );
 }
 
-/** A Free app's card: what Go Live adds. */
-function OnAnotherPlan({ titleId }) {
-  return (
-    <Card className="android-card" aria-labelledby={titleId}>
-      <Kicker />
-      <h2 id={titleId} className="card-title">
-        Android app
-      </h2>
-      <p className="muted small">
-        Go Live adds an Android app of this app, ready to put on Google Play in your name. Every change RAK makes
-        to your app is in it as soon as it is live.
-      </p>
-      <Link to="/pricing" className="android-plan-link">
-        See the plans
-        <Icon name="arrowRight" size={14} />
-      </Link>
-    </Card>
-  );
-}
-
-/** How often the card reads the app again while a build is under way. */
+/** How often the panel reads the app again while a build is under way. */
 export const BUILD_POLL_MS = 3000;
 
 export const KIND_WORDS = { apk: 'APK', aab: 'AAB' };
@@ -324,24 +295,24 @@ export function keptWords(expiresAt, now = new Date()) {
 /** A failure is said while it is news: a day. */
 const FAILURE_SAID_MS = 24 * 60 * 60 * 1000;
 
-// --- Several apps in one project ---------------------------------------------------
+// --- RAK's admin console: one card, its apps picked ----------------------------------
 
-/** What the picker calls one of the project's apps: the main app "Main app", another its title. */
+/** What the admin console's picker calls one of a project's apps: '' "Main app", another its title. */
 export function appLabel(choice) {
   if (!choice?.name) return 'Main app';
   return choice.title || choice.name;
 }
 
-/** One of the project's apps as a sentence names it: "your main app", or its title. */
+/** One of a project's apps as the admin console's sentences name it: '' "your main app", or its title. */
 export function appWords(apps, name) {
   if (!name) return 'your main app';
   return apps.find((a) => a.name === name)?.title || name;
 }
 
 /**
- * Which of the project's apps the card shows the Android app of: its main
- * app and each of its others (docs/plans/several-apps.md). Shown only where
- * the project has more than one.
+ * Which of a project's apps RAK's admin console shows the Android app of,
+ * where the project has more than one (pages/admin/AdminAndroid.jsx). The
+ * customer's page shows every app's in its own card instead (Apps.jsx).
  */
 export function AppPicker({ apps, value, onChange, disabled = false }) {
   if (apps.length < 2) return null;
@@ -363,25 +334,21 @@ export function AppPicker({ apps, value, onChange, disabled = false }) {
   );
 }
 
+/** One of the project's apps as the customer's page names it: by its title, the project's own by the project's name. */
+function titleOf(apps, name, fallback = '') {
+  return apps.find((a) => a.name === name)?.title || name || fallback || 'your app';
+}
+
 /**
- * The Android app card (docs/plans/android-app.md): a live app packaged as an
- * Android app, the web app opened full screen, to try from an APK or to put on
- * Google Play from an AAB. Nothing shows before the app is live. A project of
- * several apps has an Android app of each (docs/plans/several-apps.md): the
- * card picks which it shows. Where there is none to show, `nothing` is shown.
+ * One app's Android app (docs/plans/android-app.md): the app's live web app
+ * packaged as an Android app and opened full screen, to try from an APK or
+ * to put on Google Play from an AAB, in that app's card of the Apps section
+ * (Apps.jsx). Every app of a project has its own (docs/plans/several-apps.md):
+ * `app` is the app's name ('' the app at the project's own address), and
+ * `title` how the page names it. The panel's heading is its card's.
  */
-export default function AndroidApp({ projectId, nothing = null }) {
-  const titleId = useId();
-  // The app whose Android app the card shows: '' the project's main app.
-  const [which, setWhich] = useState('');
-  // The app shown now, for the answers that come back: one of another app's
-  // (asked before the card was switched) is not shown.
-  const shownApp = useRef('');
-  // The api's last answer: while another app's is read, it stays, for the
-  // apps to pick from, and app is null.
+export default function AndroidApp({ projectId, app = '', title = '' }) {
   const [answer, setAnswer] = useState(null);
-  const app = answer && answer.app === which ? answer : null;
-  const apps = answer?.apps ?? [];
   const [gone, setGone] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(''); // package, play, version, apk or aab
@@ -392,10 +359,13 @@ export default function AndroidApp({ projectId, nothing = null }) {
   const [raised, setRaised] = useState('');
   const [packageDraft, setPackageDraft] = useState('');
   const [packageError, setPackageError] = useState(null);
-  // The builds this page started: each is saved once it is ready, if the
+  const [playOpen, setPlayOpen] = useState(false);
+  const playId = useId();
+  // The builds this panel started: each is saved once it is ready, if the
   // page is still here then.
   const wanted = useRef(new Set());
-  const savedPackage = app?.packageId ?? '';
+  const savedPackage = answer?.packageId ?? '';
+  const name = title || 'your app';
 
   // What is typed follows what is saved, each time that changes.
   useEffect(() => {
@@ -403,40 +373,21 @@ export default function AndroidApp({ projectId, nothing = null }) {
     setPackageError(null);
   }, [savedPackage]);
 
-  /** Shows an answer of the app shown; answers whether it was. */
-  const show = useCallback((next) => {
-    if ((next?.app ?? '') !== shownApp.current) return false;
-    setAnswer(next);
-    return true;
-  }, []);
-
-  const pick = useCallback((name) => {
-    shownApp.current = name;
-    setWhich(name);
-  }, []);
-
-  // Another project's card starts at its main app.
-  useEffect(() => {
-    shownApp.current = '';
-    setWhich('');
-    setAnswer(null);
-  }, [projectId]);
-
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      show(await getAndroid(projectId, { app: which }));
+      setAnswer(await getAndroid(projectId, { app }));
     } catch (err) {
-      if (err?.status === 401 || shownApp.current !== which) return;
-      // An api from before Android apps has no such route: nothing to show.
-      // An app the project no longer has: its main app's instead.
-      if (err?.status === 404 && which) pick('');
-      else if (err?.status === 404) setGone(true);
+      if (err?.status === 401) return;
+      // An api from before Android apps has no such route, nor one an app
+      // the project no longer has: nothing to show.
+      if (err?.status === 404) setGone(true);
       else setLoadError(err);
     }
-  }, [projectId, which, show, pick]);
+  }, [projectId, app]);
 
   useEffect(() => {
+    setAnswer(null);
     setGone(false);
     setSaved('');
     setRaised('');
@@ -447,24 +398,24 @@ export default function AndroidApp({ projectId, nothing = null }) {
   }, [load]);
 
   // While a build is under way (this app's, or another's it waits for), the
-  // card reads the app again, until it ends.
+  // panel reads the app again, until it ends.
   const underWay =
-    (app?.builds?.some((b) => b.status === 'building') ?? false) || app?.otherBuild?.status === 'building';
+    (answer?.builds?.some((b) => b.status === 'building') ?? false) || answer?.otherBuild?.status === 'building';
   useEffect(() => {
     if (!underWay) return undefined;
     let stopped = false;
     const timer = setInterval(() => {
-      getAndroid(projectId, { app: which })
-        .then((next) => !stopped && show(next))
+      getAndroid(projectId, { app })
+        .then((next) => !stopped && setAnswer(next))
         .catch(() => {});
     }, BUILD_POLL_MS);
     return () => {
       stopped = true;
       clearInterval(timer);
     };
-  }, [projectId, which, underWay, show]);
+  }, [projectId, app, underWay]);
 
-  // A build this page started is saved once it is ready.
+  // A build this panel started is saved once it is ready.
   useEffect(() => {
     for (const b of answer?.builds ?? []) {
       if (!wanted.current.has(b.id) || b.status === 'building') continue;
@@ -482,7 +433,7 @@ export default function AndroidApp({ projectId, nothing = null }) {
       setBusy(kind);
       setSaveError(null);
       try {
-        show(await updateAndroid(projectId, fields, { app: which }));
+        setAnswer(await updateAndroid(projectId, fields, { app }));
         return null;
       } catch (err) {
         if (err?.code === 'package_locked') {
@@ -496,86 +447,46 @@ export default function AndroidApp({ projectId, nothing = null }) {
         setBusy('');
       }
     },
-    [load, projectId, which, show],
+    [app, load, projectId],
   );
 
-  const picker = <AppPicker apps={apps} value={which} onChange={pick} disabled={busy !== ''} />;
-  const title = appWords(apps, which);
+  const quiet = (words) => <p className="muted small android-quiet">{words}</p>;
 
-  if (gone) return nothing;
+  if (gone) return quiet(`An Android app of ${name} can be made once it is live at its own address.`);
   if (loadError) {
-    return (
-      <Card className="android-card" aria-labelledby={titleId}>
-        <Kicker />
-        <h2 id={titleId} className="card-title">
-          Android app
-        </h2>
-        {picker}
-        <ErrorNote error={loadError} title="Your Android app didn't load." onRetry={load} compact />
-      </Card>
-    );
+    return <ErrorNote error={loadError} title={`The Android app of ${name} didn't load.`} onRetry={load} compact />;
   }
-  if (!app) {
-    if (apps.length > 1) {
-      // Another of the project's apps is being read: the picker stays.
-      return (
-        <Card className="android-card" aria-labelledby={titleId}>
-          <Kicker />
-          <h2 id={titleId} className="card-title">
-            Android app
-          </h2>
-          {picker}
-          <div className="android-loading" aria-busy="true" aria-label={`Loading the Android app of ${title}`}>
-            <Skeleton width="88%" height={14} />
-            <Skeleton width="100%" height={48} radius={999} />
-          </div>
-        </Card>
-      );
-    }
+  if (!answer) {
     return (
-      <Card className="android-card" aria-busy="true" aria-label="Loading your Android app">
-        <Skeleton width="34%" height={14} />
-        <Skeleton width="52%" height={24} />
+      <div className="android-loading" role="status" aria-busy="true" aria-label={`Loading the Android app of ${name}`}>
         <Skeleton width="88%" height={14} />
+        <Skeleton width="100%" height={72} radius={20} />
         <Skeleton width="100%" height={48} radius={999} />
-      </Card>
+      </div>
     );
   }
-  if (!app.available) {
-    if (app.reason === 'plan') return <OnAnotherPlan titleId={titleId} />;
-    if (app.reason === 'not_set_up') {
+  if (!answer.available) {
+    if (answer.reason === 'plan') {
       return (
-        <Card className="android-card android-quiet" aria-labelledby={titleId}>
-          <Kicker />
-          <h2 id={titleId} className="card-title">
-            Android app
-          </h2>
-          <p className="muted small">Android apps aren’t set up on this RAK yet.</p>
-        </Card>
-      );
-    }
-    if (which) {
-      // One of the project's apps not live at its address yet.
-      return (
-        <Card className="android-card" aria-labelledby={titleId}>
-          <Kicker />
-          <h2 id={titleId} className="card-title">
-            Android app
-          </h2>
-          {picker}
+        <div className="android-plan">
           <p className="muted small">
-            {title} gets an Android app of its own once it is live at its address. It goes live with your app’s next
-            release.
+            Go Live adds an Android app of {name}, ready to put on Google Play in your name. Every change RAK makes to it
+            is in it as soon as it is live.
           </p>
-        </Card>
+          <Link to="/pricing" className="android-plan-link">
+            See the plans
+            <Icon name="arrowRight" size={14} />
+          </Link>
+        </div>
       );
     }
-    return nothing;
+    if (answer.reason === 'not_set_up') return quiet('Android apps aren’t set up on this RAK yet.');
+    return quiet(`${name} gets an Android app of its own once it is live at its address.`);
   }
 
-  const builds = app.builds ?? [];
+  const builds = answer.builds ?? [];
   const buildingNow = builds.find((b) => b.status === 'building') ?? null;
-  const otherBuilding = app.otherBuild?.status === 'building' ? app.otherBuild : null;
+  const otherBuilding = answer.otherBuild?.status === 'building' ? answer.otherBuild : null;
   const files = builds.filter((b) => b.status === 'ready' && b.downloadUrl);
   const failures = builds.filter(
     (b) => b.status === 'failed' && b.error && Date.now() - new Date(b.finishedAt || b.createdAt).getTime() < FAILURE_SAID_MS,
@@ -586,9 +497,9 @@ export default function AndroidApp({ projectId, nothing = null }) {
     setBuildError(null);
     setSaved('');
     try {
-      const started = await startAndroidBuild(projectId, kind, { app: which });
-      if (started.build.id && started.build.app === which) wanted.current.add(started.build.id);
-      show(started.app);
+      const started = await startAndroidBuild(projectId, kind, { app });
+      if (started.build.id && started.build.app === app) wanted.current.add(started.build.id);
+      setAnswer(started.app);
     } catch (err) {
       setBuildError(err);
     } finally {
@@ -601,8 +512,9 @@ export default function AndroidApp({ projectId, nothing = null }) {
     setVersionError(null);
     setRaised('');
     try {
-      const next = await newAndroidVersion(projectId, { app: which });
-      if (show(next)) setRaised(next.versionName);
+      const next = await newAndroidVersion(projectId, { app });
+      setAnswer(next);
+      setRaised(next.versionName);
     } catch (err) {
       setVersionError(err);
     } finally {
@@ -614,45 +526,33 @@ export default function AndroidApp({ projectId, nothing = null }) {
     const typed = packageDraft.trim();
     const problem = packageProblem(typed);
     setPackageError(problem);
-    if (problem || typed === app.packageId) return;
+    if (problem || typed === answer.packageId) return;
     const refusal = await save('package', { packageId: typed });
     if (refusal) setPackageError(refusal);
   };
 
   const others = busy !== '' || buildingNow !== null;
   // A download builds with the saved package name: what is typed waits for Save.
-  const unsaved = !app.locked && packageDraft.trim() !== app.packageId;
+  const unsaved = !answer.locked && packageDraft.trim() !== answer.packageId;
   // The project builds one Android app at a time: this one waits for another's.
   const waits = otherBuilding !== null;
-  const fullName = app.appName && app.appName !== app.launcherName ? app.appName : '';
+  const fullName = answer.appName && answer.appName !== answer.launcherName ? answer.appName : '';
 
   return (
-    <Card className="android-card" aria-labelledby={titleId}>
-      <Kicker />
-      <h2 id={titleId} className="card-title">
-        Android app
-      </h2>
-      {picker}
-      {which ? (
-        <p className="muted small">
-          {title} as an Android app of its own, opened full screen on Android phones. It shows {title} as it is live,
-          so every change RAK makes is in it as soon as it is live.
-        </p>
-      ) : (
-        <p className="muted small">
-          Your app, opened full screen on Android phones. It shows your live app, so every change RAK makes is in it
-          as soon as it is live.
-        </p>
-      )}
+    <div className="android-panel">
+      <p className="muted small">
+        {name} as an Android app, opened full screen on Android phones. It shows {name} as it is live, so every change
+        RAK makes is in it as soon as it is live.
+      </p>
 
       <div className="android-identity">
         <span className="android-icon" aria-hidden="true">
-          {letterOf(app.launcherName || app.appName)}
+          {letterOf(answer.launcherName || answer.appName)}
         </span>
         <dl className="android-facts">
           <div>
             <dt>Name under the icon</dt>
-            <dd>{app.launcherName || app.appName}</dd>
+            <dd>{answer.launcherName || answer.appName}</dd>
           </div>
           {fullName ? (
             <div>
@@ -660,30 +560,24 @@ export default function AndroidApp({ projectId, nothing = null }) {
               <dd>{fullName}</dd>
             </div>
           ) : null}
+          <div>
+            <dt>Package</dt>
+            <dd className="android-mono">{answer.packageId}</dd>
+          </div>
         </dl>
       </div>
 
-      <PackageName
-        app={app}
-        draft={packageDraft}
-        onDraft={(v) => {
-          setPackageDraft(v);
-          setPackageError(null);
-        }}
-        error={packageError}
-        busy={busy}
-        onSave={savePackage}
-      />
-      {saveError?.kind === 'package' ? <ErrorNote error={saveError.err} compact /> : null}
-
       <div className="android-section">
-        <h3 className="android-heading">Download</h3>
-        {!app.locked ? (
-          <p className="muted small">A build takes about a minute. The first one fixes the package name above for good.</p>
+        <h4 className="android-heading">Download</h4>
+        {!answer.locked ? (
+          <p className="muted small">
+            A build takes about a minute. The first one fixes the package name for good: change it first under Google
+            Play details if you want another.
+          </p>
         ) : null}
         <div className="android-downloads">
           <Button
-            variant="primary"
+            variant="secondary"
             icon="download"
             busy={busy === 'apk' || buildingNow?.kind === 'apk'}
             disabled={(others && busy !== 'apk') || unsaved || waits}
@@ -706,8 +600,8 @@ export default function AndroidApp({ projectId, nothing = null }) {
           <p className="android-building" role="status">
             <Spinner size={14} />
             <span>
-              RAK is building the Android app of {appWords(apps, otherBuilding.app)} just now. This one can be built once
-              that’s done.
+              RAK is building the Android app of {titleOf(answer.apps, otherBuilding.app, 'another of your apps')} just
+              now. This one can be built once that’s done.
             </span>
           </p>
         ) : null}
@@ -731,7 +625,7 @@ export default function AndroidApp({ projectId, nothing = null }) {
           <ul className="android-files" aria-label="Your builds">
             {files.map((f) => (
               <li key={f.id}>
-                <ButtonLink variant="ghost" size="sm" icon="download" href={f.downloadUrl} download={f.filename}>
+                <ButtonLink variant="secondary" size="sm" icon="download" href={f.downloadUrl} download={f.filename}>
                   Download {KIND_WORDS[f.kind]} {f.versionName}
                 </ButtonLink>
                 <span className="muted small">
@@ -747,44 +641,71 @@ export default function AndroidApp({ projectId, nothing = null }) {
         <ErrorNote error={buildError} title="That build didn't start." compact />
       </div>
 
-      <div className="android-section">
-        <div className="android-row">
-          <h3 className="android-heading">Version {app.versionName}</h3>
-          <Button variant="ghost" size="sm" icon="plus" busy={busy === 'version'} disabled={others && busy !== 'version'} onClick={raise}>
-            New version
-          </Button>
+      <div className="android-section android-play">
+        <button
+          type="button"
+          className="disclosure"
+          aria-expanded={playOpen || unsaved}
+          aria-controls={playId}
+          onClick={() => setPlayOpen((v) => !v)}
+        >
+          <Icon name="chevronDown" size={16} className={playOpen || unsaved ? 'rot-180' : ''} />
+          Google Play details
+        </button>
+        <div id={playId} className="android-play-body" hidden={!(playOpen || unsaved)}>
+          <PackageName
+            app={answer}
+            draft={packageDraft}
+            onDraft={(v) => {
+              setPackageDraft(v);
+              setPackageError(null);
+            }}
+            error={packageError}
+            busy={busy}
+            onSave={savePackage}
+          />
+          {saveError?.kind === 'package' ? <ErrorNote error={saveError.err} compact /> : null}
+
+          <div className="android-section">
+            <div className="android-row">
+              <h5 className="android-heading">Version {answer.versionName}</h5>
+              <Button variant="ghost" size="sm" icon="plus" busy={busy === 'version'} disabled={others && busy !== 'version'} onClick={raise}>
+                New version
+              </Button>
+            </div>
+            <p className="muted small">
+              Press it only when your app’s name, icon or address changed. Changes inside your app need no new version:
+              the Android app shows them as soon as they are live. Google Play counts this one as version code{' '}
+              {answer.versionCode}.
+            </p>
+            {answer.iconChanged && !raised ? (
+              <p className="android-icon-changed" role="status">
+                <Icon name="alert" size={14} />
+                <span>
+                  Your app’s icon has changed since its last download. Press New version, then download the AAB again
+                  and upload it to Google Play: phones show the new icon once Google Play has it.
+                </span>
+              </p>
+            ) : null}
+            {raised ? (
+              <p className="android-saved" aria-live="polite">
+                <Icon name="check" size={14} />
+                <span>Now version {raised}. Download the AAB again to upload it to Google Play.</span>
+              </p>
+            ) : null}
+            <ErrorNote error={versionError} compact />
+          </div>
+
+          <PlayKey
+            app={answer}
+            busy={busy}
+            saveError={saveError?.kind === 'play' ? saveError.err : null}
+            onSave={(playSha256) => save('play', { playSha256 })}
+          />
+
+          <PublishGuide />
         </div>
-        <p className="muted small">
-          Press it only when your app’s name, icon or address changed. Changes inside your app need no new version:
-          the Android app shows them as soon as they are live. Google Play counts this one as version code{' '}
-          {app.versionCode}.
-        </p>
-        {app.iconChanged && !raised ? (
-          <p className="android-icon-changed" role="status">
-            <Icon name="alert" size={14} />
-            <span>
-              Your app’s icon has changed since its last download. Press New version, then download the AAB again and
-              upload it to Google Play: phones show the new icon once Google Play has it.
-            </span>
-          </p>
-        ) : null}
-        {raised ? (
-          <p className="android-saved" aria-live="polite">
-            <Icon name="check" size={14} />
-            <span>Now version {raised}. Download the AAB again to upload it to Google Play.</span>
-          </p>
-        ) : null}
-        <ErrorNote error={versionError} compact />
       </div>
-
-      <PlayKey
-        app={app}
-        busy={busy}
-        saveError={saveError?.kind === 'play' ? saveError.err : null}
-        onSave={(playSha256) => save('play', { playSha256 })}
-      />
-
-      <PublishGuide />
-    </Card>
+    </div>
   );
 }

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { word } from '../i18n/language.jsx';
 
 // useUser's state is the module's: each test imports it afresh.
 let mod;
@@ -62,7 +63,7 @@ describe('useUser', () => {
       throw new TypeError('Failed to fetch');
     }));
     await act(() => mod.refreshUser());
-    expect(screen.getByTestId('who').textContent).toMatch(/Couldn't reach the app/);
+    expect(screen.getByTestId('who').textContent).toBe(word('kit.offline'));
   });
 
   it('signs out everywhere', async () => {

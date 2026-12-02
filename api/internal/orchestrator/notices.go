@@ -418,6 +418,11 @@ func (w *work) failedNotice(ctx context.Context, sentence string, first bool, ne
 		if steps > 1 {
 			d.said = fmt.Sprintf("Step %d of %d, %s, did not go live: %s. Your app stays live with the steps before it: %s.",
 				step, steps, title, why, live)
+			// Nothing queued after it: the owner's project page has Try
+			// again from step N (store.FirstBuildResume).
+			if next == nil && step > 1 {
+				d.said += fmt.Sprintf(" You can try again from step %d on your project page.", step)
+			}
 		} else {
 			d.said = fmt.Sprintf("The update did not go live: %s. Your app stays live as it was: %s.", why, live)
 		}

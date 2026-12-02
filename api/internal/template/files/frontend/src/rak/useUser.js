@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { OFFLINE, post, readJSON, sentenceOf } from './http.js';
+import { offline, post, readJSON, sentenceOf } from './http.js';
 
 // Who is signed in, read once from GET /api/auth/me and shared by every
 // component that asks: signing in (GoogleButton, PhoneSignIn) or out updates
@@ -51,7 +51,7 @@ export function refreshUser() {
         update({ loading: false, error: sentenceOf(await readJSON(res), res.status) });
       }
     } catch {
-      update({ loading: false, error: OFFLINE });
+      update({ loading: false, error: offline() });
     } finally {
       inflight = null;
     }
@@ -72,7 +72,7 @@ export async function signOut() {
   try {
     res = await post('/api/auth/logout');
   } catch {
-    throw new Error(OFFLINE);
+    throw new Error(offline());
   }
   if (!res.ok) throw new Error(sentenceOf(res.data, res.status));
   update({ user: null, loading: false, error: null });

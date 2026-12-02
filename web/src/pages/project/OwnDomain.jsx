@@ -30,9 +30,9 @@ export const STATE_WORDS = {
   removing: 'Being taken off your app.',
 };
 
-/** One of the project's apps as the card names it: the main app by the project's name. */
+/** One of the project's apps as the card names it: the one at the project's own address by the project's name. */
 export function appTitle(apps, name) {
-  if (!name) return apps[0]?.title || 'Your main app';
+  if (!name) return apps[0]?.title || 'Your app';
   const app = apps.find((a) => a.name === name);
   return app?.title || name;
 }
@@ -170,7 +170,7 @@ function AppChoice({ apps, value, onChange, disabled }) {
           disabled={disabled && a.name !== value}
           onClick={() => a.name !== value && onChange(a.name)}
         >
-          {a.title || a.name || 'Main app'}
+          {a.title || a.name || 'Your app'}
         </button>
       ))}
     </div>

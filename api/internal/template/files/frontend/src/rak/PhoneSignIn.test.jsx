@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { word } from '../i18n/language.jsx';
 
 let PhoneSignIn;
 let useUser;
@@ -38,17 +39,17 @@ function backend(answers) {
 }
 
 function typeNumber(value) {
-  fireEvent.change(screen.getByLabelText('Mobile number'), { target: { value } });
+  fireEvent.change(screen.getByLabelText(word('kit.phone.label')), { target: { value } });
 }
 
 async function sendCode(value = '98765 43210') {
   typeNumber(value);
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send code' })));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: word('kit.phone.send') })));
 }
 
 async function enterCode(code) {
-  fireEvent.change(screen.getByLabelText(/Code sent to/), { target: { value: code } });
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Sign in' })));
+  fireEvent.change(document.querySelector('.rak-input--code'), { target: { value: code } });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: word('kit.phone.signIn') })));
 }
 
 describe('PhoneSignIn', () => {
@@ -78,14 +79,14 @@ describe('PhoneSignIn', () => {
     await sendCode('+91 98765 43210');
     expect(calls[0]).toMatchObject({ url: '/api/auth/otp/send', body: { phone: '9876543210' } });
     expect(calls[0].init.credentials).toBe('same-origin');
-    expect(screen.getByRole('status').textContent).toBe('We sent a 6-digit code to +91 98765 43210.');
-    const code = screen.getByLabelText('Code sent to +91 98765 43210');
+    expect(screen.getByRole('status').textContent).toBe(word('kit.phone.sent', { phone: '+91 98765 43210' }));
+    const code = screen.getByLabelText(word('kit.phone.codeSentTo', { phone: '+91 98765 43210' }));
     expect(code.getAttribute('autocomplete')).toBe('one-time-code');
     expect(code.getAttribute('inputmode')).toBe('numeric');
     expect(document.activeElement).toBe(code);
 
     await enterCode('111111');
-    expect(screen.getByRole('alert').textContent).toBe("That code isn't right. 4 tries left.");
+    expect(screen.getByRole('alert').textContent).toBe(word('kit.phone.wrongMany', { count: 4 }));
     expect(onSignedIn).not.toHaveBeenCalled();
 
     await enterCode('12 34 56');
@@ -101,8 +102,8 @@ describe('PhoneSignIn', () => {
     // Nothing is focused as the form first shows.
     expect(document.activeElement).toBe(document.body);
     await sendCode('12345');
-    expect(screen.getByRole('alert').textContent).toMatch(/10-digit Indian mobile number/);
-    expect(screen.getByLabelText('Mobile number').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toBe(word('kit.phone.badNumber'));
+    expect(screen.getByLabelText(word('kit.phone.label')).getAttribute('aria-invalid')).toBe('true');
     expect(calls).toHaveLength(0);
   });
 
@@ -113,14 +114,14 @@ describe('PhoneSignIn', () => {
     render(<PhoneSignIn />);
     await sendCode();
     expect(screen.getByRole('alert').textContent).toBe('Wait 25 seconds before asking for another code.');
-    expect(screen.getByLabelText('Mobile number')).toBeTruthy(); // still on the number
+    expect(screen.getByLabelText(word('kit.phone.label'))).toBeTruthy(); // still on the number
   });
 
   it('says so when the app cannot be reached', async () => {
     backend({ '/api/auth/otp/send': [new TypeError('Failed to fetch')] });
     render(<PhoneSignIn />);
     await sendCode();
-    expect(screen.getByRole('alert').textContent).toMatch(/Couldn't reach the app/);
+    expect(screen.getByRole('alert').textContent).toBe(word('kit.offline'));
   });
 
   it('offers to send again after 30 seconds', async () => {
@@ -130,18 +131,19 @@ describe('PhoneSignIn', () => {
     });
     render(<PhoneSignIn />);
     await sendCode();
-    const again = () => screen.getByRole('button', { name: /Send again/ });
-    expect(again().textContent).toBe('Send again in 30s');
+    // The resend button, whatever its words say of the wait.
+    const again = () => document.querySelector('.rak-phone__actions button');
+    expect(again().textContent).toBe(word('kit.phone.sendAgainIn', { seconds: 30 }));
     expect(again().disabled).toBe(true);
     await act(async () => vi.advanceTimersByTimeAsync(12_000));
-    expect(again().textContent).toBe('Send again in 18s');
+    expect(again().textContent).toBe(word('kit.phone.sendAgainIn', { seconds: 18 }));
     await act(async () => vi.advanceTimersByTimeAsync(18_000));
-    expect(again().textContent).toBe('Send again');
+    expect(again().textContent).toBe(word('kit.phone.sendAgain'));
     expect(again().disabled).toBe(false);
     await act(async () => fireEvent.click(again()));
     expect(calls).toHaveLength(2);
     expect(calls[1].body).toEqual({ phone: '9876543210' });
-    expect(again().textContent).toBe('Send again in 30s');
+    expect(again().textContent).toBe(word('kit.phone.sendAgainIn', { seconds: 30 }));
   });
 
   it('tells an expired code from a wrong one, and lets the person start over', async () => {
@@ -155,15 +157,15 @@ describe('PhoneSignIn', () => {
     render(<PhoneSignIn />);
     await sendCode();
     await enterCode('123456');
-    expect(screen.getByRole('alert').textContent).toBe('That code has expired. Send a new one.');
-    expect(screen.getByRole('button', { name: 'Send again' }).disabled).toBe(false);
+    expect(screen.getByRole('alert').textContent).toBe(word('kit.phone.expired'));
+    expect(screen.getByRole('button', { name: word('kit.phone.sendAgain') }).disabled).toBe(false);
     await enterCode('123456');
-    expect(screen.getByRole('alert').textContent).toMatch(/can't be tried again/);
+    expect(screen.getByRole('alert').textContent).toBe(word('kit.phone.locked'));
     await enterCode('12');
-    expect(screen.getByRole('alert').textContent).toBe('Enter the 6-digit code from the text message.');
+    expect(screen.getByRole('alert').textContent).toBe(word('kit.phone.badCode'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Use another number' }));
-    expect(document.activeElement).toBe(screen.getByLabelText('Mobile number'));
+    fireEvent.click(screen.getByRole('button', { name: word('kit.phone.another') }));
+    expect(document.activeElement).toBe(screen.getByLabelText(word('kit.phone.label')));
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });

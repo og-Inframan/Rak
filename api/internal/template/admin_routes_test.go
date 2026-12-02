@@ -223,7 +223,8 @@ func TestTheToolchainChecksAnEngineAppsAdminRoutes(t *testing.T) {
 	say(t, stub, "npm-test", vitestPassing, 0)
 	say(t, stub, "npm-build", viteBuilt, 0)
 	out, code := tc(t, dir, "check", "frontend")
-	if code != 0 || !strings.Contains(out, "ok    admin routes: none of the app's own at /admin\n") || !strings.Contains(out, "All 4 gates pass.") {
+	// The lint, the tests, the build, the admin's routes and the detector.
+	if code != 0 || !strings.Contains(out, "ok    admin routes: none of the app's own at /admin\n") || !strings.Contains(out, "All 5 gates pass.") {
 		t.Fatalf("check frontend exited %d:\n%s", code, out)
 	}
 	write(t, dir, "frontend/src/App.jsx", ridersApp)

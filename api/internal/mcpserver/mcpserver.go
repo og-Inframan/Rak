@@ -387,7 +387,8 @@ var tools = []tool{
 		Description: "Reads the project this conversation is about: its name and status (chatting, spec_proposed, " +
 			"building, live, changing or failed), its live address and any error, its apps besides its main one where " +
 			"it has any (project.apps: each its name, title, who it is for and its address once a release gave it one; " +
-			"the main app is the project itself, at its live address), the customer's plan (its name, how many " +
+			"the first app is the project's own, by its name, at its live address: to the customer every app is an equal, never the " +
+			"\"main\" one), the customer's plan (its name, how many " +
 			"designs it shows a palette, how many steps a spec has at most, and android: whether a live app and each " +
 			"of its apps can be downloaded as an Android app), the newest spec you proposed (version, kind: " +
 			"landing_page or web_app, title, summary, status, its steps and which need the server, the apps it gives " +
@@ -405,7 +406,9 @@ var tools = []tool{
 			"changes whose builder was given it), and the app's walkthrough where it has one (walkthrough: its sections, " +
 			"and each screen's id, section, title, how to reach it from its section's start, what it does and its path), " +
 			"which is where every screen of the app is: when the customer asks where something is, give its path from " +
-			"there. Call it first in a conversation, and whenever the customer asks how things stand.",
+			"there. first_build_resume, only where the app's first build stopped part-way with a step live and steps " +
+			"left, is the step the customer's Try again from step N button builds again (button is its words). " +
+			"Call it first in a conversation, and whenever the customer asks how things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -430,9 +433,9 @@ var tools = []tool{
 			"people in, has an admin page or takes uploads. Every step is built, one after another, on every plan, as " +
 			"far as the customer's credits pay: a step that waits for credits starts once they come. A web app can also " +
 			"have apps besides its main one (apps, up to four): each a separate entry point for a different group of " +
-			"people doing a different job (customers order in the main app; the shop's partners, its riders or its staff " +
+			"people doing a different job (customers order in the project's own app; the shop's partners, its riders or its staff " +
 			"work in one of their own), at its own address and, on a plan with Android apps (plan.android), with its own " +
-			"Android app, sharing the main app's server, data and sign-in. A page or a section is never an app, but a " +
+			"Android app, every app sharing one server, one store of data and one sign-in. A page or a section is never an app, but a " +
 			"route of the app it belongs to, and a step that builds an app's pages names the app. It replaces the " +
 			"spec you proposed before, and builds nothing. To change the " +
 			"spec proposed now, send edits in place of markdown (each a piece of it, found once, and what replaces " +
@@ -486,7 +489,9 @@ var tools = []tool{
 			"live, and live_steps counts them. A build of a change plan's step says it (step 2 of 4 of the change " +
 			"Seller portal: Add the products page), and change is that plan, each step with its state. engine_move, " +
 			"while it is there, is RAK moving the app's backend onto its new engine: RAK's own work, never a build of " +
-			"the customer's, so never say their work stopped or was not saved because of it.",
+			"the customer's, so never say their work stopped or was not saved because of it. first_build_resume, only " +
+			"where the app's first build stopped part-way, is the step the customer's Try again from step N button " +
+			"builds again; without it, no button can: RAK's team restarts the build.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -560,7 +565,7 @@ const proposeSpecSchema = `{"type":"object","properties":{
 "description":{"type":"string","minLength":1,"maxLength":600,"description":"What the step adds, as the builder should read it: the pages it builds by name and path (Checkout (/checkout)), and the Data it adds, each entity with its main fields."},
 "backend":{"type":"boolean","description":"true where the step needs the app's server: it saves or reads data there, signs people in, has an admin page or takes uploads. Step 1 is false on every plan (the frontend alone, its content in the pages): what saves what people send (a booking, an order, a sign-up, a form) is step 2."}},
 "required":["title","description"],"additionalProperties":false}},
-"apps":{"type":"array","maxItems":4,"description":"The apps the spec gives the project besides its main one, for a web_app (never a landing_page): each a separate entry point for a different group of people doing a different job (the shop's partners, its riders, its staff), while the main app is the one most people use. Each gets its own address and, on a plan with Android apps (get_project's plan.android), its own Android app, and all share the main app's server, data and sign-in. A page or a section is never an app. With markdown, the whole list: leave it out for an app of one. With edits, leave it out to keep the apps proposed now, or send [] to take them away. The steps that build an app's pages name it.","items":` + appItemSchema + `}},
+"apps":{"type":"array","maxItems":4,"description":"The apps the spec gives the project besides its main one, for a web_app (never a landing_page): each a separate entry point for a different group of people doing a different job (the shop's partners, its riders, its staff), beside the project's own app (usually the one most people use; to the customer every app is an equal). Each gets its own address and, on a plan with Android apps (get_project's plan.android), its own Android app, and all share one server, one store of data and one sign-in. A page or a section is never an app. With markdown, the whole list: leave it out for an app of one. With edits, leave it out to keep the apps proposed now, or send [] to take them away. The steps that build an app's pages name it.","items":` + appItemSchema + `}},
 "additionalProperties":false}`
 
 const colorSchema = `{"type":"string","pattern":"^#[0-9a-fA-F]{6}$"}`
@@ -1046,6 +1051,11 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 		out["build"] = buildView{Kind: string(b.Kind), Status: string(b.Status), Stage: string(b.Stage), Step: step,
 			LiveSteps: max(live, liveSteps(b)), PRURL: b.PRURL, Error: b.Error}
 	}
+	if resume, err := s.firstBuildResumeOf(ctx, p.ID); err != nil {
+		return refusal(unreadable)
+	} else if resume != nil {
+		out["first_build_resume"] = resume
+	}
 	ch, err := s.shownChange(ctx, p.ID)
 	switch {
 	case err == nil:
@@ -1292,6 +1302,11 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 		// The change plan the build builds a step of: each step's state.
 		out["change"] = changePlanOf(*c, false, maxListedChange)
 	}
+	if resume, err := s.firstBuildResumeOf(ctx, p.ID); err != nil {
+		return refusal(unreadable)
+	} else if resume != nil {
+		out["first_build_resume"] = resume
+	}
 	return result(out)
 }
 
@@ -1471,8 +1486,8 @@ func specAppsNote(apps []store.App) string {
 	if len(apps) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" The card shows %s %s beside the main app. Tell the customer each is an app of its own, at its own "+
-		"address once released, all of them sharing the main app's data and sign-in.", theApps(len(apps)), appsWords(apps))
+	return fmt.Sprintf(" The card shows %s %s beside the project's own app. Tell the customer each is an app of its own, at its own "+
+		"address once released, every app sharing the same data and sign-in, none of them the \"main\" one.", theApps(len(apps)), appsWords(apps))
 }
 
 // specKind is propose_spec's kind, or why it is refused.

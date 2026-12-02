@@ -115,7 +115,7 @@ export function PlanSteps({ steps, showState = false, showErrors = true, label }
   );
 }
 
-/** How many apps a plan gives the project besides its main one: "One more app", "2 more apps". */
+/** How many more apps a plan gives the project: "One more app", "2 more apps". */
 export function moreAppsWords(n) {
   return n === 1 ? 'One more app' : `${n} more apps`;
 }

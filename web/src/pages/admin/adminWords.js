@@ -57,6 +57,7 @@ const ACTIONS = {
   'conversation.view': 'Read a conversation',
   'conversation.retry': 'Asked the planner again',
   'change.accept': 'Accepted a change for the customer',
+  'build.resume': 'Tried a stopped build again for the customer',
   'gallery.hide': 'Hid from the gallery',
   'gallery.show': 'Showed in the gallery',
   'engine.move': 'Asked for a move to rak-engine',
@@ -73,6 +74,7 @@ export const ACTION_KINDS = [
   { id: 'credits', label: 'Credits changed' },
   { id: 'conversation', label: 'Conversations read or retried' },
   { id: 'change', label: 'Changes accepted for customers' },
+  { id: 'build', label: 'Builds tried again for customers' },
   { id: 'gallery', label: 'Gallery' },
   { id: 'engine', label: 'Moves to rak-engine' },
 ];
@@ -180,6 +182,8 @@ export function detailsWords(entry) {
       if (d.outcome === 'amended') return `${what}, replacing the steps left of the change being built; the customer’s credits pay`;
       return `${what}, started; the customer’s credits pay`;
     }
+    case 'build.resume':
+      return `${Number(d.step) > 0 ? `From step ${d.step}` : 'The first build'}, stopped part-way; the customer’s credits pay`;
     case 'gallery.hide':
       return 'Hidden from the gallery';
     case 'gallery.show':

@@ -275,6 +275,7 @@ func TestTheEngineAppChecksAndBuilds(t *testing.T) {
 	}
 	quiet := []string{"npm_config_fund=false", "npm_config_audit=false", "npm_config_update_notifier=false"}
 	run(t, front, quiet, "npm", "ci")
+	run(t, front, quiet, "npm", "run", "lint", "--", "--quiet")
 	run(t, front, quiet, "npm", "test")
 	run(t, front, quiet, "npm", "run", "build")
 }

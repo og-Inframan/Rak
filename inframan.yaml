@@ -483,7 +483,8 @@ services:
         - proxy.golang.org               # Go modules
         - sum.golang.org
         - storage.googleapis.com
-      budget: {run: "$30", month: "$60"}
+      budget: {run: "$30", month: "$150"}
+      limits: {concurrency: 2}         # two tasks at once, each its own PR
       timeout_minutes: 60               # Inframan's most for a run
       max_turns: 400
     # A Go build and its tests, as the template's builders run them. CPU is

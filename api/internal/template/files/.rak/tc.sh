@@ -6,7 +6,7 @@
 #
 #   sh .rak/tc.sh setup                              # once a run: downloads, npm ci, go mod download
 #   sh .rak/tc.sh setup frontend                     # Node alone, for a step of the frontend alone
-#   sh .rak/tc.sh check                              # every gate before a pull request, a line each
+#   sh .rak/tc.sh check                              # every gate before a pull request, a line each (lint first)
 #   sh .rak/tc.sh check frontend                     # the frontend's gates alone, no Go (an engine app's /admin routes among them)
 #   sh .rak/tc.sh detect                             # Impeccable's detector over frontend/src
 #   sh .rak/tc.sh quiet sh -c 'cd frontend && npx vitest run src/App.test.jsx'
@@ -213,6 +213,12 @@ check)
 	failed="" gates=0
 	if [ -f "$W/frontend/package.json" ]; then
 		[ -d "$W/frontend/node_modules" ] || gate "npm ci" npm-ci "$W/frontend" npm ci
+		# Its lint first, errors alone (frontend/eslint.config.js): what passes
+		# the build and the tests and still breaks a screen. An app made before
+		# it has no lint script, and no such gate.
+		if grep -q '"lint":' "$W/frontend/package.json"; then
+			gate "npm run lint" npm-lint "$W/frontend" npm run lint -- --quiet
+		fi
 		gate "npm test" npm-test "$W/frontend" npm test
 		gate "npm run build" npm-build "$W/frontend" npm run build
 	fi

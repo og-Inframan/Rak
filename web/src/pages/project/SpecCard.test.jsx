@@ -219,7 +219,8 @@ describe('a plan of several apps', () => {
     expect(items[0].querySelector('.plan-app-name')).toHaveTextContent('partner');
     expect(items[0]).toHaveTextContent('Shopkeepers list their stock and prices.');
     expect(items[1]).toHaveTextContent('Rider app');
-    expect(within(state).getByText(/Your main app is the one most people use/)).toBeInTheDocument();
+    expect(within(state).getByText('Each of your apps opens at its own address, and they all share the same data and sign-in.')).toBeInTheDocument();
+    expect(state).not.toHaveTextContent(/main app/i);
     // Under the steps: the steps come first.
     const steps = within(state).getByRole('heading', { name: 'Built in 3 steps' });
     expect(steps.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -240,7 +241,7 @@ describe('a plan of several apps', () => {
       const plain = await stateOf();
       await within(plain).findByRole('heading', { name: 'Built in 3 steps' });
       expect(within(plain).queryByRole('heading', { name: /more app/ })).not.toBeInTheDocument();
-      expect(within(plain).queryByText(/Your main app/)).not.toBeInTheDocument();
+      expect(within(plain).queryByText(/Each of your apps opens/)).not.toBeInTheDocument();
       view.unmount();
     }
   });

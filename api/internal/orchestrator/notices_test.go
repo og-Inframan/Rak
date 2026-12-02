@@ -189,7 +189,7 @@ func TestAStepThatFailsForGoodIsToldWithTheAppStillLive(t *testing.T) {
 	e.runAll(e.engine("w1"))
 	ns := e.wantNotices(
 		"Step 1 of 3, Browse cakes, is live: "+liveURL+". Now building step 2 of 3: Order a cake.",
-		"Step 2 of 3, Order a cake, did not go live: The app's release 4 failed, and RAK's 2 fixes did not mend it. Your app stays live with the steps before it: "+liveURL+".",
+		"Step 2 of 3, Order a cake, did not go live: The app's release 4 failed, and RAK's 2 fixes did not mend it. Your app stays live with the steps before it: "+liveURL+". You can try again from step 2 on your project page.",
 	)
 	if c := ns[1].card; c.Event != store.NoticeFailed || c.BuildKind != store.BuildFix || c.Step != 2 || c.URL != liveURL {
 		t.Fatalf("the failure's card is %+v", c)

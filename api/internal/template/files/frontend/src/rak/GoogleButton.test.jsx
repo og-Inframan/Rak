@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { GoogleButton } from './GoogleButton.jsx';
+import { word } from '../i18n/language.jsx';
 
 const WORDS = '__Host-rak_signin_error';
 
@@ -16,7 +17,7 @@ afterEach(() => {
 describe('GoogleButton', () => {
   it('is a link to the backend, back to the page given', () => {
     render(<GoogleButton next="/orders?tab=open" />);
-    const link = screen.getByRole('link', { name: 'Continue with Google' });
+    const link = screen.getByRole('link', { name: word('kit.google.continue') });
     expect(link.getAttribute('href')).toBe('/api/auth/google/start?next=%2Forders%3Ftab%3Dopen');
   });
 
@@ -39,22 +40,22 @@ describe('GoogleButton', () => {
   });
 
   it.each([
-    ['cancelled', /didn't finish signing in/],
-    ['expired', /took too long/],
-    ['failed', /didn't work/],
-    ['unavailable', /isn't available/],
-    ['something-new', /didn't work/],
-  ])('says what happened for signin_error=%s', (code, words) => {
+    ['cancelled', 'kit.google.cancelled'],
+    ['expired', 'kit.google.expired'],
+    ['failed', 'kit.google.failed'],
+    ['unavailable', 'kit.google.unavailable'],
+    ['something-new', 'kit.google.failed'],
+  ])('says what happened for signin_error=%s', (code, id) => {
     window.history.replaceState(null, '', `/?signin_error=${code}`);
     render(<GoogleButton />);
-    expect(screen.getByRole('alert').textContent).toMatch(words);
+    expect(screen.getByRole('alert').textContent).toBe(word(id));
   });
 
   it("shows the kit's own words for a failure, once", () => {
     window.history.replaceState(null, '', '/?signin_error=failed');
     document.cookie = `${WORDS}=Google+did+not+answer%2C+so+you+are+not+signed+in; Path=/; Secure`;
     render(<GoogleButton />);
-    expect(screen.getByRole('alert').textContent).toBe('Google did not answer, so you are not signed in. Try again.');
+    expect(screen.getByRole('alert').textContent).toBe(`Google did not answer, so you are not signed in. ${word('kit.tryAgain')}`);
     expect(document.cookie).not.toContain(WORDS);
   });
 
