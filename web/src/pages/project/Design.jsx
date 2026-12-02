@@ -5,6 +5,7 @@ import { Button, Card, ErrorNote, Skeleton } from '../../components/ui.jsx';
 import { timeAgo } from '../../lib/format.js';
 import { DesignCard, DesignRow, DesignViewer } from './cards/DesignCards.jsx';
 import { PaletteStrip } from './cards/palette.jsx';
+import '../../styles/design.css';
 
 /** The words the Redesign button puts in the chat's box, for the customer to finish. */
 export const REDESIGN_DRAFT = 'I’d like a new look for my app. ';

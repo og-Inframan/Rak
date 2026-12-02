@@ -397,6 +397,53 @@ was.
   one can be made, and otherwise the card as it was; a refusal is said in
   place of the button.
 
+## Redesign
+
+A live app's customer can ask for a new look ("make it look more premium",
+"like this app"), and choose it as they chose the first: references, three
+palettes or the one they have, the designs, then a change that builds the
+one they pick. The planner sees the app as it is first.
+
+- **Store.** `redesigns` (migration 0052, `store/redesigns.go`): a row a
+  redesign, with the palette and the design card chosen in it and the
+  change that builds it. Its status is read from those and the change's:
+  `open`, `picked`, `proposed`, `building` (the change accepted), `done`,
+  `failed`, or `dropped` (a newer one started before it was built). A
+  project has one open at most: `StartRedesign` drops the one being chosen
+  in. `LookOf` is the look an app has now: its newest redesign done, else
+  the palette and design its spec was built with.
+- **MCP tools.** `start_redesign` (live or changing apps; `keep_palette`
+  keeps the app's palette and skips the palettes; refused while a redesign
+  is being built) starts one and answers
+  its `redesign_id`, the app's screens and a note: look at the screens the
+  request is about, ask once for references, then palettes or designs.
+  `view_screen` lists the screens of the walkthrough RAK keeps of each
+  release, and with `screen_id` answers one's picture, so the planner sees a
+  screen before it answers about its look. On a live app `propose_palettes`
+  and `propose_design` make the open redesign's cards (refused where none
+  is open), as many designs as the plan shows. `propose_change` with
+  `redesign_id` (its design chosen) builds it, and links the change.
+- **Web API.** `GET /api/projects/:id/design` is the Design section: the
+  look now, the open redesign, the past ones with their designs, and
+  `can_redesign`. A palette chosen on a live app is the open redesign's;
+  `POST /api/projects/:id/redesign/design` with `design_id` picks one of the
+  designs made in its palette since it started, and the web app then asks
+  the planner, in the customer's words, for the change that builds it.
+- **Orchestrator.** A change that builds a redesign commits, with its first
+  step's CHANGES.md, the chosen design as the first build commits its own:
+  `DESIGN.md`, `frontend/src/theme.css` and `design/home.html`
+  (`orchestrator/redesign.go`). The builder gives the app its look from
+  them; the customer accepts the change as any other.
+- **Web.** The project has a **Design** section: the palette and design
+  the app has now, its screens, the redesigns before, and **Redesign**,
+  which opens the chat with "I'd like a new look for my app." for the
+  customer to finish, with pictures if they like. The chat shows the
+  redesign's palettes and designs as the first build's, its **Build with
+  this design** picking the design.
+- **Planners.** `planner/AGENT.md` ("A new look") and `AGENT-lite.md` say
+  when to start a redesign, and to look at a screen before answering about
+  how it looks.
+
 ## What is measured before the pitch is made
 
 Each stage's start and end is already a build event. Once the flow is

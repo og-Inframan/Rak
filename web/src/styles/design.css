@@ -1,0 +1,60 @@
+/* Design on the project's page: the look the app has now (its palette and
+   design), with Redesign beside its title, and the redesigns before, each
+   with the design picked in it. The title and the button wrap onto two
+   lines on a narrow phone. */
+
+.look-card p,
+.look-past p {
+  margin: 0;
+}
+
+.look-card .card-title,
+.look-past .card-title {
+  font-size: 20px;
+}
+
+.look-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.look-palette {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.look-hint {
+  max-width: 60ch;
+}
+
+.look-open {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.look-past-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.look-past-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.look-past-item:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
