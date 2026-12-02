@@ -83,6 +83,8 @@ func TestEveryAdminRouteIsAnAdminsAlone(t *testing.T) {
 		// An app not live has no walkthrough to make: walkthrough_test.go.
 		{"POST", "/api/admin/projects/" + pr.ID + "/walkthrough", map[string]any{"reason": "To make it"}},
 		{"GET", "/api/admin/projects/" + pr.ID + "/walkthrough/images/1", nil},
+		// Its build is queued, so nothing to try again: first_build_resume_test.go.
+		{"POST", "/api/admin/projects/" + pr.ID + "/build/resume", nil},
 	}
 	// To a customer, and to no one signed in, every route is not there: it
 	// says nothing of what is behind it, and does nothing.

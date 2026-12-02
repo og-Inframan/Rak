@@ -49,6 +49,9 @@ func (s *Server) adminRoutes(m *http.ServeMux) {
 	// The planner's pending change, accepted on the customer's behalf, their
 	// credits paying (admin_changes.go).
 	s.adminChangeRoutes(m)
+	// A first build that stopped part-way, tried again on the customer's
+	// behalf, their credits paying (first_build_resume.go).
+	m.Handle("POST /api/admin/projects/{projectId}/build/resume", s.admin(s.adminProject(s.handleAdminResumeBuild)))
 	// A live app's Android app, as its owner builds it (android_admin.go):
 	// of the app ?app= names, its main app's where none.
 	m.Handle("GET /api/admin/projects/{projectId}/android", s.admin(s.adminProject(s.androidOfApp(s.handleGetAndroid))))
@@ -1131,9 +1134,16 @@ func (s *Server) handleAdminProject(w http.ResponseWriter, r *http.Request) {
 	for _, n := range numbers {
 		tests = append(tests, map[string]any{"phone": maskPhone(n.Phone), "created_at": n.CreatedAt})
 	}
+	// A first build that stopped part-way, which support can try again for
+	// the customer (first_build_resume.go); null where there is none.
+	all, err := s.store.BuildsOf(ctx, projectID)
+	if err != nil {
+		s.failed(w, "a project's builds could not be read", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"project": project, "spec": spec,
-		"builds": s.adminBuilds(builds, false), "builds_more": more,
+		"builds": s.adminBuilds(builds, false), "builds_more": more, "first_build_resume": s.firstBuildResumeOf(ctx, all),
 		"gallery": s.adminGalleryOf(ctx, row.Project),
 		"conversation": map[string]int{
 			"messages": facts.Messages, "customer_messages": facts.UserMessages, "conversations": facts.Conversations,

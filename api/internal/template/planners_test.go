@@ -324,6 +324,25 @@ func TestTheLightPlannersInstructions(t *testing.T) {
 	}
 }
 
+// Both planners tell the owner of Try again from step N only where the reads
+// say there is one (first_build_resume), else that RAK's team restarts the
+// build, and never say they restart one themselves.
+func TestThePlannersTellOfTryAgainOnlyWhereItIs(t *testing.T) {
+	for _, name := range []string{"AGENT.md", "AGENT-lite.md"} {
+		b, err := os.ReadFile(filepath.Join(repoRoot, "planner", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		words := strings.Join(strings.Fields(string(b)), " ")
+		for _, want := range []string{"`first_build_resume`", "**Try again from step N**", "RAK's team will restart",
+			"yourself"} {
+			if !strings.Contains(words, want) {
+				t.Errorf("%s does not say %q", name, want)
+			}
+		}
+	}
+}
+
 // Both planners tell a landing page from a web app (rak_propose_spec's
 // kind) and design each with its own skill: a landing page with
 // landing-page-design, a web app with Impeccable. Every skill file they name

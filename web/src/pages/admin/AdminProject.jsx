@@ -11,6 +11,7 @@ import { stageLabel } from '../../lib/words.js';
 import AdminAndroid from './AdminAndroid.jsx';
 import AdminDataImport from './AdminDataImport.jsx';
 import AdminDomains from './AdminDomains.jsx';
+import AdminFirstBuildResume from './AdminFirstBuildResume.jsx';
 import AdminPendingChange from './AdminPendingChange.jsx';
 import AdminWalkthrough from './AdminWalkthrough.jsx';
 import { AuditList } from './AdminAccount.jsx';
@@ -615,6 +616,7 @@ export default function AdminProject() {
         </Card>
       </div>
 
+      <AdminFirstBuildResume project={p} resume={data.first_build_resume} onResumed={reload} />
       <AdminPendingChange project={p} onAccepted={reload} />
 
       <EngineCard project={p} onMove={() => setMoving(true)} />
