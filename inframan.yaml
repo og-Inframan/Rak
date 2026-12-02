@@ -32,7 +32,7 @@ services:
     # here (web/chat_images.go), one large photo at a time within 96 MiB of
     # decoding: its limit is the room for that, and GOMEMLIMIT keeps Go's
     # heap under it.
-    resources: {cpu_request: "20m", memory_request: "64Mi", cpu_limit: "500m", memory_limit: "384Mi"}
+    resources: {cpu_request: "10m", memory_request: "48Mi", cpu_limit: "500m", memory_limit: "384Mi"}
     network:
       readiness_probe: {path: /readyz}   # ready once its database is open
       liveness_probe: {path: /healthz}
@@ -189,7 +189,7 @@ services:
     port: 8080
     start_command: exec /app/mcp
     scaling: {type: "off", min_replicas: 1}
-    resources: {cpu_request: "10m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "128Mi"}
+    resources: {cpu_request: "5m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "128Mi"}
     network:
       readiness_probe: {path: /readyz}   # ready once its database is open
       liveness_probe: {path: /healthz}
@@ -218,7 +218,7 @@ services:
     port: 8080
     scaling: {type: "off", min_replicas: 1}
     # A check or a client is a file of 1 MiB at most, read and answered.
-    resources: {cpu_request: "10m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "256Mi"}
+    resources: {cpu_request: "5m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "256Mi"}
     network:
       readiness_probe: {path: /healthz}
       liveness_probe: {path: /healthz}
@@ -244,7 +244,7 @@ services:
     # Its CPU may burst to a core: at the chart's default limit of 500m,
     # Chromium took over 30 s to start on a node just made (2026-11-29), and
     # the release failed.
-    resources: {cpu_request: "100m", memory_request: "256Mi", cpu_limit: "1", memory_limit: "1Gi"}
+    resources: {cpu_request: "25m", memory_request: "192Mi", cpu_limit: "1", memory_limit: "512Mi"}
     network:
       readiness_probe: {path: /healthz}   # ready once Chromium runs
       # Alive while Chromium starts: the server listens first. On /healthz,
@@ -272,7 +272,7 @@ services:
     # (-Xmx1536m) and its metaspace. Its CPU may burst to the node's two:
     # left at the chart's default limit of 500m, a build of Sidhpura's app
     # ran out of its four minutes in dexing (2026-11-29), its node 70% idle.
-    resources: {cpu_request: "50m", memory_request: "384Mi", cpu_limit: "2", memory_limit: "2Gi"}
+    resources: {cpu_request: "25m", memory_request: "256Mi", cpu_limit: "2", memory_limit: "2Gi"}
     network:
       readiness_probe: {path: /healthz}
       liveness_probe: {path: /healthz}
@@ -298,7 +298,7 @@ services:
     scaling: {type: "off", min_replicas: 1}
     # An upload is decoded within a budget of 512 MiB, and one at 40
     # megapixels alone takes most of that.
-    resources: {cpu_request: "20m", memory_request: "128Mi", cpu_limit: "1", memory_limit: "1Gi"}
+    resources: {cpu_request: "5m", memory_request: "48Mi", cpu_limit: "1", memory_limit: "1Gi"}
     network:
       readiness_probe: {path: /readyz}   # ready once its database is open
       liveness_probe: {path: /healthz}
@@ -379,8 +379,8 @@ services:
     # would answer conversation_not_found to half of a conversation's later
     # messages. Two once Prod runs zero trust.
     scaling: {type: "off", min_replicas: 1}
-    # They use about 320Mi; the runtime's default request is 640Mi.
-    resources: {memory_request: "384Mi", memory_limit: "1Gi"}
+    # Reserve for steady state and leave room for active conversations.
+    resources: {cpu_request: "25m", memory_request: "320Mi", cpu_limit: "500m", memory_limit: "1Gi"}
 
   # RAK's designer: the planner's instructions, knowledge, tools and limits
   # on Opus, which RAK keeps for UI design alone
@@ -422,8 +422,8 @@ services:
         messages: 200
     # One replica, as the planner's.
     scaling: {type: "off", min_replicas: 1}
-    # They use about 320Mi; the runtime's default request is 640Mi.
-    resources: {memory_request: "384Mi", memory_limit: "1Gi"}
+    # Reserve for steady state and leave room for active conversations.
+    resources: {cpu_request: "25m", memory_request: "288Mi", cpu_limit: "500m", memory_limit: "1Gi"}
 
   # RAK's planner for the plans with the light agents (Free and Go Live):
   # planner/AGENT-lite.md on DeepSeek's flash model, the light builders' own
@@ -459,8 +459,8 @@ services:
         messages: 200
     # One replica, as the planner's.
     scaling: {type: "off", min_replicas: 1}
-    # They use about 320Mi; the runtime's default request is 640Mi.
-    resources: {memory_request: "384Mi", memory_limit: "1Gi"}
+    # Reserve for steady state and leave room for active conversations.
+    resources: {cpu_request: "25m", memory_request: "224Mi", cpu_limit: "500m", memory_limit: "1Gi"}
 
   # RAK's own builder (builder/AGENT.md): an on-demand agent that changes
   # this repository. A person runs it from Inframan's console with an input
@@ -490,10 +490,8 @@ services:
       limits: {concurrency: 2}         # two tasks at once, each its own PR
       timeout_minutes: 60               # Inframan's most for a run
       max_turns: 400
-    # A Go build and its tests, as the template's builders run them. CPU is
-    # requested low (no limit): Prod's nodes have idle CPU but little left
-    # unrequested, and a run's pod must be placed to start.
-    resources: {cpu_request: "100m", memory_request: "1Gi", memory_limit: "3Gi"}
+    # A Go build and its tests can burst above the scheduling request.
+    resources: {cpu_request: "50m", memory_request: "768Mi", cpu_limit: "1", memory_limit: "3Gi"}
 
   # RAK's web app (rak/web): React behind nginx, which proxies /api/ to the
   # api unchanged.
@@ -508,7 +506,7 @@ services:
     domain: rak.inframan.live
     auto_domain: true
     scaling: {type: "off", min_replicas: 1}
-    resources: {cpu_request: "20m", memory_request: "32Mi", cpu_limit: "250m", memory_limit: "128Mi"}
+    resources: {cpu_request: "5m", memory_request: "16Mi", cpu_limit: "250m", memory_limit: "128Mi"}
     network:
       readiness_probe: {path: /healthz}
       liveness_probe: {path: /healthz}
