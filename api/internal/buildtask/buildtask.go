@@ -187,6 +187,17 @@ func Wait(why string, seconds int) Answer {
 	return Answer{Task: KindWait, Seconds: seconds, WhatToDo: sentence(why) + " " + again}
 }
 
+// Recheck is a pull request the builder reported that RAK has not taken (it
+// cannot see it among the run's open ones, or has not started on it): wait,
+// check it, then report it again for task taskID. Reporting it again is
+// safe: one RAK has already is not taken twice.
+func Recheck(why string, seconds, pr int, taskID string) Answer {
+	return Answer{Task: KindWait, Seconds: seconds, WhatToDo: sentence(why) + fmt.Sprintf(
+		" Wait %d seconds (`sleep %d`), then check pull request #%d is this run's own, still open and not a draft, "+
+			"and report it again: call rak_next_task with {\"published\": {\"task_id\": %q, \"pr\": %d}}. "+
+			"Where it is not, open the task's pull request and report that one.", seconds, seconds, pr, taskID, pr)}
+}
+
 // Done is nothing left for the run.
 func Done(why string) Answer {
 	return Answer{Task: KindDone, WhatToDo: sentence(why) + " End the run with a short summary: what you did and tested, and anything left undone."}

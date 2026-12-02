@@ -334,7 +334,8 @@ func (w *work) runSteps(ctx context.Context) error {
 // or ends; pr is nil where it ended with none left.
 //
 // A pull request of the run's is its task's once the builder has said so
-// (rak_next_task's published, for the task it is at), or once the run has
+// (rak_next_task's published, for the task it is at: that one, open, and no
+// other of the run's), or once the run has
 // ended: a pull request it left open while it was given its next task (a
 // commit after its last was merged opens a new one) is not taken for the
 // next task's before the builder has built it. Nor is one that holds
@@ -357,6 +358,7 @@ func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullReques
 		default:
 			failed = 0
 			w.sawRun(run)
+			w.keepRunPRs(ctx, run)
 			if err := w.progress(ctx); err != nil {
 				return inframan.Run{}, nil, err
 			}
@@ -369,7 +371,7 @@ func (w *work) watchRun(ctx context.Context) (inframan.Run, *inframan.PullReques
 				// moves it on.
 				return run, nil, nil
 			}
-			if pr := newPullRequest(run, w.b.LastPR); pr != nil && !pr.Unfinished() && (said || run.Status.Finished()) {
+			if pr := taskPullRequest(run, w.b.LastPR, w.b.PublishedPR, said); pr != nil && !pr.Unfinished() {
 				return run, pr, nil
 			}
 			if run.Status.Finished() {
@@ -904,3 +906,65 @@ func (w *work) writeChanges(ctx context.Context) error {
 	}
 	return nil
 }
+
+// keepRunPRs keeps the run's pull requests as Inframan lists them now, for
+// RAK's MCP server to check one the builder reports against before it keeps
+// the report (store.RunPRStore): it has no way to Inframan of its own. They
+// are written only as they change; a write that fails is logged, and made
+// again at the next read of the run, the report waiting for it meanwhile.
+func (w *work) keepRunPRs(ctx context.Context, run inframan.Run) {
+	keep, ok := w.e.store.(store.RunPRStore)
+	if !ok || w.b.RunID == "" {
+		return
+	}
+	prs := run.PullRequests
+	if len(prs) == 0 && run.PullRequest != nil {
+		prs = []inframan.PullRequest{*run.PullRequest}
+	}
+	list := make([]store.RunPR, 0, len(prs))
+	for _, pr := range prs {
+		list = append(list, store.RunPR{Number: pr.Number, Branch: pr.Branch, State: pr.State, Unfinished: pr.Unfinished()})
+	}
+	seen := fmt.Sprintf("%s %v", w.b.RunID, list)
+	if seen == w.keptPRs {
+		return
+	}
+	if err := keep.KeepRunPRs(ctx, w.b.RunID, list); err != nil {
+		w.e.cfg.Log.Warn("orchestrator: the run's pull requests could not be kept", "build", w.b.ID, "run", w.b.RunID, "err", err)
+		return
+	}
+	w.keptPRs = seen
+}
+
+// taskPullRequest is the run's pull request of its task: the one the builder
+// reported (said, rak_next_task's published.pr) where the run has it open,
+// and never another of its, which a run may have left open; else, once the
+// run has ended, its oldest after the last handled (newPullRequest).
+func taskPullRequest(run inframan.Run, last, reported int, said bool) *inframan.PullRequest {
+	if said {
+		if pr := runPullRequest(run, reported); pr != nil && pr.Number > last && openState(pr.State) {
+			return pr
+		}
+	}
+	if run.Status.Finished() {
+		return newPullRequest(run, last)
+	}
+	return nil
+}
+
+// runPullRequest is the run's pull request number n, nil where it has none.
+func runPullRequest(run inframan.Run, n int) *inframan.PullRequest {
+	prs := run.PullRequests
+	if len(prs) == 0 && run.PullRequest != nil {
+		prs = []inframan.PullRequest{*run.PullRequest}
+	}
+	for i := range prs {
+		if prs[i].Number == n {
+			return &prs[i]
+		}
+	}
+	return nil
+}
+
+// openState says a pull request's state is open, or not said.
+func openState(state string) bool { return state == "" || state == "open" }

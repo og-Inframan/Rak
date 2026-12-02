@@ -68,6 +68,13 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			return refusal(why)
 		}
 	}
+	if published > 0 && (b.Kind != store.BuildSteps || published > b.LastPR) && !keptAlready(b, published) {
+		// Kept only once it is found one of the run's, open and whole:
+		// nothing is written of one that is not.
+		if a, ok := s.checkReported(ctx, c.run, b, published, taskID); !ok {
+			return a
+		}
+	}
 	note := ""
 	switch {
 	case b.Kind == store.BuildSteps && published > 0:
@@ -120,6 +127,13 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 			return result(a)
 		}
 		if !s.opts.Now().Before(deadline) {
+			if pr := notStarted(b); pr > 0 {
+				// The pull request it reported is kept, and RAK has not
+				// started on it all this call: the builder checks it and
+				// reports it again, rather than waiting on it for ever.
+				return result(buildtask.Recheck(fmt.Sprintf("RAK has not started on pull request #%d yet", pr),
+					recheckWait, pr, buildtask.TaskID(b)))
+			}
 			return result(buildtask.Wait(waitWords(b, published), 0))
 		}
 		if err := s.opts.Sleep(ctx, s.opts.TaskPoll); err != nil {
@@ -131,6 +145,79 @@ func (s *server) nextTask(ctx context.Context, c caller, slug string, args map[s
 		if b, err = s.store.Build(ctx, b.ID); err != nil {
 			s.log.Error("mcp: next_task: the build could not be read again", "build", b.ID, "err", err)
 			return refusal(unreadable)
+		}
+	}
+}
+
+// recheckWait is how long a builder waits before it checks a pull request
+// RAK has not taken and reports it again (seconds): the orchestrator reads a
+// run's pull requests from Inframan every few seconds.
+const recheckWait = 60
+
+// keptAlready says pr is what RAK has of the build's task already: the pull
+// request it is putting live, or the report it kept. A report made again is
+// answered as the first was, and checked no more.
+func keptAlready(b store.Build, pr int) bool {
+	return b.PRNumber == pr || (b.PublishedSeq == b.ReportSeq() && b.PublishedPR == pr)
+}
+
+// notStarted is the pull request a steps build's builder reported for its
+// task, and RAK kept, but has not started putting live; 0 for none.
+func notStarted(b store.Build) int {
+	ongoing := b.Status == store.BuildQueued || b.Status == store.BuildRunning
+	if b.Kind != store.BuildSteps || !ongoing || b.PRNumber != 0 || b.Task == "" {
+		return 0
+	}
+	if b.PublishedSeq == b.TaskSeq && b.PublishedPR > b.LastPR {
+		return b.PublishedPR
+	}
+	return 0
+}
+
+// checkReported checks pull request pr, which the builder reported, against
+// its run's as the orchestrator last read them from Inframan
+// (store.RunPRStore): it is one of the run's, open, and holds no unfinished
+// work. One the orchestrator has not seen yet is waited for, TaskWait at
+// most. ok false is a report not to keep, and its answer: refused where it
+// is not one RAK takes, or told to check it and report it again where RAK
+// cannot tell (not among the run's, or the run's not read).
+func (s *server) checkReported(ctx context.Context, run string, b store.Build, pr int, taskID string) (map[string]any, bool) {
+	if taskID == "" {
+		taskID = buildtask.TaskID(b)
+	}
+	again := buildtask.Recheck(fmt.Sprintf("RAK cannot see pull request #%d among this run's pull requests", pr), recheckWait, pr, taskID)
+	prs, ok := s.store.(store.RunPRStore)
+	if !ok {
+		return result(again), false
+	}
+	deadline := s.opts.Now().Add(s.opts.TaskWait)
+	for {
+		list, _, err := prs.RunPRs(ctx, run)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.log.Warn("mcp: next_task: the run's pull requests could not be read", "run", run, "err", err)
+		}
+		for _, p := range list {
+			if p.Number != pr {
+				continue
+			}
+			switch {
+			case p.State != "" && p.State != "open":
+				return refusal(fmt.Sprintf("Pull request #%d is %s: RAK takes only an open pull request of this run's. "+
+					"Open the task's pull request, then report that one.", pr, p.State)), false
+			case p.Unfinished:
+				return refusal(fmt.Sprintf("Pull request #%d is a draft, or holds unfinished work, which RAK never merges. "+
+					"Publish the whole task, then report it again.", pr)), false
+			}
+			return nil, true
+		}
+		if !s.opts.Now().Before(deadline) {
+			return result(again), false
+		}
+		if err := s.opts.Sleep(ctx, s.opts.TaskPoll); err != nil {
+			if errors.Is(err, errStopping) {
+				return result(buildtask.Wait("RAK's server is restarting", restartWait)), false
+			}
+			return result(again), false
 		}
 	}
 }
@@ -241,6 +328,11 @@ func publishedOf(args map[string]any) (pr int, none, taskID string, why string) 
 		}
 		taskID = strings.TrimSpace(id)
 		delete(m, "task_id")
+	}
+	if len(m) == 0 {
+		// Nothing published ({} or a task id alone): a call that asks how
+		// things stand, as {} is.
+		return 0, "", taskID, ""
 	}
 	delete(m, "where")
 	delete(m, "screens")

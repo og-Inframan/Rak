@@ -48,6 +48,8 @@ type work struct {
 	// pendingBack is the going back a restore build commits now, which
 	// CHANGES.md tells of before it is kept (restore.go).
 	pendingBack *pendingBack
+	// keptPRs is the run's pull requests as keepRunPRs last wrote them.
+	keptPRs string
 }
 
 // failure is a build that cannot go on: its sentence is the customer's.

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -105,6 +106,19 @@ func (f *builderFixture) steps(t *testing.T, run string) store.Build {
 func (f *builderFixture) set(t *testing.T, b store.Build) {
 	t.Helper()
 	if err := f.st.UpdateBuild(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runPRs keeps the open pull requests numbers as run's, as the orchestrator
+// does once it reads them from Inframan.
+func (f *builderFixture) runPRs(t *testing.T, run string, numbers ...int) {
+	t.Helper()
+	var prs []store.RunPR
+	for _, n := range numbers {
+		prs = append(prs, store.RunPR{Number: n, Branch: fmt.Sprintf("rak/%s-%d", run, n), State: "open"})
+	}
+	if err := f.st.KeepRunPRs(context.Background(), run, prs); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -236,6 +250,7 @@ func TestNextTaskAnswersTheBuildsTaskInTurn(t *testing.T) {
 	f := newBuilderFixture(t)
 	ctx := context.Background()
 	b := f.steps(t, "run-1")
+	f.runPRs(t, "run-1", 12, 13)
 
 	_, isErr, res := f.next(t, "run-1", map[string]any{})
 	if isErr || res["task"] != "step" || res["step"] != float64(2) || res["of"] != float64(3) || res["title"] != "Ana's orders" ||
@@ -321,6 +336,7 @@ func TestARunOfOneTaskIsDoneOnceItPublished(t *testing.T) {
 		SpecID: f.spec.ID, Step: 2, Stage: store.StageRun, RunID: "run-2"}); err != nil {
 		t.Fatal(err)
 	}
+	f.runPRs(t, "run-2", 4)
 	if _, isErr, res := f.next(t, "run-2", nil); isErr || res["task"] != "step" || res["step"] != float64(2) {
 		t.Fatalf("its task: %v %v", isErr, res)
 	}
@@ -356,6 +372,7 @@ func TestARunIsNotHandedATaskItReportedOn(t *testing.T) {
 		return b
 	}
 
+	f.runPRs(t, "run-1", 4)
 	changeBuild("run-1", "Build step 3", store.BuildChange)
 	if _, isErr, res := f.next(t, "run-1", nil); isErr || res["task"] != "change" || res["change"] != "Build step 3" {
 		t.Fatalf("its task: %v %v", isErr, res)
@@ -401,6 +418,7 @@ func TestARunIsNotHandedATaskItReportedOn(t *testing.T) {
 // call made at once would find none.
 func TestAWaitEndsAsTheServerStops(t *testing.T) {
 	f := newBuilderFixture(t)
+	f.runPRs(t, "run-1", 12)
 	f.steps(t, "run-1")
 	start := f.slept
 	f.onSleep = func(n int) {

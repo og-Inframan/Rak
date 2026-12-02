@@ -530,6 +530,7 @@ func (w *work) followRun(ctx context.Context) (inframan.Run, error) {
 		default:
 			failed = 0
 			w.sawRun(run)
+			w.keepRunPRs(ctx, run)
 			if err := w.progress(ctx); err != nil {
 				return inframan.Run{}, err
 			}

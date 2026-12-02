@@ -84,6 +84,9 @@ type Store struct {
 	// walkthroughs are the projects' walkthroughs and their pictures
 	// (walkthroughs.go).
 	walkthroughs *walkthroughFake
+
+	// runPRs are the builder runs' pull requests as last kept (run_prs.go).
+	runPRs map[string]runPRs
 }
 
 type leased struct {

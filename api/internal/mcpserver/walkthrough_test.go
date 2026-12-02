@@ -22,6 +22,7 @@ import (
 func TestNextTaskKeepsWhereTheChangeIs(t *testing.T) {
 	f := newBuilderFixture(t)
 	b := f.steps(t, "run-1")
+	f.runPRs(t, "run-1", 5)
 	_, isErr, _ := f.next(t, "run-1", map[string]any{"published": map[string]any{"pr": 5, "summary": "Partners approved",
 		"where": "/admin → Partner accounts → Pending", "screens": []any{"admin-home", "partners", "pending"}}})
 	if isErr {
@@ -70,6 +71,7 @@ func TestAWalkthroughRunIsToldToShootEveryScreen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.runPRs(t, "run-w", 9)
 	_, isErr, got := toolResult(t, f.post(t, call("next_task", map[string]any{}), map[string]string{
 		AgentHeader: f.agent(template.StepsAgent(f.project.Slug)), RunHeader: "run-w", ConversationHeader: ""}))
 	if isErr {

@@ -96,6 +96,32 @@ kept; a run of another project's build, or of none, is refused.
 after a `wait`. The server keeps it on the build (`PublishTask`: the pull
 request, for the build's task by its number, `task_seq`), as the builder's
 word of it; the orchestrator also reads the run's pull requests on Inframan.
+`{"published": {}}`, or a `task_id` alone, publishes nothing: it is asked
+as `{}` is, and nothing is kept.
+
+**A report is checked before it is kept.** The MCP server has no way to
+Inframan of its own, so the orchestrator keeps each run's pull requests as
+it reads them (`store.RunPRStore`, migration 0053's `run_pull_requests`),
+and the server checks a reported `pr` against them before `PublishTask`
+(`checkReported`): it must be one of the run's, open, not a draft or a
+partial publish, and after `last_pr`. One closed, merged, a draft or an
+earlier task's is refused with why, and nothing changes. One not among the
+run's (another run's, or one Inframan has not listed yet) is waited for, 4
+minutes at most; then the builder is told to wait, check it is the run's
+own and open, and report it again (`buildtask.Recheck`), with nothing kept.
+Where the run's pull requests cannot be read, a report is never taken on
+trust: the same answer. A report made again of what is kept already (the
+build's `pr_number`, or its `published_pr` for the task) is answered as the
+first was, and checked no more, so a retry never writes twice. While the
+run goes on, the orchestrator takes for the task only the pull request
+reported (`taskPullRequest`), never another of the run's that is open.
+
+**A release that never starts.** Where a steps build's report is kept but
+RAK has not started on the pull request (`pr_number` is still 0) by the end
+of the call's wait, the answer is no plain `wait`: the builder is told to
+check that pull request and report it again (`notStarted`), so a run is
+never left waiting on a pull request RAK will not take. A release RAK has
+started is waited on as before, and merged once.
 
 **Answer.** Each carries `what_to_do`, the task in a sentence or two, and the
 pull request title it asks for.
@@ -224,9 +250,10 @@ oldest new first; `pull_request` where the platform lists none), then
 `pull_request`, `merge`, `release` (the app's release of the merge commit)
 and `smoke`; there `taskLive` records the task live, tells the customer, and
 gives the run its next task in one write, and the build is back at `run`.
-Each pull request is tied to its task: it is the run's oldest after
-`last_pr`, and the builder has said it published it for the task the build
-is at (`published_seq` is `task_seq`), or the run has ended. A pull request
+Each pull request is tied to its task: while the run goes on, it is the
+one the builder said it published for the task the build is at
+(`published_seq` is `task_seq`, the number `published_pr`), open and after
+`last_pr`; once the run has ended, the run's oldest after `last_pr`. A pull request
 the run left open as it was given its next task is not merged as that task's
 before the task is built into it. The project reads `changing`
 while the run has a task, `live` once it has none.
