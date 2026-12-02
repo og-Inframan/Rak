@@ -6,12 +6,12 @@ import { BackLink, Page } from '../../components/Layout.jsx';
 import Icon from '../../components/Icon.jsx';
 import PushOffer from '../../components/PushOffer.jsx';
 import { Badge, ErrorNote, Skeleton } from '../../components/ui.jsx';
-import { displayURL, safeHref } from '../../lib/format.js';
 import { MOMENT, momentOfNotice, momentOfTurn } from '../../lib/notify.js';
 import { usePresence } from '../../lib/presence.js';
 import { installPushProvider, pushReadiness } from '../../lib/push.js';
 import { isActiveBuild, isBackgroundBuild, projectStatus } from '../../lib/words.js';
-import AndroidApp from './AndroidApp.jsx';
+import AppsSection from './Apps.jsx';
+import { adminOf, projectApps } from './apps.js';
 import BringYourData from './BringYourData.jsx';
 import BuildProgress from './BuildProgress.jsx';
 import ChangePlans, { useChangePlans } from './ChangePlans.jsx';
@@ -21,10 +21,11 @@ import GoProNext, { GoProThanks } from './GoProNext.jsx';
 import Moments, { useMoments } from './Moments.jsx';
 import OwnDomain from './OwnDomain.jsx';
 import Payments from './Payments.jsx';
-import { BuildHistory, ChangeNote, HomeTiles, LiveLine, ProjectNav, SectionEmpty } from './ProjectHome.jsx';
+import { BuildHistory, ChangeNote, HomeTiles, LiveLines, ProjectNav, SectionEmpty } from './ProjectHome.jsx';
 import {
   HASH_SECTIONS,
   IN_PROJECT,
+  MOVED_SECTIONS,
   SECTION_IDS,
   currentBuild,
   projectPath,
@@ -33,7 +34,7 @@ import {
   sectionsOf,
 } from './sections.js';
 import SpecCard from './SpecCard.jsx';
-import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
+import { ChangeCard, FailureCard, LiveCard, TryAgainFromStep } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
 import useWide from './useWide.js';
 import Design from './Design.jsx';
@@ -42,42 +43,6 @@ import WalkthroughCard from './WalkthroughCard.jsx';
 import '../../styles/project-home.css';
 
 export { currentBuild };
-
-/**
- * The project's apps besides its main one (docs/plans/several-apps.md), each
- * an entry point of its own at its own address, shown beside the main app's
- * live address: a link to each live one, with its title, and one with no
- * address yet says it goes live with the next release. Nothing for a project
- * of one app. `compact`, on a phone's home screen: each app's title alone.
- */
-export function ProjectApps({ apps, compact = false }) {
-  const list = (Array.isArray(apps) ? apps : []).filter((a) => a && typeof a.name === 'string' && a.name);
-  if (!list.length) return null;
-  return (
-    <ul className={`project-head-apps${compact ? ' is-compact' : ''}`} aria-label="Your other apps">
-      {list.map((a) => {
-        const href = safeHref(a.url);
-        const title = a.title || a.name;
-        return (
-          <li key={a.name}>
-            {href ? (
-              <a className="project-head-live" href={href} target="_blank" rel="noopener noreferrer">
-                <span className="project-head-app">{title}</span>
-                {compact ? null : <span>{displayURL(a.url)}</span>}
-                <Icon name="external" size={14} />
-              </a>
-            ) : (
-              <span className="project-head-soon">
-                <span className="project-head-app">{title}</span>
-                <span className="muted">goes live with the next release</span>
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
 
 /** What the change plans' history is read again for: the change, its steps' states, and the builds. */
 function historyKey(data) {
@@ -119,19 +84,27 @@ function ProjectSkeleton() {
 /**
  * The home screen's top: the app as it stands. What is being built (its
  * progress is the card above this, the same one its own screen shows in
- * full), a change that waits, what went wrong, and the live app with its
- * address and its other apps. Under it, the tiles.
+ * full), a change that waits, what went wrong, and the live apps, every one
+ * of them alike with its address, and the admin. Under it, the tiles.
  */
-function HomeTop({ view, data, wide, onOpenChat }) {
+function HomeTop({ view, data, wide, onOpenChat, onBuildStarted }) {
   const { project, spec } = view;
   const preview = spec?.design?.message_id ? designURL(project.id, spec.design.message_id) : null;
   const shown = view.building || view.failed || view.live;
+  const apps = projectApps(project);
+  const more = (
+    <Link className="live-more" to={projectPath(project.id, 'apps')} state={IN_PROJECT}>
+      <span>{apps.length > 1 ? 'Each app’s Android app, and more' : 'Its Android app, and more'}</span>
+      <Icon name="arrowRight" size={16} />
+    </Link>
+  );
   return (
     <>
-      {view.building && view.live ? <LiveLine project={project} /> : null}
+      {view.building && view.live ? <LiveLines apps={apps} /> : null}
       <ChangeNote projectId={project.id} view={view} />
       {view.failed ? (
         <FailureCard project={project} build={view.build}>
+          <TryAgainFromStep projectId={project.id} resume={data.firstBuildResume} onBuildStarted={onBuildStarted} />
           <div className="home-actions">
             <button type="button" className="btn btn-secondary btn-md" onClick={onOpenChat}>
               <Icon name="chat" size={16} />
@@ -149,16 +122,16 @@ function HomeTop({ view, data, wide, onOpenChat }) {
       {view.live && !view.building ? (
         <LiveCard
           project={project}
+          apps={apps}
+          admin={adminOf(project, spec)}
           changing={view.changing}
           steps={view.steps}
           preview={preview}
           inGallery={Boolean(data.gallery?.shown)}
           compact={!wide}
-        >
-          <ProjectApps apps={project.apps} compact={!wide} />
-        </LiveCard>
+          more={more}
+        />
       ) : null}
-      {view.live && view.building ? <ProjectApps apps={project.apps} compact={!wide} /> : null}
       {!shown && !view.planFailed ? (
         <SectionEmpty
           icon="rocket"
@@ -390,6 +363,7 @@ export default function ProjectPage() {
     const hash = location.hash.replace(/^#/, '');
     let to = null;
     if (hash && Object.hasOwn(HASH_SECTIONS, hash)) to = projectPath(id, HASH_SECTIONS[hash]);
+    else if (Object.hasOwn(MOVED_SECTIONS, asked)) to = projectPath(id, MOVED_SECTIONS[asked]);
     else if (asked && !SECTION_IDS.has(asked)) to = projectPath(id);
     else if (asked === 'chat' && (wide || !started)) {
       to = projectPath(id);
@@ -579,7 +553,6 @@ export default function ProjectPage() {
 
   const { project } = data;
   const status = projectStatus(project.status);
-  const live = safeHref(project.live_url);
   // A going back to an earlier version is no build of the app, but it tells
   // the chat as it ends too.
   const building = data.build ?? currentBuild(data);
@@ -648,7 +621,7 @@ export default function ProjectPage() {
     case '':
       content = (
         <>
-          <HomeTop view={view} data={data} wide={wide} onOpenChat={() => openChat()} />
+          <HomeTop view={view} data={data} wide={wide} onOpenChat={() => openChat()} onBuildStarted={onBuildStarted} />
           {watchNotices ? <PushOffer installOnly /> : null}
           <HomeTiles projectId={project.id} sections={sections} />
         </>
@@ -727,25 +700,22 @@ export default function ProjectPage() {
         />
       ) : null;
       break;
-    case 'android':
+    case 'apps':
       content = view.live ? (
-        <AndroidApp
-          key={project.id}
-          projectId={project.id}
-          nothing={
-            <SectionEmpty icon="phone" title="No Android app here yet">
-              An Android app of your app can be made once it is live at its own address.
-            </SectionEmpty>
-          }
-        />
-      ) : null;
+        <AppsSection key={`apps-${project.id}`} project={project} spec={data.spec} />
+      ) : (
+        <SectionEmpty icon="apps" title="Your apps appear here once they’re live">
+          Each of your apps with its link to share on WhatsApp, its QR code to scan, its Android app, and the admin
+          where you and your staff manage everything.
+        </SectionEmpty>
+      );
       break;
     case 'payments':
       content = view.live ? (
         <Payments
           key={`payments-${project.id}`}
           projectId={project.id}
-          mainApp={project.apps?.length ? project.name : ''}
+          payingApp={project.apps?.length ? project.name : ''}
           nothing={
             <SectionEmpty icon="card" title="No online payments here yet">
               Your app can take payments online, into your own Razorpay account, once RAK offers it here.
@@ -804,7 +774,6 @@ export default function ProjectPage() {
       section === 'walkthrough' ||
       section === 'versions' ||
       section === 'design' ||
-      section === 'android' ||
       section === 'payments' ||
       section === 'domain' ||
       section === 'data';
@@ -884,7 +853,7 @@ export default function ProjectPage() {
       )}
 
       <div className="project-shell" data-chat={place}>
-        {wide ? <ProjectNav projectId={project.id} sections={sections} current={section} started={started} liveURL={live} /> : null}
+        {wide ? <ProjectNav projectId={project.id} sections={sections} current={section} started={started} apps={view.live ? projectApps(project) : []} /> : null}
 
         <div
           className="project-main"

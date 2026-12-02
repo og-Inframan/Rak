@@ -324,6 +324,25 @@ func TestTheLightPlannersInstructions(t *testing.T) {
 	}
 }
 
+// Both planners tell the owner of Try again from step N only where the reads
+// say there is one (first_build_resume), else that RAK's team restarts the
+// build, and never say they restart one themselves.
+func TestThePlannersTellOfTryAgainOnlyWhereItIs(t *testing.T) {
+	for _, name := range []string{"AGENT.md", "AGENT-lite.md"} {
+		b, err := os.ReadFile(filepath.Join(repoRoot, "planner", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		words := strings.Join(strings.Fields(string(b)), " ")
+		for _, want := range []string{"`first_build_resume`", "**Try again from step N**", "RAK's team will restart",
+			"yourself"} {
+			if !strings.Contains(words, want) {
+				t.Errorf("%s does not say %q", name, want)
+			}
+		}
+	}
+}
+
 // Both planners tell a landing page from a web app (rak_propose_spec's
 // kind) and design each with its own skill: a landing page with
 // landing-page-design, a web app with Impeccable. Every skill file they name
@@ -396,7 +415,7 @@ func TestRAKsOwnBuilder(t *testing.T) {
 	if want := []string{"read", "grep", "glob", "edit", "write", "bash", "todo"}; !reflect.DeepEqual(a.Tools, want) {
 		t.Errorf("RAK's builder has the tools %v", a.Tools)
 	}
-	if want := map[string]string{"run": "$30", "month": "$60"}; !reflect.DeepEqual(a.Budget, want) || a.TimeoutMinutes != 60 || a.MaxTurns != 400 {
+	if want := map[string]string{"run": "$30", "month": "$150"}; !reflect.DeepEqual(a.Budget, want) || a.TimeoutMinutes != 60 || a.MaxTurns != 400 {
 		t.Errorf("RAK's builder's budget %v, timeout %d, turns %d", a.Budget, a.TimeoutMinutes, a.MaxTurns)
 	}
 	if b.Resources["memory_limit"] == "" {
@@ -444,5 +463,43 @@ func TestRAKsOwnBuilder(t *testing.T) {
 		if !strings.Contains(string(tc), want) {
 			t.Errorf("builder/tc.sh does not say %q", want)
 		}
+	}
+}
+
+// Both planners ask, or offer, the app's languages, and write them on the
+// spec's Language line, its default first: the line the builders set the
+// app's LANGUAGES from (.rak/frontend.md). A business in India is offered
+// Hindi, English and Hinglish together.
+func TestThePlannersAskTheAppsLanguages(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join(repoRoot, "planner", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(string(b)), " ")
+	}
+	full, lite := read("AGENT.md"), read("AGENT-lite.md")
+	for name, doc := range map[string]string{"AGENT.md": full, "AGENT-lite.md": lite} {
+		for _, want := range []string{
+			"- Language: <the app's languages, its default first: one, such as English, or the ones people switch between, such as Hinglish, Hindi, English>",
+			"Hindi, English and Hinglish", "in every language the spec gives",
+		} {
+			if !strings.Contains(doc, want) {
+				t.Errorf("%s does not say %q", name, want)
+			}
+		}
+	}
+	for _, want := range []string{"## The app's languages", "the default first (the one the customer writes in",
+		"`- Language: Hinglish, Hindi, English`", "the builder writes each other language", "the app's languages, as \"The app's languages\" below says"} {
+		if !strings.Contains(full, want) {
+			t.Errorf("AGENT.md does not say %q", want)
+		}
+	}
+	if !strings.Contains(lite, "offer Hindi, English and Hinglish, all three, the one they write in first") {
+		t.Error("AGENT-lite.md does not offer Hindi, English and Hinglish")
+	}
+	frame := strings.Join(strings.Fields(string(rendered(t)[".rak/frontend.md"])), " ")
+	if !strings.Contains(frame, "app.js's LANGUAGES is SPEC.md's Language line, its default first") {
+		t.Error(".rak/frontend.md does not set LANGUAGES from SPEC.md's Language line")
 	}
 }

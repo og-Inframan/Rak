@@ -512,7 +512,7 @@ func (s *Store) ProposeSpec(_ context.Context, projectID string, kind store.Spec
 			sp.Status = store.SpecSuperseded
 		}
 	}
-	sp := &store.Spec{ID: newID(), Apps: []store.App{}, ProjectID: projectID, Version: version, Kind: kind, Title: title, Summary: summary,
+	sp := &store.Spec{ID: newID(), Apps: []store.App{}, Logos: []store.AppLogo{}, ProjectID: projectID, Version: version, Kind: kind, Title: title, Summary: summary,
 		Markdown: markdown, Steps: append([]store.Step(nil), steps...), Status: store.SpecProposed, CreatedAt: s.now()}
 	s.specs[sp.ID] = sp
 	if p.Status == store.ProjectChatting || p.Status == store.ProjectFailed {
@@ -690,6 +690,24 @@ func (s *Store) SetSpecApps(_ context.Context, specID string, apps []store.App) 
 		return store.Spec{}, store.ErrConflict
 	}
 	sp.Apps = append([]store.App{}, apps...)
+	return withoutDesignHTML(*sp), nil
+}
+
+// SetSpecLogos sets the logos of the project's newest spec, proposed.
+func (s *Store) SetSpecLogos(_ context.Context, specID string, logos []store.AppLogo) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.fail("SetSpecLogos"); err != nil {
+		return store.Spec{}, err
+	}
+	sp, ok := s.specs[specID]
+	if !ok {
+		return store.Spec{}, store.ErrNotFound
+	}
+	if sp.Status != store.SpecProposed || s.latestSpec(sp.ProjectID) != sp {
+		return store.Spec{}, store.ErrConflict
+	}
+	sp.Logos = append([]store.AppLogo{}, logos...)
 	return withoutDesignHTML(*sp), nil
 }
 

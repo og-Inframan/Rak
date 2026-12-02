@@ -63,12 +63,14 @@ func appQuery(app string) string {
 	return "?app=" + app
 }
 
-// partnerLive is the partner app's address: a live app of its own, its
-// manifest saying colours of its own.
+// partnerLive is the partner app's address: a live app of its own, its own
+// manifest (.rak/icons.sh's, under /icons/partner/) saying colours of its
+// own, and the site's own manifest the main app's, as one build serves at
+// every address.
 func partnerLive(t *testing.T) *liveApp {
 	t.Helper()
 	l := newLiveApp(t)
-	l.set(android.ManifestServed, `{"name": "Not the partner app's name", "short_name": "Nope", "theme_color": "#112233", "background_color": "#445566"}`)
+	l.set(android.AppManifestServed("partner"), `{"name": "Not the partner app's name", "short_name": "Nope", "theme_color": "#112233", "background_color": "#445566"}`)
 	return l
 }
 

@@ -214,9 +214,9 @@ describe("a project's state", () => {
     expect(await state.findByRole('heading', { name: 'Your app is live' })).toBeInTheDocument();
     const yourApp = within(state.getByRole('region', { name: 'Your app' }));
     expect(yourApp.getAllByRole('link').map((a) => a.textContent)).toEqual([
+      'Apps',
       'Walkthrough',
       'Versions',
-      'Android app',
       'Online payments',
       'Your own domain',
       'Bring your data',

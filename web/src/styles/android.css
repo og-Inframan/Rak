@@ -1,21 +1,10 @@
-/* A live app's Android app (docs/plans/android-app.md): the card on the
-   project's page. One column everywhere; its two downloads side by side only
-   where the page is wide and the card has the whole of it. */
+/* A live app's Android app (docs/plans/android-app.md): each app's own, in
+   its card of the project's Apps section (project-apps.css lays the panel
+   out), and the admin console's. One column; its two downloads side by side
+   where the card is wide enough. */
 
-.android-card p {
-  margin: 0;
-}
-
-.android-quiet {
-  gap: 8px;
-}
-
-.android-quiet .card-title {
-  font-size: 20px;
-}
-
-/* Which of the project's apps the card shows the Android app of, where it
-   has more than one (docs/plans/several-apps.md): the viewer's segmented
+/* Which of a project's apps the admin console shows the Android app of,
+   where it has more than one (docs/plans/several-apps.md): a segmented
    control, its choices wrapping onto a second line on a narrow card. */
 .android-apps {
   display: flex;
@@ -40,7 +29,7 @@
   opacity: 0.55;
 }
 
-/* Another app's Android app being read: the picker stays above it. */
+/* An app's Android app being read. */
 .android-loading {
   display: flex;
   flex-direction: column;
@@ -188,6 +177,22 @@ input.android-mono {
 
 .android-saved {
   color: var(--ok);
+}
+
+/* The app's icon changed since its last build: said beside New version. */
+.android-icon-changed {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 10px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.android-icon-changed svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--info);
 }
 
 /* The files RAK keeps, newest of each kind: a day each. */

@@ -745,7 +745,8 @@ func TestTheAppsColoursAndIcon(t *testing.T) {
 	asked := append([]string{}, r.live.asked...)
 	r.live.mu.Unlock()
 	for _, p := range asked {
-		if p != android.ManifestServed && p != android.IconServed && p != android.AssetLinksServed {
+		if p != android.ManifestServed && p != android.IconServed && p != android.AssetLinksServed &&
+			p != android.AppManifestServed("") && p != android.AppIconServed("") {
 			t.Errorf("the live app was asked for %s", p)
 		}
 	}

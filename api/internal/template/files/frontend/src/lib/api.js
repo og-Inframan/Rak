@@ -1,9 +1,12 @@
+import { word } from '../i18n/language.jsx';
+
 // The backend's API: every call is a relative path under /api, which the
 // app's server answers once the app has one (until then the app is the
 // frontend alone, and calls none).
 
 // ApiError is an answer that is not 2xx: its message is the API's own
-// sentence ({"error": "…"}), shown to the person as it is.
+// sentence ({"error": "…"}), shown to the person as it is, or the words
+// table's where the API gave none or could not be reached.
 export class ApiError extends Error {
   constructor(message, status, body) {
     super(message);
@@ -69,7 +72,7 @@ export async function api(path, { method = 'GET', body, admin = false, signal, h
     if (err?.name === 'AbortError') {
       throw err;
     }
-    throw new ApiError('The app could not be reached. Check your connection and try again.', 0, null);
+    throw new ApiError(word('api.offline'), 0, null);
   }
   const text = await res.text();
   let data = null;
@@ -81,7 +84,8 @@ export async function api(path, { method = 'GET', body, admin = false, signal, h
     }
   }
   if (!res.ok) {
-    const message = (data && typeof data.error === 'string' && data.error) || `Something went wrong (${res.status}).`;
+    const message =
+      (data && typeof data.error === 'string' && data.error) || word('api.failed', { status: res.status });
     throw new ApiError(message, res.status, data);
   }
   return data;

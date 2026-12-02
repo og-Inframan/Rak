@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ImageUpload } from './ImageUpload.jsx';
+import { word } from '../i18n/language.jsx';
 
 // A stand-in for XMLHttpRequest whose upload the test drives.
 class FakeXHR {
@@ -99,15 +100,15 @@ describe('ImageUpload', () => {
     act(() => xhr.progress(512, 2048));
     const bar = screen.getByRole('progressbar');
     expect(bar.getAttribute('aria-valuenow')).toBe('25');
-    expect(screen.getByRole('status').textContent).toBe('Uploading… 25%');
+    expect(screen.getByRole('status').textContent).toBe(word('kit.image.uploading', { progress: 25 }));
 
     await act(async () => xhr.answer(200, stored));
     expect(onUploaded).toHaveBeenCalledWith({ url: stored.url, width: 1200, height: 800 });
     expect(screen.getByRole('img').getAttribute('src')).toBe(stored.url);
     expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(screen.getByRole('status').textContent).toBe('Uploaded.');
+    expect(screen.getByRole('status').textContent).toBe(word('kit.image.uploaded'));
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:local-1');
-    expect(screen.getByText('Choose another image')).toBeTruthy();
+    expect(screen.getByText(word('kit.image.chooseAnother'))).toBeTruthy();
   });
 
   it('shows the picture it is given', () => {
@@ -119,9 +120,9 @@ describe('ImageUpload', () => {
   it('refuses what is not an image, or too big, before asking anything', async () => {
     render(<ImageUpload label="Photo" />);
     await choose(image('notes.pdf', 'application/pdf'));
-    expect(screen.getByRole('alert').textContent).toMatch(/isn't an image/);
+    expect(screen.getByRole('alert').textContent).toBe(word('kit.image.notImage'));
     await choose(image('huge.jpg', 'image/jpeg', 11 * 1024 * 1024));
-    expect(screen.getByRole('alert').textContent).toBe('That image is 11 MB; the most it can be is 10 MB.');
+    expect(screen.getByRole('alert').textContent).toBe(word('kit.image.tooBig', { size: '11 MB', max: '10 MB' }));
     expect(fetch).not.toHaveBeenCalled();
     expect(FakeXHR.last).toBeNull();
   });
@@ -154,7 +155,7 @@ describe('ImageUpload', () => {
     render(<ImageUpload label="Photo" />);
     await choose(image());
     await act(async () => FakeXHR.last.onerror());
-    expect(screen.getByRole('alert').textContent).toMatch(/Couldn't reach the app/);
+    expect(screen.getByRole('alert').textContent).toBe(word('kit.offline'));
   });
 
   it('sends the headers given to its own ticket route', async () => {
@@ -167,7 +168,7 @@ describe('ImageUpload', () => {
 
   it('takes a dropped image', async () => {
     render(<ImageUpload label="Photo" />);
-    const zone = screen.getByText('Choose an image').parentElement;
+    const zone = screen.getByText(word('kit.image.choose')).parentElement;
     await act(async () => fireEvent.drop(zone, { dataTransfer: { files: [image()] } }));
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(FakeXHR.last.url).toBe(ticket.upload_url);

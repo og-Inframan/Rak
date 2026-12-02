@@ -1,0 +1,10 @@
+{
+  "apps": {
+    "main": {
+      "name": "Your app",
+      "short_name": "Your app",
+      "background": "#1c1917",
+      "logo": "/icons/main/logo.svg"
+    }
+  }
+}

@@ -65,6 +65,8 @@ export async function getProject(id) {
     build: body?.build ?? null,
     builds: Array.isArray(body?.builds) ? body.builds : [],
     gallery: body?.gallery && typeof body.gallery === 'object' ? { shown: Boolean(body.gallery.shown) } : null,
+    // A first build that stopped part-way: {step, steps}, the step Try again goes on from.
+    firstBuildResume: body?.first_build_resume && typeof body.first_build_resume === 'object' ? body.first_build_resume : null,
   };
 }
 
@@ -147,6 +149,18 @@ export async function acceptChange(projectId, changeId) {
 export async function resumeChange(projectId, changeId) {
   const body = await request(`/api/projects/${p(projectId)}/changes/${p(changeId)}/resume`, { method: 'POST' });
   return { build: body?.build ?? null, change: body?.change ?? null };
+}
+
+/**
+ * A first build that stopped part-way (the project's first_build_resume) is
+ * built again from its first step not live: its build starts ({build}).
+ * Refused (409) while a build is queued or running (build_running) or where
+ * nothing stopped (nothing_to_resume), and (402) for credits.
+ * @returns {Promise<{build: object | null}>}
+ */
+export async function resumeBuild(projectId) {
+  const body = await request(`/api/projects/${p(projectId)}/build/resume`, { method: 'POST' });
+  return { build: body?.build ?? null };
 }
 
 /**

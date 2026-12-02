@@ -261,8 +261,8 @@ func TestEveryToolWithoutAConversationSaysSo(t *testing.T) {
 
 // toolNames are the planner's tools, as tools/list names them.
 var toolNames = []string{"get_project", "ask_questions", "propose_spec", "propose_palettes", "propose_design",
-	"get_reference", "get_build_status", "propose_change", "get_image", "list_images", "mark_asset", "start_redesign",
-	"view_screen"}
+	"get_reference", "get_build_status", "propose_change", "get_image", "list_images", "mark_asset", "propose_logos",
+	"start_redesign", "view_screen"}
 
 // twoSteps are the steps a spec of the tests is built in.
 var twoSteps = []any{

@@ -84,6 +84,23 @@ dist/assets/index-b5ijEHHO.css    3.80 kB │ gzip:  1.31 kB
 
 const goTestPassing = "ok  \tapp\t0.015s\nok  \tapp/internal/admin\t0.004s\n?   \tapp/internal/web\t[no test files]\n"
 
+// eslintFailing is what `npm run lint -- --quiet` prints where the frontend's
+// lint finds errors, as eslint 10 does: each file, each error's line and
+// rule, and a count.
+const eslintFailing = `
+> app-frontend@0.1.0 lint
+> eslint . --quiet
+
+
+/workspace/frontend/src/pages/Orders.jsx
+  12:7   error  'allPages' is not defined                                                          no-undef
+  18:15  error  'total' was used before it was defined                                             no-use-before-define
+  31:9   error  Put "Your orders" in i18n/words.js, a row in every language, and show it with t('its.id')  words/in-the-table
+
+\u2716 3 problems (3 errors, 0 warnings)
+
+`
+
 // goTestFailing is go test's output for a failed test and a panic.
 func goTestFailing() string {
 	var b strings.Builder
@@ -142,10 +159,11 @@ func toolchainRepo(t *testing.T) (dir, stub string) {
 k=%s-$1
 [ "$1" != run ] || k=%s-$2
 echo "$k" >> %q/ran
+echo "$*" > %q/args-$k
 env | grep -E '^(COLORS|NO_COLOR|CI|DEBUG_PRINT_LIMIT)=' | sort > %q/env-$k
 [ ! -f %q/$k.out ] || cat %q/$k.out
 exit $(cat %q/$k.rc 2>/dev/null || echo 0)
-`, name, name, stub, stub, stub, stub, stub)
+`, name, name, stub, stub, stub, stub, stub, stub)
 		if err := os.WriteFile(filepath.Join(dir, path), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -209,13 +227,14 @@ func TestTheToolchainChecksEveryGateInALine(t *testing.T) {
 	say(t, stub, "go-test", goTestPassing, 0)
 	out, code := tc(t, dir, "check")
 	want := []string{
+		"ok    npm run lint (",
 		"ok    npm test: Tests 70 passed (70) (",
 		"ok    npm run build: built in 786ms (",
 		"ok    go vet ./... (",
 		"ok    go build ./... (",
 		"ok    go test ./...: 2 packages ok, 1 with no tests (",
 		"ok    detector: nothing found in frontend/src (",
-		"All 6 gates pass.",
+		"All 7 gates pass.",
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if code != 0 || len(lines) != len(want) {
@@ -226,8 +245,12 @@ func TestTheToolchainChecksEveryGateInALine(t *testing.T) {
 			t.Errorf("line %d is %q, want %q", i+1, lines[i], w)
 		}
 	}
-	if got := ran(t, stub); got != "npm-test npm-build go-vet go-build go-test impeccable-detect" {
+	if got := ran(t, stub); got != "npm-lint npm-test npm-build go-vet go-build go-test impeccable-detect" {
 		t.Errorf("check ran %s", got)
+	}
+	// Its errors alone: a warning of the lint never stops a gate.
+	if args, _ := os.ReadFile(filepath.Join(stub, "args-npm-lint")); strings.TrimSpace(string(args)) != "run lint -- --quiet" {
+		t.Errorf("the lint ran as npm %q", args)
 	}
 	for name, has := range map[string]string{"npm-test": "src/rak/ImageUpload.test.jsx", "npm-build": "dist/assets/index-b5ijEHHO.css", "go-test": "app/internal/admin"} {
 		raw, err := os.ReadFile(filepath.Join(dir, ".toolchain/logs", name+".log"))
@@ -242,11 +265,30 @@ func TestTheToolchainChecksEveryGateInALine(t *testing.T) {
 
 	// The frontend alone: no Go, which is never downloaded for it.
 	out, code = tc(t, dir, "check", "frontend")
-	if code != 0 || strings.Contains(out, "go ") || !strings.Contains(out, "All 3 gates pass.") {
+	if code != 0 || strings.Contains(out, "go ") || !strings.Contains(out, "All 4 gates pass.") {
 		t.Errorf("check frontend exited %d, printing:\n%s", code, out)
 	}
-	if got := ran(t, stub); got != "npm-test npm-build impeccable-detect" {
+	if got := ran(t, stub); got != "npm-lint npm-test npm-build impeccable-detect" {
 		t.Errorf("check frontend ran %s", got)
+	}
+
+	// An app made before the frontend's lint has no lint script: no such gate.
+	pkg := filepath.Join(dir, "frontend/package.json")
+	raw, err := os.ReadFile(pkg)
+	if err != nil || !strings.Contains(string(raw), `"lint": "eslint ."`) {
+		t.Fatalf("the starter's package.json has no lint script (%v)", err)
+	}
+	before := strings.Replace(string(raw), `,
+    "lint": "eslint ."`, "", 1)
+	if err := os.WriteFile(pkg, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code = tc(t, dir, "check", "frontend")
+	if code != 0 || strings.Contains(out, "lint") || !strings.Contains(out, "All 3 gates pass.") || ran(t, stub) != "npm-test npm-build impeccable-detect" {
+		t.Errorf("check frontend of an app with no lint exited %d, printing:\n%s", code, out)
+	}
+	if err := os.WriteFile(pkg, raw, 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	// A workspace whose packages are not installed installs them first.
@@ -254,7 +296,7 @@ func TestTheToolchainChecksEveryGateInALine(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ = tc(t, dir, "check", "frontend")
-	if !strings.HasPrefix(out, "ok    npm ci") || !strings.HasPrefix(ran(t, stub), "npm-ci npm-test") {
+	if !strings.HasPrefix(out, "ok    npm ci") || !strings.HasPrefix(ran(t, stub), "npm-ci npm-lint npm-test") {
 		t.Errorf("check with no node_modules printed:\n%s", out)
 	}
 }
@@ -266,6 +308,7 @@ func TestTheToolchainChecksEveryGateInALine(t *testing.T) {
 func TestTheToolchainSaysWhatFailedInAFewLines(t *testing.T) {
 	dir, stub := toolchainRepo(t)
 	failing := vitestFailing()
+	say(t, stub, "npm-lint", eslintFailing, 1)
 	say(t, stub, "npm-test", failing, 1)
 	say(t, stub, "npm-build", viteBuilt, 0)
 	say(t, stub, "go-test", goTestFailing(), 1)
@@ -292,7 +335,10 @@ func TestTheToolchainSaysWhatFailedInAFewLines(t *testing.T) {
 		"FAIL  detector: what it found in frontend/src, each rule's fix said once; its log: .toolchain/logs/detector.log",
 		"frontend/src/pages/Promo.css (imported by Promo.jsx)", "  line 4: [side-tab] border-left: 4px solid red",
 		"4 anti-patterns found.",
-		"Failed: npm test, go test ./..., detector.",
+		"FAIL  npm run lint (exit 1, ", fmt.Sprintf("its log, %d lines: .toolchain/logs/npm-lint.log", strings.Count(eslintFailing, "\n")),
+		"/workspace/frontend/src/pages/Orders.jsx", "12:7   error  'allPages' is not defined", "no-undef",
+		"'total' was used before it was defined", `Put "Your orders" in i18n/words.js`, "3 problems (3 errors, 0 warnings)",
+		"Failed: npm run lint, npm test, go test ./..., detector.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check does not say %q:\n%s", want, out)
@@ -330,6 +376,7 @@ func TestTheToolchainSaysWhatFailedInAFewLines(t *testing.T) {
 	}
 	// A detector that cannot run is said, and is no gate that fails.
 	say(t, stub, "detect", "impeccable: could not download engine 0.1.30\n", 1)
+	say(t, stub, "npm-lint", "", 0)
 	say(t, stub, "npm-test", vitestPassing, 0)
 	say(t, stub, "go-test", goTestPassing, 0)
 	out, code = tc(t, dir, "check")

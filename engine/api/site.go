@@ -84,6 +84,9 @@ type site struct {
 	index *file
 	// none is the sentence answered (503) where the site has no index.html.
 	none string
+	// apps are the project's apps that have icons of their own, by name
+	// ("main" the main app's): appSites.
+	apps map[string]*appSite
 }
 
 // newSite reads fsys (nil: no files). A hidden file (a name that begins
@@ -113,6 +116,7 @@ func newSite(fsys fs.FS, none string) *site {
 		return nil
 	})
 	s.index = s.files["index.html"]
+	s.apps = appSites(s.files, s.index)
 	return s
 }
 
@@ -144,9 +148,16 @@ func (s *site) serve(c fiber.Ctx, rel string) error {
 		rel = un
 	}
 	name := strings.TrimPrefix(path.Clean("/"+rel), "/")
+	app := s.appOf(c.Hostname())
 	var f *file
 	if name != "" && !hidden(name) {
-		if f = s.files[name]; f == nil {
+		if app != nil {
+			f = app.files[name]
+		}
+		if f == nil {
+			f = s.files[name]
+		}
+		if f == nil {
 			f = s.files[path.Join(name, "index.html")]
 		}
 	}
@@ -167,6 +178,9 @@ func (s *site) serve(c fiber.Ctx, rel string) error {
 		c.Set(fiber.HeaderContentType, "text/plain; charset=utf-8")
 		c.Set(fiber.HeaderCacheControl, "no-store")
 		return c.Status(fiber.StatusServiceUnavailable).SendString(s.none)
+	}
+	if f == s.index && app != nil && app.index != nil {
+		f = app.index
 	}
 	return serveFile(c, f, cache)
 }

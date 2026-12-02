@@ -351,7 +351,7 @@ services:
       mcp:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
-          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
+          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_logos, propose_design,
                   get_reference, get_build_status, propose_change, get_image, list_images, mark_asset,
                   start_redesign, view_screen]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
@@ -404,7 +404,7 @@ services:
       mcp:
         - name: rak                    # the designer calls them rak_get_project, …
           target: service/rak/mcp
-          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
+          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_logos, propose_design,
                   get_reference, get_build_status, propose_change, get_image, list_images, mark_asset,
                   start_redesign, view_screen]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
@@ -446,7 +446,7 @@ services:
       mcp:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
-          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
+          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_logos, propose_design,
                   get_reference, get_build_status, propose_change, get_image, list_images, mark_asset,
                   start_redesign, view_screen]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer

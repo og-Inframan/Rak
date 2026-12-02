@@ -1,16 +1,18 @@
-import { forwardRef, useEffect, useState } from 'react';
+import { forwardRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { usePlan } from '../../account/AccountContext.jsx';
-import { acceptChange, resumeChange } from '../../api/rak.js';
+import { acceptChange, resumeBuild, resumeChange } from '../../api/rak.js';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
-import { Badge, Button, ButtonLink, Card, ErrorNote } from '../../components/ui.jsx';
+import { Badge, Button, Card, ErrorNote } from '../../components/ui.jsx';
 import { changeName, estimateWords, failedStep, liveCount, planProgress, planStepNow } from '../../lib/changes.js';
 import { displayURL, safeHref } from '../../lib/format.js';
 import { buildsChange, stepOfBuild } from '../../lib/words.js';
 import { GALLERY_PATH } from '../gallery/GalleryNotice.jsx';
 import { PlanApps, PlanSteps } from './ChangePlans.jsx';
 import { AppImages } from './ChatImages.jsx';
+import { LinkActions } from './Apps.jsx';
+import { appKey, projectApps, shareText } from './apps.js';
 
 const STEP_STATE = {
   live: { words: 'Live', icon: 'check' },
@@ -57,33 +59,70 @@ function LiveSteps({ steps, brief = false }) {
   );
 }
 
+/** One of the project's apps on the live card: its title, who it is for, its address and its link's buttons. */
+function LiveAppRow({ app, projectName, compact }) {
+  return (
+    <li className="live-app" data-app={appKey(app)}>
+      <div className="live-app-head">
+        <span className="live-app-title">{app.title}</span>
+        {app.url ? null : <span className="live-app-soon">goes live with the next release</span>}
+      </div>
+      {app.for && !compact ? <span className="live-app-for">{app.for}</span> : null}
+      {app.url ? (
+        <>
+          <a className="live-app-url" href={app.url} target="_blank" rel="noopener noreferrer" tabIndex={-1}>
+            {displayURL(app.url)}
+          </a>
+          <LinkActions url={app.url} label={app.title} share={shareText(app, projectName)} />
+        </>
+      ) : null}
+    </li>
+  );
+}
+
+/** The admin on the live card: its address, to open, copy and scan on a phone. */
+function LiveAdminRow({ admin }) {
+  return (
+    <div className="live-app live-admin">
+      <div className="live-app-head">
+        <span className="live-app-title">Admin</span>
+        <span className="live-app-soon">for you and your staff</span>
+      </div>
+      <a className="live-app-url" href={admin.url} target="_blank" rel="noopener noreferrer" tabIndex={-1}>
+        {displayURL(admin.url)}
+      </a>
+      <LinkActions url={admin.url} label="the admin" />
+    </div>
+  );
+}
+
 /**
  * The app's address, as large as anything on the page, and, for a plan built
- * in steps, which of them are live. `preview` is where the design it was
- * built from is served, shown as the app's face. `inGallery` says the app is
- * in RAK's gallery (a Free app's, the api says). `compact` is the card on a
- * phone's home screen: no face, and the steps in a line. `children` (the
- * project's other apps) come under its buttons.
+ * in steps, which of them are live. A project of several apps lists every one
+ * of them alike, in its order, each with its address and its buttons: Open,
+ * Copy, Share on WhatsApp and its QR code (docs/plans/several-apps.md). The
+ * admin, where the apps have one, is under them. `preview` is where the
+ * design it was built from is served, shown as the app's face. `inGallery`
+ * says the app is in RAK's gallery (a Free app's, the api says). `compact` is
+ * the card on a phone's home screen: no face, and the steps in a line.
+ * `more` (a link to the Apps section) comes under the apps.
  */
-export function LiveCard({ project, changing, steps = null, preview = null, inGallery = false, compact = false, children = null }) {
+export function LiveCard({
+  project,
+  apps = null,
+  admin = null,
+  changing,
+  steps = null,
+  preview = null,
+  inGallery = false,
+  compact = false,
+  more = null,
+}) {
   const href = safeHref(project.live_url);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return undefined;
-    const t = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(t);
-  }, [copied]);
-
   if (!href) return null;
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(href);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
+  const list = apps ?? projectApps(project);
+  const several = list.length > 1;
+  const title = several ? 'Your apps are live' : 'Your app is live';
 
   const badge = (
     <Badge tone={changing ? 'progress' : 'ok'} pulse>
@@ -92,7 +131,10 @@ export function LiveCard({ project, changing, steps = null, preview = null, inGa
   );
 
   return (
-    <Card className={`live-card${preview && !compact ? ' has-preview' : ''}${compact ? ' is-compact' : ''}`} aria-labelledby="live-title">
+    <Card
+      className={`live-card${preview && !compact ? ' has-preview' : ''}${compact ? ' is-compact' : ''}${several ? ' has-apps' : ''}`}
+      aria-labelledby="live-title"
+    >
       {preview && !compact ? (
         <div className="live-preview">
           <div className="live-preview-phone">
@@ -111,7 +153,7 @@ export function LiveCard({ project, changing, steps = null, preview = null, inGa
       {compact ? (
         <div className="live-title-row">
           <h2 id="live-title" className="card-title">
-            Your app is live
+            {title}
           </h2>
           {badge}
         </div>
@@ -119,25 +161,35 @@ export function LiveCard({ project, changing, steps = null, preview = null, inGa
         <>
           <div className="card-head">{badge}</div>
           <h2 id="live-title" className="card-title">
-            Your app is live
+            {title}
           </h2>
         </>
       )}
-      <a className="live-url" href={href} target="_blank" rel="noopener noreferrer">
-        {displayURL(project.live_url)}
-      </a>
+      {several ? (
+        <ul className="live-apps" aria-label="Your apps">
+          {list.map((app) => (
+            <LiveAppRow key={appKey(app)} app={app} projectName={project.name} compact={compact} />
+          ))}
+        </ul>
+      ) : (
+        <a className="live-url" href={href} target="_blank" rel="noopener noreferrer">
+          {displayURL(project.live_url)}
+        </a>
+      )}
+      {several ? null : (
+        <LinkActions
+          url={href}
+          label="your app"
+          openText="Open your app"
+          openLabel="Open your app"
+          primary
+          share={shareText(list[0], project.name)}
+          className="live-actions"
+        />
+      )}
+      {admin ? <LiveAdminRow admin={admin} /> : null}
       {steps ? <LiveSteps steps={steps} brief={compact} /> : null}
-      <div className="live-actions">
-        <ButtonLink variant="primary" href={href} target="_blank" rel="noopener noreferrer" iconAfter="external">
-          Open your app
-        </ButtonLink>
-        {navigator.clipboard ? (
-          <Button variant="ghost" icon={copied ? 'check' : 'copy'} onClick={copy} aria-label={compact && !copied ? 'Copy link' : undefined}>
-            {copied ? 'Copied' : compact ? 'Copy' : 'Copy link'}
-          </Button>
-        ) : null}
-      </div>
-      {children}
+      {more}
       {compact ? null : (
         <p className="muted small">
           {changing
@@ -364,6 +416,40 @@ export const ChangeCard = forwardRef(function ChangeCard(
 export function creditsFailure(reason) {
   const m = /^out_of_credits:\s*(.*)$/s.exec(String(reason || '').trim());
   return m ? m[1] || 'There weren’t enough credits left to build.' : null;
+}
+
+/**
+ * Try again from step N: a first build that stopped part-way (the project's
+ * first_build_resume, {step, steps}) built again from the step not live.
+ * Pending while it is asked for, a refusal said in place, and
+ * `onBuildStarted(build)` once the build is queued. Nothing where there is
+ * no such build.
+ */
+export function TryAgainFromStep({ projectId, resume, onBuildStarted }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const step = Number(resume?.step);
+  if (!projectId || !Number.isInteger(step) || step < 1) return null;
+  const tryAgain = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await resumeBuild(projectId);
+      onBuildStarted?.(answer.build);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="try-again-step">
+      <Button variant="primary" icon="play" onClick={tryAgain} busy={busy}>
+        {`Try again from step ${step}`}
+      </Button>
+      <ErrorNote error={error} compact />
+    </div>
+  );
 }
 
 /** What went wrong, in the backend's own words; `children` (what to do next) come last. */

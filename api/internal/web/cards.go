@@ -264,9 +264,11 @@ func notCurrentPalettes() *refusal {
 }
 
 // choiceWords is a palette choice as the planner reads it: the palette in
-// full, and what to make of it: designs designs, as many as the plan gives.
+// full, and what to make of it: each app's logo, then designs designs, as
+// many as the plan gives.
 func choiceWords(p store.Palette, designs int) string {
 	c := p.Colors
+	logos := "First give each app of the plan a logo of its own that fits this palette: call propose_logos once.\n"
 	ask := "Now make one design of the home screen in this palette: call propose_design once."
 	if designs > 1 {
 		n := numberWords(designs)
@@ -276,7 +278,7 @@ func choiceWords(p store.Palette, designs int) string {
 		"Colours: background %s, surface %s, text %s, muted %s, primary %s, accent %s.\n"+
 		"Fonts: %s for headings, %s for body text.\n%s",
 		p.Name, strings.TrimSuffix(p.Mood, "."), c.Background, c.Surface, c.Text, c.Muted, c.Primary, c.Accent,
-		p.Fonts.Heading, p.Fonts.Body, ask)
+		p.Fonts.Heading, p.Fonts.Body, logos+ask)
 }
 
 // numberWords is a small number in words: "two", "three".

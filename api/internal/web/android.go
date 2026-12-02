@@ -109,6 +109,7 @@ type androidKit struct {
 	mu        sync.Mutex
 	manifests map[string]manifestRead
 	served    map[string]servedRead
+	icons     map[string]iconRead
 
 	// turn is held by the build this process packages: the service packages
 	// one app at a time, so the others wait their turn here. jobs are the
@@ -132,8 +133,17 @@ type servedRead struct {
 	at   time.Time
 }
 
+// iconRead is what a live app's icon was, as last read: its fingerprint
+// (android.IconFingerprint), and known false where the app could not be
+// asked.
+type iconRead struct {
+	fingerprint string
+	known       bool
+	at          time.Time
+}
+
 func newAndroidKit(cfg AndroidConfig, st store.Store, now func() time.Time) *androidKit {
-	k := &androidKit{cfg: cfg, now: now, manifests: map[string]manifestRead{}, served: map[string]servedRead{},
+	k := &androidKit{cfg: cfg, now: now, manifests: map[string]manifestRead{}, served: map[string]servedRead{}, icons: map[string]iconRead{},
 		turn: make(chan struct{}, 1), beatEvery: androidBeatEvery, busyWait: androidBusyWait}
 	k.store, _ = st.(store.AndroidApps)
 	k.builds, _ = st.(store.AndroidBuilds)
@@ -264,6 +274,9 @@ type androidView struct {
 	// the project builds one at a time.
 	Builds     []androidBuildView `json:"builds"`
 	OtherBuild *androidBuildView  `json:"other_build,omitempty"`
+	// IconChanged says the app's icon is another than the one its newest
+	// build was made with: a new build is needed for phones to show it.
+	IconChanged bool `json:"icon_changed"`
 }
 
 // androidAppChoice is one of the project's apps the card can show the
@@ -414,6 +427,10 @@ func (s *Server) androidAnswer(ctx context.Context, pr store.Project, t androidT
 	if reason == "" {
 		v.Builds = s.androidBuildsOf(ctx, pr, t)
 		v.OtherBuild = s.androidOtherBuildOf(ctx, pr, t)
+		if app.Icon != "" && base != nil {
+			now := s.android.iconNow(ctx, base, t.Name)
+			v.IconChanged = now != "" && now != app.Icon
+		}
 	}
 	if reason == androidPlan {
 		v.Plan = androidPlanOf().ID
@@ -463,7 +480,7 @@ func (s *Server) androidDefaults(ctx context.Context, pr store.Project, t androi
 		VersionCode: 1, VersionName: android.FirstVersionName,
 	}
 	if base != nil {
-		if m, ok := s.android.manifest(ctx, base); ok {
+		if m, ok := s.android.appManifest(ctx, base, ""); ok {
 			if n := android.Name(m.Name, android.MaxAppName); n != "" {
 				a.AppName, a.LauncherName = n, android.Name(m.Name, android.MaxLauncherName)
 			}
@@ -726,11 +743,12 @@ func (s *Server) packageAndroid(ctx context.Context, pr store.Project, t android
 		return androidOutput{}, fmt.Errorf("a project's Android upload key's password does not open: %w", err)
 	}
 	base, host := liveBase(t.URL)
-	theme, background := s.androidColors(ctx, pr, base)
+	theme, background := s.androidColors(ctx, pr, t.Name, base)
+	icon, _ := s.android.liveIcon(ctx, base, t.Name)
 	req := android.BuildRequest{
 		Kind: kind, PackageID: app.PackageID, AppName: app.AppName, LauncherName: app.LauncherName,
 		Host: host, StartPath: "/", ThemeColor: theme, BackgroundColor: background,
-		IconSVG:     s.android.icon(ctx, base),
+		IconSVG:     icon,
 		VersionCode: app.VersionCode, VersionName: app.VersionName,
 		Signing: android.Signing{P12: p12, Password: string(password), Alias: android.UploadAlias},
 	}
@@ -753,6 +771,12 @@ func (s *Server) packageAndroid(ctx context.Context, pr store.Project, t android
 	}
 	if app, err = s.android.store.LockAndroidPackage(ctx, pr.ID, app.App, s.cfg.Now()); err != nil {
 		return androidOutput{}, fmt.Errorf("a project's Android package could not be fixed: %w", err)
+	}
+	if kept, err := s.android.store.SetAndroidIcon(ctx, pr.ID, app.App, android.IconFingerprint(icon)); err != nil {
+		// The file is good: the card only cannot say when its icon changes.
+		s.log.Warn("an Android app's icon could not be kept", "project", pr.ID, "app", app.App, "error", err.Error())
+	} else {
+		app = kept
 	}
 	if app, err = s.writeAssetLinks(ctx, pr, app); err != nil {
 		// The file is good: the site says it is its app at the next
@@ -931,12 +955,14 @@ func (s *Server) assetLinksApps(ctx context.Context, pr store.Project, app store
 	return out, nil
 }
 
-// androidColors are the app's theme and splash colours: its manifest's,
-// else its palette's (the one its spec was built in), else a neutral pair.
-func (s *Server) androidColors(ctx context.Context, pr store.Project, base *url.URL) (theme, background string) {
+// androidColors are the theme and splash colours of the project's app (""
+// its main app): its own manifest's (each app's colour is its logo's, which
+// the icon is drawn on), else its palette's (the one its spec was built
+// in), else a neutral pair.
+func (s *Server) androidColors(ctx context.Context, pr store.Project, app string, base *url.URL) (theme, background string) {
 	var m android.Manifest
 	if base != nil {
-		m, _ = s.android.manifest(ctx, base)
+		m, _ = s.android.appManifest(ctx, base, app)
 	}
 	theme, okTheme := android.Color(m.ThemeColor)
 	background, okBackground := android.Color(m.BackgroundColor)
@@ -975,7 +1001,7 @@ func (k *androidKit) fetch(ctx context.Context, base *url.URL, path string, max 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s answered %d", u.String(), resp.StatusCode)
+		return nil, &answeredError{url: u.String(), status: resp.StatusCode}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
@@ -987,10 +1013,31 @@ func (k *androidKit) fetch(ctx context.Context, base *url.URL, path string, max 
 	return raw, nil
 }
 
-// manifest is the live app's manifest.webmanifest, as last read (once a
-// minute at most); ok false where it has none.
-func (k *androidKit) manifest(ctx context.Context, base *url.URL) (android.Manifest, bool) {
-	key := base.String()
+// answeredError is a live app's answer to a file it does not serve as asked.
+type answeredError struct {
+	url    string
+	status int
+}
+
+func (e *answeredError) Error() string { return fmt.Sprintf("%s answered %d", e.url, e.status) }
+
+// appManifest is the manifest of the project's app ("" its main app) live
+// at base, as last read: its own (android.AppManifestServed, which every
+// address serves), else, for the main app, the site's own
+// /manifest.webmanifest; ok false where it has none. Another app never
+// takes the site's own, which is the main app's wherever the server does
+// not serve each address its own.
+func (k *androidKit) appManifest(ctx context.Context, base *url.URL, app string) (android.Manifest, bool) {
+	if m, ok := k.manifest(ctx, base, android.AppManifestServed(app)); ok || app != "" {
+		return m, ok
+	}
+	return k.manifest(ctx, base, android.ManifestServed)
+}
+
+// manifest is the live app's manifest at path, as last read (once a minute
+// at most); ok false where it has none.
+func (k *androidKit) manifest(ctx context.Context, base *url.URL, path string) (android.Manifest, bool) {
+	key := base.String() + path
 	now := k.now()
 	k.mu.Lock()
 	read, ok := k.manifests[key]
@@ -1000,7 +1047,7 @@ func (k *androidKit) manifest(ctx context.Context, base *url.URL) (android.Manif
 	}
 	var m android.Manifest
 	found := false
-	if raw, err := k.fetch(ctx, base, android.ManifestServed, maxManifest); err == nil {
+	if raw, err := k.fetch(ctx, base, path, maxManifest); err == nil {
 		m, found = android.ParseManifest(raw)
 	}
 	k.mu.Lock()
@@ -1010,17 +1057,60 @@ func (k *androidKit) manifest(ctx context.Context, base *url.URL) (android.Manif
 	return m, found
 }
 
-// icon is the live app's favicon.svg, read now; "" where it has none that
-// is an SVG the service takes.
-func (k *androidKit) icon(ctx context.Context, base *url.URL) string {
+// liveIcon is the logo the Android app of the project's app ("" its main
+// app) live at base is made from, read now: its own (android.AppIconServed,
+// which every address serves), else, for the main app alone, the site's
+// favicon.svg; "" where it has none that is an SVG the service takes, which
+// draws the app's first letter in its place. Another app never takes the
+// site's favicon, the main app's wherever the server does not serve each
+// address its own: two apps never get one icon. known is false where the
+// live app could not be asked at all.
+func (k *androidKit) liveIcon(ctx context.Context, base *url.URL, app string) (svg string, known bool) {
 	if base == nil {
+		return "", false
+	}
+	paths := []string{android.AppIconServed(app)}
+	if app == "" {
+		paths = append(paths, android.IconServed)
+	}
+	known = true
+	for _, p := range paths {
+		raw, err := k.fetch(ctx, base, p, android.MaxIcon)
+		if err == nil && android.IsSVG(raw) {
+			return string(raw), true
+		}
+		var answered *answeredError
+		if err != nil && !errors.As(err, &answered) {
+			known = false
+		}
+	}
+	return "", known
+}
+
+// iconNow is the fingerprint of the icon the Android app of the project's
+// app would be made from now (liveIcon), as last read (once a minute at
+// most); "" where the live app could not be asked.
+func (k *androidKit) iconNow(ctx context.Context, base *url.URL, app string) string {
+	key := base.String() + " " + app
+	now := k.now()
+	k.mu.Lock()
+	read, ok := k.icons[key]
+	k.mu.Unlock()
+	if ok && now.Sub(read.at) < manifestRecheck {
+		if !read.known {
+			return ""
+		}
+		return read.fingerprint
+	}
+	svg, known := k.liveIcon(ctx, base, app)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.forgetOld(now)
+	k.icons[key] = iconRead{fingerprint: android.IconFingerprint(svg), known: known, at: now}
+	if !known {
 		return ""
 	}
-	raw, err := k.fetch(ctx, base, android.IconServed, android.MaxIcon)
-	if err != nil || !android.IsSVG(raw) {
-		return ""
-	}
-	return string(raw)
+	return android.IconFingerprint(svg)
 }
 
 // servesAssetLinks says the live app at base serves an assetlinks.json that
@@ -1057,6 +1147,13 @@ func (k *androidKit) forgetOld(now time.Time) {
 		for key, r := range k.manifests {
 			if now.Sub(r.at) >= manifestRecheck {
 				delete(k.manifests, key)
+			}
+		}
+	}
+	if len(k.icons) > 1000 {
+		for key, r := range k.icons {
+			if now.Sub(r.at) >= manifestRecheck {
+				delete(k.icons, key)
 			}
 		}
 	}

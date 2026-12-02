@@ -217,6 +217,9 @@ func (s *Server) routes() {
 	m.Handle("POST /api/projects/{id}/pro-preview", user(s.ownProject(s.handleMakeProPreview)))
 	m.Handle("GET /api/projects/{id}/pro-preview/designs/{n}", user(s.ownProject(s.handleProPreviewDesign)))
 	m.Handle("POST /api/projects/{id}/build", user(s.ownProject(s.handleBuild)))
+	// A first build that stopped part-way, tried again from its step not live
+	// (first_build_resume.go).
+	m.Handle("POST /api/projects/{id}/build/resume", user(s.ownProject(s.handleResumeBuild)))
 	m.Handle("GET /api/projects/{id}/changes", user(s.ownProject(s.handleListChanges)))
 	m.Handle("POST /api/projects/{id}/changes/{changeId}/accept", user(s.ownProject(s.handleAcceptChange)))
 	m.Handle("POST /api/projects/{id}/changes/{changeId}/resume", user(s.ownProject(s.handleResumeChange)))

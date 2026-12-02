@@ -125,6 +125,11 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	out["builds"] = shown // newest first
+	// A first build that stopped part-way: the step its Try again goes on
+	// from (first_build_resume.go).
+	if resume := s.firstBuildResumeOf(ctx, builds); resume != nil {
+		out["first_build_resume"] = resume
+	}
 	// The build is the one queued or running; with none, there is none.
 	active, err := s.store.ActiveBuild(ctx, pr.ID)
 	switch {

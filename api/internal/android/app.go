@@ -2,6 +2,7 @@ package android
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -41,7 +42,35 @@ const (
 	// The live app's files an Android app is made from.
 	ManifestServed = "/manifest.webmanifest"
 	IconServed     = "/favicon.svg"
+	// MainAppIcons is the main app's folder of its own icons on the site,
+	// which every address serves: an app's are under its name.
+	MainAppIcons = "main"
 )
+
+// AppManifestServed and AppIconServed are the manifest and the logo of one
+// of a project's apps on its site (the template's .rak/icons.sh writes
+// them, one folder an app: MainAppIcons for the main app, else the app's
+// name), served at every address of the project, whichever app's it is.
+func AppManifestServed(app string) string { return "/icons/" + appIcons(app) + "/manifest.webmanifest" }
+func AppIconServed(app string) string     { return "/icons/" + appIcons(app) + "/logo.svg" }
+
+func appIcons(app string) string {
+	if app == "" {
+		return MainAppIcons
+	}
+	return app
+}
+
+// IconFingerprint is what an Android app's icon is kept as (store's
+// AndroidApp.Icon): the first 16 hex of the sha256 of the logo it was
+// given, or "letter" for none, which the service draws a letter for.
+func IconFingerprint(svg string) string {
+	if svg == "" {
+		return "letter"
+	}
+	sum := sha256.Sum256([]byte(svg))
+	return hex.EncodeToString(sum[:8])
+}
 
 // Neutral colours, for an app whose manifest and palette say none.
 const (

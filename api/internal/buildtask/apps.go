@@ -54,7 +54,8 @@ func (a Apps) Section() string {
 		"A page is a route of the app it belongs to, never an app. Each address is its own origin, so a person signs in to " +
 		"each app on its own; what an app may see and do is the backend's to check. Never edit " + AppsJS + ", apps.json or " +
 		"domains.json, nor web's auto_domain_names or domains in inframan.yaml: RAK writes them. Where the task names an app, " +
-		"build its pages in that app.")
+		"build its pages in that app. Each app has a logo, icons and a splash of its own, never another app's: an app that has " +
+		"no frontend/logos/<name>.svg yet is given one as .rak/guide.md's Icons says.")
 	return b.String()
 }
 
