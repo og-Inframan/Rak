@@ -102,9 +102,10 @@ signs in to each app on its own.
 - The planner proposes an app where a different group of people does a
   different job (a shop's customers, its partners, its riders, its staff),
   never for a page or a section: those are routes of the app they belong to.
-  The main app is the one most people use. Each app gets its own address and
-  its own Android app, and all of them share the backend, database and
-  sign-in. A step that builds an app's pages names the app.
+  Step 1 builds the app at the project's own address; to the owner no app is
+  the main one. Each app gets its own address and its own Android app, and
+  all of them share the backend, database and sign-in. A step that builds an
+  app's pages names the app.
 
 ## Android
 
@@ -116,6 +117,28 @@ signs in to each app on its own.
   every Android app of the project, each with its fingerprints.
 - The Android card and the admin's list each app, and the API takes
   `?app=<name>` on every Android route.
+
+## The customer's page: every app an equal
+
+The "main app" is the data's word (the app at the project's own address,
+`''`), never the owner's: on the project's page every app is an equal, in the
+project's order, the one at the project's own address named by the project's
+name (`web/src/pages/project/apps.js`, `projectApps`).
+
+- The home's live card lists every app alike: its title, who it is for, its
+  address, and Open, Copy, Share on WhatsApp and its QR code (drawn in the
+  browser with uqr, loaded the first time a code shows). The admin's address
+  (`<app address>/admin`, of the app that serves it: the project's own
+  address) is under them with Open, Copy and its QR code, where the app has a
+  server and its plan's Admin is not "None." (`adminOf`).
+- The **Apps** section (`/projects/:id/apps`; `/android`, its address before,
+  opens it) is a card per app: its web app (address, QR code, Open, Copy,
+  WhatsApp), the admin in the card of the app that serves it, and that app's
+  own Android app (`AndroidApp.jsx` with `app`, its Google Play details
+  folded). An app no release has given an address yet says what comes there
+  then, and its Android app is not asked for.
+- Online payments are still taken in one app, the one at the project's own
+  address: the Payments card names it by its name.
 
 ## Who builds what
 

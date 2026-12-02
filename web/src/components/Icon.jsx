@@ -143,6 +143,28 @@ const PATHS = {
       <path d="M9 4.5v13M15 6.5v13" />
     </>
   ),
+  apps: (
+    <>
+      <rect x="4" y="4" width="7" height="7" rx="2" />
+      <rect x="13" y="4" width="7" height="7" rx="2" />
+      <rect x="4" y="13" width="7" height="7" rx="2" />
+      <rect x="13" y="13" width="7" height="7" rx="2" />
+    </>
+  ),
+  qr: (
+    <>
+      <rect x="4" y="4" width="6" height="6" rx="1" />
+      <rect x="14" y="4" width="6" height="6" rx="1" />
+      <rect x="4" y="14" width="6" height="6" rx="1" />
+      <path d="M14 14h2.5M19.5 14v2.5M14 17v3h3M20 19.5v.5" />
+    </>
+  ),
+  whatsapp: (
+    <>
+      <path d="M4.5 19.5l1.2-3.7a8 8 0 1 1 2.7 2.6z" />
+      <path d="M9.4 8.4l1.2-.1.9 2.2-.9 1c.5 1.1 1.3 1.9 2.4 2.4l1-.9 2.2.9-.1 1.2c-.3.6-1.1 1-2.1.8-2.4-.6-4.6-2.8-5.2-5.2-.2-1 .2-1.8.6-2.3z" />
+    </>
+  ),
 };
 
 export default function Icon({ name, size = 16, className = '', title }) {

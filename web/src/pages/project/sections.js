@@ -116,9 +116,9 @@ const ALL = [
   { id: 'spec', group: 'making', icon: 'doc', label: 'What we’re building' },
   { id: 'plan', group: 'making', icon: 'list', label: 'Steps' },
   { id: 'builds', group: 'making', icon: 'clock', label: 'Builds' },
+  { id: 'apps', group: 'app', icon: 'apps', label: 'Apps' },
   { id: 'walkthrough', group: 'app', icon: 'map', label: 'Walkthrough' },
   { id: 'versions', group: 'app', icon: 'history', label: 'Versions' },
-  { id: 'android', group: 'app', icon: 'phone', label: 'Android app' },
   { id: 'payments', group: 'app', icon: 'card', label: 'Online payments' },
   { id: 'domain', group: 'app', icon: 'globe', label: 'Your own domain' },
   { id: 'data', group: 'app', icon: 'database', label: 'Bring your data' },
@@ -128,6 +128,12 @@ const ALL = [
 
 /** Every section the page knows, by its address; 'chat' is the conversation's own. */
 export const SECTION_IDS = new Set([...ALL.map((s) => s.id), 'chat']);
+
+/**
+ * Where the address of a section that moved goes: the Android app is each
+ * app's own, in its card of the Apps section.
+ */
+export const MOVED_SECTIONS = { android: 'apps' };
 
 /** A tile's badge: something waits for the owner, something is happening, or something needs a look. */
 const WAITING = { tone: 'accent', words: 'waiting for you' };
@@ -139,8 +145,8 @@ const GOING_BACK = { tone: 'progress', words: 'going back now' };
  * The sections there are for the project as it stands, in order, each
  * {id, group, icon, label, badge}: the label is its tile's, its link's in
  * the side bar, and its screen's title. A section that has nothing to
- * show is left out: the Walkthrough, Versions, the Android app, Online
- * payments, Your own domain and Bring your data until the app is live, Test
+ * show is left out: Apps, the Walkthrough, Versions, Online payments, Your
+ * own domain and Bring your data until the app is live, Test
  * numbers where the plan sends no real codes, Go Pro where "What Pro adds"
  * shows.
  */
@@ -151,9 +157,9 @@ export function sectionsOf(view) {
     spec: Boolean(view.spec),
     plan: view.plans.length > 0,
     builds: view.finished.length > 0,
+    apps: view.live,
     walkthrough: view.live,
     versions: view.live,
-    android: view.live,
     payments: view.live,
     domain: view.live,
     data: view.live,
