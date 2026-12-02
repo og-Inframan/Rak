@@ -178,6 +178,7 @@ func designFile(sp store.Spec, pal store.Palette) string {
 	fmt.Fprintf(&b, "- Headings: **%s**, from Google Fonts (`--font-heading`).\n", oneLine(pal.Fonts.Heading))
 	fmt.Fprintf(&b, "- Body: **%s**, from Google Fonts (`--font-body`).\n\n", oneLine(pal.Fonts.Body))
 	b.WriteString("theme.css loads both at their regular weight. To use another weight, add it to theme.css's @import (`family=Name:wght@400;700`), after checking on fonts.google.com that the family has it: a weight it lacks fails the whole stylesheet.\n\n")
+	b.WriteString(logosSection(sp))
 	b.WriteString("## Do's and Don'ts\n\n")
 	b.WriteString("- Do design for a phone first, then let it grow.\n")
 	if sp.IsLandingPage() {
@@ -186,9 +187,51 @@ func designFile(sp store.Spec, pal store.Palette) string {
 	if sp.Design != nil {
 		b.WriteString("- Do build the home screen as design/home.html shows it.\n")
 	}
+	b.WriteString("- Do give each app its own logo, in its own colour, as Logos says: never one app's to another.\n")
 	b.WriteString("- Do take every colour and font from theme.css.\n")
 	b.WriteString("- Don't add colours, gradients or fonts the palette does not have.\n")
 	b.WriteString("- Don't change theme.css's values: they are the owner's choice.\n")
+	return b.String()
+}
+
+// logosSection is DESIGN.md's Logos: each of the spec's apps' logo, as its
+// design round settled it (store.AppLogo), which the builder draws, and
+// from which each app's icons, splash and Android app are made; an app
+// with none is the builder's to give one, of its own.
+func logosSection(sp store.Spec) string {
+	type row struct{ key, name string }
+	rows := []row{{"main", "the main app"}}
+	for _, a := range sp.Apps {
+		rows = append(rows, row{a.Name, oneLine(a.Title)})
+	}
+	var b strings.Builder
+	b.WriteString("## Logos\n\n")
+	b.WriteString("Each app has a logo of its own, never another app's: its icon on a home screen, its tab's icon, its splash and its Android app's icon are made from it. ")
+	b.WriteString("Draw each as frontend/logos/<app>.svg, its square filled with its colour and its mark in the middle 60%, then run `sh .rak/icons.sh` (.rak/guide.md's Icons).\n\n")
+	if len(sp.Logos) == 0 {
+		b.WriteString("The owner settled none with the plan: give each app a mark for what its people do there, in a colour of its own that fits the palette.\n\n")
+		return b.String()
+	}
+	b.WriteString("| App | Its logo | Its mark | Colour | Mark's colour |\n|---|---|---|---|---|\n")
+	var none []string
+	for _, r := range rows {
+		app := r.key
+		if app == "main" {
+			app = ""
+		}
+		l, ok := store.LogoOf(sp.Logos, app)
+		if !ok {
+			none = append(none, r.key)
+			continue
+		}
+		fmt.Fprintf(&b, "| %s (%s) | frontend/logos/%s.svg | %s | `%s` | `%s` |\n", r.key, r.name, r.key,
+			strings.ReplaceAll(oneLine(l.Idea), "|", "/"), l.Background, l.Foreground)
+	}
+	b.WriteString("\nThe owner settled these with the plan: draw each as its line says, a symbol, never letters or words.")
+	if len(none) > 0 {
+		fmt.Fprintf(&b, " %s has none here: give it a mark and a colour of its own.", strings.Join(none, " and "))
+	}
+	b.WriteString("\n\n")
 	return b.String()
 }
 

@@ -30,6 +30,8 @@ export const LANGUAGE_INFO = {
 };
 
 export const WORDS = {
+  // The splash as the app opens (rak/Splash.jsx).
+  'splash.skip': { en: 'Skip', hi: 'छोड़ें', hinglish: 'Skip karein' },
   // The shell (components/Layout.jsx and what it holds).
   'shell.skip': { en: 'Skip to content', hi: 'सीधे सामग्री पर जाएं', hinglish: 'Seedha content par jaayein' },
   'shell.sections': { en: 'Sections', hi: 'सेक्शन', hinglish: 'Sections' },

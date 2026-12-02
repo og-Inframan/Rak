@@ -5,10 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Your app is on its way</title>
     <meta name="description" content="This app is being built." />
+    <meta name="theme-color" content="#1c1917" />
+    <!-- Each app's icons and manifest, which .rak/icons.sh makes from frontend/logos/: the app's
+         server serves each app's own at these paths, at its own address. -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
   </head>
   <body>
     <div id="root"></div>
+    <script type="module" src="/src/rak/showSplash.jsx"></script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

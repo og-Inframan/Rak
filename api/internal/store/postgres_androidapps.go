@@ -18,13 +18,13 @@ import (
 var _ AndroidApps = (*Postgres)(nil)
 
 const androidCols = `project_id::text, app, package_id, app_name, launcher_name, version_code, version_name,
-	keystore, keystore_password, upload_sha256, play_sha256, locked_at, assetlinks_sha, created_at, updated_at`
+	keystore, keystore_password, upload_sha256, play_sha256, locked_at, assetlinks_sha, created_at, updated_at, icon`
 
 func scanAndroidApp(row pgx.Row) (AndroidApp, error) {
 	var a AndroidApp
 	err := row.Scan(&a.ProjectID, &a.App, &a.PackageID, &a.AppName, &a.LauncherName, &a.VersionCode, &a.VersionName,
 		&a.Keystore, &a.KeystorePassword, &a.UploadSHA256, &a.PlaySHA256, &a.LockedAt, &a.AssetLinksSHA,
-		&a.CreatedAt, &a.UpdatedAt)
+		&a.CreatedAt, &a.UpdatedAt, &a.Icon)
 	return a, mapErr(err)
 }
 
@@ -222,6 +222,19 @@ func (p *Postgres) LockAndroidPackage(ctx context.Context, projectID, app string
 		UPDATE android_apps SET locked_at = COALESCE(locked_at, $3), updated_at = clock_timestamp()
 		WHERE project_id = $1 AND app = $2
 		RETURNING `+androidCols, projectID, app, at))
+}
+
+func (p *Postgres) SetAndroidIcon(ctx context.Context, projectID, app, icon string) (AndroidApp, error) {
+	if !androidKey(projectID, app) {
+		return AndroidApp{}, ErrNotFound
+	}
+	if icon == "" || len(icon) > 64 {
+		return AndroidApp{}, fmt.Errorf("store: %q is not an Android app's icon", icon)
+	}
+	return scanAndroidApp(p.pool.QueryRow(ctx, `
+		UPDATE android_apps SET icon = $3, updated_at = clock_timestamp()
+		WHERE project_id = $1 AND app = $2
+		RETURNING `+androidCols, projectID, app, icon))
 }
 
 func (p *Postgres) SetAndroidAssetLinks(ctx context.Context, projectID, app, sha, forKey string) (bool, error) {

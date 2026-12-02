@@ -641,6 +641,16 @@ export default function AndroidApp({ projectId, app = '', title = '' }) {
         <ErrorNote error={buildError} title="That build didn't start." compact />
       </div>
 
+      {answer.iconChanged && !raised ? (
+        <p className="android-icon-changed" role="status">
+          <Icon name="alert" size={14} />
+          <span>
+            Your app’s icon has changed since its last download. Under Google Play details, press New version, then
+            download the AAB again and upload it to Google Play: phones show the new icon once Google Play has it.
+          </span>
+        </p>
+      ) : null}
+
       <div className="android-section android-play">
         <button
           type="button"

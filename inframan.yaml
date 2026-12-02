@@ -351,7 +351,7 @@ services:
       mcp:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
-          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
+          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_logos, propose_design,
                   get_reference, get_build_status, propose_change, get_image, list_images, mark_asset]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # Its chat: the questions, the plan and the palettes, and the edits a
@@ -403,7 +403,7 @@ services:
       mcp:
         - name: rak                    # the designer calls them rak_get_project, …
           target: service/rak/mcp
-          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
+          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_logos, propose_design,
                   get_reference, get_build_status, propose_change, get_image, list_images, mark_asset]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # A conversation is a design turn or two: three designs of a home
@@ -444,7 +444,7 @@ services:
       mcp:
         - name: rak                    # the planner calls them rak_get_project, …
           target: service/rak/mcp
-          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_design,
+          tools: [get_project, ask_questions, propose_spec, propose_palettes, propose_logos, propose_design,
                   get_reference, get_build_status, propose_change, get_image, list_images, mark_asset]
           secret: rak-mcp-token        # the gateway sends it as Authorization: Bearer
       # A plan of one step and one design are a few thousand output tokens.

@@ -353,6 +353,12 @@ func TestAChoiceAsksForThePlansDesigns(t *testing.T) {
 	if !strings.HasSuffix(three, "Now make three designs of the home screen in this palette, each a different idea: call propose_design three times.") {
 		t.Fatalf("three designs: %q", three)
 	}
+	// Each app's logo first, in the palette chosen, the designs after it.
+	for _, words := range []string{one, three} {
+		if !strings.Contains(words, "First give each app of the plan a logo of its own that fits this palette: call propose_logos once.\nNow make") {
+			t.Errorf("no logos asked for first: %q", words)
+		}
+	}
 }
 
 func TestAFreeChoiceAsksForOneDesign(t *testing.T) {

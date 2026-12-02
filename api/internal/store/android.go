@@ -50,6 +50,9 @@ type AndroidApps interface {
 	// was read (a Play fingerprint pasted meanwhile), it is not kept and
 	// false is returned.
 	SetAndroidAssetLinks(ctx context.Context, projectID, app, sha, forKey string) (bool, error)
+	// SetAndroidIcon keeps the icon the Android app was built with now: a
+	// fingerprint of its logo, or "letter" (AndroidApp.Icon).
+	SetAndroidIcon(ctx context.Context, projectID, app, icon string) (AndroidApp, error)
 }
 
 // ErrPackageLocked is a package changed once a file of the app has been
@@ -86,8 +89,12 @@ type AndroidApp struct {
 	// AssetLinksSHA is the commit that last wrote assetlinks.json naming the
 	// fingerprints the app has; "" where none has since they changed.
 	AssetLinksSHA string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	// Icon is what icon its newest build was given: a fingerprint of the
+	// live app's logo, or "letter" where it had none and the service drew
+	// the name's first letter; "" before a build since RAK kept it.
+	Icon      string
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Locked says the package is fixed.

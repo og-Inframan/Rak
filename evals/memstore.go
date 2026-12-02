@@ -548,6 +548,18 @@ func (s *memStore) ChooseSpecPalette(_ context.Context, specID string, p store.P
 	return sp, nil
 }
 
+func (s *memStore) SetSpecLogos(_ context.Context, specID string, logos []store.AppLogo) (store.Spec, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp, err := s.newestProposed(specID)
+	if err != nil {
+		return store.Spec{}, err
+	}
+	sp.Logos = append([]store.AppLogo{}, logos...)
+	s.specs[sp.ID] = sp
+	return sp, nil
+}
+
 // QueueDesignBuild accepts the spec with the design, puts the project
 // building, and gives the project's background build the spec, or queues a
 // first build where there is none; ErrConflict where another build is
