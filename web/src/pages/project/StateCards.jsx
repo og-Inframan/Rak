@@ -1,7 +1,7 @@
 import { forwardRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { usePlan } from '../../account/AccountContext.jsx';
-import { acceptChange, resumeChange } from '../../api/rak.js';
+import { acceptChange, resumeBuild, resumeChange } from '../../api/rak.js';
 import Icon, { Spinner } from '../../components/Icon.jsx';
 import Markdown from '../../components/Markdown.jsx';
 import { Badge, Button, Card, ErrorNote } from '../../components/ui.jsx';
@@ -416,6 +416,40 @@ export const ChangeCard = forwardRef(function ChangeCard(
 export function creditsFailure(reason) {
   const m = /^out_of_credits:\s*(.*)$/s.exec(String(reason || '').trim());
   return m ? m[1] || 'There weren’t enough credits left to build.' : null;
+}
+
+/**
+ * Try again from step N: a first build that stopped part-way (the project's
+ * first_build_resume, {step, steps}) built again from the step not live.
+ * Pending while it is asked for, a refusal said in place, and
+ * `onBuildStarted(build)` once the build is queued. Nothing where there is
+ * no such build.
+ */
+export function TryAgainFromStep({ projectId, resume, onBuildStarted }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const step = Number(resume?.step);
+  if (!projectId || !Number.isInteger(step) || step < 1) return null;
+  const tryAgain = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await resumeBuild(projectId);
+      onBuildStarted?.(answer.build);
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="try-again-step">
+      <Button variant="primary" icon="play" onClick={tryAgain} busy={busy}>
+        {`Try again from step ${step}`}
+      </Button>
+      <ErrorNote error={error} compact />
+    </div>
+  );
 }
 
 /** What went wrong, in the backend's own words; `children` (what to do next) come last. */

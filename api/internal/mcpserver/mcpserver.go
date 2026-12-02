@@ -405,7 +405,9 @@ var tools = []tool{
 			"changes whose builder was given it), and the app's walkthrough where it has one (walkthrough: its sections, " +
 			"and each screen's id, section, title, how to reach it from its section's start, what it does and its path), " +
 			"which is where every screen of the app is: when the customer asks where something is, give its path from " +
-			"there. Call it first in a conversation, and whenever the customer asks how things stand.",
+			"there. first_build_resume, only where the app's first build stopped part-way with a step live and steps " +
+			"left, is the step the customer's Try again from step N button builds again (button is its words). " +
+			"Call it first in a conversation, and whenever the customer asks how things stand.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -486,7 +488,9 @@ var tools = []tool{
 			"live, and live_steps counts them. A build of a change plan's step says it (step 2 of 4 of the change " +
 			"Seller portal: Add the products page), and change is that plan, each step with its state. engine_move, " +
 			"while it is there, is RAK moving the app's backend onto its new engine: RAK's own work, never a build of " +
-			"the customer's, so never say their work stopped or was not saved because of it.",
+			"the customer's, so never say their work stopped or was not saved because of it. first_build_resume, only " +
+			"where the app's first build stopped part-way, is the step the customer's Try again from step N button " +
+			"builds again; without it, no button can: RAK's team restarts the build.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	},
 	{
@@ -1042,6 +1046,11 @@ func (s *server) getProject(ctx context.Context, p store.Project, plan plans.Pla
 		out["build"] = buildView{Kind: string(b.Kind), Status: string(b.Status), Stage: string(b.Stage), Step: step,
 			LiveSteps: max(live, liveSteps(b)), PRURL: b.PRURL, Error: b.Error}
 	}
+	if resume, err := s.firstBuildResumeOf(ctx, p.ID); err != nil {
+		return refusal(unreadable)
+	} else if resume != nil {
+		out["first_build_resume"] = resume
+	}
 	ch, err := s.shownChange(ctx, p.ID)
 	switch {
 	case err == nil:
@@ -1287,6 +1296,11 @@ func (s *server) getBuildStatus(ctx context.Context, p store.Project) map[string
 	if c != nil {
 		// The change plan the build builds a step of: each step's state.
 		out["change"] = changePlanOf(*c, false, maxListedChange)
+	}
+	if resume, err := s.firstBuildResumeOf(ctx, p.ID); err != nil {
+		return refusal(unreadable)
+	} else if resume != nil {
+		out["first_build_resume"] = resume
 	}
 	return result(out)
 }

@@ -347,6 +347,14 @@
   gap: 8px;
 }
 
+/* Try again from step N, above what else to do: the button, and a refusal under it. */
+.try-again-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 /* The live app's card on a phone's home screen: no face, the steps in a line. */
 .live-card.is-compact {
   gap: 12px;

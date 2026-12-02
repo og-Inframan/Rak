@@ -34,7 +34,7 @@ import {
   sectionsOf,
 } from './sections.js';
 import SpecCard from './SpecCard.jsx';
-import { ChangeCard, FailureCard, LiveCard } from './StateCards.jsx';
+import { ChangeCard, FailureCard, LiveCard, TryAgainFromStep } from './StateCards.jsx';
 import TestNumbers from './TestNumbers.jsx';
 import useWide from './useWide.js';
 import Versions from './Versions.jsx';
@@ -86,7 +86,7 @@ function ProjectSkeleton() {
  * full), a change that waits, what went wrong, and the live apps, every one
  * of them alike with its address, and the admin. Under it, the tiles.
  */
-function HomeTop({ view, data, wide, onOpenChat }) {
+function HomeTop({ view, data, wide, onOpenChat, onBuildStarted }) {
   const { project, spec } = view;
   const preview = spec?.design?.message_id ? designURL(project.id, spec.design.message_id) : null;
   const shown = view.building || view.failed || view.live;
@@ -103,6 +103,7 @@ function HomeTop({ view, data, wide, onOpenChat }) {
       <ChangeNote projectId={project.id} view={view} />
       {view.failed ? (
         <FailureCard project={project} build={view.build}>
+          <TryAgainFromStep projectId={project.id} resume={data.firstBuildResume} onBuildStarted={onBuildStarted} />
           <div className="home-actions">
             <button type="button" className="btn btn-secondary btn-md" onClick={onOpenChat}>
               <Icon name="chat" size={16} />
@@ -599,7 +600,7 @@ export default function ProjectPage() {
     case '':
       content = (
         <>
-          <HomeTop view={view} data={data} wide={wide} onOpenChat={() => openChat()} />
+          <HomeTop view={view} data={data} wide={wide} onOpenChat={() => openChat()} onBuildStarted={onBuildStarted} />
           {watchNotices ? <PushOffer installOnly /> : null}
           <HomeTiles projectId={project.id} sections={sections} />
         </>
