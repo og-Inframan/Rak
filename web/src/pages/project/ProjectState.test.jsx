@@ -217,6 +217,7 @@ describe("a project's state", () => {
       'Apps',
       'Walkthrough',
       'Versions',
+      'Design',
       'Online payments',
       'Your own domain',
       'Bring your data',

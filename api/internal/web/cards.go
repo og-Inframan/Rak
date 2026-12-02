@@ -200,6 +200,15 @@ func (s *Server) choiceReply(ctx context.Context, pr store.Project, body chooseB
 		return store.Message{}, store.Spec{}, refused(http.StatusBadRequest, "invalid_choice",
 			"index is the palette's place on the card, 0 to %d.", len(palettes.Palettes)-1), nil
 	}
+	if isLive(pr) {
+		// A live app's palettes are its open redesign's (redesign.go): the
+		// spec is none.
+		if why, err := s.redesignChoice(ctx, pr, card); err != nil || why != nil {
+			return store.Message{}, store.Spec{}, why, err
+		}
+		m, err := choiceMessage(pr, card, palettes, *body.Index, designs)
+		return m, store.Spec{}, nil, err
+	}
 	spec, err := s.store.LatestSpec(ctx, pr.ID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -220,12 +229,19 @@ func (s *Server) choiceReply(ctx context.Context, pr store.Project, body chooseB
 			return store.Message{}, store.Spec{}, notCurrentPalettes(), nil
 		}
 	}
-	pal := palettes.Palettes[*body.Index]
-	data, err := json.Marshal(store.ChoiceCard{MessageID: card.ID, Index: *body.Index, Palette: pal})
+	m, err := choiceMessage(pr, card, palettes, *body.Index, designs)
+	return m, spec, nil, err
+}
+
+// choiceMessage is the customer's choice of the palette at index of card,
+// as it is kept.
+func choiceMessage(pr store.Project, card store.Message, palettes store.PalettesCard, index, designs int) (store.Message, error) {
+	pal := palettes.Palettes[index]
+	data, err := json.Marshal(store.ChoiceCard{MessageID: card.ID, Index: index, Palette: pal})
 	if err != nil {
-		return store.Message{}, store.Spec{}, nil, err
+		return store.Message{}, err
 	}
-	return store.Message{ProjectID: pr.ID, Role: store.RoleUser, Kind: store.KindChoice, Text: choiceWords(pal, designs), Data: data}, spec, nil, nil
+	return store.Message{ProjectID: pr.ID, Role: store.RoleUser, Kind: store.KindChoice, Text: choiceWords(pal, designs), Data: data}, nil
 }
 
 // newestPalettes is the ID of the project's newest palettes card, 0 for none.

@@ -261,7 +261,7 @@ func (s *server) proposedSpec(ctx context.Context, p store.Project) (store.Spec,
 }
 
 func (s *server) proposePalettes(ctx context.Context, p store.Project, plan plans.Plan, args map[string]any) map[string]any {
-	if _, refused := s.proposedSpec(ctx, p); refused != nil {
+	if _, refused := s.lookFor(ctx, p); refused != nil {
 		return refused
 	}
 	if why := unexpected(args, "palettes"); why != "" {
@@ -423,27 +423,28 @@ func designOf(args map[string]any, palette store.Palette) (store.DesignCard, str
 }
 
 func (s *server) proposeDesign(ctx context.Context, p store.Project, plan plans.Plan, args map[string]any) map[string]any {
-	spec, refused := s.proposedSpec(ctx, p)
+	lk, refused := s.lookFor(ctx, p)
 	if refused != nil {
 		return refused
 	}
-	if spec.Palette == nil {
+	pal := lk.palette()
+	if pal == nil {
 		return refusal("The customer has not chosen a palette yet, and designs are made in the palette they choose. " +
 			"Propose three with propose_palettes and end your turn; their choice comes as their next message.")
 	}
 	if why := unexpected(args, "name", "idea", "html"); why != "" {
 		return refusal(why)
 	}
-	shown, err := s.designsSinceChoice(ctx, p.ID, *spec.Palette)
+	shown, err := s.designsShown(ctx, p, lk, *pal)
 	if err != nil {
 		s.log.Error("mcp: propose_design", "err", err)
 		return refusal(unreadable)
 	}
 	if most := min(DesignsPerPalette, plan.Designs); shown >= most {
-		why := fmt.Sprintf("The customer has %d designs in the palette %s already, and a %s is not taken", shown, spec.Palette.Name, ordinalWords(shown+1))
+		why := fmt.Sprintf("The customer has %d designs in the palette %s already, and a %s is not taken", shown, pal.Name, ordinalWords(shown+1))
 		with := "one"
 		if shown == 1 {
-			why = fmt.Sprintf("The customer has a design in the palette %s already, and a second is not taken", spec.Palette.Name)
+			why = fmt.Sprintf("The customer has a design in the palette %s already, and a second is not taken", pal.Name)
 			with = "it"
 		}
 		if most < DesignsPerPalette {
@@ -451,7 +452,7 @@ func (s *server) proposeDesign(ctx context.Context, p store.Project, plan plans.
 		}
 		return refusal(fmt.Sprintf("%s. End your turn: they build with %s, or tell you what to change, or choose another palette.", why, with))
 	}
-	card, why := designOf(args, *spec.Palette)
+	card, why := designOf(args, *pal)
 	if why != "" {
 		return refusal(why)
 	}
@@ -469,6 +470,9 @@ func (s *server) proposeDesign(ctx context.Context, p store.Project, plan plans.
 	case shown >= most:
 		note = fmt.Sprintf("All %s designs are shown to the customer, each with a Build with this design button. End your "+
 			"turn now: the build starts when they choose one.", numberWords(most))
+	}
+	if lk.redesign != nil && shown >= most {
+		note = redesignDoneNote(plan, most)
 	}
 	return result(map[string]any{"designs_shown": shown, "note": note})
 }

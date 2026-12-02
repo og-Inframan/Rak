@@ -180,8 +180,13 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 
 	// A palette chosen is the spec's before the choice is kept, and the app's
 	// home is begun while the customer picks a design.
+	// A live app's palette is its open redesign's instead (redesign.go).
 	var prewarmed *store.Build
-	if msg.Kind == store.KindChoice {
+	if msg.Kind == store.KindChoice && isLive(pr) {
+		if why, err := s.chooseRedesignPalette(r.Context(), pr, choiceOf(msg).Palette); s.cardRefused(w, why, err) {
+			return
+		}
+	} else if msg.Kind == store.KindChoice {
 		var choice store.ChoiceCard
 		_ = json.Unmarshal(msg.Data, &choice)
 		if _, err := s.store.ChooseSpecPalette(r.Context(), spec.ID, choice.Palette); err != nil {

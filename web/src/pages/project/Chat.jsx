@@ -9,6 +9,7 @@ import {
   getMessages,
   getMessagesAfter,
   getRetry,
+  pickRedesignDesign,
   retryLastMessage,
   sendAnswers,
   sendMessage,
@@ -251,6 +252,12 @@ function ChatSkeleton() {
  * it is not shown: `shown` false while it is hidden. Shown again, the newest
  * is in view, as it is while open. `onCards` is told which of the planner's
  * cards there are: palettes, designs, and questions not answered yet.
+ *
+ * A live app's `redesign` (the open one, or null) is chosen in the chat as
+ * the first build's look was: the palettes and designs made since it started
+ * can be chosen, and Build with this design picks the design, then asks the
+ * planner for the change that builds it (`onRedesign` told the redesign as
+ * it is then). `seed` ({text}) puts words in the box, each new one once.
  */
 export default function Chat({
   projectId,
@@ -269,6 +276,9 @@ export default function Chat({
   onTurn,
   onRetried,
   shown = true,
+  redesign = null,
+  seed = null,
+  onRedesign,
 }) {
   const noticesTold = useRef(onNotices);
   noticesTold.current = onNotices;
@@ -428,6 +438,24 @@ export default function Chat({
     el.focus({ preventScroll: true });
     el.setSelectionRange(el.value.length, el.value.length);
   }, [items]);
+
+  // Words the page puts in the box (the Design section's Redesign): each new
+  // seed takes the box's place, unless a message is being written there, and
+  // the box takes the typing once it is shown.
+  const seeded = useRef(null);
+  useEffect(() => {
+    if (!seed || seeded.current === seed) return;
+    seeded.current = seed;
+    setText((t) => (t.trim() ? t : seed.text));
+    startedWith.current = true;
+  }, [seed]);
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!shown || !seed || !startedWith.current || !items || !el) return;
+    startedWith.current = false;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [seed, shown, items, text]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -667,8 +695,37 @@ export default function Chat({
     });
   };
 
+  // A live app's new look: its design is chosen in the redesign, then the
+  // planner is asked for the change that builds it, which the customer
+  // reads and accepts as any change.
+  const redesignWith = async (item) => {
+    setBuilding(item.id);
+    setCardError(`design-${item.id}`, null);
+    try {
+      const picked = await pickRedesignDesign(projectId, item.id);
+      setViewing(null);
+      onRedesign?.(picked);
+    } catch (err) {
+      setCardError(`design-${item.id}`, err);
+      return;
+    } finally {
+      setBuilding(null);
+    }
+    const message = `Build my app's new look with the ${item.data?.name ?? 'chosen'} design.`;
+    run({
+      local: { text: message },
+      post: (on, opts) => sendMessage(projectId, message, on, opts),
+      onRefused: (err) => setSendError(err),
+    });
+  };
+
   const buildWith = async (item) => {
-    if (!spec || building || sendingRef.current) return;
+    if (building || sendingRef.current) return;
+    if (redesigning) {
+      redesignWith(item);
+      return;
+    }
+    if (!spec) return;
     setBuilding(item.id);
     setCardError(`design-${item.id}`, null);
     try {
@@ -702,13 +759,27 @@ export default function Chat({
   // choice, and the plan has that palette: a plan proposed since has none
   // until one of its own palettes is chosen, and the designs before it are
   // the old plan's.
+  //
+  // A live app's redesign is the same, in its own cards: those made since it
+  // started, once a palette is chosen in it (docs/plans/design-flow.md,
+  // Redesign).
+  const redesigning = !specOpen && redesign != null;
+  const sinceRedesign = (item) => !item?.at || !redesign?.created_at || Date.parse(item.at) >= Date.parse(redesign.created_at);
+  const lastChoice = all.findLast((x) => x.role === 'user' && x.kind === 'choice') ?? null;
+  const redesignChosen = redesigning && lastChoice != null && sinceRedesign(lastChoice);
   const designState = (item) => {
+    if (redesigning) {
+      if (redesign.design?.message_id === item.id) return 'chosen';
+      if (!sinceRedesign(item) || !cards.afterChoice(item) || !redesignChosen) return 'earlier';
+      return 'current';
+    }
     if (spec?.design?.message_id === item.id) return 'chosen';
     if (!cards.afterChoice(item)) return 'earlier';
     if (specOpen && !spec.palette) return 'earlier';
     return 'current';
   };
-  const canBuild = (item) => specOpen && designState(item) === 'current';
+  const canBuild = (item) => (specOpen || redesigning) && designState(item) === 'current';
+  const canChooseIn = (item) => specOpen || (redesigning && sinceRedesign(item));
 
   // The plan card beside the chat points to the cards: it is told which there are.
   const hasPalettes = cards.latestPalettes != null;
@@ -742,7 +813,7 @@ export default function Chat({
             latest={cards.latestPalettes === item.id}
             choice={cards.choice}
             chosenEarlier={cards.chosenEarlier}
-            canChoose={cards.latestPalettes === item.id && specOpen && !sending && !building}
+            canChoose={cards.latestPalettes === item.id && canChooseIn(item) && !sending && !building}
             busyIndex={busy?.kind === 'choice' && busy.id === item.id ? busy.index : null}
             error={cardErrors[item.id]}
             onChoose={(index) => choose(item, index)}
@@ -772,7 +843,11 @@ export default function Chat({
         ))}
       </DesignRow>
       {group.designs.some(canBuild) ? (
-        <p className="muted small drow-hint">Building with a design starts your app. You can keep chatting while it’s built.</p>
+        <p className="muted small drow-hint">
+          {redesigning
+            ? 'The planner then writes the change that gives your app this look, for you to read and accept.'
+            : 'Building with a design starts your app. You can keep chatting while it’s built.'}
+        </p>
       ) : null}
       {plan?.designs === 1 && group.designs.length === 1 ? (
         <p className="locked-note drow-locked">

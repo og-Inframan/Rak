@@ -533,7 +533,8 @@ const proposeChangeSchema = `{"type":"object","properties":{
 "amends":{"type":"string","description":"The id of the plan being made (get_project's change.id), or stopped at a step that failed, whose steps not started yet these steps replace once the customer accepts them. Leave it out for a new change."},
 "apps":{"type":"array","maxItems":4,"description":"The apps the change gives the project besides its main one, once the customer accepts it: each a separate entry point for a different group of people doing a different job, at its own address and, on a plan with Android apps, with its own Android app, sharing the app's server, data and sign-in. One that has the name of one of the project's (get_project's project.apps) gives it this title and sentence; the project's others stay as they are. Four in all at most. Leave it out for a change that adds none; the steps that build a new app's pages name it.","items":` + appItemSchema + `},
 "bug_report":{"type":"string","minLength":1,"maxLength":2000,"description":"Where the change fixes something the customer reported broken: their report, in their own words (who they were, what they did, what happened, what should have), and the cause and fix of an earlier investigation of the same problem where get_project's investigations has one. RAK's investigator reproduces it before the builder fixes it. Leave it out for a change that adds or changes something."},
-"investigation_id":{"type":"string","description":"With bug_report: the id of the earlier investigation of the same problem (get_project's investigations), one that reported. Its finding is the change's lead, given to the builder, and is reused as it is where the app's code has not changed since. Leave it out where none is of the same problem."}},
+"investigation_id":{"type":"string","description":"With bug_report: the id of the earlier investigation of the same problem (get_project's investigations), one that reported. Its finding is the change's lead, given to the builder, and is reused as it is where the app's code has not changed since. Leave it out where none is of the same problem."},
+"redesign_id":{"type":"string","maxLength":64,"description":"For a redesign: the id start_redesign answered, once the customer chose its design. RAK commits that design with the change, and the builder gives the app its look. Leave it out for any other change."}},
 "required":["description"],"additionalProperties":false}`
 
 const askQuestionsSchema = `{"type":"object","properties":{
@@ -745,6 +746,8 @@ func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage
 		return s.askQuestions(ctx, project, args)
 	case "propose_change":
 		return s.proposeChange(ctx, project, args)
+	case "view_screen":
+		return s.viewScreen(ctx, c, project, args)
 	}
 	// The rest are held to the plan the project's owner is on
 	// (docs/plans/plans-and-credits.md).
@@ -760,6 +763,8 @@ func (s *server) call(ctx context.Context, c caller, t tool, raw json.RawMessage
 		return s.getReference(ctx, project, plan)
 	case "propose_spec":
 		return s.proposeSpec(ctx, project, plan, args)
+	case "start_redesign":
+		return s.startRedesign(ctx, project, plan, args)
 	case "propose_palettes":
 		return s.proposePalettes(ctx, project, plan, args)
 	case "propose_design":

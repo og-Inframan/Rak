@@ -231,6 +231,7 @@ func (s *Server) routes() {
 	s.notifyRoutes(m)
 	s.imageRoutes(m)
 	s.walkthroughRoutes(m)
+	s.redesignRoutes(m)
 	s.retryRoutes(m)
 	s.showcaseRoutes(m)
 	s.adminRoutes(m)
