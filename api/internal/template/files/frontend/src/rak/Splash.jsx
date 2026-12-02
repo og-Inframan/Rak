@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { word } from '../i18n/language.jsx';
 import { currentApp } from './apps.js';
 import './Splash.css';
 
@@ -108,7 +109,7 @@ export function Splash({ app, onDone, still = false }) {
     >
       <img className="rak-splash-logo" src={app.logo} alt="" width="112" height="112" />
       <p className="rak-splash-name">{app.name}</p>
-      <span className="rak-splash-skip">Skip</span>
+      <span className="rak-splash-skip">{word('splash.skip')}</span>
     </div>
   );
 }
