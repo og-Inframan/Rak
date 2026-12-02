@@ -84,6 +84,9 @@ type Store struct {
 	// walkthroughs are the projects' walkthroughs and their pictures
 	// (walkthroughs.go).
 	walkthroughs *walkthroughFake
+
+	// redesigns are the projects' redesigns, oldest first (redesigns.go).
+	redesigns []*redesignFake
 }
 
 type leased struct {

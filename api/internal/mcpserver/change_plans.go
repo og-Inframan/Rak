@@ -285,12 +285,40 @@ func inProgressRefusal(c store.ChangeRequest) string {
 // proposeChange is rak_propose_change: a change plan proposed for the
 // customer to accept, a new one or an amendment of the plan being made.
 func (s *server) proposeChange(ctx context.Context, p store.Project, args map[string]any) map[string]any {
+	redesignID, why := field(args, "redesign_id", "redesign_id", 64, false)
+	if why != "" {
+		return refusal(why)
+	}
+	if redesignID != "" {
+		rest := make(map[string]any, len(args))
+		for k, v := range args {
+			if k != "redesign_id" {
+				rest[k] = v
+			}
+		}
+		args = rest
+	}
 	plan, why := proposedPlanOf(args)
 	if why != "" {
 		return refusal(why)
 	}
 	if p.Status != store.ProjectLive && p.Status != store.ProjectChanging {
 		return refusal("A change is proposed only for a live app, and this one is " + string(p.Status) + ".")
+	}
+	var redesign store.Redesign
+	if redesignID != "" {
+		if plan.Amends != "" || plan.BugReport != "" {
+			return refusal("A redesign is a change of its own: leave amends and bug_report out with redesign_id.")
+		}
+		r, why, err := s.redesignToBuild(ctx, p, redesignID)
+		switch {
+		case err != nil:
+			s.log.Error("mcp: propose_change: the redesign could not be read", "project", p.ID, "err", err)
+			return refusal(unreadable)
+		case why != "":
+			return refusal(why)
+		}
+		redesign = r
 	}
 	if why := changeAppsProblem(p, plan); why != "" {
 		return refusal(why)
@@ -356,6 +384,9 @@ func (s *server) proposeChange(ctx context.Context, p store.Project, args map[st
 	case err != nil:
 		s.log.Error("mcp: propose_change", "err", err)
 		return refusal("RAK could not keep the change just now. Try again in a moment.")
+	}
+	if redesign.ID != "" {
+		note += s.linkRedesign(ctx, p, redesign, ch.ID)
 	}
 	out := map[string]any{"change_id": ch.ID, "steps": ch.StepCount(), "note": note + changeAppsNote(p.Apps, plan.Apps)}
 	if len(plan.Apps) > 0 {
