@@ -226,8 +226,9 @@ applications:
             with a short summary (what you did and tested, anything left undone). If the
             call fails, make it once more, then end the run.
         resources:
-          cpu_request: "500m"
-          memory_request: "1Gi"
+          cpu_request: "100m"
+          memory_request: "768Mi"
+          cpu_limit: "1"
           memory_limit: "3Gi"
 
       # Every later step in one run, each its own pull request, where RAK
@@ -420,6 +421,7 @@ applications:
             understands, then where it changed and what to check once it is live. Keep
             README.md about the app, its last section kept.
         resources:
-          cpu_request: "500m"
-          memory_request: "1Gi"
+          cpu_request: "100m"
+          memory_request: "768Mi"
+          cpu_limit: "1"
           memory_limit: "3Gi"
