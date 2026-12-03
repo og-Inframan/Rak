@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -58,7 +59,7 @@ type Check struct {
 	Status CheckStatus `json:"status"`
 	// Verdict and Issues are what the checker reported (the MCP server
 	// writes them): "pass" or "issues", "" before it reported. Summary is
-	// its line of what it tried.
+	// its line of what it tried, or the test script in a preparation check.
 	Verdict    string       `json:"verdict,omitempty"`
 	Issues     []CheckIssue `json:"issues,omitempty"`
 	Summary    string       `json:"summary,omitempty"`
@@ -85,6 +86,13 @@ func CheckSubjectOfStep(specID string, step int) string {
 func CheckSubjectOfChange(changeID string, step int) string {
 	return "change:" + changeID + ":step:" + strconv.Itoa(step)
 }
+
+// AcceptanceSubject separates test preparation from post-release checks and fix rounds.
+func AcceptanceSubject(subject string) string { return "acceptance:" + subject }
+
+func (c Check) PreparesAcceptance() bool { return strings.HasPrefix(c.Subject, "acceptance:") }
+
+const MaxAcceptanceTestSize = 12_000
 
 // CheckStore keeps checks. Postgres is one; a Store that is not one runs no
 // checker, and a build goes live as it did before checks.

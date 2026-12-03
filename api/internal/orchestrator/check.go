@@ -94,6 +94,10 @@ func (w *work) checkStep(ctx context.Context) (handled bool, err error) {
 	if !planChecks(plan) {
 		return false, nil
 	}
+	path, _, err := w.acceptanceSuite(ctx)
+	if err != nil {
+		return false, err
+	}
 	prior, err := checks.ChecksOf(ctx, w.p.ID, subject)
 	if err != nil {
 		return false, err
@@ -112,9 +116,9 @@ func (w *work) checkStep(ctx context.Context) (handled bool, err error) {
 	if cur == nil {
 		last := len(prior) - 1
 		switch {
-		case rounds > store.MaxCheckRounds:
+		case rounds > store.MaxCheckRounds && path == "":
 			return false, nil // fixed as often as it is: moved on
-		case last >= 0 && prior[last].Status != store.CheckIssues:
+		case path == "" && last >= 0 && prior[last].Status != store.CheckIssues:
 			// Checked already and passed (or could not be): a later
 			// release of the same task, a release's fix, is not.
 			return false, nil
@@ -137,8 +141,16 @@ func (w *work) checkStep(ctx context.Context) (handled bool, err error) {
 		}
 	}
 	if !cur.Status.Ended() {
-		if err := w.runCheck(ctx, checks, cur, words); err != nil {
+		if err := w.runCheck(ctx, checks, cur, words, path != ""); err != nil {
 			return false, err
+		}
+	}
+	if path != "" {
+		switch {
+		case cur.Status == store.CheckNoVerdict:
+			return false, fail("RAK's checker could not verify the acceptance tests for %s.", words)
+		case cur.Status == store.CheckIssues && rounds >= store.MaxCheckRounds:
+			return false, fail("The checker still found issues in %s after %d fixes: %s", words, rounds, sentence(cur.Issues[0].What))
 		}
 	}
 	return w.checked(ctx, *cur, words, rounds)
@@ -146,13 +158,17 @@ func (w *work) checkStep(ctx context.Context) (handled bool, err error) {
 
 // runCheck runs the check's run to its end, and ends the check as it
 // reported (or without a verdict).
-func (w *work) runCheck(ctx context.Context, checks store.CheckStore, c *store.Check, words string) error {
+func (w *work) runCheck(ctx context.Context, checks store.CheckStore, c *store.Check, words string, acceptanceRequired bool) error {
+	outcome := "it goes live unchecked"
+	if acceptanceRequired {
+		outcome = "its acceptance tests remain unverified"
+	}
 	unchecked := func(why string) error {
 		if err := checks.FinishCheck(ctx, c.ID, store.CheckNoVerdict, 0); err != nil {
 			return err
 		}
 		c.Status = store.CheckNoVerdict
-		return w.event(ctx, "RAK could not check %s (%s): it goes live unchecked.", words, why)
+		return w.event(ctx, "RAK could not check %s (%s): %s.", words, why, outcome)
 	}
 	if c.RunID == "" {
 		if short, err := w.creditsToCheck(ctx); err != nil || short != "" {
@@ -211,7 +227,7 @@ func (w *work) runCheck(ctx context.Context, checks store.CheckStore, c *store.C
 	reported.Status, reported.CostMicros = status, run.CostMicros
 	*c = reported
 	if status == store.CheckNoVerdict {
-		return w.event(ctx, "RAK's checker ended without a verdict on %s (%s): it goes live unchecked.", words, runEnding(run))
+		return w.event(ctx, "RAK's checker ended without a verdict on %s (%s): %s.", words, runEnding(run), outcome)
 	}
 	return nil
 }
@@ -319,10 +335,24 @@ func (w *work) checkInput(ctx context.Context, words string) (string, error) {
 	if w.b.MergedSHA != "" {
 		commit = fmt.Sprintf("%s (`git show --stat %s`)", w.b.MergedSHA, w.b.MergedSHA)
 	}
+	path, _, err := w.acceptanceSuite(ctx)
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "A check of a step just released: %s, live now. Check it, and report it with rak_report_check.\n\n", words)
 	fmt.Fprintf(&b, "## Its part of the spec\n\n%s\n\n", strings.TrimSpace(part))
 	fmt.Fprintf(&b, "## What built it\n\nThe commit: %s.\n\n", commit)
+	if path != "" {
+		if w.b.MergedSHA != "" {
+			if err := w.verifyAcceptanceFile(ctx, w.b.MergedSHA); err != nil {
+				return "", err
+			}
+		}
+		fmt.Fprintf(&b, "## Acceptance tests\n\nFrom the repository root, run `sh %s` on that commit yourself. "+
+			"Report pass with acceptance_passed: true only after the suite exits zero and your checks pass. "+
+			"Report any failure, including a test that could not run, as an issue with its output. Keep the tests as written.\n\n", path)
+	}
 	fmt.Fprintf(&b, "## The app\n\nIts addresses:\n%s\n\nIts server: %s.", addressesWords(appHosts(app)), appBackendWords(w.p))
 	return b.String(), nil
 }

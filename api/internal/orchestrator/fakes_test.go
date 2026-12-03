@@ -304,7 +304,7 @@ func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte,
 	defer g.mu.Unlock()
 	g.fileReads = append(g.fileReads, path)
 	r, ok := g.repos[repo]
-	if !ok || (branch != "main" && len(branch) != 40) {
+	if !ok || (branch != "main" && len(branch) != 40 && !(branch == "head" && strings.HasPrefix(path, ".rak/acceptance/"))) {
 		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
 	}
 	files := r.files
@@ -1212,7 +1212,8 @@ type env struct {
 	build   store.Build
 	real    bool
 	// stepsInOneRun is Config.StepsInOneRun.
-	stepsInOneRun bool
+	stepsInOneRun   bool
+	acceptanceFirst bool
 	// freeDB is Config.FreeDBInstall: the shared Postgres every app's
 	// server uses, testSharedDB as on Prod; "" for a RAK with none.
 	freeDB string
@@ -1336,6 +1337,7 @@ const (
 func (e *env) config(worker string) Config {
 	cfg := Config{
 		StepsInOneRun:    e.stepsInOneRun,
+		AcceptanceFirst:  e.acceptanceFirst,
 		FreeDBInstall:    e.freeDB,
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",

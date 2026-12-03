@@ -551,6 +551,7 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		Worker:           workerName(),
 		Poll:             10 * time.Second,
 		StepsInOneRun:    cfg.StepsInOneRun,
+		AcceptanceFirst:  cfg.AcceptanceFirst,
 		Rates:            cfg.Rates,
 		KnativeReady:     cfg.KnativeReady,
 		PlanSyncEvery:    cfg.PlanSyncEvery,

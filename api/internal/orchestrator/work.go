@@ -1139,6 +1139,9 @@ func (w *work) merge(ctx context.Context) error {
 		if pr.Mergeable != nil && !*pr.Mergeable {
 			return fail("The builder's pull request #%d cannot be merged: it conflicts with %s.", w.b.PRNumber, w.e.cfg.Branch)
 		}
+		if err := w.verifyAcceptanceFile(ctx, pr.HeadSHA); err != nil {
+			return err
+		}
 		title := strings.TrimSpace(pr.Title)
 		if title == "" {
 			title = "The builder's change"

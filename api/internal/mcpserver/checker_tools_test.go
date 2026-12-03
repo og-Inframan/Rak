@@ -193,3 +193,43 @@ func TestAChangeTaskWaitsForItsInvestigation(t *testing.T) {
 		t.Fatalf("it did not wait for the investigation: %d polls", f.slept)
 	}
 }
+
+func TestAcceptanceReportIsScopedAndVerificationRequiresRunningTheSuite(t *testing.T) {
+	f := newBuilderFixture(t)
+	ctx := context.Background()
+	b := f.steps(t, "run-b")
+	subject := store.CheckSubjectOfStep("spec-id", 2)
+	create := func(subject, run string) store.Check {
+		t.Helper()
+		c, err := f.st.CreateCheck(ctx, store.Check{ProjectID: f.project.ID, BuildID: b.ID,
+			Seq: 1, Subject: subject, Round: 1, RunID: run})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	prep := create(store.AcceptanceSubject(subject), "run-prep")
+	create(subject, "run-verify")
+	acceptance := map[string]any{"acceptance_test": "#!/bin/sh\nset -eu\ntest -f README.md\n"}
+	pass := map[string]any{"verdict": "pass", "summary": "Tests passed."}
+	if _, isErr, _ := f.checkerCall(t, "run-prep", "report_check", pass); !isErr {
+		t.Fatal("preparation accepted an ordinary pass without a suite")
+	}
+	if _, isErr, _ := f.checkerCall(t, "run-verify", "report_check", acceptance); !isErr {
+		t.Fatal("verification accepted a replacement suite")
+	}
+	if msg, isErr, _ := f.checkerCall(t, "run-prep", "report_check", acceptance); isErr {
+		t.Fatal(msg)
+	}
+	if err := f.st.FinishCheck(ctx, prep.ID, store.CheckPassed, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, isErr, _ := f.checkerCall(t, "run-verify", "report_check", pass); !isErr {
+		t.Fatal("verification accepted a pass without an acceptance result")
+	}
+	pass["acceptance_passed"] = true
+	if msg, isErr, _ := f.checkerCall(t, "run-verify", "report_check", pass); isErr {
+		t.Fatal(msg)
+	}
+}

@@ -88,6 +88,8 @@ services:
       # step's budget, so each of its steps is a run of its own
       # (docs/plans/builder-loop.md). "false", a run each.
       RAK_STEPS_IN_ONE_RUN: "true"
+      # Showcase spec steps use the checker, builder, and verifier in sequence.
+      RAK_ACCEPTANCE_FIRST: "true"
       # The GitHub organization customer repositories are made in, RAK's
       # GitHub App (rak-builder) and its installation there, and RAK's Google
       # OAuth client. None is a secret: the app's private key and the
