@@ -30,8 +30,8 @@ func goFiles(sp store.Spec) map[string][]byte {
 		files["DESIGN.md"] = []byte(designFile(sp, *pal))
 		files["frontend/src/theme.css"] = []byte(themeCSS(*pal))
 	}
-	if sp.Design != nil && strings.TrimSpace(sp.Design.HTML) != "" {
-		files["design/home.html"] = []byte(strings.TrimSpace(sp.Design.HTML) + "\n")
+	if html := chosenHomeHTML(sp.Design); len(html) != 0 {
+		files[chosenHomePath] = html
 	}
 	return files
 }

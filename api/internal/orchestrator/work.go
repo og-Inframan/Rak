@@ -1142,6 +1142,13 @@ func (w *work) merge(ctx context.Context) error {
 		if err := w.verifyAcceptanceFile(ctx, pr.HeadSHA); err != nil {
 			return err
 		}
+		design, err := w.designForCheck(ctx)
+		if err != nil {
+			return err
+		}
+		if err := w.verifyChosenHome(ctx, pr.HeadSHA, design); err != nil {
+			return err
+		}
 		title := strings.TrimSpace(pr.Title)
 		if title == "" {
 			title = "The builder's change"

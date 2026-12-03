@@ -39,8 +39,14 @@ func (w *work) acceptanceSubject(ctx context.Context) (subject, path string, err
 	}
 	if changeID != "" {
 		change, err := w.e.store.Change(ctx, changeID)
-		if err != nil || change.StepCount() < 2 {
+		if err != nil {
 			return "", "", err
+		}
+		if change.StepCount() < 2 {
+			design, err := w.designForCheck(ctx)
+			if err != nil || design == nil {
+				return "", "", err
+			}
 		}
 		n := store.StepOfChange(w.b)
 		return store.AcceptanceSubject(store.CheckSubjectOfChange(change.ID, n)),
@@ -51,7 +57,7 @@ func (w *work) acceptanceSubject(ctx context.Context) (subject, path string, err
 		return "", "", nil
 	}
 	sp, err := w.spec(ctx)
-	if err != nil || len(sp.Steps) < 2 || n > len(sp.Steps) {
+	if err != nil || n > sp.StepCount() || (sp.StepCount() == 1 && len(chosenHomeHTML(sp.Design)) == 0) {
 		return "", "", err
 	}
 	return store.AcceptanceSubject(store.CheckSubjectOfStep(sp.ID, n)),
@@ -160,6 +166,16 @@ func (w *work) writeAcceptance(ctx context.Context, subject string) (string, err
 		input := "Write executable acceptance tests for this step before its builder starts. " +
 			"Use the acceptance preparation instructions and report the script with rak_report_check.\n\n" +
 			part + "\n\nThe app's current server: " + appBackendWords(w.p) + "."
+		design, err := w.designForCheck(ctx)
+		if err != nil {
+			return "", err
+		}
+		if design != nil {
+			input += "\n\n" + designReviewReference(design) +
+				" Read the mockup before writing the suite. Turn its step-relevant sections, order and key visible actions into executable assertions on the rendered home. " +
+				"Check narrow and wide layouts where observable, without pixel equality, fixed sample records, or assumptions about CSS class names. " +
+				"Use meaningful rendered text, roles or links, and make a deferred action's appearance and its behavior separate assertions where applicable."
+		}
 		if err := w.eventOnce(ctx, "RAK's checker is writing acceptance tests before the builder starts."); err != nil {
 			return "", err
 		}

@@ -3,7 +3,6 @@ package orchestrator
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/og-inframan/rak/api/internal/store"
 )
@@ -36,8 +35,8 @@ func (w *work) redesignFiles(ctx context.Context) (map[string][]byte, error) {
 		"DESIGN.md":              []byte(designFile(sp, d.Palette)),
 		"frontend/src/theme.css": []byte(themeCSS(d.Palette)),
 	}
-	if html := strings.TrimSpace(d.HTML); html != "" {
-		files["design/home.html"] = []byte(html + "\n")
+	if html := chosenHomeHTML(&d); len(html) != 0 {
+		files[chosenHomePath] = html
 	}
 	return files, nil
 }

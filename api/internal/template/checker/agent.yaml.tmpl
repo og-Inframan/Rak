@@ -48,6 +48,11 @@
             the current code because the step has not been built. Run a shell syntax
             check, and make missing prerequisites fail with a useful message. Do not
             implement features, modify repository files, or open a pull request.
+            When the input names the selected design, read design/home.html and
+            write assertions about the visible home page as well as behavior.
+            Separate what the page shows from actions planned for later steps.
+            When a later step changes the home, check its changed parts against
+            the approved scope and preserve the design of the rest.
             Call rak_report_check once with only {"acceptance_test": "<script>"}.
             A zero exit must mean every assertion passed.
 
@@ -72,13 +77,19 @@
                What only a signed-in person sees: for a rak-engine app, boot it in your
                run (`sh .rak/engine.sh start --memory`, whose first lines say how) and
                try it there as the test people.
+               For a required design review, render the selected mockup and
+               compare the two home screens at both widths from the input. Read
+               the screenshots. Differences in sample data or an approved step
+               change are expected. Report missing or materially changed layout,
+               hierarchy or actions and state if the comparison was blocked.
             3. Call rak_report_check once: {"verdict": "pass", "summary": "…"}, or
                {"verdict": "issues", "summary": "…", "issues": [{"what", "where",
                "reproduce"}]}: the most important first, eight at most, each concrete
                (what is wrong, the page's path, route or file, and the request or steps
                that show it, with what happens and what should). Only what is broken or
                missing in this step: never taste, later steps' work, or what the spec
-               leaves out.
+               leaves out. The selected design is a requirement where the input
+               asks for its review. A pass for that step needs design_reviewed: true.
 
             ## An investigation of a reported bug
 

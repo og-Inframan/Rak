@@ -34,9 +34,9 @@ func newMoveGitHub(gh *fakeGitHub) *moveGitHub {
 	return &moveGitHub{fakeGitHub: gh, head: map[string][]byte{}, before: map[string]map[string][]byte{}}
 }
 
-// File reads main, or the pull request's head ("head", the fake's head SHA).
+// File overlays the move's files on the fake pull request's head.
 func (g *moveGitHub) File(ctx context.Context, repo, ref, path string) ([]byte, error) {
-	if ref == "head" {
+	if strings.HasPrefix(ref, "pull-") && strings.HasSuffix(ref, "-head") {
 		g.mu.Lock()
 		content, changed := g.head[path]
 		g.mu.Unlock()
