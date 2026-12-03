@@ -123,8 +123,16 @@ func (w *work) checkStep(ctx context.Context) (handled bool, err error) {
 			// release of the same task, a release's fix, is not.
 			return false, nil
 		}
+		designRequired := false
+		if path != "" {
+			design, err := w.designForCheck(ctx)
+			if err != nil {
+				return false, err
+			}
+			designRequired = design != nil
+		}
 		c, err := checks.CreateCheck(ctx, store.Check{ProjectID: w.p.ID, BuildID: w.b.ID, Seq: w.b.ReportSeq(),
-			Subject: subject, Round: len(prior) + 1})
+			Subject: subject, Round: len(prior) + 1, DesignRequired: designRequired})
 		if errors.Is(err, store.ErrConflict) {
 			return false, nil // another worker's: the next claim reads it
 		}
@@ -145,13 +153,16 @@ func (w *work) checkStep(ctx context.Context) (handled bool, err error) {
 			return false, err
 		}
 	}
-	if path != "" {
-		switch {
-		case cur.Status == store.CheckNoVerdict:
-			return false, fail("RAK's checker could not verify the acceptance tests for %s.", words)
-		case cur.Status == store.CheckIssues && rounds >= store.MaxCheckRounds:
-			return false, fail("The checker still found issues in %s after %d fixes: %s", words, rounds, sentence(cur.Issues[0].What))
+	if cur.Status == store.CheckNoVerdict {
+		if cur.DesignRequired {
+			return false, fail("RAK's checker could not verify the selected design for %s.", words)
 		}
+		if path != "" {
+			return false, fail("RAK's checker could not verify the acceptance tests for %s.", words)
+		}
+	}
+	if (path != "" || cur.DesignRequired) && cur.Status == store.CheckIssues && rounds >= store.MaxCheckRounds {
+		return false, fail("The checker still found issues in %s after %d fixes: %s", words, rounds, sentence(cur.Issues[0].What))
 	}
 	return w.checked(ctx, *cur, words, rounds)
 }
@@ -162,6 +173,9 @@ func (w *work) runCheck(ctx context.Context, checks store.CheckStore, c *store.C
 	outcome := "it goes live unchecked"
 	if acceptanceRequired {
 		outcome = "its acceptance tests remain unverified"
+	}
+	if c.DesignRequired {
+		outcome = "its selected design remains unverified"
 	}
 	unchecked := func(why string) error {
 		if err := checks.FinishCheck(ctx, c.ID, store.CheckNoVerdict, 0); err != nil {
@@ -186,7 +200,7 @@ func (w *work) runCheck(ctx context.Context, checks store.CheckStore, c *store.C
 		return unchecked(why)
 	}
 	if c.RunID == "" {
-		input, err := w.checkInput(ctx, words)
+		input, err := w.checkInput(ctx, words, c.DesignRequired)
 		if err != nil {
 			return err
 		}
@@ -322,7 +336,7 @@ func (w *work) chargeCheck(ctx context.Context, run inframan.Run, words string) 
 }
 
 // checkInput is the checker's run's input for the task just released.
-func (w *work) checkInput(ctx context.Context, words string) (string, error) {
+func (w *work) checkInput(ctx context.Context, words string, designRequired bool) (string, error) {
 	app, err := w.e.infra.Application(ctx, w.p.AppID)
 	if err != nil {
 		return "", err
@@ -352,6 +366,30 @@ func (w *work) checkInput(ctx context.Context, words string) (string, error) {
 		fmt.Fprintf(&b, "## Acceptance tests\n\nFrom the repository root, run `sh %s` on that commit yourself. "+
 			"Report pass with acceptance_passed: true only after the suite exits zero and your checks pass. "+
 			"Report any failure, including a test that could not run, as an issue with its output. Keep the tests as written.\n\n", path)
+	}
+	if designRequired {
+		design, err := w.designForCheck(ctx)
+		if err != nil {
+			return "", err
+		}
+		if design == nil {
+			return "", fail("RAK could not find the selected design for %s.", words)
+		}
+		ref := w.b.MergedSHA
+		if ref == "" {
+			ref = w.e.cfg.Branch
+		}
+		if err := w.verifyChosenHome(ctx, ref, design); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "## Required design review\n\n%s\n\n", designReviewReference(design))
+		fmt.Fprintf(&b, "Render the exact mockup from `git show %s:%s` over a temporary loopback HTTP server. "+
+			"Use `sh .rak/tc.sh node` and Node's built-in HTTP server if Python is unavailable. "+
+			"Read full-page screenshots of both the mockup and the implemented home at 390 and 1280 CSS pixels wide. "+
+			"Use the live app or its released code with a local test persona for a signed-in home. "+
+			"Record the widths and any material difference in the summary. Report each mismatch with its route, viewport and expected and actual result. "+
+			"If a browser or test-environment problem blocks the comparison, end with that blocker in your summary. "+
+			"A pass requires design_reviewed: true after both comparisons.\n\n", ref, chosenHomePath)
 	}
 	fmt.Fprintf(&b, "## The app\n\nIts addresses:\n%s\n\nIts server: %s.", addressesWords(appHosts(app)), appBackendWords(w.p))
 	return b.String(), nil

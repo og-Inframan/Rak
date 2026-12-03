@@ -217,7 +217,7 @@ func (g *fakeGitHub) openPR(repo string, files int) inframan.PullRequest {
 		names = append(names, fmt.Sprintf("web/src/f%d.jsx", i))
 	}
 	yes := true
-	g.repos[repo].prs[n] = &ghPR{pr: githubapp.PullRequest{Number: n, State: "open", Mergeable: &yes, HeadSHA: "head", Title: "Build the app", Files: names}}
+	g.repos[repo].prs[n] = &ghPR{pr: githubapp.PullRequest{Number: n, State: "open", Mergeable: &yes, HeadSHA: fmt.Sprintf("pull-%d-head", n), Title: "Build the app", Files: names}}
 	return inframan.PullRequest{Number: n, URL: fmt.Sprintf("https://github.com/%s/pull/%d", repo, n), Branch: "inframan/agent-builder", State: "open"}
 }
 
@@ -297,15 +297,30 @@ func (g *fakeGitHub) ChangedFiles(_ context.Context, repo, base, head string) ([
 	return out, nil
 }
 
-// File is a file's content on main (and at a commit's SHA, read as main's
-// files now).
+// File is a file's content on main, in a PR, or at a commit.
 func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.fileReads = append(g.fileReads, path)
 	r, ok := g.repos[repo]
-	if !ok || (branch != "main" && len(branch) != 40 && !(branch == "head" && strings.HasPrefix(path, ".rak/acceptance/"))) {
-		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
+	notFound := &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
+	if !ok {
+		return nil, notFound
+	}
+	if branch != "main" && len(branch) != 40 {
+		for _, pr := range r.prs {
+			if pr.pr.HeadSHA == branch {
+				content, changed := pr.put[path]
+				if !changed {
+					content, ok = r.files[path]
+					if !ok {
+						return nil, notFound
+					}
+				}
+				return append([]byte(nil), content...), nil
+			}
+		}
+		return nil, notFound
 	}
 	files := r.files
 	if snap, at := g.snaps[branch]; g.bySHA && at {
@@ -313,7 +328,7 @@ func (g *fakeGitHub) File(_ context.Context, repo, branch, path string) ([]byte,
 	}
 	content, ok := files[path]
 	if !ok {
-		return nil, &githubapp.Error{Method: "GET", Path: "/repos/" + repo + "/contents/" + path, Status: 404, Message: "Not Found"}
+		return nil, notFound
 	}
 	return append([]byte(nil), content...), nil
 }

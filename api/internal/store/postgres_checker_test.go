@@ -15,8 +15,8 @@ func TestChecksOfAStepAreKeptRoundByRound(t *testing.T) {
 	pr := newProject(t, st, newUser(t, st, "rosa@example.com"), "Bakery")
 	b := must(st.CreateBuild(ctx, Build{ProjectID: pr.ID, Kind: BuildStep, Step: 2, Stage: StageSmoke}))
 	subject := CheckSubjectOfStep("spec-1", 2)
-	c := must(st.CreateCheck(ctx, Check{ProjectID: pr.ID, BuildID: b.ID, Seq: 1, Subject: subject, Round: 1}))
-	if c.Status != CheckRunning || len(c.Issues) != 0 {
+	c := must(st.CreateCheck(ctx, Check{ProjectID: pr.ID, BuildID: b.ID, Seq: 1, Subject: subject, Round: 1, DesignRequired: true}))
+	if c.Status != CheckRunning || len(c.Issues) != 0 || !c.DesignRequired {
 		t.Fatalf("a new check is %+v", c)
 	}
 	if _, err := st.CreateCheck(ctx, Check{ProjectID: pr.ID, BuildID: b.ID, Seq: 1, Subject: subject, Round: 1}); !errors.Is(err, ErrConflict) {
@@ -30,7 +30,7 @@ func TestChecksOfAStepAreKeptRoundByRound(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := must(st.CheckOfRun(ctx, "run-9"))
-	if got.ID != c.ID || got.Verdict != VerdictIssues || len(got.Issues) != 1 || got.Issues[0].Where != "/menu" || got.ReportedAt == nil {
+	if got.ID != c.ID || !got.DesignRequired || got.Verdict != VerdictIssues || len(got.Issues) != 1 || got.Issues[0].Where != "/menu" || got.ReportedAt == nil {
 		t.Fatalf("the check of the run is %+v", got)
 	}
 	if err := st.FinishCheck(ctx, c.ID, CheckIssues, 210_000); err != nil {
@@ -41,7 +41,7 @@ func TestChecksOfAStepAreKeptRoundByRound(t *testing.T) {
 	}
 	must(st.CreateCheck(ctx, Check{ProjectID: pr.ID, BuildID: b.ID, Seq: 2, Subject: subject, Round: 2}))
 	all := must(st.ChecksOf(ctx, pr.ID, subject))
-	if len(all) != 2 || all[0].Round != 1 || all[0].Status != CheckIssues || all[0].CostMicros != 210_000 || all[1].Round != 2 {
+	if len(all) != 2 || all[0].Round != 1 || all[0].Status != CheckIssues || all[0].CostMicros != 210_000 || all[1].Round != 2 || all[1].DesignRequired {
 		t.Fatalf("the step's checks: %+v", all)
 	}
 	if _, err := st.CheckOfRun(ctx, "run-none"); !errors.Is(err, ErrNotFound) {

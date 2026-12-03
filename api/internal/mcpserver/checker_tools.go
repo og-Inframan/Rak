@@ -62,6 +62,7 @@ const reportCheckSchema = `{"type":"object","properties":{
 "verdict":{"type":"string","enum":["pass","issues"],"description":"pass or issues in a verification run. Omit when preparing tests."},
 "acceptance_test":{"type":"string","minLength":1,"maxLength":12000,"description":"In a test preparation run only: the executable POSIX shell acceptance test script."},
 "acceptance_passed":{"type":"boolean","description":"In verification only: true after you ran the required acceptance suite and it passed."},
+"design_reviewed":{"type":"boolean","description":"In verification only: true after comparing the required selected mockup and implemented home at both 390 and 1280 CSS pixels."},
 "summary":{"type":"string","minLength":1,"maxLength":600,"description":"What you tried and what you found, in a line or two."},
 "issues":{"type":"array","maxItems":8,"description":"With issues: each a thing broken or missing in this step, the most important first.","items":{"type":"object","properties":{
 "what":{"type":"string","minLength":1,"maxLength":600,"description":"What is wrong, in a sentence."},
@@ -214,7 +215,7 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 	if _, preparing := args["acceptance_test"]; preparing {
 		return s.reportAcceptance(ctx, checks, c, slug, args)
 	}
-	if why := unexpected(args, "verdict", "summary", "issues", "acceptance_passed"); why != "" {
+	if why := unexpected(args, "verdict", "summary", "issues", "acceptance_passed", "design_reviewed"); why != "" {
 		return refusal(why)
 	}
 	verdict, _ := args["verdict"].(string)
@@ -281,6 +282,10 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 		return refusal("This is an acceptance preparation run: report only acceptance_test.")
 	}
 	if verdict == store.VerdictPass {
+		reviewed, _ := args["design_reviewed"].(bool)
+		if ck.DesignRequired && !reviewed {
+			return refusal("Compare the selected design and the implemented home at phone and desktop widths and report design_reviewed: true with a pass, or report issues.")
+		}
 		suites, err := checks.ChecksOf(ctx, ck.ProjectID, store.AcceptanceSubject(ck.Subject))
 		if err != nil {
 			return refusal(unreadable)

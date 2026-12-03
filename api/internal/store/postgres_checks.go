@@ -15,14 +15,14 @@ import (
 var _ CheckStore = (*Postgres)(nil)
 
 const checkCols = `id::text, project_id::text, build_id::text, seq, subject, round, run_id, status, verdict, issues, summary,
-	cost_micros, created_at, reported_at, finished_at`
+	cost_micros, created_at, reported_at, finished_at, design_required`
 
 func scanCheck(row pgx.Row) (Check, error) {
 	var c Check
 	var status string
 	var issues []byte
 	err := row.Scan(&c.ID, &c.ProjectID, &c.BuildID, &c.Seq, &c.Subject, &c.Round, &c.RunID, &status, &c.Verdict, &issues,
-		&c.Summary, &c.CostMicros, &c.CreatedAt, &c.ReportedAt, &c.FinishedAt)
+		&c.Summary, &c.CostMicros, &c.CreatedAt, &c.ReportedAt, &c.FinishedAt, &c.DesignRequired)
 	if err != nil {
 		return Check{}, mapErr(err)
 	}
@@ -48,9 +48,9 @@ func (p *Postgres) CreateCheck(ctx context.Context, c Check) (Check, error) {
 	if strings.TrimSpace(c.Subject) == "" || c.Seq < 1 || c.Round < 1 {
 		return Check{}, errors.New("store: a check names its subject, its task and its round")
 	}
-	return scanCheck(p.pool.QueryRow(ctx, `INSERT INTO checks (project_id, build_id, seq, subject, round, run_id)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+checkCols,
-		c.ProjectID, c.BuildID, c.Seq, c.Subject, c.Round, c.RunID))
+	return scanCheck(p.pool.QueryRow(ctx, `INSERT INTO checks (project_id, build_id, seq, subject, round, run_id, design_required)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+checkCols,
+		c.ProjectID, c.BuildID, c.Seq, c.Subject, c.Round, c.RunID, c.DesignRequired))
 }
 
 func (p *Postgres) ChecksOf(ctx context.Context, projectID, subject string) ([]Check, error) {

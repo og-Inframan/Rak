@@ -194,25 +194,25 @@ func TestAChangeTaskWaitsForItsInvestigation(t *testing.T) {
 	}
 }
 
-func TestAcceptanceReportIsScopedAndVerificationRequiresRunningTheSuite(t *testing.T) {
+func TestAcceptanceAndDesignReviewAreRequiredForAChosenHomePass(t *testing.T) {
 	f := newBuilderFixture(t)
 	ctx := context.Background()
 	b := f.steps(t, "run-b")
 	subject := store.CheckSubjectOfStep("spec-id", 2)
-	create := func(subject, run string) store.Check {
+	create := func(subject, run string, designRequired bool) store.Check {
 		t.Helper()
 		c, err := f.st.CreateCheck(ctx, store.Check{ProjectID: f.project.ID, BuildID: b.ID,
-			Seq: 1, Subject: subject, Round: 1, RunID: run})
+			Seq: 1, Subject: subject, Round: 1, RunID: run, DesignRequired: designRequired})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return c
 	}
 
-	prep := create(store.AcceptanceSubject(subject), "run-prep")
-	create(subject, "run-verify")
+	prep := create(store.AcceptanceSubject(subject), "run-prep", false)
+	create(subject, "run-verify", true)
 	acceptance := map[string]any{"acceptance_test": "#!/bin/sh\nset -eu\ntest -f README.md\n"}
-	pass := map[string]any{"verdict": "pass", "summary": "Tests passed."}
+	pass := map[string]any{"verdict": "pass", "summary": "Tests passed, 390 and 1280 pixels compared."}
 	if _, isErr, _ := f.checkerCall(t, "run-prep", "report_check", pass); !isErr {
 		t.Fatal("preparation accepted an ordinary pass without a suite")
 	}
@@ -225,8 +225,14 @@ func TestAcceptanceReportIsScopedAndVerificationRequiresRunningTheSuite(t *testi
 	if err := f.st.FinishCheck(ctx, prep.ID, store.CheckPassed, 0); err != nil {
 		t.Fatal(err)
 	}
+	pass["acceptance_passed"] = true
 	if _, isErr, _ := f.checkerCall(t, "run-verify", "report_check", pass); !isErr {
-		t.Fatal("verification accepted a pass without an acceptance result")
+		t.Fatal("verification accepted test results without the design review")
+	}
+	delete(pass, "acceptance_passed")
+	pass["design_reviewed"] = true
+	if _, isErr, _ := f.checkerCall(t, "run-verify", "report_check", pass); !isErr {
+		t.Fatal("verification accepted the design review without test results")
 	}
 	pass["acceptance_passed"] = true
 	if msg, isErr, _ := f.checkerCall(t, "run-verify", "report_check", pass); isErr {

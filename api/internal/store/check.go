@@ -54,6 +54,9 @@ type Check struct {
 	Subject string `json:"subject"`
 	// Round is the check's number for its subject, from 1.
 	Round int `json:"round"`
+	// DesignRequired is fixed when the check starts, so its run knows
+	// whether a pass must include a review of the selected home mockup.
+	DesignRequired bool `json:"design_required,omitempty"`
 	// RunID is the checker's run, "" until it is started.
 	RunID  string      `json:"run_id,omitempty"`
 	Status CheckStatus `json:"status"`

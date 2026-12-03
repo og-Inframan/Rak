@@ -108,7 +108,7 @@ func (w *work) goStage(ctx context.Context) error {
 		return err
 	}
 	what := "SPEC.md"
-	if _, ok := files["design/home.html"]; ok {
+	if _, ok := files[chosenHomePath]; ok {
 		what = "SPEC.md, the design"
 	} else if _, ok := files["DESIGN.md"]; ok {
 		what = "SPEC.md, the palette"
