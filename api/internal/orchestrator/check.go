@@ -383,8 +383,8 @@ func (w *work) checkInput(ctx context.Context, words string, designRequired bool
 			return "", err
 		}
 		fmt.Fprintf(&b, "## Required design review\n\n%s\n\n", designReviewReference(design))
-		fmt.Fprintf(&b, "Render the exact mockup from `git show %s:%s` over a temporary loopback HTTP server. "+
-			"Use `sh .rak/tc.sh node` and Node's built-in HTTP server if Python is unavailable. "+
+		fmt.Fprintf(&b, "Write `git show %s:%s` to a temporary HTML file and render its file:// URL with inframan-browser. "+
+			"If needed, serve it on loopback with `sh .rak/tc.sh node` and Node's built-in HTTP server. "+
 			"Read full-page screenshots of both the mockup and the implemented home at 390 and 1280 CSS pixels wide. "+
 			"Use the live app or its released code with a local test persona for a signed-in home. "+
 			"Record the widths and any material difference in the summary. Report each mismatch with its route, viewport and expected and actual result. "+
