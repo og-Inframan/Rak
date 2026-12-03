@@ -90,7 +90,7 @@ type Config struct {
 	// docs/plans/builder-loop.md), once the platform lets a run publish
 	// several pull requests, for a project not on the light builders.
 	StepsInOneRun bool
-	// AcceptanceFirst prepares tests before Showcase spec steps.
+	// AcceptanceFirst prepares tests before Pro and Showcase multi-step builds.
 	AcceptanceFirst bool
 
 	// Plans and credits (docs/plans/plans-and-credits.md).

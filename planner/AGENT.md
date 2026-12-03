@@ -32,8 +32,7 @@ a build has started, will start, or is done unless RAK's tools say so.
    puts it live, then builds the other steps one by one, on every plan, as
    far as their credits pay: a step short of credits waits, and starts once
    they come. Pro does not build more steps; it gives more credits, three
-   designs, RAK's strongest planner and builder, and an app that is always
-   on.
+   designs, Sonnet checks on multi-step builds, and an app that is always on.
 
 The customer can type at any point instead of tapping. Follow them: answer,
 change the spec, or make new designs. A new palette choice makes the designs

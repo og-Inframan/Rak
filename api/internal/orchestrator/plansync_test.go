@@ -95,14 +95,14 @@ func TestThePlanSyncRewritesARepositoryToItsPlansShape(t *testing.T) {
 	if got := e.appliedShape(free.ID); got != "lite/always_on" {
 		t.Fatalf("Free's shape %q", got)
 	}
-	if got := e.appliedShape(pro.ID); got != "full/always_on" {
+	if got := e.appliedShape(pro.ID); got != "haiku/always_on" {
 		t.Fatalf("Pro's shape %q", got)
 	}
 	if e.appliedShape(inShape.ID) != "lite/always_on" {
 		t.Fatal("a project in its shape was changed")
 	}
 	if e.gh.file(free.RepoFullName, "inframan.yaml") != tinyYAML+"# shape: lite/always_on\n" ||
-		e.gh.file(pro.RepoFullName, "inframan.yaml") != tinyYAML+"# shape: full/always_on\n" {
+		e.gh.file(pro.RepoFullName, "inframan.yaml") != tinyYAML+"# shape: haiku/always_on\n" {
 		t.Fatal("the files were not rewritten")
 	}
 	if e.gh.commits != commits+2 {
@@ -300,28 +300,25 @@ func TestThePlanSyncMovesEveryAppToTheSharedDatabase(t *testing.T) {
 	}
 }
 
-// A Pro project last written with its first builder on Opus, its applied
-// shape cleared (migration 0015), is written again by the plan sync's next
-// look with the real ApplyShape: its first builder goes onto Sonnet, as its
-// steps builder is, and nothing else of the file changes
-// (docs/plans/opus-for-designs.md).
-func TestThePlanSyncPutsAProProjectsFirstBuilderOnSonnet(t *testing.T) {
+// The plan sync migrates a Pro repository from its formerly applied Sonnet
+// shape to Haiku for both builders, even when the account's plan did not change.
+func TestThePlanSyncPutsExistingProProjectsOnHaiku(t *testing.T) {
 	e := newBareEnv(t)
 	ctx := context.Background()
-	pro := e.repoProject("Bakery", plans.Pro, "", "")
+	pro := e.repoProject("Bakery", plans.Pro, "full/always_on", "")
 	files, err := template.RenderShape(pro.Slug, template.Vars{template.VarKitURL: "https://kit.example",
-		template.VarKitKey: "rkp_" + pro.Slug + "_key", template.VarRAKOrigin: "https://rak.example"}, template.FullShape)
+		template.VarKitKey: "rkp_" + pro.Slug + "_key", template.VarRAKOrigin: "https://rak.example"}, plans.Of(plans.Pro).Shape())
 	if err != nil {
 		t.Fatal(err)
 	}
 	sonnet := "          model: anthropic/claude-sonnet-5-5\n"
-	opus := "          model: anthropic/claude-opus-5-5\n"
+	haiku := "          model: anthropic/claude-haiku-5-5\n"
 	now := string(files["inframan.yaml"])
-	if strings.Count(now, sonnet) != 2 || strings.Contains(now, opus) {
-		t.Fatalf("the template's builders are not both Sonnet:\n%s", now)
+	if strings.Count(now, haiku) != 2 || strings.Contains(now, sonnet) {
+		t.Fatalf("the template's builders are not both Haiku:\n%s", now)
 	}
-	// As a Pro project's repository was written before: step 1 on Opus.
-	before := strings.Replace(now, sonnet, opus, 1)
+	// An existing Pro project has both builders on Sonnet.
+	before := strings.ReplaceAll(now, haiku, sonnet)
 	if _, err := e.gh.PutFiles(ctx, pro.RepoFullName, "main", map[string][]byte{"inframan.yaml": []byte(before)}, "RAK: the template"); err != nil {
 		t.Fatal(err)
 	}
@@ -330,9 +327,9 @@ func TestThePlanSyncPutsAProProjectsFirstBuilderOnSonnet(t *testing.T) {
 		t.Fatalf("took %d, %v", n, err)
 	}
 	if got := e.gh.file(pro.RepoFullName, "inframan.yaml"); got != now {
-		t.Fatalf("the file is not the template's in the full shape:\n%s", got)
+		t.Fatalf("the file is not the template's in Pro's shape:\n%s", got)
 	}
-	if got := e.appliedShape(pro.ID); got != "full/always_on" {
+	if got := e.appliedShape(pro.ID); got != "haiku/always_on" {
 		t.Fatalf("the shape %q", got)
 	}
 	if n, err := e.engine("w1").SyncShapes(ctx); err != nil || n != 0 {

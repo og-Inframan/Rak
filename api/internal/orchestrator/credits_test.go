@@ -247,7 +247,7 @@ func TestANewRepositoryIsWrittenInItsPlansShape(t *testing.T) {
 		{plans.Free, false, "lite/always_on"},
 		{plans.Free, true, "lite/scale_to_zero"},
 		{plans.GoLive, true, "lite/always_on"},
-		{plans.Pro, true, "full/always_on"},
+		{plans.Pro, true, "haiku/always_on"},
 	} {
 		t.Run(tc.want+"/"+string(tc.plan), func(t *testing.T) {
 			var rendered []plans.Shape

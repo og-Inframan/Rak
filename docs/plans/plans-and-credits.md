@@ -21,7 +21,7 @@ The money: RAK has ₹10,000 for AI. Hosting is taken as free.
 | Price | ₹0 | ₹499 + GST a month, or ₹4,999 + GST a year | ₹1,760 + GST a month |
 | Credits a month | 8 | 30 | 100 |
 | Projects | 1 | 1 | 3 |
-| Agents | light: DeepSeek through Prod's OpenRouter connection, no effort | light | full: Sonnet's planner and builders, Opus's designs (`opus-for-designs.md`) |
+| Agents | light: DeepSeek through Prod's OpenRouter connection, no effort | light | Sonnet planner and checker, Haiku builders, Opus designs |
 | Designs per palette | 1 | 1 | 3 |
 | Steps in a plan | 1 | 1 | up to 6 |
 | Hosting | scales to zero: Knative, at most one copy | always on, one copy | always on |

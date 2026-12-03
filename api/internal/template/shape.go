@@ -91,7 +91,7 @@ var (
 	fullFirst = agentShape{model: "anthropic/claude-sonnet-5-5", effort: "medium", budget: fields("run", `"$8"`, "month", `"$40"`)}
 	fullSteps = agentShape{model: "anthropic/claude-sonnet-5-5", effort: "medium", budget: fields("run", `"$20"`, "month", `"$40"`)}
 	// The Haiku builders are the full ones on Haiku, the same effort and
-	// budget: Showcase's (plans.AgentsHaiku, docs/plans/haiku-builders.md).
+	// budget (plans.AgentsHaiku). Pro and Showcase use them.
 	haikuFirst = agentShape{model: "anthropic/claude-haiku-5-5", effort: "medium", budget: fullFirst.budget}
 	haikuSteps = agentShape{model: "anthropic/claude-haiku-5-5", effort: "medium", budget: fullSteps.budget}
 	// The light builders are both DeepSeek's flash model, through Prod's

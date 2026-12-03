@@ -26,11 +26,11 @@ const (
 	// GoLive is Free's agents with the app always on, real phone codes and
 	// 30 credits a month.
 	GoLive ID = "go_live"
-	// Pro is the best agents, three designs, always on, 100 credits a month
+	// Pro is Haiku building with Sonnet checks, three designs, always on, 100 credits a month
 	// and up to three projects.
 	Pro ID = "pro"
 	// Showcase is RAK's own, for the apps it builds to show what it builds:
-	// Pro's planner and designs with Haiku builders (AgentsHaiku), on
+	// the same agents as Pro, on
 	// Free's hosting (asleep when nobody visits, a database of its own on the
 	// Postgres every Free app shares, so an app needs no disk of its own), shown in the gallery, and room for many
 	// apps. RAK's staff give it from the admin; it is never sold or listed.
@@ -45,14 +45,12 @@ const (
 	// with no effort, for the planner and both builders: its flash model
 	// plans and builds.
 	AgentsLite Agents = "lite"
-	// AgentsFull is the planner and builders RAK had before plans, on Sonnet
-	// since 2026-11-27, with the designer, Opus, for the designs
+	// AgentsFull describes the legacy Sonnet builder configuration and
+	// remains readable for existing repositories
 	// (docs/plans/opus-for-designs.md).
 	AgentsFull Agents = "full"
-	// AgentsHaiku is AgentsFull's planner (Sonnet) and designer (Opus) with both
-	// builders on Haiku, about a twentieth of Sonnet's price
-	// (docs/plans/haiku-builders.md). Showcase's alone, RAK's own apps, while
-	// RAK learns whether Haiku builds them as well.
+	// AgentsHaiku is the Sonnet planner and Opus designer with both
+	// builders on Haiku. Pro and Showcase use it.
 	AgentsHaiku Agents = "haiku"
 )
 
@@ -121,7 +119,7 @@ type Plan struct {
 	// Checker is whether each step's release, once live, is checked by RAK's
 	// checker (Sonnet), whose issues go back to the
 	// builder as a fix, two rounds at most (docs/plans/haiku-checker.md). On
-	// for the Haiku builders (Showcase) and the full ones (Pro), whose steps
+	// for Pro and Showcase, whose steps
 	// are worth a second look before the owner finds what broke; off for the
 	// lite builders (Free, Go Live). Its runs are charged as the builders'
 	// are. A bug report's investigation, the same agent's other mode, runs on
@@ -142,7 +140,7 @@ var plans = map[ID]Plan{
 	},
 	Pro: {
 		ID: Pro, Name: "Pro", MonthlyCredits: 100, MaxApps: 3,
-		Agents: AgentsFull, Hosting: HostingAlwaysOn,
+		Agents: AgentsHaiku, Hosting: HostingAlwaysOn,
 		Designs: 3, MaxSteps: 6, PhoneCodes: true, TestNumbers: 10, Android: true, Payments: true, CustomDomains: true,
 		Checker: true,
 	},
@@ -358,14 +356,14 @@ const (
 	// MinToBuildLite is what a build run by the light builders needs: about
 	// half of what one usually costs.
 	MinToBuildLite int64 = 2 * MilliPerCredit
-	// MinToBuildFull is what a build run by the full builders needs.
+	// MinToBuildFull is the minimum balance to start a Pro build.
 	MinToBuildFull int64 = 10 * MilliPerCredit
 )
 
-// MinToBuild is what a build needs on the plan. A Haiku build needs a light one's: its runs
-// cost less than a light run's budget.
+// MinToBuild is what a build needs on the plan. Pro keeps its existing
+// balance requirement when its builder model changes.
 func (p Plan) MinToBuild() int64 {
-	if p.Agents == AgentsFull {
+	if p.ID == Pro || p.Agents == AgentsFull {
 		return MinToBuildFull
 	}
 	return MinToBuildLite
