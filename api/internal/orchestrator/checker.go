@@ -52,19 +52,28 @@ func appHosts(app inframan.Application) []string {
 // (a build's, renewing its lease), and say tells them a line of what it does.
 func (e *Engine) checkerReady(ctx context.Context, p store.Project, wait func(context.Context) error,
 	say func(string) error) (service, why string, err error) {
+	return e.prepareChecker(ctx, p, true, wait, say)
+}
+
+// prepareChecker can release the same checker before the project has a live address.
+func (e *Engine) prepareChecker(ctx context.Context, p store.Project, requireAddress bool,
+	wait func(context.Context) error, say func(string) error) (service, why string, err error) {
 	if p.BuilderAppID == "" || p.RepoFullName == "" {
 		return "", "its builders are not an application of their own", nil
 	}
 	log := e.cfg.Log.With("project", p.ID, "repository", p.RepoFullName)
-	app, err := e.infra.Application(ctx, p.AppID)
-	if err != nil {
-		if permanent(err) {
-			return "", "Inframan could not read the app: " + cause(err), nil
+	var hosts []string
+	if p.AppID != "" {
+		app, err := e.infra.Application(ctx, p.AppID)
+		if err != nil {
+			if permanent(err) {
+				return "", "Inframan could not read the app: " + cause(err), nil
+			}
+			return "", "", err
 		}
-		return "", "", err
+		hosts = appHosts(app)
 	}
-	hosts := appHosts(app)
-	if len(hosts) == 0 {
+	if requireAddress && len(hosts) == 0 {
 		return "", "the app has no address yet", nil
 	}
 	repo, branch := p.RepoFullName, e.cfg.Branch
@@ -94,6 +103,9 @@ func (e *Engine) checkerReady(ctx context.Context, p store.Project, wait func(co
 	}
 	if changed {
 		said := "RAK gave the app's checker its addresses, and waits for its release."
+		if len(hosts) == 0 {
+			said = "RAK prepared the app's checker and waits for its release."
+		}
 		if tools, toolsChanged, terr := applyBuilderTools(file, p.Slug); terr == nil && toolsChanged && bytes.Equal(tools, out) {
 			// The checker was as it is: the builders' tools alone.
 			missing, _ := builderToolsMissing(file, p.Slug)

@@ -119,6 +119,9 @@ func (w *work) runStage(ctx context.Context) error {
 			return w.moveStopped(ctx, none, run)
 		}
 		if none != "" {
+			if handled, err := w.checkUnchangedAcceptance(ctx); handled || err != nil {
+				return err
+			}
 			// The builder said the task needed no change (rak_next_task's
 			// published.none): the build is done, the app as it was.
 			if err := w.event(ctx, noneWords, w.what(ctx), sentence(none)); err != nil {
@@ -214,9 +217,21 @@ func (w *work) startRun(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	path, err := w.prepareAcceptance(ctx)
+	if err != nil {
+		return err
+	}
+	if path != "" {
+		if err := w.creditsToRun(ctx); err != nil {
+			return err
+		}
+	}
 	input, err := w.runInput(ctx)
 	if err != nil {
 		return err
+	}
+	if path != "" {
+		input = strings.TrimSpace(input) + "\n\n" + acceptanceInstructions(path)
 	}
 	if note := w.engineNote(input, lacking); note != "" {
 		input = strings.TrimSpace(input) + "\n\n" + note

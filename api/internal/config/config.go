@@ -90,6 +90,8 @@ type Config struct {
 	// docs/plans/builder-loop.md), once the platform lets a run publish
 	// several pull requests, for a project not on the light builders.
 	StepsInOneRun bool
+	// AcceptanceFirst prepares tests before Showcase spec steps.
+	AcceptanceFirst bool
 
 	// Plans and credits (docs/plans/plans-and-credits.md).
 	//
@@ -317,7 +319,8 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		MaxApps:     r.positive("RAK_MAX_APPS", r.positive("RAK_MAX_PROJECTS", 5)),
 		// What the orchestrator does, not whether it can: a value that cannot
 		// be read stops the process, as RAK_DEV_LOGIN's does.
-		StepsInOneRun: r.boolean("RAK_STEPS_IN_ONE_RUN"),
+		StepsInOneRun:   r.boolean("RAK_STEPS_IN_ONE_RUN"),
+		AcceptanceFirst: r.boolean("RAK_ACCEPTANCE_FIRST"),
 
 		PlannerLiteURL:     r.url("PLANNER_LITE_URL", false, false),
 		DesignerURL:        r.url("DESIGNER_URL", false, false),

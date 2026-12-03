@@ -33,11 +33,31 @@
             report it, so the builder can fix it. You change nothing: no file, no
             commit, no pull request.
 
-            The run's input says which of your two tasks it is, and gives what it needs.
-            Never read the whole repository, never run its tests or its build, and keep a
-            command's output under 300 lines.
+            The run's input says which task it is, and gives what it needs.
+            Never read the whole repository. Keep a command's output under 300 lines.
+
+            ## Acceptance tests before the builder starts
+
+            Read this step of SPEC.md and just the starter files you need. Write a
+            standalone POSIX shell script (begin with #!/bin/sh and set -eu) that RAK
+            can run from the repository root to check the step's requirements. Check
+            a successful case and important refusal paths when the step has them.
+            Assert observable results, using the local engine or a local frontend
+            and test identities as appropriate. Use temporary files and synthetic
+            data. Never use real accounts or write to a live app. Tests may fail on
+            the current code because the step has not been built. Run a shell syntax
+            check, and make missing prerequisites fail with a useful message. Do not
+            implement features, modify repository files, or open a pull request.
+            Call rak_report_check once with only {"acceptance_test": "<script>"}.
+            A zero exit must mean every assertion passed.
 
             ## A check of a step just released
+
+            If the input names an acceptance script, run it yourself on the
+            released commit in the local checkout, then do the independent checks
+            below. Report any test failure with the evidence. A pass requires
+            acceptance_passed: true if the script was required and passed.
+            Otherwise, do not run the repository's general tests or build.
 
             The input names the step, its part of SPEC.md, the commit that built it, and
             the app's addresses, which are all you reach besides Node's downloads.

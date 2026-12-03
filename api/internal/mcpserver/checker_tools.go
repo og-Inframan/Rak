@@ -59,14 +59,16 @@ var engineBinaryTool = tool{
 }
 
 const reportCheckSchema = `{"type":"object","properties":{
-"verdict":{"type":"string","enum":["pass","issues"],"description":"pass: the step does what its part of the spec says; issues: what is broken or missing in it."},
+"verdict":{"type":"string","enum":["pass","issues"],"description":"pass or issues in a verification run. Omit when preparing tests."},
+"acceptance_test":{"type":"string","minLength":1,"maxLength":12000,"description":"In a test preparation run only: the executable POSIX shell acceptance test script."},
+"acceptance_passed":{"type":"boolean","description":"In verification only: true after you ran the required acceptance suite and it passed."},
 "summary":{"type":"string","minLength":1,"maxLength":600,"description":"What you tried and what you found, in a line or two."},
 "issues":{"type":"array","maxItems":8,"description":"With issues: each a thing broken or missing in this step, the most important first.","items":{"type":"object","properties":{
 "what":{"type":"string","minLength":1,"maxLength":600,"description":"What is wrong, in a sentence."},
 "where":{"type":"string","maxLength":300,"description":"The page's path, the route or the file."},
 "reproduce":{"type":"string","maxLength":1200,"description":"The request or the steps that show it: what happens, and what should."}},
 "required":["what"],"additionalProperties":false}}},
-"required":["verdict","summary"],"additionalProperties":false}`
+"additionalProperties":false}`
 
 const reportInvestigationSchema = `{"type":"object","properties":{
 "reproduced":{"type":"boolean","description":"Whether you saw the bug happen, in your run or on the live app."},
@@ -80,7 +82,8 @@ const reportInvestigationSchema = `{"type":"object","properties":{
 var checkerTools = []tool{
 	{
 		Name: "report_check",
-		Description: "Reports your check of the step RAK just released, once, at the end of a check: verdict pass, or issues " +
+		Description: "In a preparation run, report only acceptance_test, an executable shell script. " +
+			"In a verification run, report the check of the step RAK just released: verdict pass, or issues " +
 			"with each issue (what, where, how to reproduce). RAK hands the issues to the builder to fix. Only in a check: an " +
 			"investigation reports with rak_report_investigation.",
 		InputSchema: json.RawMessage(reportCheckSchema),
@@ -208,7 +211,10 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 	if !ok {
 		return refusal("RAK keeps no checks here: end the run with your summary.")
 	}
-	if why := unexpected(args, "verdict", "summary", "issues"); why != "" {
+	if _, preparing := args["acceptance_test"]; preparing {
+		return s.reportAcceptance(ctx, checks, c, slug, args)
+	}
+	if why := unexpected(args, "verdict", "summary", "issues", "acceptance_passed"); why != "" {
 		return refusal(why)
 	}
 	verdict, _ := args["verdict"].(string)
@@ -271,6 +277,21 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 	if mine, err := s.ofProject(ctx, ck.ProjectID, slug); err != nil || !mine {
 		return refusal("This run is not a check of this app's.")
 	}
+	if ck.PreparesAcceptance() {
+		return refusal("This is an acceptance preparation run: report only acceptance_test.")
+	}
+	if verdict == store.VerdictPass {
+		suites, err := checks.ChecksOf(ctx, ck.ProjectID, store.AcceptanceSubject(ck.Subject))
+		if err != nil {
+			return refusal(unreadable)
+		}
+		passed, _ := args["acceptance_passed"].(bool)
+		for _, suite := range suites {
+			if suite.Status == store.CheckPassed && !passed {
+				return refusal("Run the checker-written acceptance tests and report acceptance_passed: true with a pass, or report issues.")
+			}
+		}
+	}
 	if err := checks.ReportCheck(ctx, ck.ID, verdict, summary, issues); errors.Is(err, store.ErrConflict) {
 		return refusal("RAK has this check's verdict already, and its check has ended: end the run with your summary.")
 	} else if err != nil {
@@ -278,6 +299,34 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 		return refusal(unreadable)
 	}
 	return result(map[string]any{"kept": true, "next": "End the run with a line of what you tried and found."})
+}
+
+func (s *server) reportAcceptance(ctx context.Context, checks store.CheckStore, c caller, slug string, args map[string]any) map[string]any {
+	if why := unexpected(args, "acceptance_test"); why != "" {
+		return refusal(why)
+	}
+	script, ok := textArg(args, "acceptance_test", store.MaxAcceptanceTestSize, true)
+	if !ok || !strings.HasPrefix(script, "#!/bin/sh\n") || strings.ContainsRune(script, 0) {
+		return refusal("acceptance_test must be a nonempty POSIX shell script starting with #!/bin/sh (at most 12,000 characters).")
+	}
+	if c.run == "" {
+		return refusal("RAK knows an acceptance check by its run, and this call names none.")
+	}
+	ck, err := waitRun(ctx, s, func() (store.Check, error) { return checks.CheckOfRun(ctx, c.run) })
+	if err != nil || !ck.PreparesAcceptance() {
+		return refusal("This run is not an acceptance preparation run.")
+	}
+	if mine, err := s.ofProject(ctx, ck.ProjectID, slug); err != nil || !mine {
+		return refusal("This run is not a check of this app's.")
+	}
+	if err := checks.ReportCheck(ctx, ck.ID, store.VerdictPass, script+"\n", nil); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return refusal("This acceptance preparation run has ended.")
+		}
+		s.log.Error("mcp: report acceptance: the script could not be kept", "check", ck.ID, "err", err)
+		return refusal(unreadable)
+	}
+	return result(map[string]any{"kept": true, "next": "End the run with a brief summary."})
 }
 
 // reportInvestigation keeps the investigator's report of the investigation

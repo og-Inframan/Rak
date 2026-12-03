@@ -92,7 +92,7 @@ func (w *work) stepsInOneRun(ctx context.Context) bool {
 		w.e.cfg.Log.Warn("orchestrator: could not read the owner's plan to plan the steps in one run", "build", w.b.ID, "err", err)
 		return false
 	}
-	if plan.Agents == plans.AgentsLite {
+	if plan.Agents == plans.AgentsLite || w.acceptanceFirst(plan) {
 		return false
 	}
 	return w.platformTakesSeveralPRs(ctx)
@@ -273,6 +273,9 @@ func (w *work) runSteps(ctx context.Context) error {
 			return w.advance(ctx, store.StagePullRequest)
 		}
 		if w.taskSaidNone() {
+			if handled, err := w.checkUnchangedAcceptance(ctx); handled || err != nil {
+				return err
+			}
 			if err := w.taskUnchanged(ctx); err != nil {
 				return err
 			}
@@ -493,6 +496,10 @@ func (w *work) nextTask(ctx context.Context, sp store.Spec) (store.BuildTask, st
 	}
 	built, err := w.builtSteps(ctx, sp)
 	if err != nil || w.b.LiveThrough >= built {
+		return "", "", err
+	}
+	if separate, err := w.acceptanceBeforeNext(ctx); separate || err != nil {
+		// The next step starts after its own acceptance preparation.
 		return "", "", err
 	}
 	wanted, err := w.serverWanted(ctx, sp, w.b.LiveThrough+1)
@@ -750,6 +757,10 @@ func (w *work) endWithWorkLeft(ctx context.Context, why string) error {
 func (w *work) nextPlanTask(ctx context.Context, c store.ChangeRequest, k int) (store.BuildTask, string, error) {
 	if c.Status != store.ChangeAccepted || k >= c.StepCount() {
 		return "", "", nil
+	}
+	if separate, err := w.acceptanceBeforeNext(ctx); separate || err != nil {
+		// The next step starts after its own acceptance preparation.
+		return "", "", err
 	}
 	return w.ifCredits(ctx, store.TaskChange, c.ID, upperFirst(planStepName(c, k+1))+",")
 }
