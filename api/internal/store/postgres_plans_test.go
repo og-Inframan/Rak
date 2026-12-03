@@ -782,8 +782,8 @@ func TestAFullShapeIsWrittenAgainForSonnet(t *testing.T) {
 	ctx := context.Background()
 	u := newUser(t, st, "sonnet@example.com")
 	shapes := map[string]string{
-		"Pro bakery":  plans.Of(plans.Pro).Shape().String(),
-		"Pro café":    plans.Of(plans.Pro).ShapeOn(false).String(),
+		"Pro bakery":  "full/always_on",
+		"Pro café":    "full/scale_to_zero",
 		"Free bakery": plans.Of(plans.Free).Shape().String(),
 		"New bakery":  "",
 	}

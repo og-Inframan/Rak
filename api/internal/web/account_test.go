@@ -251,7 +251,7 @@ func TestTheAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	a = eve.account()
-	if a.Plan.ID != plans.Pro || a.PlanUntil == nil || !a.PlanUntil.Equal(until) || a.Shape != "full/always_on" ||
+	if a.Plan.ID != plans.Pro || a.PlanUntil == nil || !a.PlanUntil.Equal(until) || a.Shape != "haiku/always_on" ||
 		a.Apps.Max != 3 || a.Period.Granted != 100 {
 		t.Fatalf("on Pro %+v", a)
 	}
@@ -469,7 +469,7 @@ func TestTheAdminRoutes(t *testing.T) {
 		got.Account.Balance != 100 || got.Account.Granted != 100 || got.Account.Projects != 1 || got.Account.Apps != (appCount{Count: 1, Max: 3}) {
 		t.Fatalf("given Pro %d %+v", status, got)
 	}
-	if a := rosa.account(); a.Plan.ID != plans.Pro || a.Shape != "full/always_on" || a.Apps.Max != 3 {
+	if a := rosa.account(); a.Plan.ID != plans.Pro || a.Shape != "haiku/always_on" || a.Apps.Max != 3 {
 		t.Fatalf("rosa on Pro %+v", a)
 	}
 	// A plan's limit counts apps, not projects: an admin reads the apps

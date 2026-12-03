@@ -99,7 +99,7 @@ type Config struct {
 	// builders. Off, before the platform does, or on the light builders, each
 	// later step is a run of its own on the steps agent.
 	StepsInOneRun bool
-	// AcceptanceFirst runs the checker before each Showcase spec step.
+	// AcceptanceFirst runs the checker before steps of Pro and Showcase builds.
 	AcceptanceFirst bool
 	// DesignWait is how long a background build waits at go for the
 	// customer's Build with this design before it is cancelled (24 hours),

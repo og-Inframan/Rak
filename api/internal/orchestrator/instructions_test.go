@@ -188,14 +188,14 @@ func TestAPlanChangedWhileAChangeIsBuiltReachesItsNextStep(t *testing.T) {
 	commits, calls := e.gh.commits, len(e.pf.calls)
 	e.runAll(e.engine("w1"))
 	p, b := e.reload()
-	if b.Status != store.BuildSucceeded || p.AppliedShape != "full/always_on" {
+	if b.Status != store.BuildSucceeded || p.AppliedShape != "haiku/always_on" {
 		t.Fatalf("build %+v, shape %q", b, p.AppliedShape)
 	}
 	i := slices.Index(e.gh.messages, "RAK: the Pro plan's agents and hosting")
 	if i < commits || !slices.Equal(e.gh.committed[i], []string{"inframan.yaml"}) {
 		t.Fatalf("commits %q, of %q", e.gh.messages[commits:], e.gh.committed[commits:])
 	}
-	full, _ := plans.ParseShape("full/always_on")
+	full, _ := plans.ParseShape("haiku/always_on")
 	if _, changed, err := template.ApplyShape([]byte(e.gh.file(bakeryRepo, "inframan.yaml")), "bakery", full); err != nil || changed {
 		t.Fatalf("the file is not in Pro's shape: changed %v, %v", changed, err)
 	}

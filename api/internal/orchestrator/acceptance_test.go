@@ -10,9 +10,17 @@ import (
 )
 
 func TestHaikuSpecStepsPrepareAndVerifyAcceptanceTests(t *testing.T) {
+	for _, plan := range []plans.ID{plans.Showcase, plans.Pro} {
+		t.Run(string(plan), func(t *testing.T) { testAcceptanceStepOrder(t, plan) })
+	}
+}
+
+func testAcceptanceStepOrder(t *testing.T, plan plans.ID) {
+	t.Helper()
 	e := stepsEnv(t, bakerySteps[:2], true, true)
 	e.acceptanceFirst = true
-	e.onPlan(plans.Showcase, 500*plans.MilliPerCredit)
+	planChecks = func(p plans.Plan) bool { return p.Checker }
+	e.onPlan(plan, 500*plans.MilliPerCredit)
 
 	ctx := context.Background()
 	const script = "#!/bin/sh\nset -eu\ntest -f README.md\n"

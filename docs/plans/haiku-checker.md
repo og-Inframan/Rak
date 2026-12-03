@@ -2,7 +2,7 @@
 
 ## Acceptance tests for a multi-step build
 
-With `RAK_ACCEPTANCE_FIRST` enabled, Showcase projects with a separate
+With `RAK_ACCEPTANCE_FIRST` enabled, Pro and Showcase projects with a separate
 builder application use the existing Sonnet checker before each step of
 a multi-step spec or change. It writes a runnable suite against that step's
 requirements and reports it to RAK. RAK saves the suite under `.rak/acceptance/` for the Haiku
@@ -15,7 +15,7 @@ does the usual live checks. A step with a suite requires a verified pass.
 The three runs are sequential for each step. Test preparation and verification
 use the project's existing checker service and credit accounting.
 
-Showcase's builders run on Haiku (docs/plans/haiku-builders.md): a step
+Pro and Showcase builders run on Haiku (docs/plans/haiku-builders.md): a step
 costs a few cents, and a step that releases cleanly can still be wrong, a
 page that lists nothing or a form that sends nothing. RAK now adds one more
 agent to every project's builder application, `checker-<slug>`, on Sonnet,
