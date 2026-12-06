@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -63,7 +64,7 @@ const reportCheckSchema = `{"type":"object","properties":{
 "acceptance_test":{"type":"string","minLength":1,"maxLength":12000,"description":"In a test preparation run only: the executable POSIX shell acceptance test script."},
 "acceptance_passed":{"type":"boolean","description":"In verification only: true after you ran the required acceptance suite and it passed."},
 "design_reviewed":{"type":"boolean","description":"In verification only: true after comparing the required selected mockup and implemented home at both 390 and 1280 CSS pixels."},
-"acceptance_fix":{"type":"string","minLength":1,"maxLength":12000,"description":"In verification only, where the acceptance script itself is wrong (not the app): the whole corrected POSIX shell script, starting #!/bin/sh, which you ran. RAK keeps it as the step's tests from now on. Correct only the script's mistakes; never drop or loosen an assertion of what the step asks."},
+"acceptance_fix":{"type":"string","minLength":1,"maxLength":12000,"description":"In verification only, where the acceptance script itself is wrong (not the app): the whole corrected POSIX shell script, starting #!/bin/sh, which you ran: the script as it was with only its wrong lines changed, never a placeholder or a new script. RAK keeps your last one as the step's tests from now on. Correct only the script's mistakes; never drop or loosen an assertion of what the step asks."},
 "summary":{"type":"string","minLength":1,"maxLength":600,"description":"What you tried and what you found, in a line or two."},
 "issues":{"type":"array","maxItems":8,"description":"With issues: each a thing broken or missing in this step, the most important first.","items":{"type":"object","properties":{
 "what":{"type":"string","minLength":1,"maxLength":600,"description":"What is wrong, in a sentence."},
@@ -315,7 +316,10 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 // correctAcceptance keeps the checker's correction of the acceptance tests
 // of the step check ck is of, as their newest version (RAK puts it on the
 // main branch), or says why not. The same script as the newest kept is kept
-// once.
+// once. A run keeps only its last correction: one it sent before is set
+// aside, so a draft never stands as a version of the step's tests. And a
+// correction keeps most of the script it corrects (correctsScript): a
+// placeholder for the script, or one that rewrites it, is refused.
 func (s *server) correctAcceptance(ctx context.Context, checks store.CheckStore, ck store.Check, raw any) string {
 	script, ok := raw.(string)
 	if !ok || !strings.HasPrefix(script, "#!/bin/sh\n") || strings.ContainsRune(script, 0) || len(script) > store.MaxAcceptanceTestSize {
@@ -328,17 +332,27 @@ func (s *server) correctAcceptance(ctx context.Context, checks store.CheckStore,
 			s.log.Error("mcp: report_check: the acceptance tests could not be read", "check", ck.ID, "err", err)
 			return unreadable
 		}
-		newest := ""
+		base, newest := "", ""
+		var drafts []store.Check
 		for _, suite := range suites {
-			if suite.Status == store.CheckPassed {
-				newest = suite.Summary
+			if suite.Status != store.CheckPassed {
+				continue
+			}
+			newest = suite.Summary
+			if correctionOf(suite, ck) {
+				drafts = append(drafts, suite)
+			} else {
+				base = suite.Summary
 			}
 		}
-		if newest == "" {
+		if base == "" {
 			return "This step has no acceptance tests of RAK's to correct: leave out acceptance_fix."
 		}
 		if newest == script+"\n" {
 			return ""
+		}
+		if why := correctsScript(base, script); why != "" {
+			return why
 		}
 		round := 1
 		if len(suites) > 0 {
@@ -355,14 +369,65 @@ func (s *server) correctAcceptance(ctx context.Context, checks store.CheckStore,
 		if err == nil {
 			err = checks.FinishCheck(ctx, kept.ID, store.CheckPassed, 0)
 		}
+		for _, draft := range drafts {
+			if err == nil {
+				err = checks.FinishCheck(ctx, draft.ID, store.CheckNoVerdict, 0)
+			}
+		}
 		if err != nil {
 			s.log.Error("mcp: report_check: the corrected acceptance tests could not be kept", "check", ck.ID, "err", err)
 			return unreadable
 		}
-		s.log.Info("mcp: report_check: acceptance tests corrected", "check", ck.ID, "subject", subject, "round", round)
+		s.log.Info("mcp: report_check: acceptance tests corrected", "check", ck.ID, "subject", subject, "round", round,
+			"drafts_set_aside", len(drafts))
 		return ""
 	}
 	return unreadable
+}
+
+// correctionOf is whether the kept version of the acceptance tests was a
+// correction sent by the run of check ck: kept while ck ran, by no run of its
+// own (RAK keeps a correction for the check that sent it).
+func correctionOf(version, ck store.Check) bool {
+	return version.RunID == "" && version.BuildID == ck.BuildID && version.Seq == ck.Seq &&
+		!version.CreatedAt.Before(ck.CreatedAt)
+}
+
+// minKeptShare is the least share of the corrected script's lines a
+// correction keeps as they were. A correction changes the lines that are
+// wrong; a script that keeps less is a placeholder for it, or a rewrite.
+const minKeptShare = 0.5
+
+// correctsScript says why fix is no correction of script, or "": fix must
+// keep at least minKeptShare of script's lines (its non-blank lines but the
+// first, compared trimmed).
+func correctsScript(script, fix string) string {
+	lines := func(s string) []string {
+		var out []string
+		for i, l := range strings.Split(s, "\n") {
+			if l = strings.TrimSpace(l); i > 0 && l != "" {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	have := map[string]int{}
+	for _, l := range lines(fix) {
+		have[l]++
+	}
+	was := lines(script)
+	kept := 0
+	for _, l := range was {
+		if have[l] > 0 {
+			have[l]--
+			kept++
+		}
+	}
+	if len(was) == 0 || float64(kept) >= minKeptShare*float64(len(was)) {
+		return ""
+	}
+	return fmt.Sprintf("acceptance_fix keeps %d of the %d lines of the script it corrects. Send the whole script, "+
+		"as you ran it, with only its wrong lines changed: never a placeholder or a part of it, and never a new script.", kept, len(was))
 }
 
 func (s *server) reportAcceptance(ctx context.Context, checks store.CheckStore, c caller, slug string, args map[string]any) map[string]any {

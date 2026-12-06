@@ -249,6 +249,16 @@ clean console report says) both stopped so. Now:
   says so on the build. Only the script's own mistakes are corrected; what
   the app gets wrong is still an issue. A pull request cut before the
   correction holds an earlier version, which RAK accepts as its own.
+- **A correction is the script, not a stand-in for it.** It must keep at
+  least half the lines of the script it corrects (its non-blank lines but
+  the first, compared trimmed); a placeholder ("the same script with the jq
+  line fixed") or a new script is refused, and the checker told to send the
+  whole script with only its wrong lines changed. And a run keeps only its
+  last correction: one it sent before is set aside (ended `no_verdict`), so
+  a draft never stands as a version of the step's tests, which a builder's
+  copy could match. Apni Dukaan's checker sent a placeholder first on
+  2026-12-06; its second, real script was used, but the placeholder stayed a
+  version of the tests.
 - **A fix of the checker's issues may need no change.** Its builder reports
   `published.none` with why; RAK checks the step again (a round, as any fix
   is). A release's fix is still a pull request.

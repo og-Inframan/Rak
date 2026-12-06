@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -301,5 +302,108 @@ func TestTheCheckerCorrectsAcceptanceTestsThatAreWrong(t *testing.T) {
 	}
 	if !strings.Contains(buildtask.CheckFixNoneLine, `"none"`) {
 		t.Fatal("a fix of the checker's issues is not told how to say none")
+	}
+}
+
+// A correction must be the script with its wrong lines changed, and a run
+// keeps only its last one: a placeholder for the script is refused, and a
+// draft the run sent before is set aside, so neither stands as a version of
+// the step's tests.
+func TestACorrectionIsTheWholeScriptAndARunKeepsItsLast(t *testing.T) {
+	f := newBuilderFixture(t)
+	ctx := context.Background()
+	b := f.steps(t, "run-b")
+	subject := store.CheckSubjectOfStep("spec-id", 2)
+	passed := func() []string {
+		t.Helper()
+		all, err := f.st.ChecksOf(ctx, f.project.ID, store.AcceptanceSubject(subject))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range all {
+			if c.Status == store.CheckPassed {
+				out = append(out, c.Summary)
+			}
+		}
+		return out
+	}
+	prep, err := f.st.CreateCheck(ctx, store.Check{ProjectID: f.project.ID, BuildID: b.ID, Seq: 1,
+		Subject: store.AcceptanceSubject(subject), Round: 1, RunID: "run-prep"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body []string
+	for i := 1; i <= 10; i++ {
+		body = append(body, fmt.Sprintf("curl -fsS http://localhost:5197/api/c/orders/%d >/dev/null", i))
+	}
+	old := "#!/bin/sh\nset -eu\n" + strings.Join(body, "\n") + "\n" +
+		"curl -fsS http://localhost:5197/api/_schema | jq -e '.filters | map(.name) | .[0] == \"open\"'\n"
+	if msg, isErr, _ := f.checkerCall(t, "run-prep", "report_check", map[string]any{"acceptance_test": old}); isErr {
+		t.Fatal(msg)
+	}
+	if err := f.st.FinishCheck(ctx, prep.ID, store.CheckPassed, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.CreateCheck(ctx, store.Check{ProjectID: f.project.ID, BuildID: b.ID, Seq: 1, Subject: subject, Round: 1, RunID: "run-v1"}); err != nil {
+		t.Fatal(err)
+	}
+	report := func(fix string) (string, bool) {
+		msg, isErr, _ := f.checkerCall(t, "run-v1", "report_check", map[string]any{"verdict": "pass",
+			"summary": "The script's jq could not read plain names; corrected.", "acceptance_passed": true, "acceptance_fix": fix})
+		return msg, isErr
+	}
+
+	placeholder := "#!/bin/sh\n# The same script as before, with the jq line reading strings or objects.\nset -eu\n"
+	if msg, isErr := report(placeholder); !isErr || !strings.Contains(msg, "keeps 1 of the 12 lines") {
+		t.Fatalf("a placeholder for the script was taken: %s", msg)
+	}
+	if got := passed(); len(got) != 1 || got[0] != old {
+		t.Fatalf("a refused correction was kept: %q", got)
+	}
+
+	draft := strings.Replace(old, "map(.name)", "map(.name // .)", 1)
+	if msg, isErr := report(draft); isErr {
+		t.Fatal(msg)
+	}
+	final := strings.Replace(old, "map(.name)", "map(if type == \"object\" then .name else . end)", 1)
+	if msg, isErr := report(final); isErr {
+		t.Fatal(msg)
+	}
+	if got := passed(); len(got) != 2 || got[0] != old || got[1] != final+"\n" {
+		t.Fatalf("the run's draft stands beside its last correction: %q", got)
+	}
+
+	// A later check's correction leaves the earlier check's in place.
+	if _, err := f.st.CreateCheck(ctx, store.Check{ProjectID: f.project.ID, BuildID: b.ID, Seq: 2, Subject: subject, Round: 2, RunID: "run-v2"}); err != nil {
+		t.Fatal(err)
+	}
+	later := strings.Replace(final, "set -eu", "set -eu\ncd \"$(dirname \"$0\")/../..\"", 1)
+	if msg, isErr, _ := f.checkerCall(t, "run-v2", "report_check", map[string]any{"verdict": "pass",
+		"summary": "Ran from anywhere.", "acceptance_passed": true, "acceptance_fix": later}); isErr {
+		t.Fatal(msg)
+	}
+	if got := passed(); len(got) != 3 || got[1] != final+"\n" || got[2] != later+"\n" {
+		t.Fatalf("a later check's correction set aside an earlier check's: %q", got)
+	}
+}
+
+func TestCorrectsScript(t *testing.T) {
+	script := "#!/bin/sh\nset -eu\na\nb\nc\nd\n"
+	for _, c := range []struct {
+		fix  string
+		ok   bool
+		name string
+	}{
+		{"#!/bin/sh\nset -eu\na\nb\nc\nD\n", true, "one line changed"},
+		{"#!/bin/sh\nset -eu\na\nb\nY\nZ\n", true, "more than half kept"},
+		{"#!/bin/sh\nset -eu\na\nX\nY\nZ\n", false, "less than half kept"},
+		{"#!/bin/sh\nset -eu\nW\nX\nY\nZ\n", false, "a rewrite"},
+		{"#!/bin/sh\n# the same script, fixed\n", false, "a placeholder"},
+		{"#!/bin/sh\n\n  set -eu\n  a\n  b\n  c\n", true, "indentation and blank lines"},
+	} {
+		if got := correctsScript(script, c.fix) == ""; got != c.ok {
+			t.Errorf("%s: taken %v, want %v", c.name, got, c.ok)
+		}
 	}
 }
