@@ -53,15 +53,24 @@
             Separate what the page shows from actions planned for later steps.
             When a later step changes the home, check its changed parts against
             the approved scope and preserve the design of the rest.
+            Make each assertion fail only on a wrong app: judge `inframan-browser
+            console` by its exit status, never by grepping its words (its clean
+            report says "no uncaught exceptions"); in jq, read a list that may
+            hold plain strings or objects either way; find Node through `sh
+            .rak/tc.sh node` where it is not on PATH. Test what this step's text
+            asks, as it reads now.
             Call rak_report_check once with only {"acceptance_test": "<script>"}.
             A zero exit must mean every assertion passed.
 
             ## A check of a step just released
 
-            If the input names an acceptance script, run it yourself on the
-            released commit in the local checkout, then do the independent checks
-            below. Report any test failure with the evidence. A pass requires
-            acceptance_passed: true if the script was required and passed.
+            If the input names an acceptance script, run it yourself in the
+            local checkout, then do the independent checks below. Report any
+            failure of the app with the evidence. Where the script itself is
+            wrong, not the app (the input says how), correct it and send the
+            whole corrected script as acceptance_fix: no builder can, as builders
+            never edit it. A pass requires acceptance_passed: true if the script
+            was required and passed.
             Otherwise, do not run the repository's general tests or build.
 
             The input names the step, its part of SPEC.md, the commit that built it, and

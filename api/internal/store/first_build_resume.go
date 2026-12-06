@@ -60,8 +60,11 @@ func LastSpecBuild(bs []Build) (Build, bool) {
 //
 // The build is the kind the stopped one was: a steps build from the step
 // (Step and FirstStep the step, its task the step), and a step build of it
-// otherwise. ok is false where there is nothing to try again; a first build
-// that failed at step 1 is not tried again here.
+// otherwise. A first build that stopped at step 1 after step 1 was released
+// (its check, or the fix of it, failed) is tried again as a fix of step 1,
+// carrying what stopped it. ok is false where there is nothing to try again;
+// a first build that failed at step 1 before releasing it is not tried
+// again here.
 func FirstBuildResume(bs []Build, sp Spec) (Build, bool) {
 	for _, b := range bs {
 		if b.Status == BuildQueued || b.Status == BuildRunning {
@@ -87,6 +90,14 @@ func FirstBuildResume(bs []Build, sp Spec) (Build, bool) {
 		}
 	}
 	n := min(LiveSteps(bs, sp.ID), sp.StepCount())
+	if n < 1 && stopped && specStepOf(last) == 1 && released(bs, sp.ID) {
+		// Step 1 went out (a release of it is live) and its build stopped
+		// after, at its check or the fix of it: step 1 is tried again as
+		// a fix of what stopped it, which the builder may find needs no
+		// change, and RAK checks again.
+		return Build{ProjectID: last.ProjectID, Kind: BuildFix, SpecID: sp.ID, Step: 1, TaskError: last.TaskError,
+			Attempt: 1, Status: BuildQueued, Stage: StageRepo}, true
+	}
 	if n < 1 || n >= sp.BuiltSteps() {
 		return Build{}, false
 	}
@@ -96,6 +107,16 @@ func FirstBuildResume(bs []Build, sp Spec) (Build, bool) {
 	}
 	return Build{ProjectID: last.ProjectID, Kind: BuildStep, SpecID: sp.ID, Step: n + 1,
 		Attempt: 1, Status: BuildQueued, Stage: StageRepo}, true
+}
+
+// released says a build of spec specID, of builds bs, put a release out.
+func released(bs []Build, specID string) bool {
+	for _, b := range bs {
+		if b.SpecID == specID && b.ChangeID == "" && b.Revision > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ResumeFirstBuild tries the build of a project's spec again from the step
@@ -152,6 +173,10 @@ func (p *Postgres) ResumeFirstBuild(ctx context.Context, projectID string) (Buil
 	want, ok := FirstBuildResume(bs, sp)
 	if !ok {
 		return Build{}, ErrNothingToResume
+	}
+	// The step tried again gets its fix rounds afresh, as a change's does.
+	if err := setAsideChecks(ctx, tx, projectID, "resumed", roundStatuses, CheckSubjectOfStep(sp.ID, specStepOf(want))); err != nil {
+		return Build{}, err
 	}
 	b, err := insertBuild(ctx, tx, want)
 	if err != nil {

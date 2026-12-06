@@ -149,8 +149,26 @@ func (w *work) checkStep(ctx context.Context) (handled bool, err error) {
 		}
 	}
 	if !cur.Status.Ended() {
+		before := 0
+		if path != "" {
+			if _, vs, err := w.acceptanceVersions(ctx); err == nil {
+				before = len(vs)
+			}
+		}
 		if err := w.runCheck(ctx, checks, cur, words, path != ""); err != nil {
 			return false, err
+		}
+		if path != "" {
+			if _, vs, err := w.acceptanceVersions(ctx); err == nil && len(vs) > before {
+				// The checker found the tests, not the app, wrong, and kept
+				// them corrected: the main branch gets them as corrected.
+				if err := w.syncAcceptance(ctx); err != nil {
+					return false, err
+				}
+				if err := w.event(ctx, "RAK's checker found a mistake in the acceptance tests of %s, not in the app, and corrected them.", words); err != nil {
+					return false, err
+				}
+			}
 		}
 	}
 	if cur.Status == store.CheckNoVerdict {
@@ -363,9 +381,15 @@ func (w *work) checkInput(ctx context.Context, words string, designRequired bool
 				return "", err
 			}
 		}
-		fmt.Fprintf(&b, "## Acceptance tests\n\nFrom the repository root, run `sh %s` on that commit yourself. "+
+		// The checkout holds RAK's newest version of them, which a pull
+		// request cut before a correction does not.
+		if err := w.syncAcceptance(ctx); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "## Acceptance tests\n\nFrom the repository root, run `sh %s` (the main branch's newest copy) yourself. "+
 			"Report pass with acceptance_passed: true only after the suite exits zero and your checks pass. "+
-			"Report any failure, including a test that could not run, as an issue with its output. Keep the tests as written.\n\n", path)
+			"Report any failure of the app, including a test that could not run, as an issue with its output.\n\n%s\n\n",
+			path, acceptanceFixWords)
 	}
 	if designRequired {
 		design, err := w.designForCheck(ctx)
@@ -429,3 +453,17 @@ func (w *work) checkPart(ctx context.Context) (string, error) {
 	}
 	return "The whole app, as SPEC.md in the repository says it.", nil
 }
+
+// acceptanceFixWords tells a check's checker it corrects acceptance tests
+// that are themselves wrong, rather than report them as the app's issues,
+// which no builder can fix: a builder never edits them.
+const acceptanceFixWords = "Where the script fails because the script itself is wrong, and not the app, correct it " +
+	"instead of reporting it as an issue: a command that errors on output a correct app gives (a jq expression that " +
+	"cannot read a value's shape, a grep for a word that also appears in a clean report, such as inframan-browser " +
+	"console's \"no uncaught exceptions\": use its exit status instead), a missing tool it could find another way " +
+	"(Node through `sh .rak/tc.sh node`), or a requirement that this step's part above no longer asks, as it was " +
+	"written for an earlier wording of the step. Write the whole corrected script, run it from the repository root, " +
+	"and send it as acceptance_fix with your verdict; say in the summary what was wrong with it. Correct only the " +
+	"script's own mistakes: never drop or loosen an assertion of what this step's part asks, and report what the " +
+	"app gets wrong as issues, as always. A pass with a correction needs acceptance_passed: true from the corrected " +
+	"script."

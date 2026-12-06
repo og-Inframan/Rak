@@ -67,7 +67,7 @@ func TestRAKsAndroidService(t *testing.T) {
 			t.Errorf("concurrency scaling has no %s", k)
 		}
 	}
-	if a.Resources["memory_request"] != "384Mi" || a.Resources["memory_limit"] != "2Gi" || a.Resources["cpu_request"] != "50m" {
+	if a.Resources["memory_request"] != "256Mi" || a.Resources["memory_limit"] != "2Gi" || a.Resources["cpu_request"] != "25m" {
 		t.Errorf("the android service's resources: %v", a.Resources)
 	}
 	for _, probe := range []string{"readiness_probe", "liveness_probe"} {

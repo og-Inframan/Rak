@@ -119,7 +119,13 @@ func (w *work) runStage(ctx context.Context) error {
 			return w.moveStopped(ctx, none, run)
 		}
 		if none != "" {
-			if handled, err := w.checkUnchangedAcceptance(ctx); handled || err != nil {
+			check := w.checkUnchangedAcceptance
+			if fixOfCheck(w.b) {
+				// The checker's issues were not the app's, or are fixed
+				// already: checked again, a round as a fix is.
+				check = w.checkFixNone
+			}
+			if handled, err := check(ctx); handled || err != nil {
 				return err
 			}
 			// The builder said the task needed no change (rak_next_task's
@@ -371,7 +377,18 @@ func (w *work) runInput(ctx context.Context) (string, error) {
 			input = buildtask.WithEngineAdminLine(input)
 		}
 	case store.BuildFix:
-		text, err := w.fixInput(ctx)
+		var text string
+		var err error
+		switch handed := strings.TrimSpace(w.b.TaskError); {
+		case strings.HasPrefix(handed, buildtask.CheckIssuesLead):
+			// What it fixes came with it: a step tried again carries the
+			// checker's issues that stopped it.
+			text, err = w.fixIntro(ctx, handed)
+		case handed != "":
+			text = handed // as its first attempt was given it
+		default:
+			text, err = w.fixInput(ctx)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -524,7 +541,7 @@ func (w *work) fixIntro(ctx context.Context, text string) (string, error) {
 		// The release is live: RAK's checker found what is wrong in it.
 		intro = "RAK's checker tried what you last built, live, and found the issues below. For each, reproduce it first " +
 			"(against the engine in your run where it is the server's: `sh .rak/engine.sh start`), make the smallest fix, and " +
-			"show the reproduction now passes. Fix only these; build nothing of the later steps."
+			"show the reproduction now passes. Fix only these; build nothing of the later steps. " + buildtask.CheckFixNoneLine
 	}
 	return intro + " " + buildtask.FixStart + "\n\n" + strings.TrimSpace(text), nil
 }

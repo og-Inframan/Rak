@@ -213,7 +213,7 @@ func TestRAKsDesignerIsThePlannerOnOpus(t *testing.T) {
 		{"MCP servers", planner.Agent.MCP, a.MCP},
 		{"limits", planner.Agent.Limits, a.Limits},
 		{"scaling", planner.Scaling, designer.Scaling},
-		{"resources", planner.Resources, designer.Resources},
+		// Resources are each sized by what it uses (#121), not held alike.
 	} {
 		if !reflect.DeepEqual(same.planner, same.designer) {
 			t.Errorf("the planner's and the designer's %s differ: %v and %v", same.what, same.planner, same.designer)

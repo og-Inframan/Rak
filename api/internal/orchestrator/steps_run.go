@@ -273,7 +273,11 @@ func (w *work) runSteps(ctx context.Context) error {
 			return w.advance(ctx, store.StagePullRequest)
 		}
 		if w.taskSaidNone() {
-			if handled, err := w.checkUnchangedAcceptance(ctx); handled || err != nil {
+			check := w.checkUnchangedAcceptance
+			if w.b.Task == store.TaskFix {
+				check = w.checkFixNone
+			}
+			if handled, err := check(ctx); handled || err != nil {
 				return err
 			}
 			if err := w.taskUnchanged(ctx); err != nil {
@@ -400,7 +404,12 @@ func (w *work) publishedTask(ctx context.Context) (bool, error) {
 // taskSaidNone says the builder has said the build's task, as it is now,
 // needed no change (as publishedTask last read it).
 func (w *work) taskSaidNone() bool {
-	return w.b.Task != "" && w.b.Task != store.TaskFix && w.b.PublishedSeq == w.b.TaskSeq && w.b.PublishedNone != ""
+	if w.b.Task == "" || w.b.PublishedSeq != w.b.TaskSeq || w.b.PublishedNone == "" {
+		return false
+	}
+	// A release's fix is a pull request; a fix of the checker's issues may
+	// need no change, and is checked again.
+	return w.b.Task != store.TaskFix || fixOfCheck(w.b)
 }
 
 // taskUnchanged moves the steps build's task on as the builder said it

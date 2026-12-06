@@ -98,6 +98,19 @@ func TestFirstBuildResume(t *testing.T) {
 			builds: []Build{built("b1", 0, Build{Kind: BuildInitial, SpecID: "sp", Step: 1, Status: BuildFailed})},
 		},
 		{
+			name: "step 1 released, then its check's fix failed: a fix of step 1, carrying what stopped it",
+			builds: []Build{built("b1", 0, Build{Kind: BuildInitial, SpecID: "sp", Step: 1, Revision: 3, Status: BuildFailed}),
+				built("b2", 1, Build{Kind: BuildFix, SpecID: "sp", Step: 1, Revision: 4, TaskError: "the checker's issues", Status: BuildFailed})},
+			want: Build{ProjectID: "p", Kind: BuildFix, SpecID: "sp", Step: 1, TaskError: "the checker's issues",
+				Attempt: 1, Status: BuildQueued, Stage: StageRepo},
+			ok: true,
+		},
+		{
+			name: "step 1 never released: nothing to fix",
+			builds: []Build{built("b1", 0, Build{Kind: BuildInitial, SpecID: "sp", Step: 1, Status: BuildFailed}),
+				built("b2", 1, Build{Kind: BuildFix, SpecID: "sp", Step: 1, Status: BuildFailed})},
+		},
+		{
 			name: "a steps build failed at a change, and the orchestrator went on",
 			builds: []Build{first,
 				built("b2", 1, Build{Kind: BuildSteps, SpecID: "sp", Step: 3, FirstStep: 2, LiveThrough: 2, TaskChangeID: "c", Status: BuildFailed}),

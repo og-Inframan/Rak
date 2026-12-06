@@ -63,6 +63,7 @@ const reportCheckSchema = `{"type":"object","properties":{
 "acceptance_test":{"type":"string","minLength":1,"maxLength":12000,"description":"In a test preparation run only: the executable POSIX shell acceptance test script."},
 "acceptance_passed":{"type":"boolean","description":"In verification only: true after you ran the required acceptance suite and it passed."},
 "design_reviewed":{"type":"boolean","description":"In verification only: true after comparing the required selected mockup and implemented home at both 390 and 1280 CSS pixels."},
+"acceptance_fix":{"type":"string","minLength":1,"maxLength":12000,"description":"In verification only, where the acceptance script itself is wrong (not the app): the whole corrected POSIX shell script, starting #!/bin/sh, which you ran. RAK keeps it as the step's tests from now on. Correct only the script's mistakes; never drop or loosen an assertion of what the step asks."},
 "summary":{"type":"string","minLength":1,"maxLength":600,"description":"What you tried and what you found, in a line or two."},
 "issues":{"type":"array","maxItems":8,"description":"With issues: each a thing broken or missing in this step, the most important first.","items":{"type":"object","properties":{
 "what":{"type":"string","minLength":1,"maxLength":600,"description":"What is wrong, in a sentence."},
@@ -215,7 +216,7 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 	if _, preparing := args["acceptance_test"]; preparing {
 		return s.reportAcceptance(ctx, checks, c, slug, args)
 	}
-	if why := unexpected(args, "verdict", "summary", "issues", "acceptance_passed", "design_reviewed"); why != "" {
+	if why := unexpected(args, "verdict", "summary", "issues", "acceptance_passed", "design_reviewed", "acceptance_fix"); why != "" {
 		return refusal(why)
 	}
 	verdict, _ := args["verdict"].(string)
@@ -281,6 +282,11 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 	if ck.PreparesAcceptance() {
 		return refusal("This is an acceptance preparation run: report only acceptance_test.")
 	}
+	if raw, has := args["acceptance_fix"]; has && raw != nil {
+		if why := s.correctAcceptance(ctx, checks, ck, raw); why != "" {
+			return refusal(why)
+		}
+	}
 	if verdict == store.VerdictPass {
 		reviewed, _ := args["design_reviewed"].(bool)
 		if ck.DesignRequired && !reviewed {
@@ -304,6 +310,59 @@ func (s *server) reportCheck(ctx context.Context, c caller, slug string, args ma
 		return refusal(unreadable)
 	}
 	return result(map[string]any{"kept": true, "next": "End the run with a line of what you tried and found."})
+}
+
+// correctAcceptance keeps the checker's correction of the acceptance tests
+// of the step check ck is of, as their newest version (RAK puts it on the
+// main branch), or says why not. The same script as the newest kept is kept
+// once.
+func (s *server) correctAcceptance(ctx context.Context, checks store.CheckStore, ck store.Check, raw any) string {
+	script, ok := raw.(string)
+	if !ok || !strings.HasPrefix(script, "#!/bin/sh\n") || strings.ContainsRune(script, 0) || len(script) > store.MaxAcceptanceTestSize {
+		return "acceptance_fix is the whole corrected POSIX shell script, starting with #!/bin/sh (at most 12,000 characters)."
+	}
+	subject := store.AcceptanceSubject(ck.Subject)
+	for try := 0; try < 3; try++ {
+		suites, err := checks.ChecksOf(ctx, ck.ProjectID, subject)
+		if err != nil {
+			s.log.Error("mcp: report_check: the acceptance tests could not be read", "check", ck.ID, "err", err)
+			return unreadable
+		}
+		newest := ""
+		for _, suite := range suites {
+			if suite.Status == store.CheckPassed {
+				newest = suite.Summary
+			}
+		}
+		if newest == "" {
+			return "This step has no acceptance tests of RAK's to correct: leave out acceptance_fix."
+		}
+		if newest == script+"\n" {
+			return ""
+		}
+		round := 1
+		if len(suites) > 0 {
+			round = suites[len(suites)-1].Round + 1
+		}
+		kept, err := checks.CreateCheck(ctx, store.Check{ProjectID: ck.ProjectID, BuildID: ck.BuildID, Seq: ck.Seq,
+			Subject: subject, Round: round})
+		if errors.Is(err, store.ErrConflict) {
+			continue // another kept a version meanwhile: read them again
+		}
+		if err == nil {
+			err = checks.ReportCheck(ctx, kept.ID, store.VerdictPass, script+"\n", nil)
+		}
+		if err == nil {
+			err = checks.FinishCheck(ctx, kept.ID, store.CheckPassed, 0)
+		}
+		if err != nil {
+			s.log.Error("mcp: report_check: the corrected acceptance tests could not be kept", "check", ck.ID, "err", err)
+			return unreadable
+		}
+		s.log.Info("mcp: report_check: acceptance tests corrected", "check", ck.ID, "subject", subject, "round", round)
+		return ""
+	}
+	return unreadable
 }
 
 func (s *server) reportAcceptance(ctx context.Context, checks store.CheckStore, c caller, slug string, args map[string]any) map[string]any {

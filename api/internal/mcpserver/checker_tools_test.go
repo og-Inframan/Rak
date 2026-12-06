@@ -239,3 +239,67 @@ func TestAcceptanceAndDesignReviewAreRequiredForAChosenHomePass(t *testing.T) {
 		t.Fatal(msg)
 	}
 }
+
+// A checker that finds the acceptance tests themselves wrong, not the app,
+// sends them corrected: RAK keeps them as the step's newest tests, once,
+// and refuses a correction that is no script or of a step with no tests.
+func TestTheCheckerCorrectsAcceptanceTestsThatAreWrong(t *testing.T) {
+	f := newBuilderFixture(t)
+	ctx := context.Background()
+	b := f.steps(t, "run-b")
+	subject := store.CheckSubjectOfStep("spec-id", 2)
+	suites := func() []store.Check {
+		t.Helper()
+		all, err := f.st.ChecksOf(ctx, f.project.ID, store.AcceptanceSubject(subject))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	if _, err := f.st.CreateCheck(ctx, store.Check{ProjectID: f.project.ID, BuildID: b.ID, Seq: 1, Subject: subject, Round: 1, RunID: "run-v1"}); err != nil {
+		t.Fatal(err)
+	}
+	fixed := "#!/bin/sh\nset -eu\ninframan-browser console http://localhost:5197/\n"
+	pass := map[string]any{"verdict": "pass", "summary": "The test grepped the clean report; corrected.",
+		"acceptance_passed": true, "acceptance_fix": fixed}
+	if _, isErr, _ := f.checkerCall(t, "run-v1", "report_check", pass); !isErr {
+		t.Fatal("a correction of no tests was taken")
+	}
+
+	prep, err := f.st.CreateCheck(ctx, store.Check{ProjectID: f.project.ID, BuildID: b.ID, Seq: 1,
+		Subject: store.AcceptanceSubject(subject), Round: 1, RunID: "run-prep"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := "#!/bin/sh\nset -eu\ninframan-browser console http://localhost:5197/ | grep -qi uncaught && exit 1\n"
+	if msg, isErr, _ := f.checkerCall(t, "run-prep", "report_check", map[string]any{"acceptance_test": old}); isErr {
+		t.Fatal(msg)
+	}
+	if err := f.st.FinishCheck(ctx, prep.ID, store.CheckPassed, 0); err != nil {
+		t.Fatal(err)
+	}
+	bad := map[string]any{"verdict": "pass", "summary": "s", "acceptance_passed": true, "acceptance_fix": "echo hi"}
+	if _, isErr, _ := f.checkerCall(t, "run-v1", "report_check", bad); !isErr {
+		t.Fatal("a correction that is no script was taken")
+	}
+	if msg, isErr, _ := f.checkerCall(t, "run-v1", "report_check", pass); isErr {
+		t.Fatal(msg)
+	}
+	got := suites()
+	if len(got) != 2 || got[1].Status != store.CheckPassed || got[1].Summary != fixed+"\n" || got[1].Round != 2 {
+		t.Fatalf("the tests kept: %+v", got)
+	}
+	// The same correction again is kept once.
+	if _, err := f.st.CreateCheck(ctx, store.Check{ProjectID: f.project.ID, BuildID: b.ID, Seq: 2, Subject: subject, Round: 2, RunID: "run-v2"}); err != nil {
+		t.Fatal(err)
+	}
+	if msg, isErr, _ := f.checkerCall(t, "run-v2", "report_check", pass); isErr {
+		t.Fatal(msg)
+	}
+	if got := suites(); len(got) != 2 {
+		t.Fatalf("the same correction kept twice: %+v", got)
+	}
+	if !strings.Contains(buildtask.CheckFixNoneLine, `"none"`) {
+		t.Fatal("a fix of the checker's issues is not told how to say none")
+	}
+}

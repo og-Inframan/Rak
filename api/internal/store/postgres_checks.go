@@ -140,3 +140,32 @@ func (p *Postgres) FinishCheck(ctx context.Context, id string, status CheckStatu
 	}
 	return nil
 }
+
+// setAsideChecks takes the project's checks of subjects out of RAK's reading,
+// in tx: each is renamed under why ("replaced", "resumed") and its id, kept
+// for history. statuses, where given, are the only ones set aside; a running
+// check is never, as its run reports to it.
+//
+// Two uses: an amendment of a change's plan replaces its steps from one on,
+// whose acceptance tests and fix rounds were for the words replaced; and a
+// step tried again gets its fix rounds afresh (its acceptance tests kept).
+func setAsideChecks(ctx context.Context, tx pgx.Tx, projectID, why string, statuses []string, subjects ...string) error {
+	if len(subjects) == 0 {
+		return nil
+	}
+	if statuses == nil {
+		statuses = []string{}
+	}
+	_, err := tx.Exec(ctx, `UPDATE checks SET subject = $2 || ':' || id::text || ':' || subject
+		WHERE project_id = $1 AND subject = ANY($3) AND status <> 'running'
+		  AND (cardinality($4::text[]) = 0 OR status = ANY($4))`,
+		projectID, why, subjects, statuses)
+	return err
+}
+
+// stepChecks is a step's check subject and its acceptance tests' subject.
+func stepChecks(subject string) []string { return []string{subject, AcceptanceSubject(subject)} }
+
+// roundStatuses are the statuses of a check that count as a fix round, or
+// end one without a verdict: what a step tried again leaves behind.
+var roundStatuses = []string{string(CheckIssues), string(CheckNoVerdict)}

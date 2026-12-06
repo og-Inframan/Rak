@@ -229,3 +229,33 @@ counts. None of that exists yet.
 - `rak_next_task` names its task (`task_id`); a publish must name the task
   RAK is at, so a run that started over after a restart is told to ask for
   its current task first.
+
+## When the tests, not the app, are wrong
+
+The checker writes a step's acceptance tests before the builder starts, and
+no builder may edit them. A test that is itself wrong therefore stopped a
+step for good: the check failed, the fix's builder had nothing to change, a
+fix had to be a pull request, and "Try again" ran the same test. Apni Dukaan
+(a `jq` expression that could not read plain filter names, and tests written
+for an earlier wording of a step) and Waggle (a grep for "uncaught", which the
+clean console report says) both stopped so. Now:
+
+- **The checker corrects them.** In a check, a script that fails because it
+  is wrong (a command that errors on a correct app's output, a word that also
+  appears in a clean report, a requirement the step no longer asks) is sent
+  corrected as `rak_report_check`'s `acceptance_fix`, run, with what was
+  wrong in the summary. RAK keeps it as the step's newest tests (a new
+  passed acceptance check of the subject), puts it on the main branch, and
+  says so on the build. Only the script's own mistakes are corrected; what
+  the app gets wrong is still an issue. A pull request cut before the
+  correction holds an earlier version, which RAK accepts as its own.
+- **A fix of the checker's issues may need no change.** Its builder reports
+  `published.none` with why; RAK checks the step again (a round, as any fix
+  is). A release's fix is still a pull request.
+- **An edit of a change's plan drops the replaced steps' tests**, and their
+  fix rounds (set aside, renamed `replaced:<id>:…`, kept for history): the
+  new words get new tests.
+- **"Try again" gives the step its fix rounds afresh** (set aside as
+  `resumed:<id>:…`); its tests stay, for the checker to correct where wrong.
+- **A first build that stopped at step 1 after releasing it can be tried
+  again** (it could not before): as a fix of step 1 carrying what stopped it.
