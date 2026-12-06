@@ -462,8 +462,9 @@ const acceptanceFixWords = "Where the script fails because the script itself is 
 	"cannot read a value's shape, a grep for a word that also appears in a clean report, such as inframan-browser " +
 	"console's \"no uncaught exceptions\": use its exit status instead), a missing tool it could find another way " +
 	"(Node through `sh .rak/tc.sh node`), or a requirement that this step's part above no longer asks, as it was " +
-	"written for an earlier wording of the step. Write the whole corrected script, run it from the repository root, " +
-	"and send it as acceptance_fix with your verdict; say in the summary what was wrong with it. Correct only the " +
+	"written for an earlier wording of the step. Write the whole corrected script, the script as it is with only its " +
+	"wrong lines changed (never a placeholder for it, or a new script), run it from the repository root, and send " +
+	"it as acceptance_fix with your verdict; RAK keeps your last one. Say in the summary what was wrong with it. Correct only the " +
 	"script's own mistakes: never drop or loosen an assertion of what this step's part asks, and report what the " +
 	"app gets wrong as issues, as always. A pass with a correction needs acceptance_passed: true from the corrected " +
 	"script."
