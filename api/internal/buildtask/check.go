@@ -13,6 +13,13 @@ import (
 // checker's issues is a fix task as any (store.TaskFix), its failure the
 // issues: they begin with CheckIssuesLead, which says the fix is of them.
 
+// CheckFixNoneLine is how a fix of the checker's issues ends with no change:
+// an issue that is not the app's (the checker's acceptance tests are wrong,
+// which a builder never edits), or one already fixed.
+const CheckFixNoneLine = "Where an issue is not the app's (RAK's acceptance tests are themselves wrong: never edit them) " +
+	"or is fixed already, and nothing else needs changing, call rak_next_task with {\"published\": {\"none\": \"<why, " +
+	"with what you ran and saw>\"}}: RAK checks the step again, and its checker corrects its own tests where they are wrong."
+
 // CheckIssuesLead begins the failure a fix of the checker's issues mends.
 const CheckIssuesLead = "RAK's checker tried what was just released, live, and found these issues"
 
@@ -73,5 +80,6 @@ func CheckFix(sp *store.Spec, n int, failure string) Answer {
 	} else {
 		a.WhatToDo += ` Open its pull request titled "Fix: …", then call rak_next_task with it.`
 	}
+	a.WhatToDo += " " + CheckFixNoneLine
 	return a
 }

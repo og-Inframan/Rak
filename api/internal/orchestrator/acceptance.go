@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/og-inframan/rak/api/internal/buildtask"
 	"github.com/og-inframan/rak/api/internal/plans"
 	"github.com/og-inframan/rak/api/internal/store"
 )
@@ -64,25 +65,66 @@ func (w *work) acceptanceSubject(ctx context.Context) (subject, path string, err
 		fmt.Sprintf(".rak/acceptance/%s-step-%d.sh", sp.ID, n), nil
 }
 
+// acceptanceSuite is the step's acceptance tests: where they are kept in the
+// repository, and the newest version of them (a checker corrects a script
+// that was itself wrong by keeping a newer one); "" for none.
 func (w *work) acceptanceSuite(ctx context.Context) (path, script string, err error) {
+	path, versions, err := w.acceptanceVersions(ctx)
+	if err != nil || len(versions) == 0 {
+		return "", "", err
+	}
+	return path, versions[len(versions)-1], nil
+}
+
+// acceptanceVersions is every version of the step's acceptance tests RAK has
+// kept, oldest first, and their path.
+func (w *work) acceptanceVersions(ctx context.Context) (path string, versions []string, err error) {
 	checks, ok := w.e.store.(store.CheckStore)
 	if !ok {
-		return "", "", nil
+		return "", nil, nil
 	}
 	subject, path, err := w.acceptanceSubject(ctx)
 	if err != nil || subject == "" {
-		return "", "", err
+		return "", nil, err
 	}
 	prior, err := checks.ChecksOf(ctx, w.p.ID, subject)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
 	for _, c := range prior {
 		if c.Status == store.CheckPassed {
-			return path, c.Summary, nil
+			versions = append(versions, c.Summary)
 		}
 	}
-	return "", "", nil
+	if len(versions) == 0 {
+		return "", nil, nil
+	}
+	return path, versions, nil
+}
+
+// putAcceptance makes the main branch's copy of the step's acceptance tests
+// script: RAK's own file, written as kept (a checker may have corrected it).
+func (w *work) putAcceptance(ctx context.Context, path, script string) error {
+	current, err := w.e.github.File(ctx, w.p.RepoFullName, w.e.cfg.Branch, path)
+	if err != nil && !isNotFound(err) {
+		return err
+	}
+	if bytes.Equal(current, []byte(script)) {
+		return nil
+	}
+	_, err = w.e.github.PutFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch,
+		map[string][]byte{path: []byte(script)}, "RAK: save the step's acceptance tests"+skipCI)
+	return err
+}
+
+// syncAcceptance puts the newest version of the step's acceptance tests on
+// the main branch, where there are any.
+func (w *work) syncAcceptance(ctx context.Context) error {
+	path, script, err := w.acceptanceSuite(ctx)
+	if err != nil || path == "" {
+		return err
+	}
+	return w.putAcceptance(ctx, path, script)
 }
 
 // prepareAcceptance persists one suite per spec step and puts it in the checkout
@@ -110,15 +152,8 @@ func (w *work) prepareAcceptance(ctx context.Context) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	current, err := w.e.github.File(ctx, w.p.RepoFullName, w.e.cfg.Branch, path)
-	if err != nil && !isNotFound(err) {
+	if err := w.putAcceptance(ctx, path, script); err != nil {
 		return "", err
-	}
-	if !bytes.Equal(current, []byte(script)) {
-		if _, err := w.e.github.PutFiles(ctx, w.p.RepoFullName, w.e.cfg.Branch,
-			map[string][]byte{path: []byte(script)}, "RAK: save the step's acceptance tests"+skipCI); err != nil {
-			return "", err
-		}
 	}
 	return path, nil
 }
@@ -223,8 +258,11 @@ func acceptanceInstructions(path string) string {
 		"Do not edit or remove the checker-written test file. The checker independently runs it after the build.", path)
 }
 
+// verifyAcceptanceFile checks that ref holds RAK's acceptance tests as RAK
+// kept them: any version of them, as a pull request cut before the checker
+// corrected them holds the version before.
 func (w *work) verifyAcceptanceFile(ctx context.Context, ref string) error {
-	path, script, err := w.acceptanceSuite(ctx)
+	path, versions, err := w.acceptanceVersions(ctx)
 	if err != nil || path == "" {
 		return err
 	}
@@ -232,10 +270,12 @@ func (w *work) verifyAcceptanceFile(ctx context.Context, ref string) error {
 	if err != nil && !isNotFound(err) {
 		return err
 	}
-	if !bytes.Equal(got, []byte(script)) {
-		return fail("The builder's pull request is missing or changed RAK's acceptance tests at %s.", path)
+	for _, v := range versions {
+		if bytes.Equal(got, []byte(v)) {
+			return nil
+		}
 	}
-	return nil
+	return fail("The builder's pull request is missing or changed RAK's acceptance tests at %s.", path)
 }
 
 func (w *work) checkUnchangedAcceptance(ctx context.Context) (bool, error) {
@@ -246,8 +286,32 @@ func (w *work) checkUnchangedAcceptance(ctx context.Context) (bool, error) {
 	if w.p.AppID == "" {
 		return false, fail("RAK cannot verify this step without a release. The builder reported no changes.")
 	}
-	if err := w.verifyAcceptanceFile(ctx, w.e.cfg.Branch); err != nil {
+	// The builder changed nothing: the main branch's copy is RAK's to keep
+	// as its newest version.
+	if err := w.syncAcceptance(ctx); err != nil {
 		return false, err
 	}
 	return w.checkStep(ctx)
+}
+
+// checkFixNone checks again a step whose fix of the checker's issues the
+// builder found needs no change (the issues were not the app's, or are
+// already fixed): a round as any fix is, so a fix said none forever ends.
+// handled is true where the check's issues went back to the builder, as
+// checkStep says.
+func (w *work) checkFixNone(ctx context.Context) (bool, error) {
+	if w.p.AppID == "" {
+		return false, fail("RAK cannot check this step again without a release. The builder reported no changes.")
+	}
+	if err := w.syncAcceptance(ctx); err != nil {
+		return false, err
+	}
+	return w.checkStep(ctx)
+}
+
+// fixOfCheck says the build's task is a fix of the checker's issues, which
+// may need no change, as a release's fix may not.
+func fixOfCheck(b store.Build) bool {
+	fix := b.Kind == store.BuildFix || (b.Kind == store.BuildSteps && b.Task == store.TaskFix)
+	return fix && buildtask.IsCheckIssues(b.TaskError)
 }

@@ -171,10 +171,13 @@ func (s *server) withInvestigation(ctx context.Context, b store.Build, a buildta
 
 // publishNone keeps the builder's word that the build's task needed no
 // change (published.none), and b as it is kept; or why it is refused. A
-// fix is never none: a release failed, and its fix is a pull request. A
-// task the run has published a pull request for keeps it.
+// release's fix is never none: a release failed, and its fix is a pull
+// request. A fix of the checker's issues may be (they were not the app's, or
+// are fixed already), and RAK checks the step again. A task the run has
+// published a pull request for keeps it.
 func (s *server) publishNone(ctx context.Context, b *store.Build, none string) string {
-	if b.Kind == store.BuildFix || (b.Kind == store.BuildSteps && b.Task == store.TaskFix) {
+	fix := b.Kind == store.BuildFix || (b.Kind == store.BuildSteps && b.Task == store.TaskFix)
+	if fix && !buildtask.IsCheckIssues(b.TaskError) {
 		return "A fix is a pull request: a release failed, and RAK needs the fix to release it again. " +
 			"Open its pull request, then call rak_next_task with {\"published\": {\"pr\": <its number>}}."
 	}

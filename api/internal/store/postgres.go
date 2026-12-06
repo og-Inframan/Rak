@@ -1437,6 +1437,15 @@ func applyAmendment(ctx context.Context, tx pgx.Tx, plan, amendment ChangeReques
 	if _, err := tx.Exec(ctx, "UPDATE changes SET status = 'done', accepted_at = clock_timestamp() WHERE id = $1", amendment.ID); err != nil {
 		return ChangeRequest{}, err
 	}
+	// The steps replaced are new words: what was written to test the old
+	// ones, and their fix rounds, are set aside, and each is tested afresh.
+	var replaced []string
+	for k := from; k <= MaxChangeSteps; k++ {
+		replaced = append(replaced, stepChecks(CheckSubjectOfChange(plan.ID, k))...)
+	}
+	if err := setAsideChecks(ctx, tx, plan.ProjectID, "replaced", nil, replaced...); err != nil {
+		return ChangeRequest{}, err
+	}
 	return readChange(ctx, tx, `UPDATE changes SET steps = $2::jsonb, title = $3, status = 'accepted',
 		replaced_from = $4, replaced_at = clock_timestamp() WHERE id = $1 RETURNING `+changeCols,
 		plan.ID, string(stepsJSON), title, from)
@@ -2114,6 +2123,12 @@ func (p *Postgres) ResumeChange(ctx context.Context, id string) (ChangeRequest, 
 	case err == nil:
 		return ChangeRequest{}, Build{}, fmt.Errorf("%w: builds_one_active", ErrConflict)
 	case !errors.Is(mapErr(err), ErrNotFound):
+		return ChangeRequest{}, Build{}, err
+	}
+	// The step tried again gets its fix rounds afresh: those it had are
+	// what stopped it. Its acceptance tests stay, and the checker corrects
+	// them where they, not the app, are wrong.
+	if err := setAsideChecks(ctx, tx, projectID, "resumed", roundStatuses, CheckSubjectOfChange(c.ID, c.NextStep())); err != nil {
 		return ChangeRequest{}, Build{}, err
 	}
 	b, err := insertBuild(ctx, tx, Build{ProjectID: projectID, Kind: BuildChange, ChangeID: c.ID, ChangeStep: c.NextStep()})

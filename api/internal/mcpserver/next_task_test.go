@@ -389,10 +389,22 @@ func TestARunIsNotHandedATaskItReportedOn(t *testing.T) {
 			t.Errorf("%v was taken", bad)
 		}
 	}
-	// A fix is a pull request.
+	// A release's fix is a pull request.
 	changeBuild("run-3", "Fix it", store.BuildFix)
 	if text, isErr, _ := f.next(t, "run-3", map[string]any{"published": map[string]any{"none": "Nothing to fix."}}); !isErr || !strings.Contains(text, "A fix is a pull request") {
 		t.Fatalf("a fix's none: %v %q", isErr, text)
+	}
+	// A fix of the checker's issues may need no change: the acceptance
+	// tests, not the app, were wrong, and RAK checks again.
+	fix := changeBuild("run-4", "Fix the checker's issues", store.BuildFix)
+	fix.TaskError = buildtask.CheckIssuesLead + ":\n\n1. FAIL: page errors on /"
+	f.set(t, fix)
+	why := "The test greps \"uncaught\", which the clean report says; the page has no errors."
+	if text, isErr, _ := f.next(t, "run-4", map[string]any{"published": map[string]any{"none": why}}); isErr {
+		t.Fatalf("a check fix's none: %q", text)
+	}
+	if got, _ := f.st.Build(ctx, fix.ID); got.ReportedNone() != why {
+		t.Fatalf("the check fix's none was not kept: %+v", got)
 	}
 }
 
