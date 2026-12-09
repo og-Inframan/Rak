@@ -43,8 +43,18 @@ infrastructure, that is a database and a login of its own in the
 infrastructure's shared Postgres, which Inframan runs as two instances, one on
 an on-demand node: no pod, disk or backup bucket of its own. The plan sync
 then moves no app to `RAK_FREE_DB_INSTALL`, since an app's own database is
-where its data is, and an app given its server on `rak-free-db` before keeps
-it. The paragraph below is how it was before.
+where its data is. An app given its server on `rak-free-db` before is moved
+off it, its data with it, by two pull requests the plan sync opens on its
+repository and a person merges (`api/internal/orchestrator/own_database.go`,
+`template.ApplyOwnDatabase`, `template.DropOldDatabase`): the first declares
+`<slug>-db`, points DATABASE_URL at it and keeps the old connection as
+`RAK_OLD_DATABASE_URL`; its release's pre-deploy step on Inframan (the `rak`
+pipeline's `move-off-rak-free-db`, which reads both) makes the old database
+read-only, copies it into the new one and checks every table's rows, before the
+new version starts, once (the new database is marked copied). Once that release
+has served, the second takes `RAK_OLD_DATABASE_URL` out, and nothing connects
+to `rak-free-db`. A pull request closed without merging is not opened again,
+and an inactive application is left. The paragraph below is how it was before.
 
 **The database is the same on every plan** (2026-11-29). An app's server keeps
 its data in a database of its own on the Postgres every app shares

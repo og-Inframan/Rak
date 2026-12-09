@@ -320,17 +320,31 @@ func (e *editor) addEntries(m *yaml.Node, key string, want []field, what string)
 // in a block of its own before services: where it has no appstore, and at
 // the end of the one there otherwise.
 func (e *editor) addDatabase(sec, services *yaml.Node, app string) error {
+	return e.addDatabaseSaying(sec, app, []string{
+		"The app's database, given as a step first needed the server: a",
+		"database of its own in the infrastructure's shared Postgres. Its",
+		"name is the infrastructure's, shared with every other app there.",
+	})
+}
+
+// addDatabaseSaying is addDatabase with the comment lines above an appstore
+// it adds.
+func (e *editor) addDatabaseSaying(sec *yaml.Node, app string, why []string) error {
 	db := AppDatabase(app)
 	entry := db + ":" + e.nl + blockText(appDatabase, 2, e.nl)
 	k, v := pairOf(sec, "appstore")
 	switch {
 	case k == nil:
 		sk, _ := pairOf(sec, "services")
+		if sk == nil {
+			return errors.New("template: cannot declare the app's database in inframan.yaml: its section has no services")
+		}
 		at := e.lines[sk.Line-1]
-		text := "# The app's database, given as a step first needed the server: a" + e.nl +
-			"# database of its own in the infrastructure's shared Postgres. Its" + e.nl +
-			"# name is the infrastructure's, shared with every other app there." + e.nl +
-			"appstore:" + e.nl + indentLines(entry, 2, e.nl) + e.nl
+		text := ""
+		for _, l := range why {
+			text += "# " + l + e.nl
+		}
+		text += "appstore:" + e.nl + indentLines(entry, 2, e.nl) + e.nl
 		e.edits = append(e.edits, edit{start: at, end: at, text: indentLines(text, sk.Column-1, e.nl)})
 		return nil
 	case v.Kind == yaml.MappingNode && v.Style&yaml.FlowStyle == 0 && len(v.Content) > 0 && v.Anchor == "":

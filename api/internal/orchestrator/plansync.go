@@ -26,13 +26,16 @@ const shapeFile = "inframan.yaml"
 // RunPlanSync syncs the projects' shapes every PlanSyncEvery until ctx ends;
 // a look that fails is logged, and the next one tries again.
 func (e *Engine) RunPlanSync(ctx context.Context) error {
-	moved := map[string]bool{}
+	moved, said := map[string]bool{}, map[string]string{}
 	for {
 		if _, err := e.SyncShapes(ctx); err != nil && ctx.Err() == nil {
 			e.cfg.Log.Error("orchestrator: the plan sync could not look at the projects", "err", err)
 		}
 		if _, err := e.MoveToSharedDatabase(ctx, moved); err != nil && ctx.Err() == nil {
 			e.cfg.Log.Error("orchestrator: the plan sync could not move the apps' databases", "err", err)
+		}
+		if _, err := e.MoveOffFreeDatabase(ctx, said); err != nil && ctx.Err() == nil {
+			e.cfg.Log.Error("orchestrator: the plan sync could not move the apps off the Free database", "err", err)
 		}
 		if e.cfg.Sleep(ctx, e.cfg.PlanSyncEvery) != nil {
 			return nil
