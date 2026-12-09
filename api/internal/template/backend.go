@@ -27,9 +27,9 @@ type Backend struct {
 	// key there (VarKitURL, VarKitKey), which web's env is given.
 	Vars Vars
 	// SharedDatabase is the install of a Postgres shared with other apps
-	// (the Free plan's), which web connects to as DATABASE_URL:
+	// (RAK_FREE_DB_INSTALL's), which web connects to as DATABASE_URL:
 	// postgres/<install>; empty, the app is given a database of its own,
-	// AppDatabase of its slug, in its section's appstore.
+	// AppDatabase of its slug, in its section's appstore (appDatabase).
 	SharedDatabase string
 }
 
@@ -38,8 +38,12 @@ type Backend struct {
 // app's slug.
 func AppDatabase(app string) string { return app + "-db" }
 
-// The app's own database, as a paid plan's app is given it.
-var appDatabase = fields("app", "postgres", "version", `"18"`, "instance_type", "basic-256mb", "storage_gi", "1", "backup_hour_utc", "21")
+// The app's own database, declared by its app alone: on an infrastructure
+// with a shared Postgres (Inframan's, on nonprod GKE, as Prod is) a database
+// and a login of its own in it, with no pod, disk or backup bucket of its
+// own; on one without, a Postgres of Inframan's default size. A size, a
+// version or a backup hour would make it a Postgres of its own on Prod too.
+var appDatabase = fields("app", "postgres")
 
 // What web is built and runs with as the frontend alone, and as the app's
 // one server.
@@ -323,7 +327,8 @@ func (e *editor) addDatabase(sec, services *yaml.Node, app string) error {
 	case k == nil:
 		sk, _ := pairOf(sec, "services")
 		at := e.lines[sk.Line-1]
-		text := "# The app's database, given as a step first needed the server. Its" + e.nl +
+		text := "# The app's database, given as a step first needed the server: a" + e.nl +
+			"# database of its own in the infrastructure's shared Postgres. Its" + e.nl +
 			"# name is the infrastructure's, shared with every other app there." + e.nl +
 			"appstore:" + e.nl + indentLines(entry, 2, e.nl) + e.nl
 		e.edits = append(e.edits, edit{start: at, end: at, text: indentLines(text, sk.Column-1, e.nl)})

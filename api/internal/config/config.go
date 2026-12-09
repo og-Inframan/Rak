@@ -109,6 +109,13 @@ type Config struct {
 	// Empty, an app is the frontend alone: no server and no database, so
 	// nothing shares a database before that isolation is there.
 	FreeDBInstall string
+	// OwnAppDatabases gives each app a server with a database of its own,
+	// declared in its inframan.yaml (template.AppDatabase), in place of one
+	// on FreeDBInstall (RAK_OWN_APP_DATABASES, false). On Prod that is a
+	// database and a login of its own in the infrastructure's shared
+	// Postgres, at no cost of its own. The plan sync then moves no app to
+	// FreeDBInstall, and an app given a server there before keeps it.
+	OwnAppDatabases bool
 	// AdminEmails may use /api/admin (RAK_ADMIN_EMAILS, a comma between
 	// each).
 	AdminEmails []string
@@ -328,6 +335,7 @@ func LoadAPI(getenv Getenv) (Config, error) {
 		KnativeReady:       r.boolean("RAK_KNATIVE_READY"),
 		FullDesignsForLite: r.boolean("RAK_FULL_DESIGNS_FOR_LITE"),
 		FreeDBInstall:      r.install("RAK_FREE_DB_INSTALL"),
+		OwnAppDatabases:    r.boolean("RAK_OWN_APP_DATABASES"),
 		AdminEmails:        r.list("RAK_ADMIN_EMAILS"),
 		FreeDayCapPaise:    r.rupees("RAK_FREE_DAY_CAP_RUPEES", DefaultFreeDayCapRupees),
 		FreeMonthCapPaise:  r.rupees("RAK_FREE_MONTH_CAP_RUPEES", DefaultFreeMonthCapRupees),

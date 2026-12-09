@@ -66,9 +66,10 @@ const (
 )
 
 // Plan is what a plan gives. Its apps' data is not one of them: on every
-// plan an app keeps it in a database of its own on the Postgres every app
-// shares (RAK_FREE_DB_INSTALL), never in a Postgres of its own
-// (orchestrator/server.go, MoveToSharedDatabase).
+// plan an app keeps it in a database of its own, in the infrastructure's
+// shared Postgres where RAK gives apps their own (RAK_OWN_APP_DATABASES), on
+// the Postgres every app shares (RAK_FREE_DB_INSTALL) otherwise; never in a
+// Postgres cluster of its own (orchestrator/server.go, MoveToSharedDatabase).
 type Plan struct {
 	ID   ID     `json:"id"`
 	Name string `json:"name"`

@@ -67,6 +67,11 @@ services:
       # database and a login of its own. Empty, a Free app is its pages
       # alone, with no server and no database.
       RAK_FREE_DB_INSTALL: rak-free-db
+      # "true" gives each app's server a database of its own, declared in
+      # its inframan.yaml: on Prod a database and a login of its own in the
+      # infrastructure's shared Postgres. Apps given their server on
+      # rak-free-db before keep it, and the plan sync moves none there.
+      RAK_OWN_APP_DATABASES: "true"
       # The accounts that may use /admin, by email, comma-separated.
       RAK_ADMIN_EMAILS: prakharsh3@gmail.com
       # The most RAK spends on every Free account together, in rupees: a

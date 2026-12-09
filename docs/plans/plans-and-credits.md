@@ -35,6 +35,17 @@ builds: Pro's agents and three designs on Free's hosting, scaling to zero; 100
 credits a month (the admin gives more), 30 projects, not bound by
 `RAK_MAX_PROJECTS`, test phone numbers only, and every live app on the wall.
 
+**Each app's own database, in Inframan's shared Postgres** (2026-12-09).
+With `RAK_OWN_APP_DATABASES: "true"` (as on Prod), an app given its server
+gets a database of its own declared in its inframan.yaml (`<slug>-db`, its app
+alone, `api/internal/template/backend.go`). On Prod, a nonprod GKE
+infrastructure, that is a database and a login of its own in the
+infrastructure's shared Postgres, which Inframan runs as two instances, one on
+an on-demand node: no pod, disk or backup bucket of its own. The plan sync
+then moves no app to `RAK_FREE_DB_INSTALL`, since an app's own database is
+where its data is, and an app given its server on `rak-free-db` before keeps
+it. The paragraph below is how it was before.
+
 **The database is the same on every plan** (2026-11-29). An app's server keeps
 its data in a database of its own on the Postgres every app shares
 (`RAK_FREE_DB_INSTALL`, `rak-free-db` on Prod), never in a Postgres of its own,

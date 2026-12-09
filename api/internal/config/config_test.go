@@ -251,3 +251,21 @@ func TestTheProPreviewProjects(t *testing.T) {
 		}
 	}
 }
+
+// An app is given a database of its own only where RAK_OWN_APP_DATABASES
+// says true; one that cannot be read stops the api.
+func TestOwnAppDatabasesAreOffUnlessSet(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "false": false, "true": true, " true ": true} {
+		m := apiEnv()
+		m["RAK_OWN_APP_DATABASES"] = v
+		c, err := LoadAPI(env(m))
+		if err != nil || c.OwnAppDatabases != want {
+			t.Errorf("RAK_OWN_APP_DATABASES=%q read as %v, %v", v, c.OwnAppDatabases, err)
+		}
+	}
+	m := apiEnv()
+	m["RAK_OWN_APP_DATABASES"] = "maybe"
+	if _, err := LoadAPI(env(m)); err == nil || !strings.Contains(err.Error(), "RAK_OWN_APP_DATABASES") {
+		t.Errorf("RAK_OWN_APP_DATABASES=maybe: %v", err)
+	}
+}

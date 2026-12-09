@@ -89,7 +89,9 @@ func TestTheBackendMakesWebTheOneServer(t *testing.T) {
 	if web.Connections["DATABASE_URL"] != "postgres/"+slug+"-db" || len(web.Connections) != 1 {
 		t.Errorf("web's connections are %v", web.Connections)
 	}
-	if db, ok := app.AppStore[slug+"-db"]; !ok || db.App != "postgres" || db.Version != "18" || len(app.AppStore) != 1 {
+	// Its app alone: no version, size or backup hour, any of which would make
+	// it a Postgres of its own on an infrastructure with a shared one.
+	if db, ok := app.AppStore[slug+"-db"]; !ok || db.App != "postgres" || db.Version != "" || len(app.AppStore) != 1 {
 		t.Errorf("the appstore is %+v", app.AppStore)
 	}
 	if server, err := HasServer(out, slug); err != nil || !server {
@@ -111,15 +113,12 @@ func TestTheBackendMakesWebTheOneServer(t *testing.T) {
 			"        connections:\n"+
 			"          DATABASE_URL: postgres/"+slug+"-db\n", 1)
 	want = strings.Replace(want, "\n    services:\n",
-		"\n    # The app's database, given as a step first needed the server. Its\n"+
+		"\n    # The app's database, given as a step first needed the server: a\n"+
+			"    # database of its own in the infrastructure's shared Postgres. Its\n"+
 			"    # name is the infrastructure's, shared with every other app there.\n"+
 			"    appstore:\n"+
 			"      "+slug+"-db:\n"+
 			"        app: postgres\n"+
-			"        version: \"18\"\n"+
-			"        instance_type: basic-256mb\n"+
-			"        storage_gi: 1\n"+
-			"        backup_hour_utc: 21\n"+
 			"\n    services:\n", 1)
 	if string(out) != want {
 		t.Errorf("the file is\n%s", lineDiff(want, string(out)))
