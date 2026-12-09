@@ -169,8 +169,11 @@ func DropOldDatabase(file []byte, app, install string) (out []byte, changed bool
 	var dropped []string
 	for i := 0; i+1 < len(services.Content); i += 2 {
 		name, conns := services.Content[i].Value, valueOf(services.Content[i+1], "connections")
+		if conns == nil || conns.Kind != yaml.MappingNode {
+			continue
+		}
 		k, v := pairOf(conns, OldDatabaseEnv)
-		if conns == nil || k == nil || v.Kind != yaml.ScalarNode || v.Value != free {
+		if k == nil || v.Kind != yaml.ScalarNode || v.Value != free {
 			continue
 		}
 		what := "the service " + name + "'s " + OldDatabaseEnv

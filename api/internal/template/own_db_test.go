@@ -104,6 +104,8 @@ services:
     type: web
     connections:
       API_URL: service/barber/api
+  builder:
+    type: agent
 `
 
 func TestAnAppOfTwoServicesMovesTheOneOnTheFreeDatabase(t *testing.T) {

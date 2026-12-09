@@ -89,7 +89,7 @@ func (e *Engine) MoveOffFreeDatabase(ctx context.Context, said map[string]string
 				e.cfg.Log.Error("orchestrator: the move off the Free database could not read a project's build", "project", p.ID, "err", err)
 				continue
 			}
-			note, pr, err := e.moveOffFreeDatabase(ctx, p, install, prop, commits)
+			note, pr, err := e.moveOneOffFreeDatabase(ctx, p, install, prop, commits)
 			if err != nil {
 				note = "failed: " + err.Error()
 			}
@@ -111,6 +111,17 @@ func (e *Engine) MoveOffFreeDatabase(ctx context.Context, said map[string]string
 		}
 	}
 	return opened, nil
+}
+
+// moveOneOffFreeDatabase is moveOffFreeDatabase, a panic of it this
+// project's failure: one repository's file never stops the plan sync.
+func (e *Engine) moveOneOffFreeDatabase(ctx context.Context, p store.Project, install string, prop PullRequestProposer, commits CommitReader) (note string, pr *githubapp.ProposedPullRequest, err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			note, pr, err = "", nil, fmt.Errorf("the move stopped: %v", v)
+		}
+	}()
+	return e.moveOffFreeDatabase(ctx, p, install, prop, commits)
 }
 
 // moveOffFreeDatabase looks at one project: what it opened, if anything,
