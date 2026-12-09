@@ -14,8 +14,8 @@ appstore:
     instance_type: basic-256mb
     storage_gi: 5
     backup_hour_utc: 21
-  # rak-db, moving into the infrastructure's shared Postgres: made empty
-  # here, filled by a copy, then connected in rak-db's place.
+  # rak-db, moved into the infrastructure's shared Postgres (copied
+  # 2026-12-09); rak-db is frozen, read-only, until it is deleted.
   rak-db-shared:
     app: postgres
     placement: shared
@@ -134,7 +134,7 @@ services:
       RAK_WHATSAPP_NUMBER: "919548590125"
       # RAK_WHATSAPP_TEMPLATE_LANGUAGE: en
     connections:
-      DATABASE_URL: postgres/rak-db
+      DATABASE_URL: postgres/rak-db-shared
       PLANNER_URL: service/rak/planner
       PLANNER_LITE_URL: service/rak/planner-lite
       # Every design turn of a Pro project, and of a light one where
@@ -202,7 +202,7 @@ services:
       liveness_probe: {path: /healthz}
     build: {method: docker, dockerfile: ./Dockerfile}
     connections:
-      DATABASE_URL: postgres/rak-db
+      DATABASE_URL: postgres/rak-db-shared
       # RAK's engine's tools, which an engine app's builders call through
       # rak_check_app_yaml and rak_engine_client (docs/plans/engine-switch.md).
       ENGINE_TOOLS_URL: service/rak/engine
@@ -321,7 +321,7 @@ services:
       RAK_PAISE_PER_DOLLAR: "8800"
       RAK_PAISE_PER_CREDIT: "1000"
     connections:
-      DATABASE_URL: postgres/rak-db
+      DATABASE_URL: postgres/rak-db-shared
       # The bucket uploads are kept in: the pod is given its name. The kit's
       # Google account (svc-rak-kit) is granted on it alone.
       KIT_MEDIA_BUCKET: storage/rak-media
