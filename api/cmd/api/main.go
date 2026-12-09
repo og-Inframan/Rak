@@ -556,6 +556,7 @@ func runEngine(ctx context.Context, cfg config.Config, st store.Store, log *slog
 		KnativeReady:     cfg.KnativeReady,
 		PlanSyncEvery:    cfg.PlanSyncEvery,
 		FreeDBInstall:    cfg.FreeDBInstall,
+		OwnAppDatabases:  cfg.OwnAppDatabases,
 		EngineImage:      engineImages.Image,
 		// A move onto rak-engine is made with the engine's image and its
 		// tools (the check and the format), RAK's engine service's; with no

@@ -132,6 +132,11 @@ type Config struct {
 	// app given a server connects to it. Empty, an app is given no server,
 	// and a step that needs one is built as the frontend alone (server.go).
 	FreeDBInstall string
+	// OwnAppDatabases gives an app a server with a database of its own,
+	// declared in its inframan.yaml, in place of one on FreeDBInstall
+	// (RAK_OWN_APP_DATABASES; server.go), and the plan sync moves no app to
+	// FreeDBInstall (plansync.go): one moved would lose its data.
+	OwnAppDatabases bool
 
 	// Moves onto rak-engine (move.go; docs/plans/engine-switch.md, part M).
 	// MoveEngine is the engine's image and tools a move is made with

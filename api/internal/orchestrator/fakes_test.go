@@ -1232,6 +1232,9 @@ type env struct {
 	// freeDB is Config.FreeDBInstall: the shared Postgres every app's
 	// server uses, testSharedDB as on Prod; "" for a RAK with none.
 	freeDB string
+	// ownDB is Config.OwnAppDatabases: each app's server given a database
+	// of its own, declared in its inframan.yaml.
+	ownDB bool
 	// engineImage is what Config.EngineImage answers (testEngineImage
 	// where ""), and engineErr its error where set.
 	engineImage string
@@ -1354,6 +1357,7 @@ func (e *env) config(worker string) Config {
 		StepsInOneRun:    e.stepsInOneRun,
 		AcceptanceFirst:  e.acceptanceFirst,
 		FreeDBInstall:    e.freeDB,
+		OwnAppDatabases:  e.ownDB,
 		InfrastructureID: "infra-prod", Branch: "main", Worker: worker, Poll: 10 * time.Second,
 		PipelineID: "pl-rak", GitHubAppID: "3",
 		KitURL: testKitURL, KitKeySecret: []byte(testKitSecret),

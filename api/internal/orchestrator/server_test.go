@@ -390,3 +390,24 @@ func TestTheSmokeAsksTheAPIOnlyOfAServer(t *testing.T) {
 		t.Fatalf("a server's smoke: %+v", b)
 	}
 }
+
+// Where RAK gives apps databases of their own (Config.OwnAppDatabases), the
+// server is connected to the app's own, declared in its section's appstore
+// by its app alone: on Prod a database of its own in the infrastructure's
+// shared Postgres. The Postgres every app shares is not used, though set.
+func TestTheServerIsGivenADatabaseOfItsOwnWhereRAKGivesThem(t *testing.T) {
+	e := stepsEnv(t, pagesThenServer, false, true)
+	e.ownDB = true
+	e.runAll(e.engine("w1"))
+	if got := e.kinds(); got != "initial:1:succeeded step:2:succeeded step:3:succeeded" {
+		t.Fatalf("the builds ran as %s", got)
+	}
+	has, yaml := e.checkout(1)
+	if !has || !strings.Contains(yaml, "DATABASE_URL: postgres/bakery-db\n") || strings.Contains(yaml, testSharedDB) ||
+		!strings.Contains(yaml, "\n    appstore:\n      bakery-db:\n        app: postgres\n\n") || strings.Contains(yaml, "instance_type") {
+		t.Fatalf("step 2's checkout is not connected to a database of its own:\n%s", yaml)
+	}
+	if n := e.serverCommits(); n != 1 {
+		t.Fatalf("the server was committed %d times", n)
+	}
+}

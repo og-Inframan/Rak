@@ -46,10 +46,9 @@ proxies and the server, which close or hold it otherwise:
 
 ## The database
 
-One small Postgres (basic-256mb), or on the Free plan a database of the
-app's own on a small Postgres shared with other apps: few connections in all,
-a few kept for itself, shared by every server process, including the old and
-the new during a release. The pool is 4 a process (internal/db): keep it so,
+A database of the app's own on a Postgres shared with other apps: few
+connections in all, a few kept for itself, shared by every server process,
+including the old and the new during a release. The pool is 4 a process (internal/db): keep it so,
 and hold a connection only for a query or a transaction (a LISTEN's own
 aside). DATABASE_URL is the app's database: use it and nothing else.
 

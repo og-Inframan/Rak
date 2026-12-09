@@ -263,10 +263,18 @@ func TestThePlanSyncMovesEveryAppToTheSharedDatabase(t *testing.T) {
 		t.Fatalf("with no shared install: %d %v", n, err)
 	}
 
+	// Where apps are given databases of their own, none is moved: its own
+	// database is where its data is.
 	c := e.config("w1")
 	c.FreeDBInstall = "rak-free-db"
-	eng := New(c, e.st, e.pf, e.gh)
+	c.OwnAppDatabases = true
 	commits := e.gh.commits
+	if n, err := New(c, e.st, e.pf, e.gh).MoveToSharedDatabase(ctx, map[string]bool{}); err != nil || n != 0 || e.gh.commits != commits {
+		t.Fatalf("with apps' own databases: moved %d, %d commits, %v", n, e.gh.commits-commits, err)
+	}
+
+	c.OwnAppDatabases = false
+	eng := New(c, e.st, e.pf, e.gh)
 	if n, err := eng.MoveToSharedDatabase(ctx, done); err != nil || n != 3 {
 		t.Fatalf("moved %d, %v", n, err)
 	}

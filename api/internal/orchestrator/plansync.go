@@ -150,10 +150,12 @@ func neverServed(p store.Project) bool {
 // until a person deletes it. An app that never served has its own database
 // taken out of the file too, as it holds nothing (moveFreeDatabase). A project is looked at once a process (done records it),
 // but for one whose build is under way, taken at a later look. It returns how
-// many it committed; one that fails is logged, and taken again later.
+// many it committed; one that fails is logged, and taken again later. Where
+// apps are given databases of their own (Config.OwnAppDatabases) it moves
+// none: an app's own database is where its data is.
 func (e *Engine) MoveToSharedDatabase(ctx context.Context, done map[string]bool) (int, error) {
 	install := e.cfg.FreeDBInstall
-	if install == "" {
+	if install == "" || e.cfg.OwnAppDatabases {
 		return 0, nil
 	}
 	accounts, err := e.store.AccountSummaries(ctx, e.cfg.Now())
