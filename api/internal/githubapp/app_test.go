@@ -78,6 +78,8 @@ type fakePR struct {
 	merged bool
 	files  int
 	sha    string
+	// What a pull request RAK opened (ProposeFiles) holds.
+	head, base, title, body string
 }
 
 func newFakeGitHub(t *testing.T, now func() time.Time) (*fakeGitHub, *httptest.Server) {
@@ -390,6 +392,16 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPatch && strings.HasPrefix(rest, "git/refs/heads/"):
 		branch := strings.TrimPrefix(rest, "git/refs/heads/")
 		sha := body["sha"].(string)
+		if body["force"] == true {
+			if _, ok := repo.refs[branch]; !ok {
+				f.json(w, 422, map[string]string{"message": "Reference does not exist"})
+				return
+			}
+			f.refUpdates++
+			repo.refs[branch] = sha
+			f.json(w, 200, map[string]any{"object": map[string]string{"sha": sha}})
+			return
+		}
 		if body["force"] != false || repo.commits[sha].parent != repo.refs[branch] {
 			f.json(w, 422, map[string]string{"message": "Update is not a fast forward"})
 			return
@@ -438,6 +450,59 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		pr.state, pr.merged, pr.sha = "closed", true, "abc1234def"
 		f.prs[n] = pr
 		f.json(w, 200, map[string]any{"sha": pr.sha, "merged": true, "message": "Pull Request successfully merged"})
+	case r.Method == http.MethodPost && rest == "git/refs":
+		ref, _ := body["ref"].(string)
+		branch, ok := strings.CutPrefix(ref, "refs/heads/")
+		sha, _ := body["sha"].(string)
+		if _, there := repo.commits[sha]; !ok || !there {
+			f.json(w, 422, map[string]string{"message": "Invalid request"})
+			return
+		}
+		if _, there := repo.refs[branch]; there {
+			f.json(w, 422, map[string]string{"message": "Reference already exists"})
+			return
+		}
+		repo.refs[branch] = sha
+		f.json(w, 201, map[string]any{"ref": ref, "object": map[string]string{"sha": sha}})
+	case r.Method == http.MethodGet && rest == "pulls":
+		q := r.URL.Query()
+		owner, head, _ := strings.Cut(q.Get("head"), ":")
+		if owner != "acme" || q.Get("state") != "all" {
+			f.json(w, 400, map[string]string{"message": "head and state"})
+			return
+		}
+		list := []map[string]any{}
+		for n := len(f.prs) + 100; n > 0; n-- {
+			pr, ok := f.prs[n]
+			if !ok || pr.head != head {
+				continue
+			}
+			merged := any(nil)
+			if pr.merged {
+				merged = "2026-12-09T10:00:00Z"
+			}
+			list = append(list, map[string]any{"number": n, "state": pr.state, "merged_at": merged,
+				"html_url": fmt.Sprintf("https://github.com/acme/app/pull/%d", n), "head": map[string]string{"ref": pr.head}})
+		}
+		f.json(w, 200, list)
+	case r.Method == http.MethodPost && rest == "pulls":
+		head, _ := body["head"].(string)
+		base, _ := body["base"].(string)
+		if _, ok := repo.refs[head]; !ok || repo.refs[head] == repo.refs[base] {
+			f.json(w, 422, map[string]string{"message": "No commits between " + base + " and " + head})
+			return
+		}
+		for _, pr := range f.prs {
+			if pr.head == head && pr.state == "open" {
+				f.json(w, 422, map[string]string{"message": "A pull request already exists"})
+				return
+			}
+		}
+		n := len(f.prs) + 1
+		title, _ := body["title"].(string)
+		text, _ := body["body"].(string)
+		f.prs[n] = fakePR{state: "open", head: head, base: base, title: title, body: text}
+		f.json(w, 201, map[string]any{"number": n, "state": "open", "html_url": fmt.Sprintf("https://github.com/acme/app/pull/%d", n)})
 	default:
 		f.json(w, 404, map[string]string{"message": "Not Found: " + r.Method + " " + rest})
 	}
