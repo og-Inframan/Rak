@@ -7,13 +7,6 @@ application: rak   # immutable — managed by Inframan, do not edit
 namespace: rak     # immutable — managed by Inframan, do not edit
 
 appstore:
-  # Its name is the infrastructure's, shared by every deployment there.
-  rak-db:
-    app: postgres
-    version: "18"
-    instance_type: basic-256mb
-    storage_gi: 5
-    backup_hour_utc: 21
   # rak-db, moved into the infrastructure's shared Postgres (copied
   # 2026-12-09); rak-db is frozen, read-only, until it is deleted.
   rak-db-shared:
