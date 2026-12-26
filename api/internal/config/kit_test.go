@@ -98,3 +98,26 @@ func TestTheKitsUploadsAreKeptInOnePlace(t *testing.T) {
 		t.Fatalf("both set: %v", err)
 	}
 }
+
+func TestAppsMadeOutsideRAK(t *testing.T) {
+	read := func(v string) (Kit, error) {
+		e := kitEnv()
+		e["KIT_APPS"] = v
+		return LoadKit(env(e))
+	}
+	if k, err := read(""); err != nil || len(k.OutsideApps) != 0 {
+		t.Fatalf("none: %v %v", k.OutsideApps, err)
+	}
+	k, err := read("imposterwords=https://web-imposterwords.prod-f498af8b.alpha.inframan.live, tea-2=https://tea.example")
+	if err != nil || len(k.OutsideApps) != 2 || k.OutsideApps["tea-2"] != "https://tea.example" ||
+		k.OutsideApps["imposterwords"] != "https://web-imposterwords.prod-f498af8b.alpha.inframan.live" {
+		t.Fatalf("two: %v %v", k.OutsideApps, err)
+	}
+	for _, bad := range []string{"tea", "Tea=https://tea.example", "tea_x=https://tea.example", "tea=http://tea.example",
+		"tea=https://tea.example/", "tea=https://tea.example/x", "tea=https://u@tea.example", "tea=https://", "=https://tea.example",
+		"tea=https://a.example,tea=https://b.example"} {
+		if _, err := read(bad); err == nil || !strings.Contains(err.Error(), "KIT_APPS") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}

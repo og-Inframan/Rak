@@ -153,3 +153,35 @@ func TestAnAppsOriginsAreEveryAppsAddress(t *testing.T) {
 		t.Fatal("the apps' addresses are not what the app allows")
 	}
 }
+
+func TestAnAppMadeOutsideRAK(t *testing.T) {
+	const at = "https://party.example"
+	dir := OutsideApps{
+		Next:    NewMemoryApps(App{Slug: "tea", Origins: []string{"https://tea.example"}, Owner: "u1"}),
+		Origins: map[string]string{"party": at, "tea": "https://elsewhere.example"},
+	}
+	app, err := dir.App(context.Background(), "party")
+	if err != nil || !app.Allows(at+"/api/auth/google/callback") || app.Allows("https://tea.example/") {
+		t.Fatalf("%+v %v", app, err)
+	}
+	if app.Plan.PhoneCodes || app.Owner != "" {
+		t.Fatalf("an app with no owner to charge is given codes: %+v", app)
+	}
+	// A project of RAK's is never answered for.
+	if app, err := dir.App(context.Background(), "tea"); err != nil || app.Owner != "u1" || app.Allows("https://elsewhere.example/") {
+		t.Fatalf("%+v %v", app, err)
+	}
+	if _, err := dir.App(context.Background(), "nobody"); !errors.Is(err, ErrUnknownApp) {
+		t.Fatalf("%v", err)
+	}
+	// A database that cannot be read is not an app that is not there.
+	down := errors.New("down")
+	dir.Next = failingApps{down}
+	if _, err := dir.App(context.Background(), "party"); !errors.Is(err, down) {
+		t.Fatalf("%v", err)
+	}
+}
+
+type failingApps struct{ err error }
+
+func (f failingApps) App(context.Context, string) (App, error) { return App{}, f.err }
