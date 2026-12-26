@@ -1,7 +1,7 @@
 // Package kit is RAK Kit: the services every app RAK builds may use, run by
 // RAK at one public address (docs/plans/kit.md): Google sign-in through RAK's
 // own Google client (auth.go), one-time codes by SMS through Fast2SMS
-// (otp.go), and image uploads (media.go). An app is known by its key
+// (otp.go), and image and video uploads (media.go). An app is known by its key
 // (apps.go), which RAK writes into its inframan.yaml; what each app may use
 // is held to a quota a day (quota.go), and to its owner's plan, which also
 // decides whether its codes are texted and charges them (billing.go). The kit keeps its tables (kit_*) in
@@ -38,8 +38,8 @@ type Config struct {
 	HTTPClient *http.Client
 	// Fast2SMSKey is Fast2SMS's API key.
 	Fast2SMSKey string
-	// Quotas, per app and UTC day: one-time codes sent, sign-ins, upload
-	// bytes. 0 is the default (DefaultQuotas).
+	// Quotas, per app and UTC day: one-time codes sent, sign-ins, bytes of
+	// images and of videos uploaded. 0 is the default (DefaultQuotas).
 	Quotas Quotas
 	// Rates turn a code texted into the credits it is charged: its SMSPaise
 	// (RAK_SMS_PAISE) at its PaisePerCredit. A rate of 0 is
@@ -54,10 +54,11 @@ type Quotas struct {
 	OTPs        int64
 	SignIns     int64
 	UploadBytes int64
+	VideoBytes  int64
 }
 
 // DefaultQuotas are what an app may use a day unless the kit is told more.
-var DefaultQuotas = Quotas{OTPs: 100, SignIns: 2000, UploadBytes: 200 << 20}
+var DefaultQuotas = Quotas{OTPs: 100, SignIns: 2000, UploadBytes: 200 << 20, VideoBytes: 500 << 20}
 
 // ErrNotFound is a record a store does not have (or no longer has: what is
 // taken is gone).
@@ -127,6 +128,9 @@ func New(cfg Config, d Deps) *Server {
 	}
 	if cfg.Quotas.UploadBytes == 0 {
 		cfg.Quotas.UploadBytes = DefaultQuotas.UploadBytes
+	}
+	if cfg.Quotas.VideoBytes == 0 {
+		cfg.Quotas.VideoBytes = DefaultQuotas.VideoBytes
 	}
 	if cfg.Rates.PaisePerDollar == 0 {
 		cfg.Rates.PaisePerDollar = plans.DefaultRates.PaisePerDollar

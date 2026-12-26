@@ -27,6 +27,7 @@ const (
 	KindOTP    = "otp_sms"
 	KindSignIn = "sign_in"
 	KindUpload = "upload_bytes"
+	KindVideo  = "video_bytes"
 )
 
 // dayOf is the UTC day a moment is in, as kit_usage writes it.
@@ -116,6 +117,8 @@ func (s *Server) limitOf(kind string) int64 {
 		return s.cfg.Quotas.SignIns
 	case KindUpload:
 		return s.cfg.Quotas.UploadBytes
+	case KindVideo:
+		return s.cfg.Quotas.VideoBytes
 	}
 	return 0
 }
@@ -149,7 +152,7 @@ func (s *Server) takeQuota(ctx context.Context, slug, kind string, n int64) (*qu
 		words = "This app has sent the " + commas(limit) + " one-time codes RAK Kit gives it a day. More can be sent " + again + "."
 	case KindSignIn:
 		words = "This app has started the " + commas(limit) + " sign-ins RAK Kit gives it a day. More can start " + again + "."
-	case KindUpload:
+	case KindUpload, KindVideo:
 		words = "This file would take this app past the " + sizeInWords(limit) + " of uploads RAK Kit gives it a day. More can be uploaded " + again + "."
 	default:
 		words = "This app has used what RAK Kit gives it a day. It starts again " + again + "."

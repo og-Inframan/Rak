@@ -134,6 +134,18 @@ func (d *DirBlobs) Get(_ context.Context, name string) (io.ReadCloser, string, i
 	return f, contentType, info.Size(), nil
 }
 
+func (d *DirBlobs) GetFrom(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {
+	body, _, _, err := d.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := body.(io.Seeker).Seek(offset, io.SeekStart); err != nil {
+		body.Close()
+		return nil, err
+	}
+	return body, nil
+}
+
 func (d *DirBlobs) Delete(_ context.Context, name string) error {
 	p, err := dirBlobName(name)
 	if err != nil {

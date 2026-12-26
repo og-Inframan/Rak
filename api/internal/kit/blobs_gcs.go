@@ -201,6 +201,34 @@ func (g *GCSBlobs) Get(ctx context.Context, name string) (io.ReadCloser, string,
 	return resp.Body, resp.Header.Get("Content-Type"), resp.ContentLength, nil
 }
 
+// GetFrom is the object from offset on.
+func (g *GCSBlobs) GetFrom(ctx context.Context, name string, offset int64) (io.ReadCloser, error) {
+	u := strings.TrimRight(g.StorageURL, "/") + "/storage/v1/b/" + url.PathEscape(g.Bucket) + "/o/" + url.PathEscape(name) + "?alt=media"
+	resp, err := g.do(ctx, true, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err == nil && offset > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+		}
+		return req, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	want := http.StatusOK
+	if offset > 0 {
+		want = http.StatusPartialContent
+	}
+	switch resp.StatusCode {
+	case want:
+		return resp.Body, nil
+	case http.StatusNotFound:
+		resp.Body.Close()
+		return nil, ErrBlobNotFound
+	}
+	defer resp.Body.Close()
+	return nil, gcsError(fmt.Sprintf("read %s from %d", name, offset), resp)
+}
+
 // Delete removes every version of the object. The bucket is versioned, so
 // deleting the object alone would only put it aside, still kept.
 func (g *GCSBlobs) Delete(ctx context.Context, name string) error {

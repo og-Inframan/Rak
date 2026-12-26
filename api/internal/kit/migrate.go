@@ -13,8 +13,8 @@ import (
 
 // The kit's migrations, migrations/NNNN_name.sql: each track adds its own
 // file (0001_kit.sql the core's and sign-in's, 0002_otp.sql, 0003_media.sql,
-// 0004_limits.sql, 0005_otp_id.sql the codes' IDs that plans charge), of SQL
-// that may run again.
+// 0004_limits.sql, 0005_otp_id.sql the codes' IDs that plans charge,
+// 0006_video.sql), of SQL that may run again.
 //
 //go:embed migrations/*.sql
 var migrationFiles embed.FS

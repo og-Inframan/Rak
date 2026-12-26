@@ -12,13 +12,15 @@ import (
 )
 
 // MediaTicket is what an upload ticket says: the app it is for, a nonce that
-// makes it single (MediaStore.UseTicket records it), when it expires, and the
-// most bytes its file may be.
+// makes it single (MediaStore.UseTicket records it), when it expires, the
+// most bytes its file may be, and whether that is an image (no kind) or a
+// video.
 type MediaTicket struct {
 	Slug     string
 	Nonce    string
 	Expires  time.Time
 	MaxBytes int64
+	Kind     string
 }
 
 // A ticket is "rkt1.<payload>.<mac>": the payload base64url JSON, the mac
@@ -37,10 +39,11 @@ type mediaTicketClaims struct {
 	Nonce    string `json:"n"`
 	Expires  int64  `json:"exp"`
 	MaxBytes int64  `json:"max"`
+	Kind     string `json:"kind,omitempty"`
 }
 
 func signMediaTicket(secret []byte, t MediaTicket) string {
-	claims, _ := json.Marshal(mediaTicketClaims{App: t.Slug, Nonce: t.Nonce, Expires: t.Expires.Unix(), MaxBytes: t.MaxBytes})
+	claims, _ := json.Marshal(mediaTicketClaims{App: t.Slug, Nonce: t.Nonce, Expires: t.Expires.Unix(), MaxBytes: t.MaxBytes, Kind: t.Kind})
 	payload := base64.RawURLEncoding.EncodeToString(claims)
 	return mediaTicketVersion + "." + payload + "." + mediaTicketMAC(secret, payload)
 }
@@ -77,8 +80,8 @@ func parseMediaTicket(secret []byte, ticket string) (MediaTicket, error) {
 		return MediaTicket{}, errBadTicket
 	}
 	if !mediaSlugPattern.MatchString(c.App) || c.Nonce == "" || len(c.Nonce) > 64 ||
-		c.Expires <= 0 || c.MaxBytes <= 0 || c.MaxBytes > mediaMaxBytes {
+		c.Expires <= 0 || c.MaxBytes <= 0 || c.MaxBytes > mediaMaxOf(c.Kind) {
 		return MediaTicket{}, errBadTicket
 	}
-	return MediaTicket{Slug: c.App, Nonce: c.Nonce, Expires: time.Unix(c.Expires, 0), MaxBytes: c.MaxBytes}, nil
+	return MediaTicket{Slug: c.App, Nonce: c.Nonce, Expires: time.Unix(c.Expires, 0), MaxBytes: c.MaxBytes, Kind: c.Kind}, nil
 }
