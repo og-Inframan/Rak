@@ -94,7 +94,8 @@ The plan says what is done with a phone code (`Plan.PhoneCodes`):
 
 ## Quotas, per app and UTC day
 
-One-time codes 100, sign-ins 2,000, upload bytes 200 MiB (`DefaultQuotas`).
+One-time codes 100, sign-ins 2,000, image uploads 200 MiB, video uploads
+500 MiB (`DefaultQuotas`).
 They are counted in `kit_usage` (app, kind, day, count), which billing will
 read. A call over its quota is 429 `quota_reached`, with a sentence saying
 which allowance, and when it starts again.
@@ -172,12 +173,13 @@ client.
     among them, is 429 `too_many` with `retry_after`, until the first of the
     five is 15 minutes old.
 
-### Image uploads (K3)
+### Image and video uploads (K3)
 
 1. **`POST /v1/media/tickets`** (bearer key, from the app's backend).
    - Answers `{"ticket", "upload_url": "KIT_PUBLIC_URL/v1/media?ticket=…", "expires_at", "max_bytes": 10485760}`.
    - A ticket is good for one upload within 10 minutes. It is signed (HMAC
      with `KIT_KEY_SECRET`) and names the app.
+   - With `?kind=video` it is for a short video, and `max_bytes` is 33554432.
 2. **`POST /v1/media?ticket=…`**, from the browser: multipart, field `file`.
    - CORS: the app's origins, `POST` and `OPTIONS`.
    - The kit reads the image itself, whatever the browser called it: JPEG,
@@ -188,13 +190,21 @@ client.
    - It keeps it as `apps/<slug>/<random>.<ext>` and counts the bytes against
      the quota.
    - Answers `{"url": "KIT_PUBLIC_URL/media/<slug>/<random>.<ext>", "width", "height", "bytes", "content_type", "delete_key"}`.
-3. **`GET /media/{slug}/{file}`** is the image:
+   - A video (its ticket asked for with `?kind=video`) is kept as it came: the
+     kit has nothing to decode one with, so the app's page writes the clip small
+     before it sends it. The kit takes an MP4 of one H.264 track and at most one
+     of AAC sound, which every phone plays, and refuses any other (400
+     `not_a_video`). It blanks every box not needed to play it (the place, the
+     title, what filmed it) and the times it was made. At most 32 MiB; it counts
+     against the day's video quota, not the images'. The answer has `seconds` too.
+3. **`GET /media/{slug}/{file}`** is the image or the video:
    - public, `Cache-Control: public, max-age=31536000, immutable`, its content
      type, `X-Content-Type-Options: nosniff`;
+   - a video in parts too (`Range`), which iPhones need to play one;
    - 404 for one there isn't.
 4. **`DELETE /media/{slug}/{file}`** (bearer: the `delete_key` its upload was
-   answered with) deletes the image and every version the bucket keeps of it.
-   - Each key deletes one image (HMAC with `KIT_KEY_SECRET` of its object).
+   answered with) deletes the file and every version the bucket keeps of it.
+   - Each key deletes one file (HMAC with `KIT_KEY_SECRET` of its object).
      The kit keeps none, so an app that wants to delete an image keeps its
      key, away from its pages. The app's own key does not delete: it is
      publishable, and an image's address is in the app's pages.

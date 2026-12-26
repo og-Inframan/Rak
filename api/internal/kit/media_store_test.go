@@ -15,8 +15,9 @@ import (
 )
 
 // mediaTestDatabase is a database of the test's own on the server
-// RAK_TEST_DATABASE_URL names, with migrations/0003_media.sql applied
-// (twice: it must stand being run again), dropped afterwards. Without the
+// RAK_TEST_DATABASE_URL names, with migrations/0003_media.sql and
+// 0006_video.sql applied (twice: each must stand being run again), dropped
+// afterwards. Without the
 // variable the test is skipped.
 func mediaTestDatabase(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -47,13 +48,15 @@ func mediaTestDatabase(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	migration, err := os.ReadFile("migrations/0003_media.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if _, err := pool.Exec(ctx, string(migration)); err != nil {
-			t.Fatalf("the migration, run %d: %v", i+1, err)
+	for _, name := range []string{"0003_media.sql", "0006_video.sql"} {
+		migration, err := os.ReadFile("migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2 {
+			if _, err := pool.Exec(ctx, string(migration)); err != nil {
+				t.Fatalf("%s, run %d: %v", name, i+1, err)
+			}
 		}
 	}
 	return pool
@@ -149,6 +152,11 @@ func TestAnUploadIsRecordedInEachStore(t *testing.T) {
 			}
 			if err := st.AddMedia(ctx, m); err == nil {
 				t.Error("one object was recorded twice")
+			}
+			video := m
+			video.Object, video.ContentType = "apps/bakery/abc.mp4", "video/mp4"
+			if err := st.AddMedia(ctx, video); err != nil {
+				t.Errorf("a video: %v", err)
 			}
 			for range 2 {
 				if err := st.RemoveMedia(ctx, m.Object); err != nil {

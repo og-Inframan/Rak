@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-// Image uploads (track K3, docs/plans/kit.md).
+// Image and video uploads (track K3, docs/plans/kit.md).
 //
 // An app's backend asks for a ticket with its key (POST /v1/media/tickets),
 // the browser posts the file with it (POST /v1/media?ticket=…), and the kit
@@ -29,6 +29,9 @@ import (
 // (GET /media/{slug}/{file}). A ticket is signed, names its app, and is good
 // for one upload within ten minutes; the bytes kept count against the app's
 // quota for the day.
+//
+// A ticket asked for with ?kind=video is for a short video instead, kept as
+// it came (media_video.go) and counted against a quota of its own.
 //
 // The answer to an upload carries a key that deletes that one image (DELETE
 // /media/{slug}/{file}). The app's own key would not do: it is publishable,
@@ -39,10 +42,24 @@ const (
 	mediaTicketTTL = 10 * time.Minute
 	// mediaMaxBytes is the most an uploaded file may be.
 	mediaMaxBytes = 10 << 20
+	// mediaKindVideo is the kind of a video's ticket; an image's has none.
+	mediaKindVideo = "video"
 	// mediaMultipartSlack is what a multipart body may carry beside its file:
 	// its boundaries, its part headers, a field or two.
 	mediaMultipartSlack = 64 << 10
 )
+
+// mediaMaxOf is the most a file of kind may be, 0 for a kind the kit does not
+// take.
+func mediaMaxOf(kind string) int64 {
+	switch kind {
+	case "":
+		return mediaMaxBytes
+	case mediaKindVideo:
+		return videoMaxBytes
+	}
+	return 0
+}
 
 // MediaStore keeps each upload's record (the app, its object, its size) and
 // the upload tickets used.
@@ -62,8 +79,8 @@ type MediaStore interface {
 	RemoveMedia(ctx context.Context, object string) error
 }
 
-// Media is one upload as the kit kept it: written again, so its type, size
-// and dimensions are the kit's, not the file's.
+// Media is one upload as the kit kept it: an image written again, or a video
+// the kit read, so its type, size and dimensions are what the kit found.
 type Media struct {
 	// Object is its name in Blobs, "apps/<slug>/<file>".
 	Object      string
@@ -83,6 +100,8 @@ var ErrNoMedia = errors.New("kit: no such upload")
 type Blobs interface {
 	Put(ctx context.Context, name, contentType string, body io.Reader, size int64) error
 	Get(ctx context.Context, name string) (io.ReadCloser, string, int64, error)
+	// GetFrom is the object from its byte offset on, which is before its end.
+	GetFrom(ctx context.Context, name string, offset int64) (io.ReadCloser, error)
 	// Delete removes the object and every version of it kept; there being
 	// none is no error.
 	Delete(ctx context.Context, name string) error
@@ -100,10 +119,20 @@ func (s *Server) mountMedia(mux *http.ServeMux) {
 }
 
 // handleMediaTicket is POST /v1/media/tickets: a ticket for one upload,
-// asked for by the app's backend with its key.
+// asked for by the app's backend with its key: an image's, or with
+// ?kind=video a video's.
 func (s *Server) handleMediaTicket(w http.ResponseWriter, r *http.Request) {
 	app, ok := s.appOfRequest(w, r)
 	if !ok {
+		return
+	}
+	kind := r.URL.Query().Get("kind")
+	if kind == "image" {
+		kind = ""
+	}
+	most := mediaMaxOf(kind)
+	if most == 0 {
+		writeError(w, http.StatusBadRequest, "bad_request", "A ticket is for an image or a video: ask with ?kind=image or ?kind=video.")
 		return
 	}
 	nonce, err := mediaRandom(16)
@@ -116,7 +145,8 @@ func (s *Server) handleMediaTicket(w http.ResponseWriter, r *http.Request) {
 		Slug:     app.Slug,
 		Nonce:    nonce,
 		Expires:  s.cfg.Now().Add(mediaTicketTTL).Truncate(time.Second),
-		MaxBytes: mediaMaxBytes,
+		MaxBytes: most,
+		Kind:     kind,
 	}
 	ticket := signMediaTicket(s.cfg.KeySecret, t)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -197,33 +227,36 @@ func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	src, ok := readMediaFile(w, r, t.MaxBytes)
-	if !ok {
-		return
-	}
-	img, err := processImage(r.Context(), src)
-	var refused *imageRefusal
-	switch {
-	case errors.As(err, &refused):
-		writeError(w, refused.status, refused.code, refused.message)
-		return
-	case r.Context().Err() != nil:
-		return // the browser went away while the image waited its turn
-	case err != nil:
-		s.log.Error("kit: an image could not be written again", "slug", app.Slug, "error", err.Error())
-		writeError(w, http.StatusInternalServerError, "image_failed", "RAK could not write the image again. Try another file.")
+	var (
+		img     *mediaImage
+		seconds float64
+		what    = "image"
+	)
+	if t.Kind == mediaKindVideo {
+		what = "video"
+		// Read whole into a buffer that grows, and held until it is kept:
+		// wait for room for twice its size.
+		release, err := videoMemory.acquire(r.Context(), 2*t.MaxBytes)
+		if err != nil {
+			return // the sender went away while it waited its turn
+		}
+		defer release()
+		if img, seconds, ok = s.takeVideo(w, r, t.MaxBytes); !ok {
+			return
+		}
+	} else if img, ok = s.takeImage(w, r, app.Slug, t.MaxBytes); !ok {
 		return
 	}
 
 	size := int64(len(img.data))
-	if !s.useUploadQuota(w, r, app.Slug, size) {
+	if !s.useUploadQuota(w, r, app.Slug, what, size) {
 		return
 	}
 
 	file, err := mediaRandom(16)
 	if err != nil {
 		s.log.Error("kit: an upload's name could not be made", "error", err.Error())
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not keep the image just now. Try again in a moment.")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not keep the "+what+" just now. Try again in a moment.")
 		return
 	}
 	file += "." + img.ext
@@ -238,24 +271,51 @@ func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.blobs.Put(r.Context(), m.Object, m.ContentType, bytes.NewReader(img.data), size); err != nil {
 		s.log.Error("kit: an upload could not be kept", "slug", app.Slug, "object", m.Object, "error", err.Error())
-		writeError(w, http.StatusBadGateway, "storage_failed", "RAK could not keep the image just now. Try again in a moment.")
+		writeError(w, http.StatusBadGateway, "storage_failed", "RAK could not keep the "+what+" just now. Try again in a moment.")
 		return
 	}
 	if err := s.media.AddMedia(r.Context(), m); err != nil {
 		s.log.Error("kit: an upload could not be recorded", "slug", app.Slug, "object", m.Object, "error", err.Error())
-		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not record the image just now. Try again in a moment.")
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not record the "+what+" just now. Try again in a moment.")
 		return
 	}
-	s.log.Info("kit: an image was uploaded", "slug", app.Slug, "object", m.Object,
-		"bytes", size, "width", img.width, "height", img.height, "from_bytes", len(src))
-	writeJSON(w, http.StatusOK, map[string]any{
+	s.log.Info("kit: an upload was kept", "kind", what, "slug", app.Slug, "object", m.Object,
+		"bytes", size, "width", img.width, "height", img.height, "seconds", seconds)
+	answer := map[string]any{
 		"url":          s.cfg.PublicURL + "/media/" + app.Slug + "/" + file,
 		"width":        img.width,
 		"height":       img.height,
 		"bytes":        size,
 		"content_type": img.contentType,
 		"delete_key":   mediaDeleteKey(s.cfg.KeySecret, m.Object),
-	})
+	}
+	if t.Kind == mediaKindVideo {
+		answer["seconds"] = seconds
+	}
+	writeJSON(w, http.StatusOK, answer)
+}
+
+// takeImage reads an upload that is to be an image and writes it again; false
+// once the refusal is written.
+func (s *Server) takeImage(w http.ResponseWriter, r *http.Request, slug string, max int64) (*mediaImage, bool) {
+	src, ok := readMediaFile(w, r, max, "image")
+	if !ok {
+		return nil, false
+	}
+	img, err := processImage(r.Context(), src)
+	var refused *imageRefusal
+	switch {
+	case errors.As(err, &refused):
+		writeError(w, refused.status, refused.code, refused.message)
+		return nil, false
+	case r.Context().Err() != nil:
+		return nil, false // the browser went away while the image waited its turn
+	case err != nil:
+		s.log.Error("kit: an image could not be written again", "slug", slug, "error", err.Error())
+		writeError(w, http.StatusInternalServerError, "image_failed", "RAK could not write the image again. Try another file.")
+		return nil, false
+	}
+	return img, true
 }
 
 // handleMediaDelete is DELETE /media/{slug}/{file}: the image, gone for good,
@@ -299,17 +359,17 @@ func mediaDeleteKey(secret []byte, object string) string {
 }
 
 // readMediaFile is the multipart body's field "file", at most max bytes; ok
-// false once the refusal is written.
-func readMediaFile(w http.ResponseWriter, r *http.Request, max int64) ([]byte, bool) {
+// false once the refusal, of an image or a video, is written.
+func readMediaFile(w http.ResponseWriter, r *http.Request, max int64, what string) ([]byte, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, max+mediaMultipartSlack)
 	mr, err := r.MultipartReader()
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "bad_request", "Send the image as multipart/form-data, in the field \"file\".")
+		writeError(w, http.StatusBadRequest, "bad_request", "Send the "+what+" as multipart/form-data, in the field \"file\".")
 		return nil, false
 	}
 	tooLarge := func() ([]byte, bool) {
 		writeError(w, http.StatusRequestEntityTooLarge, "too_large",
-			fmt.Sprintf("The image is larger than %d MiB.", max>>20))
+			fmt.Sprintf("The %s is larger than %d MiB.", what, max>>20))
 		return nil, false
 	}
 	for {
@@ -361,16 +421,20 @@ func isMaxBytes(err error) bool {
 	return errors.As(err, &mb)
 }
 
-// useUploadQuota counts n bytes against the app's uploads for the UTC day;
+// useUploadQuota counts n bytes against the app's uploads of images or videos for the UTC day;
 // false once the refusal is written: 429 quota_reached, saying which
 // allowance and when it starts again, or 503 where it could not be counted.
 // (The shape of the kit's own useQuota, which it can give way to.)
-func (s *Server) useUploadQuota(w http.ResponseWriter, r *http.Request, slug string, n int64) bool {
+func (s *Server) useUploadQuota(w http.ResponseWriter, r *http.Request, slug, what string, n int64) bool {
 	now := s.cfg.Now().UTC()
-	limit := s.cfg.Quotas.UploadBytes
-	taken, err := s.quota.Take(r.Context(), slug, KindUpload, n, limit, now)
+	kind := KindUpload
+	if what == "video" {
+		kind = KindVideo
+	}
+	limit := s.limitOf(kind)
+	taken, err := s.quota.Take(r.Context(), slug, kind, n, limit, now)
 	if err != nil {
-		s.log.Error("kit: a quota could not be counted", "slug", slug, "kind", KindUpload, "error", err.Error())
+		s.log.Error("kit: a quota could not be counted", "slug", slug, "kind", kind, "error", err.Error())
 		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK Kit could not count this app's use just now. Try again in a moment.")
 		return false
 	}
@@ -382,20 +446,24 @@ func (s *Server) useUploadQuota(w http.ResponseWriter, r *http.Request, slug str
 	mib := strconv.FormatFloat(float64(limit)/(1<<20), 'f', -1, 64)
 	w.Header().Set("Retry-After", strconv.FormatInt(wait, 10))
 	writeJSON(w, http.StatusTooManyRequests, map[string]any{
-		"error": fmt.Sprintf("This app has used its %s MiB of image uploads for today. Uploads start again at %s (midnight UTC).",
-			mib, next.Format("2006-01-02 15:04 MST")),
+		"error": fmt.Sprintf("This app has used its %s MiB of %s uploads for today. Uploads start again at %s (midnight UTC).",
+			mib, what, next.Format("2006-01-02 15:04 MST")),
 		"code":        "quota_reached",
 		"retry_after": wait,
 	})
 	return false
 }
 
-// handleMediaFile is GET /media/{slug}/{file}: an image, to anyone.
+// handleMediaFile is GET /media/{slug}/{file}: an image or a video, to anyone.
 func (s *Server) handleMediaFile(w http.ResponseWriter, r *http.Request) {
 	slug, file := r.PathValue("slug"), r.PathValue("file")
 	contentType, ok := mediaFileType(slug, file)
 	if !ok {
 		writeError(w, http.StatusNotFound, "not_found", "There is no such image.")
+		return
+	}
+	if contentType == "video/mp4" {
+		s.serveVideo(w, r, slug, file)
 		return
 	}
 	body, _, size, err := s.blobs.Get(r.Context(), mediaObject(slug, file))
@@ -432,7 +500,7 @@ var (
 	mediaSlugPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,61}[a-z0-9]$`)
 	// mediaFilePattern is a name the kit gives an upload: 26 characters of
 	// lower-case base32 (128 random bits) and its type.
-	mediaFilePattern = regexp.MustCompile(`^[a-z2-7]{26}\.(jpg|png)$`)
+	mediaFilePattern = regexp.MustCompile(`^[a-z2-7]{26}\.(jpg|png|mp4)$`)
 )
 
 // mediaFileType is the content type of the upload a path names, ok false for
@@ -441,8 +509,11 @@ func mediaFileType(slug, file string) (string, bool) {
 	if !mediaSlugPattern.MatchString(slug) || !mediaFilePattern.MatchString(file) {
 		return "", false
 	}
-	if strings.HasSuffix(file, ".png") {
+	switch {
+	case strings.HasSuffix(file, ".png"):
 		return "image/png", true
+	case strings.HasSuffix(file, ".mp4"):
+		return "video/mp4", true
 	}
 	return "image/jpeg", true
 }

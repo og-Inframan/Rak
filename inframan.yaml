@@ -302,8 +302,8 @@ services:
     start_command: exec /app/kit
     auto_domain: true
     scaling: {type: "off", min_replicas: 1}
-    # An upload is decoded within a budget of 512 MiB, and one at 40
-    # megapixels alone takes most of that.
+    # An image is decoded within a budget of 512 MiB, and one at 40 megapixels
+    # alone takes most of that. Videos arriving have 256 MiB of their own.
     resources: {cpu_request: "5m", memory_request: "48Mi", cpu_limit: "1", memory_limit: "1Gi"}
     network:
       readiness_probe: {path: /readyz}   # ready once its database is open

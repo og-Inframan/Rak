@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -163,7 +164,7 @@ func newMediaFakeGCS(t *testing.T) *mediaFakeGCS {
 				return
 			}
 			w.Header().Set("Content-Type", o.contentType)
-			_, _ = w.Write(o.data)
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(o.data)) // whole, or the Range asked for
 		case r.Method == http.MethodGet && r.URL.Path == strings.TrimSuffix(get, "/") && r.URL.Query().Get("versions") == "true":
 			// A version a page, so that a second page is read too.
 			var all []map[string]string
