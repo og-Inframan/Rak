@@ -133,3 +133,24 @@ func (d *DirBlobs) Get(_ context.Context, name string) (io.ReadCloser, string, i
 	}
 	return f, contentType, info.Size(), nil
 }
+
+func (d *DirBlobs) Delete(_ context.Context, name string) error {
+	p, err := dirBlobName(name)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(d.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, f := range []string{p, typeFile(p)} {
+		if err := root.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}

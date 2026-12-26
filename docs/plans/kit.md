@@ -187,11 +187,21 @@ client.
      side at most 2,000 pixels.
    - It keeps it as `apps/<slug>/<random>.<ext>` and counts the bytes against
      the quota.
-   - Answers `{"url": "KIT_PUBLIC_URL/media/<slug>/<random>.<ext>", "width", "height", "bytes", "content_type"}`.
+   - Answers `{"url": "KIT_PUBLIC_URL/media/<slug>/<random>.<ext>", "width", "height", "bytes", "content_type", "delete_key"}`.
 3. **`GET /media/{slug}/{file}`** is the image:
    - public, `Cache-Control: public, max-age=31536000, immutable`, its content
      type, `X-Content-Type-Options: nosniff`;
    - 404 for one there isn't.
+4. **`DELETE /media/{slug}/{file}`** (bearer: the `delete_key` its upload was
+   answered with) deletes the image and every version the bucket keeps of it.
+   - Each key deletes one image (HMAC with `KIT_KEY_SECRET` of its object).
+     The kit keeps none, so an app that wants to delete an image keeps its
+     key, away from its pages. The app's own key does not delete: it is
+     publishable, and an image's address is in the app's pages.
+   - Answers `{"deleted": true}`, for one gone already too; 403
+     `bad_delete_key` for any other key.
+   - No CORS: an app's backend calls it. The day's quota is not given back,
+     and a copy a browser cached stays there until it drops it.
 
 ## In each app (track D, beside the template's starter app, track B)
 

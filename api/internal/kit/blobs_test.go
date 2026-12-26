@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,10 +85,11 @@ type mediaFakeGCS struct {
 	t        *testing.T
 	mu       sync.Mutex
 	objects  map[string]mediaFakeObject
-	tokens   int    // tokens the metadata server gave
-	expires  int64  // the life it gives them, in seconds
-	refuse   string // a token storage answers 401 to
-	noFlavor bool   // the metadata server leaves out Metadata-Flavor
+	versions map[string][]string // each name's generations, the live one and those put aside
+	tokens   int                 // tokens the metadata server gave
+	expires  int64               // the life it gives them, in seconds
+	refuse   string              // a token storage answers 401 to
+	noFlavor bool                // the metadata server leaves out Metadata-Flavor
 	seen     []string
 	storage  *httptest.Server
 	metadata *httptest.Server
@@ -99,7 +101,7 @@ type mediaFakeObject struct {
 }
 
 func newMediaFakeGCS(t *testing.T) *mediaFakeGCS {
-	f := &mediaFakeGCS{t: t, objects: map[string]mediaFakeObject{}, expires: 3600}
+	f := &mediaFakeGCS{t: t, objects: map[string]mediaFakeObject{}, versions: map[string][]string{}, expires: 3600}
 	f.metadata = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/computeMetadata/v1/instance/service-accounts/default/token" || r.Header.Get("Metadata-Flavor") != "Google" {
 			http.Error(w, "no", http.StatusForbidden)
@@ -145,6 +147,7 @@ func newMediaFakeGCS(t *testing.T) *mediaFakeGCS {
 				return
 			}
 			f.objects[q.Get("name")] = mediaFakeObject{r.Header.Get("Content-Type"), data}
+			f.versions[q.Get("name")] = append(f.versions[q.Get("name")], "17"+strconv.Itoa(len(f.seen)))
 			_, _ = w.Write([]byte(`{"kind":"storage#object"}`))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.EscapedPath(), get) && r.URL.Query().Get("alt") == "media":
 			// The object's name is one segment, its slashes escaped.
@@ -161,6 +164,38 @@ func newMediaFakeGCS(t *testing.T) *mediaFakeGCS {
 			}
 			w.Header().Set("Content-Type", o.contentType)
 			_, _ = w.Write(o.data)
+		case r.Method == http.MethodGet && r.URL.Path == strings.TrimSuffix(get, "/") && r.URL.Query().Get("versions") == "true":
+			// A version a page, so that a second page is read too.
+			var all []map[string]string
+			for name, gens := range f.versions {
+				for _, gen := range gens {
+					if strings.HasPrefix(name, r.URL.Query().Get("prefix")) {
+						all = append(all, map[string]string{"name": name, "generation": gen})
+					}
+				}
+			}
+			slices.SortFunc(all, func(a, b map[string]string) int {
+				return strings.Compare(b["name"]+b["generation"], a["name"]+a["generation"])
+			})
+			after := r.URL.Query().Get("pageToken")
+			answer := map[string]any{}
+			for _, v := range all {
+				if at := v["name"] + v["generation"]; after == "" || at < after {
+					answer["items"], answer["nextPageToken"] = []any{v}, at
+					break
+				}
+			}
+			_ = json.NewEncoder(w).Encode(answer)
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.EscapedPath(), get):
+			name, gen := strings.TrimPrefix(r.URL.Path, get), r.URL.Query().Get("generation")
+			i := slices.Index(f.versions[name], gen)
+			if i < 0 || strings.Contains(strings.TrimPrefix(r.URL.EscapedPath(), get), "/") {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			f.versions[name] = slices.Delete(f.versions[name], i, i+1)
+			delete(f.objects, name)
+			w.WriteHeader(http.StatusNoContent)
 		default:
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotImplemented)
 		}
@@ -320,5 +355,68 @@ func TestTheKitServesItsUploadsFromCloudStorage(t *testing.T) {
 	rec := k.get(up.URL)
 	if rec.Code != http.StatusOK || int64(rec.Body.Len()) != up.Bytes || rec.Header().Get("Content-Type") != "image/jpeg" {
 		t.Errorf("GET: %d, %d bytes, %q", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestDeleteLeavesNoVersionBehind(t *testing.T) {
+	ctx := context.Background()
+	f := newMediaFakeGCS(t)
+	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	g := f.blobs(&now)
+	for _, name := range []string{"apps/bakery/a.jpg", "apps/bakery/a.jpg2", "apps/bakery/b.jpg"} {
+		if err := g.Put(ctx, name, "image/jpeg", strings.NewReader("pixels"), 6); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One put aside earlier, as a versioned bucket keeps it.
+	f.set(func(f *mediaFakeGCS) {
+		f.versions["apps/bakery/a.jpg"] = append(f.versions["apps/bakery/a.jpg"], "1600")
+	})
+	for range 2 {
+		if err := g.Delete(ctx, "apps/bakery/a.jpg"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, _, err := g.Get(ctx, "apps/bakery/a.jpg"); !errors.Is(err, ErrBlobNotFound) {
+		t.Errorf("the deleted object: %v", err)
+	}
+	f.set(func(f *mediaFakeGCS) {
+		if left := f.versions["apps/bakery/a.jpg"]; len(left) != 0 {
+			t.Errorf("versions left: %v", left)
+		}
+		if len(f.versions["apps/bakery/a.jpg2"]) != 1 || len(f.versions["apps/bakery/b.jpg"]) != 1 {
+			t.Errorf("another object went with it: %v", f.versions)
+		}
+	})
+	// A token refused once is fetched again; a refusal that stays is told.
+	f.set(func(f *mediaFakeGCS) { f.refuse = "token-1" })
+	if err := g.Delete(ctx, "apps/bakery/b.jpg"); err != nil {
+		t.Fatal(err)
+	}
+	f.storage.Close()
+	if err := g.Delete(ctx, "apps/bakery/a.jpg2"); err == nil {
+		t.Error("a delete Cloud Storage never heard was said to be done")
+	}
+}
+
+func TestDirBlobsDelete(t *testing.T) {
+	ctx := context.Background()
+	b := NewDirBlobs(filepath.Join(t.TempDir(), "blobs"))
+	if err := b.Delete(ctx, "apps/bakery/a.jpg"); err != nil {
+		t.Errorf("before there is a folder: %v", err)
+	}
+	if err := b.Put(ctx, "apps/bakery/a.jpg", "image/jpeg", strings.NewReader("x"), 1); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := b.Delete(ctx, "apps/bakery/a.jpg"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, _, err := b.Get(ctx, "apps/bakery/a.jpg"); !errors.Is(err, ErrBlobNotFound) {
+		t.Errorf("the deleted object: %v", err)
+	}
+	if err := b.Delete(ctx, "../a.jpg"); err == nil {
+		t.Error("a name outside the folder was taken")
 	}
 }

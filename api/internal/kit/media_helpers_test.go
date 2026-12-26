@@ -111,6 +111,7 @@ type mediaUploadAnswer struct {
 	Height      int    `json:"height"`
 	Bytes       int64  `json:"bytes"`
 	ContentType string `json:"content_type"`
+	DeleteKey   string `json:"delete_key"`
 }
 
 type mediaErrorAnswer struct {
@@ -163,6 +164,14 @@ func (k *mediaTestKit) uploaded(slug, origin string, file []byte) mediaUploadAns
 }
 
 // get is GET of the path an upload's URL names.
+func (k *mediaTestKit) delete(rawURL, key string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodDelete, strings.TrimPrefix(rawURL, mediaTestPublicURL), nil)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	return k.do(req)
+}
+
 func (k *mediaTestKit) get(rawURL string) *httptest.ResponseRecorder {
 	path := strings.TrimPrefix(rawURL, mediaTestPublicURL)
 	return k.do(httptest.NewRequest(http.MethodGet, path, nil))
