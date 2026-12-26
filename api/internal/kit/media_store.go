@@ -70,6 +70,13 @@ func (m *MemoryMediaStore) Media(_ context.Context, object string) (Media, error
 	return md, nil
 }
 
+func (m *MemoryMediaStore) RemoveMedia(_ context.Context, object string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.media, object)
+	return nil
+}
+
 // All is every upload recorded, for tests.
 func (m *MemoryMediaStore) All() []Media {
 	m.mu.Lock()
@@ -137,4 +144,11 @@ func (p *PostgresMediaStore) Media(ctx context.Context, object string) (Media, e
 		return Media{}, fmt.Errorf("kit: the upload could not be read: %w", err)
 	}
 	return m, nil
+}
+
+func (p *PostgresMediaStore) RemoveMedia(ctx context.Context, object string) error {
+	if _, err := p.pool.Exec(ctx, `DELETE FROM kit_media WHERE object = $1`, object); err != nil {
+		return fmt.Errorf("kit: the upload could not be forgotten: %w", err)
+	}
+	return nil
 }

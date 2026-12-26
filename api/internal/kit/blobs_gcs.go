@@ -201,6 +201,69 @@ func (g *GCSBlobs) Get(ctx context.Context, name string) (io.ReadCloser, string,
 	return resp.Body, resp.Header.Get("Content-Type"), resp.ContentLength, nil
 }
 
+// Delete removes every version of the object. The bucket is versioned, so
+// deleting the object alone would only put it aside, still kept.
+func (g *GCSBlobs) Delete(ctx context.Context, name string) error {
+	bucket := strings.TrimRight(g.StorageURL, "/") + "/storage/v1/b/" + url.PathEscape(g.Bucket) + "/o"
+	for page := ""; ; {
+		q := url.Values{}
+		q.Set("versions", "true")
+		q.Set("prefix", name)
+		q.Set("fields", "items(name,generation),nextPageToken")
+		if page != "" {
+			q.Set("pageToken", page)
+		}
+		resp, err := g.do(ctx, true, func() (*http.Request, error) {
+			return http.NewRequestWithContext(ctx, http.MethodGet, bucket+"?"+q.Encode(), nil)
+		})
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode != http.StatusOK {
+			defer resp.Body.Close()
+			return gcsError("list the versions of "+name, resp)
+		}
+		var list struct {
+			Items []struct {
+				Name       string `json:"name"`
+				Generation string `json:"generation"`
+			} `json:"items"`
+			NextPageToken string `json:"nextPageToken"`
+		}
+		err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&list)
+		resp.Body.Close()
+		if err != nil {
+			return fmt.Errorf("kit: the versions of %s could not be read: %w", name, err)
+		}
+		for _, v := range list.Items {
+			if v.Name != name { // one whose name only begins with it
+				continue
+			}
+			if err := g.deleteVersion(ctx, bucket, name, v.Generation); err != nil {
+				return err
+			}
+		}
+		if page = list.NextPageToken; page == "" {
+			return nil
+		}
+	}
+}
+
+func (g *GCSBlobs) deleteVersion(ctx context.Context, bucket, name, generation string) error {
+	resp, err := g.do(ctx, true, func() (*http.Request, error) {
+		return http.NewRequestWithContext(ctx, http.MethodDelete, bucket+"/"+url.PathEscape(name)+"?generation="+url.QueryEscape(generation), nil)
+	})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	// 404: someone else deleted it first.
+	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
+		return gcsError("delete "+name, resp)
+	}
+	return nil
+}
+
 // gcsError is Cloud Storage's refusal as an error: its status and its own
 // message, never the request's token.
 func gcsError(what string, resp *http.Response) error {

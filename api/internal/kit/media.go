@@ -3,8 +3,11 @@ package kit
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +29,10 @@ import (
 // (GET /media/{slug}/{file}). A ticket is signed, names its app, and is good
 // for one upload within ten minutes; the bytes kept count against the app's
 // quota for the day.
+//
+// The answer to an upload carries a key that deletes that one image (DELETE
+// /media/{slug}/{file}). The app's own key would not do: it is publishable,
+// and an image's address is in the app's pages, so anyone could delete it.
 
 const (
 	// mediaTicketTTL is how long a ticket may wait for its upload.
@@ -50,6 +57,9 @@ type MediaStore interface {
 	// Media is the upload kept as object ("apps/<slug>/<file>"), ErrNoMedia
 	// where there is none.
 	Media(ctx context.Context, object string) (Media, error)
+	// RemoveMedia forgets the upload kept as object; there being none is no
+	// error.
+	RemoveMedia(ctx context.Context, object string) error
 }
 
 // Media is one upload as the kit kept it: written again, so its type, size
@@ -73,6 +83,9 @@ var ErrNoMedia = errors.New("kit: no such upload")
 type Blobs interface {
 	Put(ctx context.Context, name, contentType string, body io.Reader, size int64) error
 	Get(ctx context.Context, name string) (io.ReadCloser, string, int64, error)
+	// Delete removes the object and every version of it kept; there being
+	// none is no error.
+	Delete(ctx context.Context, name string) error
 }
 
 // ErrBlobNotFound is an object Blobs does not have.
@@ -83,6 +96,7 @@ func (s *Server) mountMedia(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/media", s.handleMediaUpload)
 	mux.HandleFunc("OPTIONS /v1/media", s.handleMediaPreflight)
 	mux.HandleFunc("GET /media/{slug}/{file}", s.handleMediaFile)
+	mux.HandleFunc("DELETE /media/{slug}/{file}", s.handleMediaDelete)
 }
 
 // handleMediaTicket is POST /v1/media/tickets: a ticket for one upload,
@@ -240,7 +254,48 @@ func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request) {
 		"height":       img.height,
 		"bytes":        size,
 		"content_type": img.contentType,
+		"delete_key":   mediaDeleteKey(s.cfg.KeySecret, m.Object),
 	})
+}
+
+// handleMediaDelete is DELETE /media/{slug}/{file}: the image, gone for good,
+// for whoever holds the key its upload was answered with. One that is gone
+// already answers the same, so an app may ask again when it is not sure.
+func (s *Server) handleMediaDelete(w http.ResponseWriter, r *http.Request) {
+	slug, file := r.PathValue("slug"), r.PathValue("file")
+	if _, ok := mediaFileType(slug, file); !ok {
+		writeError(w, http.StatusNotFound, "not_found", "There is no such image.")
+		return
+	}
+	object := mediaObject(slug, file)
+	scheme, key, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") || !hmac.Equal([]byte(mediaDeleteKey(s.cfg.KeySecret, object)), []byte(strings.TrimSpace(key))) {
+		writeError(w, http.StatusForbidden, "bad_delete_key", "This image is deleted with the delete_key its upload was answered with. The app's own key does not delete.")
+		return
+	}
+	// The file first: a record without its file is found by asking again, a
+	// file without its record by nobody.
+	if err := s.blobs.Delete(r.Context(), object); err != nil {
+		s.log.Error("kit: an image could not be deleted", "slug", slug, "object", object, "error", err.Error())
+		writeError(w, http.StatusBadGateway, "storage_failed", "RAK could not delete the image just now. Try again in a moment.")
+		return
+	}
+	if err := s.media.RemoveMedia(r.Context(), object); err != nil {
+		s.log.Error("kit: a deleted image's record could not be removed", "slug", slug, "object", object, "error", err.Error())
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "RAK could not delete the image just now. Try again in a moment.")
+		return
+	}
+	s.log.Info("kit: an image was deleted", "slug", slug, "object", object)
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+// mediaDeleteKey is what deletes the upload kept as object, and nothing else:
+// "rkd1.<mac>", the mac HMAC-SHA256(KeySecret, "rak-kit-media-delete:" +
+// object), base64url. The kit keeps none of them; it works one out again.
+func mediaDeleteKey(secret []byte, object string) string {
+	m := hmac.New(sha256.New, secret)
+	m.Write([]byte("rak-kit-media-delete:" + object))
+	return "rkd1." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
 // readMediaFile is the multipart body's field "file", at most max bytes; ok

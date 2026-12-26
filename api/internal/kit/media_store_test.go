@@ -150,6 +150,14 @@ func TestAnUploadIsRecordedInEachStore(t *testing.T) {
 			if err := st.AddMedia(ctx, m); err == nil {
 				t.Error("one object was recorded twice")
 			}
+			for range 2 {
+				if err := st.RemoveMedia(ctx, m.Object); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := st.Media(ctx, m.Object); !errors.Is(err, ErrNoMedia) {
+				t.Errorf("a removed upload: %v", err)
+			}
 			if _, err := st.Media(ctx, "apps/bakery/none.jpg"); !errors.Is(err, ErrNoMedia) {
 				t.Errorf("a missing upload: %v", err)
 			}

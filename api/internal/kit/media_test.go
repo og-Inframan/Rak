@@ -548,3 +548,36 @@ func TestNoPathLeavesTheApps(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUploadIsDeletedWithItsOwnKeyAlone(t *testing.T) {
+	k := newMediaTestKit(t, nil)
+	src := mediaJPEG(t, mediaHalves(16, 16, mediaRed, mediaBlue))
+	one, other := k.uploaded("bakery", mediaBakeryOrigin, src), k.uploaded("bakery", mediaBakeryOrigin, src)
+	if one.DeleteKey == "" || one.DeleteKey == other.DeleteKey {
+		t.Fatalf("delete keys %q and %q", one.DeleteKey, other.DeleteKey)
+	}
+	// The app's key is publishable, and an image's address is in its pages.
+	for name, key := range map[string]string{
+		"none": "", "the app's key": AppKey(k.secret, "bakery"), "another image's": other.DeleteKey,
+		"a ticket": k.ticket("bakery").Ticket, "one from another secret": mediaDeleteKey([]byte("another"), mediaObject("bakery", one.URL[strings.LastIndex(one.URL, "/")+1:])),
+	} {
+		mediaWantError(t, k.delete(one.URL, key), http.StatusForbidden, "bad_delete_key")
+		if rec := k.get(one.URL); rec.Code != http.StatusOK {
+			t.Fatalf("with %s the image went: %d", name, rec.Code)
+		}
+	}
+	// Twice: an app that did not hear the first answer asks again.
+	for range 2 {
+		if rec := k.delete(one.URL, one.DeleteKey); rec.Code != http.StatusOK {
+			t.Fatalf("the delete: %d %s", rec.Code, rec.Body)
+		}
+	}
+	mediaWantError(t, k.get(one.URL), http.StatusNotFound, "not_found")
+	if rec := k.get(other.URL); rec.Code != http.StatusOK {
+		t.Errorf("the other image: %d", rec.Code)
+	}
+	if left := k.store.All(); len(left) != 1 || mediaTestPublicURL+"/media/"+strings.TrimPrefix(left[0].Object, "apps/") != other.URL {
+		t.Errorf("the records left: %+v", left)
+	}
+	mediaWantError(t, k.delete(mediaTestPublicURL+"/media/bakery/..%2Fflorist.jpg", one.DeleteKey), http.StatusNotFound, "not_found")
+}
