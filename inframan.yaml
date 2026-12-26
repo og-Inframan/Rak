@@ -313,6 +313,9 @@ services:
       GOMEMLIMIT: 900MiB
       KIT_PUBLIC_URL: https://kit-rak.prod-f498af8b.alpha.inframan.live
       GOOGLE_CLIENT_ID: 106214098701-bchcc0822oqbhin3g8u762vl8d6g4qkl.apps.googleusercontent.com
+      # Apps RAK did not build that sign in with Google through the kit too,
+      # as slug=https://host. The kit logs each one's key as it starts.
+      KIT_APPS: imposterwords=https://web-imposterwords.prod-f498af8b.alpha.inframan.live
       # A sign-in code sent by SMS for an app of a paid plan is charged to
       # the app's owner in credits: an SMS, a dollar and a credit in paise,
       # as the api counts them.

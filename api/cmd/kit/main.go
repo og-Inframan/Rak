@@ -74,6 +74,11 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 	default:
 		log.Warn("kit: uploads are not kept anywhere yet (KIT_MEDIA_BUCKET is not set), so they answer 503")
 	}
+	// An app RAK did not build is given its key by whoever runs the kit, who
+	// reads it here: a key is publishable (kit.AppKey).
+	for slug, origin := range cfg.OutsideApps {
+		log.Info("kit: serving an app made outside RAK", "app", slug, "origin", origin, "key", kit.AppKey(cfg.KeySecret, slug))
+	}
 	k := kit.New(kit.Config{
 		PublicURL:          cfg.PublicURL,
 		KeySecret:          cfg.KeySecret,
@@ -82,7 +87,7 @@ func run(ctx context.Context, getenv config.Getenv, log *slog.Logger) error {
 		Fast2SMSKey:        cfg.Fast2SMSKey,
 		Rates:              rates,
 	}, kit.Deps{
-		Apps:        kit.NewPostgresApps(pool, st, nil),
+		Apps:        kit.OutsideApps{Next: kit.NewPostgresApps(pool, st, nil), Origins: cfg.OutsideApps},
 		Billing:     st,
 		TestNumbers: kit.NewPostgresTestNumbers(pool),
 		Quota:       kit.NewPostgresQuota(pool),

@@ -2,6 +2,9 @@ package config
 
 import (
 	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
 
 	"github.com/og-inframan/rak/api/internal/plans"
 )
@@ -41,6 +44,36 @@ type Kit struct {
 	// (RAK_PAISE_PER_DOLLAR, RAK_PAISE_PER_CREDIT and RAK_SMS_PAISE, as the
 	// api reads them; plans.DefaultRates).
 	Rates plans.Rates
+	// OutsideApps are the apps RAK did not build that sign in through the kit
+	// too, each one's https origin by its slug (KIT_APPS:
+	// "slug=https://host", separated by commas; none where it is not set).
+	OutsideApps map[string]string
+}
+
+var outsideSlug = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// outsideApps reads KIT_APPS.
+func (r *reader) outsideApps() map[string]string {
+	apps := map[string]string{}
+	for _, entry := range strings.Split(r.get("KIT_APPS"), ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		slug, address, _ := strings.Cut(entry, "=")
+		u, err := url.Parse(address)
+		switch {
+		case !outsideSlug.MatchString(slug):
+			r.fail(fmt.Sprintf("KIT_APPS has %q: an app is written slug=https://host, its slug in lower-case letters, digits and hyphens", entry))
+		case err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || address != "https://"+strings.ToLower(u.Host):
+			r.fail(fmt.Sprintf("KIT_APPS has %q: an app's address must be https://host, in lower case, with nothing after the host", entry))
+		case apps[slug] != "":
+			r.fail(fmt.Sprintf("KIT_APPS names %s twice", slug))
+		default:
+			apps[slug] = address
+		}
+	}
+	return apps
 }
 
 // LoadKit reads the kit's settings, saying each one that is missing or
@@ -57,6 +90,7 @@ func LoadKit(getenv Getenv) (Kit, error) {
 		MediaBucket:        getenv("KIT_MEDIA_BUCKET"),
 		MediaDir:           getenv("KIT_MEDIA_DIR"),
 		Rates:              r.rates(),
+		OutsideApps:        r.outsideApps(),
 	}
 	if k.MediaBucket != "" && k.MediaDir != "" {
 		r.fail("KIT_MEDIA_BUCKET and KIT_MEDIA_DIR are both set: uploads are kept in one place, so set one")

@@ -26,6 +26,9 @@ application with a public address, and every app uses it.
   charges the codes it texts (below).
 - **Its settings:**
   - `KIT_PUBLIC_URL`;
+  - `KIT_APPS` (optional): apps RAK did not build that sign in with Google
+    through the kit too, `slug=https://host` separated by commas. The kit logs
+    each one's key as it starts. They get no codes by SMS;
   - `KIT_KEY_SECRET`: the secret `rak-session-secret`, which app keys are made
     from;
   - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: RAK's OAuth client, the

@@ -204,6 +204,24 @@ func (m *MemoryApps) App(_ context.Context, slug string) (App, error) {
 	return a, nil
 }
 
+// OutsideApps is an AppDirectory of apps RAK did not build, each served from
+// the one origin its operator named (KIT_APPS), in front of another. It is
+// asked only of a slug the other has no project for, so it never answers for
+// an app of RAK's. Such an app has no owner to charge and the zero Plan:
+// Google sign-in, and no codes by SMS.
+type OutsideApps struct {
+	Next    AppDirectory
+	Origins map[string]string // by slug
+}
+
+func (o OutsideApps) App(ctx context.Context, slug string) (App, error) {
+	app, err := o.Next.App(ctx, slug)
+	if origin, ok := o.Origins[slug]; ok && errors.Is(err, ErrUnknownApp) {
+		return App{Slug: slug, Origins: []string{origin}}, nil
+	}
+	return app, err
+}
+
 // PostgresApps is the AppDirectory of RAK's own database: an app is a
 // project, found by its slug, and its origins are its live address
 // (projects.live_url), which it has once it is live, and the address of each
